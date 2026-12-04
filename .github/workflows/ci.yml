@@ -732,9 +732,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Shard by test group so the slow integration suites run on separate
-        # runners (dir-based globs, robust to files being added/removed).
-        shard: [unit, miners, containers, other]
+        # Shard by test group so integration suites run on a separate runner
+        # (dir-based globs). The actions-flow miners/containers shards were
+        # removed with their suites in v0.15.0: a glob that matches nothing
+        # fails brittle with "no files found".
+        shard: [unit, other]
     defaults:
       run:
         working-directory: backend/core/mdk
@@ -771,8 +773,6 @@ jobs:
           set -euo pipefail
           case "$SHARD" in
             unit)       GLOB='tests/unit/**/*.test.js' ;;
-            miners)     GLOB='tests/integration/actions-flow/miners/*.test.js' ;;
-            containers) GLOB='tests/integration/actions-flow/containers/*.test.js' ;;
             other)      GLOB='tests/integration/*.test.js' ;;  # top-level only (* is single-level)
             *) echo "::error::unknown shard $SHARD"; exit 1 ;;
           esac

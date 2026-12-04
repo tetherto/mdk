@@ -55,7 +55,7 @@ one policy poll (5 seconds) at a Gateway or MCP server in another process, which
 | Gateway | A bearer access token on every app route; no route is open | A `spec.rbac` rule for the route's resource (`<app>/<path>`) and verb, and its instance when the route declares `resourceName` |
 | App runtime | Only the Gateway's and MCP server's keys | Nothing itself: it receives the verified identity as `req._info`, and calls Kernel as `app:<name>` acting for the signed-in user (`req.mdk`) |
 | MCP server | An agent's own access token on every `POST /mcp` | Which tools the agent lists, and each call, by the same route rules the Gateway applies |
-| Kernel | An access token on every request but sign-in, in the envelope `auth` field; a service account's token only from the transport key it signed in with. The user an app acts for, by their own token in the envelope `actor` field | Each action against `spec.rbac`, per device (`devices` on `family/brand/worker/device`); a worker-scoped command on every device the worker owns. With an `actor`, both the app and the user must be allowed |
+| Kernel | An access token on every request but sign-in, in the envelope `auth` field; a service account's token only from the transport key it signed in with. The user an app acts for, by their token delegated to that app (`auth.delegate`) in the envelope `actor` field | Each action against `spec.rbac`, per device (`devices` on `family/brand/worker/device`); a worker-scoped command on every device the worker owns. With an `actor`, both the app and the user must be allowed |
 | Worker | Only the Kernel's client key | Nothing itself: the Kernel already checked the caller |
 
 ## Operator identity at the Kernel
@@ -64,11 +64,14 @@ A command request alone does not establish who the operator is: an app calls Ker
 that gap by passing the verified operator to Kernel's authorization, not just to the app:
 
 1. The Gateway verifies the user's bearer token and checks the route's rule.
-2. It forwards the request to the app runtime with the identity (`req._info`) and, beside it, the user's access token. App code never
-   sees the token.
-3. A controller calls Kernel through `req.mdk`, which sends the app's token in `auth` and the user's in `actor`.
-4. Kernel verifies the user's token itself (signature, expiry, token version, a user and not a service account) and evaluates the
-   action for both identities. Either refusal refuses the request.
+2. It trades the user's access token for one delegated to the app's service account (`auth.delegate`): it lives a minute at most, and
+   only that app may present it, and only to Kernel as the user it acts for. The Gateway and the MCP server refuse it. It forwards the
+   request to the app runtime with the identity (`req._info`) and, beside it, the delegated token. The user's own access token never
+   leaves the Gateway, and app code is never handed either token; app code does run in the runtime's process, so that is not a
+   security boundary, which is why what reaches the runtime is the narrow delegated token.
+3. A controller calls Kernel through `req.mdk`, which sends the app's token in `auth` and the delegated token in `actor`.
+4. Kernel verifies the delegated token itself (signature, expiry, token version, a user and not a service account, delegated to the
+   very app whose token is in `auth`) and evaluates the action for both identities. Either refusal refuses the request.
 5. The write-command log records the user as the caller, `via` the app, with the roles `spec.rbac` binds to each. The user is also
    the voter on approval-gated pushes, votes and cancels.
 
@@ -156,31 +159,31 @@ records.
 <!-- docs@tether.io: mcp-allowlist → guides/security#step-2-admit-the-gateway-to-kernel -->
 
 [gateway-auth-design]: ../../backend/core/gateway/README.md#security-model
-<!-- docs@tether.io: gateway-auth-design → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/README.md#security-model -->
+<!-- docs@tether.io: gateway-auth-design → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md#security-model -->
 
 [control-plane]: control-plane.md
-<!-- docs@tether.io: control-plane → https://github.com/tetherto/mdk/blob/main/docs/concepts/control-plane.md -->
+<!-- docs@tether.io: control-plane → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/control-plane.md -->
 
 [noise]: https://noiseprotocol.org/
 <!-- docs@tether.io: noise → https://noiseprotocol.org/ -->
 
 [worker-runtime]: ../../backend/core/mdk-worker/README.md
-<!-- docs@tether.io: worker-runtime → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/README.md -->
+<!-- docs@tether.io: worker-runtime → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md -->
 
 [worker-seeds]: ../../backend/core/mdk-worker/lib/worker-runtime.js
-<!-- docs@tether.io: worker-seeds → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/lib/worker-runtime.js -->
+<!-- docs@tether.io: worker-seeds → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/lib/worker-runtime.js -->
 
 [kernel-admission]: ../../backend/core/kernel/README.md#caller-admission-and-authorization
-<!-- docs@tether.io: kernel-admission → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md#caller-admission-and-authorization -->
+<!-- docs@tether.io: kernel-admission → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#caller-admission-and-authorization -->
 
 [write-command-log]: ../../backend/core/kernel/README.md#write-command-log
-<!-- docs@tether.io: write-command-log → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md#write-command-log -->
+<!-- docs@tether.io: write-command-log → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#write-command-log -->
 
 [rbac]: ../../backend/core/rbac/README.md
-<!-- docs@tether.io: rbac → https://github.com/tetherto/mdk/blob/main/backend/core/rbac/README.md -->
+<!-- docs@tether.io: rbac → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/rbac/README.md -->
 
 [identity]: ../../backend/core/identity/README.md
-<!-- docs@tether.io: identity → https://github.com/tetherto/mdk/blob/main/backend/core/identity/README.md -->
+<!-- docs@tether.io: identity → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/identity/README.md -->
 
 [worker-runtime-store-services]: ../../backend/core/mdk-worker/README.md#store-services
-<!-- docs@tether.io: worker-runtime-store-services → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/README.md#store-services -->
+<!-- docs@tether.io: worker-runtime-store-services → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#store-services -->

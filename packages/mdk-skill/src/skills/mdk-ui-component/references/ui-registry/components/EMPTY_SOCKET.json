@@ -1,0 +1,1 @@
+{"name":"EMPTY_SOCKET","path":"src/domain/utils/container-layout.ts","description":"The state of a socket that holds no miner","tier":"advanced","public":true,"category":"misc","domainContext":"mining-operations","props":[]}

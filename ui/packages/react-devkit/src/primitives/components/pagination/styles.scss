@@ -3,12 +3,13 @@
   @include flex_center_justify_end;
 
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 16px;
   font-family: var(--font-mono);
 
   &__total {
     font-size: 14px;
-    color: rgb(var(--mdk-color-primary));
+    line-height: 30px;
+    color: var(--mdk-pagination-text);
     margin-right: auto;
   }
 
@@ -70,14 +71,14 @@
     &--trigger {
       height: 32px;
       outline: none;
-      padding: 0 8px;
+      padding: 0 11px;
       min-width: 32px;
       font-size: 14px;
       min-height: unset;
       font-family: var(--font-mono);
-      background: var(--mdk-color-surface);
-      color: rgba(var(--mdk-color-white-rgb), 0.8);
-      border: 1px solid var(--mdk-border-default-color);
+      background: var(--mdk-pagination-item-bg);
+      color: rgba(var(--mdk-color-white-rgb), 0.85);
+      border: 1px solid var(--mdk-pagination-size-changer-border);
 
       &[data-state='open'] {
         border-color: var(--mdk-color-primary);
@@ -122,7 +123,12 @@
     min-height: 32px;
     height: 32px;
     font-size: 14px;
-    color: var(--mdk-color-primary);
+    // Button sets its label's weight from this variable, so a plain
+    // font-weight here would not reach the number.
+    --button-font-weight: 400;
+    color: var(--mdk-pagination-text);
+    background: var(--mdk-pagination-item-bg);
+    border: 1px solid var(--mdk-pagination-item-border);
     transition:
       background-color 0.2s,
       color 0.2s;
@@ -134,16 +140,17 @@
       height: 32px;
       min-height: 32px;
       padding: 0;
-      color: rgba(var(--mdk-color-white-rgb), 0.8);
+      color: var(--mdk-pagination-text);
+      background: transparent;
 
       .mdk-button__content {
         padding: 0;
       }
 
       &:hover {
-        border-color: var(--mdk-button-secondary-border);
-        color: rgba(var(--mdk-color-white-rgb), 0.8);
-        background: var(--mdk-button-primary-bg-hover-overlay);
+        border-color: var(--mdk-pagination-item-border);
+        color: var(--mdk-pagination-text);
+        background: var(--mdk-pagination-arrow-hover-bg);
       }
     }
 
@@ -159,14 +166,16 @@
     }
 
     &--active {
-      border: none;
+      --button-font-weight: 600;
+      color: var(--mdk-color-primary);
+      border: 1px solid var(--mdk-pagination-item-border);
       background: color-mix(in srgb, var(--mdk-color-primary) 20%, transparent);
     }
 
     &:not(&--prev):not(&--next):hover {
-      border-color: transparent;
-      color: rgba(var(--mdk-color-white-rgb), 0.7);
-      background: var(--mdk-color-primary);
+      border-color: var(--mdk-pagination-item-border);
+      color: var(--mdk-pagination-text-hover);
+      background: color-mix(in srgb, var(--mdk-color-primary) 80%, transparent);
     }
   }
 

@@ -25,6 +25,14 @@ function tier (value, greenBelow, amberBelow) {
   return 'red'
 }
 
+// Lower is better: green at <= greenMax, amber at <= amberMax, red above.
+function tierAtMost (value, greenMax, amberMax) {
+  if (value == null) return '_'
+  if (value <= greenMax) return 'green'
+  if (value <= amberMax) return 'amber'
+  return 'red'
+}
+
 function worstOf (tiers) {
   if (tiers.includes('red')) return 'red'
   if (tiers.includes('amber')) return 'amber'
@@ -32,26 +40,76 @@ function worstOf (tiers) {
   return 'green'
 }
 
+// The site write path's derived numbers, shared by the verdict, the report
+// and the comparison matrix (see runRoutineActions / runFleetAction /
+// runCapacityRamp in lib/load.js).
+function writePathStats (profile) {
+  const routine = profile.routineActions || null
+  const fleet = profile.fleetActions || []
+  const capacity = profile.actionCapacity || null
+  const routineAttempted = routine ? routine.attempted : 0
+  const routineFailed = routine ? routineAttempted - ((routine.outcomes && routine.outcomes.SUCCESS) || 0) : 0
+  const fleetAttempted = fleet.reduce((sum, r) => sum + r.devices, 0)
+  const fleetFailed = fleet.reduce((sum, r) => sum + r.failed, 0)
+  // Slowest run decides: any run where a device did not execute counts as unbounded.
+  const fleetWorstMs = fleet.length
+    ? (fleet.some((r) => r.allExecutedMs == null) ? Infinity : Math.max(...fleet.map((r) => r.allExecutedMs)))
+    : null
+  return {
+    routine,
+    fleet,
+    capacity,
+    fleetWorstMs,
+    fleetFailed,
+    routineAttempted,
+    routineFailed,
+    actionAttempted: routineAttempted + fleetAttempted,
+    actionFailed: routineFailed + fleetFailed
+  }
+}
+
 function evaluateThresholds (profile, thresholds) {
   const headroomStatus = tier(profile.headroomRatio, thresholds.headroomGreenBelow, thresholds.headroomAmberBelow)
+  const wp = writePathStats(profile)
 
-  const actionP99 = profile.latencies.actionSubmit.p99Ms
-  const actionStatus = actionP99 == null ? '_' : (actionP99 <= thresholds.actionSubmitP99Ms ? 'green' : 'red')
+  // Routine command, submit -> executed (template row "Action e2e p99").
+  // Any routine command that did not execute is red, whichever stage it failed
+  // at: a refused submit only reaches the accept recorder, and a run where
+  // every accepted command failed has no e2e samples at all.
+  const e2e = profile.latencies.actionE2e
+  const e2eP99 = e2e && e2e.n ? e2e.p99Ms : null
+  let actionE2eStatus
+  if (wp.routineAttempted > 0 && wp.routineFailed > 0) actionE2eStatus = 'red'
+  else if (e2eP99 == null) actionE2eStatus = wp.routineAttempted > 0 ? 'red' : '_'
+  else if (e2e.errors > 0) actionE2eStatus = 'red'
+  else actionE2eStatus = tierAtMost(e2eP99, thresholds.actionE2eP99GreenMs, thresholds.actionE2eP99AmberMs)
+
+  // Fleet-wide change: every device executed, slowest run.
+  const fleetActionStatus = wp.fleetWorstMs == null
+    ? '_'
+    : tierAtMost(wp.fleetWorstMs, thresholds.fleetActionGreenMs, thresholds.fleetActionAmberMs)
+
+  // Kernel accept capacity against the site's expected peak x headroom.
+  const cap = wp.capacity ? wp.capacity.capacityPerSec : null
+  const actionCapacityStatus = cap == null
+    ? '_'
+    : (cap >= thresholds.actionCapacityTargetPerSec ? 'green' : (cap >= thresholds.actionCapacityTargetPerSec / 2 ? 'amber' : 'red'))
 
   // Busiest single process, not the sum — see the "Steady-state CPU (host
   // or busiest process — state which)" threshold row.
   const cpu = Math.max(...Object.values(profile.resourceSummary).map((s) => s.avgCpuPct || 0))
   const cpuStatus = cpu == null ? '_' : (cpu <= thresholds.steadyCpuPctOfOneCore ? 'green' : 'red')
 
-  const rejectsPlusTimeouts = profile.throughput.rejected + profile.throughput.timedOut +
-    (profile.actionLoad ? profile.actionLoad.rejected + profile.actionLoad.timedOut : 0)
+  // Reads under load plus every routine and fleet-wide command that did not
+  // execute. The capacity ramp is left out: its last step is overloaded on
+  // purpose, and it already stops at the first step that sheds or queues.
+  const rejectsPlusTimeouts = profile.throughput.rejected + profile.throughput.timedOut + wp.actionFailed
   // Amber band per the template's own 3-tier definition (green `0`, amber
   // `< _`, red otherwise): a run that deliberately oversaturates the read
   // path (see renderThroughput) is expected to shed a few requests without
   // that meaning the system is actually failing — only red when attrition
   // exceeds rejectPlusTimeoutAmberPctOfAttempted of everything attempted.
-  const attempted = profile.throughput.completed + profile.throughput.rejected + profile.throughput.timedOut +
-    (profile.actionLoad ? profile.actionLoad.completed + profile.actionLoad.rejected + profile.actionLoad.timedOut : 0)
+  const attempted = profile.throughput.completed + profile.throughput.rejected + profile.throughput.timedOut + wp.actionAttempted
   const rejectsPct = attempted > 0 ? rejectsPlusTimeouts / attempted : 0
   const rejectsStatus = rejectsPlusTimeouts <= thresholds.rejectPlusTimeoutMax
     ? 'green'
@@ -75,11 +133,13 @@ function evaluateThresholds (profile, thresholds) {
     : (rssMeasure <= rssBar ? 'green' : 'red')
   if (isIndicativeSoak && rssStatus === 'red') rssStatus = 'amber'
 
-  const overall = worstOf([headroomStatus, actionStatus, cpuStatus, rejectsStatus, rssStatus])
+  const overall = worstOf([headroomStatus, actionE2eStatus, fleetActionStatus, actionCapacityStatus, cpuStatus, rejectsStatus, rssStatus])
 
   return {
     telemetryFreshness: headroomStatus,
-    actionSubmitP99: actionStatus,
+    actionE2eP99: actionE2eStatus,
+    fleetAction: fleetActionStatus,
+    actionCapacity: actionCapacityStatus,
     steadyCpu: cpuStatus,
     rejectsPlusTimeouts: rejectsStatus,
     rssSlope: rssStatus,
@@ -90,6 +150,11 @@ function evaluateThresholds (profile, thresholds) {
 
 function fmt (n, digits = 1) {
   return n == null ? '_' : Number(n).toFixed(digits)
+}
+
+// A 0..1 ratio as a whole percentage; '_' when absent (a profile from before the bar existed).
+function pct (r) {
+  return r == null ? '_' : `${fmt(r * 100, 0)}%`
 }
 
 // --- Reference hardware ----------------------------------------------------
@@ -151,7 +216,7 @@ function renderRunReproducibility (profile) {
 | \`n\` (samples per latency row) | ${rr.n} (minimum recommended: ${rr.nMinimumRecommended}) |
 | Soak duration | ${rr.soakMs} ms ${rr.soakMs < rr.soakMinimumMsForGrowthClaims ? '(**indicative** — below the 24h minimum for growth/leak claims)' : ''} |
 | Read load definition | ${rr.readLoadConcurrency} concurrent telemetry reads for ${rr.readLoadDurationMs} ms |
-| Action load definition | ${rr.actionLoadRatePerSec}/s ${rr.actionType} submits for ${rr.actionLoadDurationMs} ms |
+| Action load definition | \`${rr.actionType}\`: routine ${rr.routineActionRatePerSec}/s through the Gateway for ${rr.routineActionDurationMs} ms; fleet-wide burst (every device once, individual + per-Worker batch of ≤ ${rr.batchMaxDeviceIds}) × ${rr.fleetActionReps}; direct accept-capacity ramp ${rr.capacityRampRatesPerSec.join('/')}/s, ${rr.capacityRampStepMs} ms per step |
 | Start time (UTC) | ${profile.timestamps.startUtc} |
 | End time (UTC) | ${profile.timestamps.endUtc} |
 `
@@ -304,7 +369,7 @@ function renderDeviceBaseline (profile) {
   const lat = profile.latencies
   const db = profile.deviceBaseline
   const readOverhead = fmt(lat.telemetrySingle.p99Ms - db.p99Ms)
-  const execOverhead = fmt(lat.actionSubmit.p99Ms - db.p99Ms)
+  const execOverhead = lat.actionExec && lat.actionExec.p99Ms != null && db.p99Ms != null ? fmt(lat.actionExec.p99Ms - db.p99Ms) : '_'
   return `## Device baseline (MDK overhead)
 
 | Measurement | Boundary | p50 ms | p95 ms | p99 ms | max ms | n | Real / simulated |
@@ -314,7 +379,7 @@ function renderDeviceBaseline (profile) {
 | Derived | Formula | Value |
 | --- | --- | --- |
 | MDK overhead (read p99) | telemetry read p99 − device-only p99 | ${readOverhead} ms |
-| MDK overhead (action exec p99) | action submit p99 − device-only p99 (**approximate** — submit and exec aren't measured separately, see Write / action path) | ${execOverhead} ms |
+| MDK overhead (action exec p99) | action execution p99 (Kernel dispatch → Worker → device ack, routine rate) − device-only p99 | ${execOverhead} ms |
 `
 }
 
@@ -347,7 +412,7 @@ This profile: **${verdict.telemetryFreshness}**.
 
 function renderThroughput (profile) {
   const t = profile.throughput
-  const a = profile.actionLoad
+  const a = profile.actionCapacity || { capacityPerSec: null, ceilingPerSec: null, rejected: 0, timedOut: 0, errorCodes: {} }
   const rr = profile.runReproducibility
   const workerConcurrency = profile.operatingParameters.workerConcurrency
   return `## Throughput under load
@@ -357,12 +422,68 @@ Reads below are driven at ${rr.readLoadConcurrency} concurrent readers for ${rr.
 | Metric | Value | Unit |
 | --- | --- | --- |
 | Sustained telemetry reads / s | ${fmt(t.readsPerSec)} | 1/s |
-| Sustained actions / s | ${fmt(a.actionsPerSec)} | 1/s |
+| Sustained actions / s | ${fmt(a.capacityPerSec, 0)} (highest sustainable submit rate; Kernel ceiling ${fmt(a.ceilingPerSec, 0)}/s — see Site write path) | 1/s |
 | Queue depth (peak / steady) | ${t.peakQueueDepth} / \`_\` | count |
 | Rejected requests | ${t.rejected + a.rejected} | count |
 | Timed-out requests | ${t.timedOut + a.timedOut} | count |
 | Failure codes (reads) | ${formatErrorCodes(t.errorCodes)} | count per code |
 | Failure codes (actions) | ${formatErrorCodes(a.errorCodes)} | count per code |
+`
+}
+
+// --- Site write path ---------------------------------------------------------
+
+function outcomeText (outcomes) {
+  const entries = Object.entries(outcomes || {})
+  return entries.length ? entries.map(([k, n]) => `${n} ${k}`).join(', ') : '_'
+}
+
+function renderWritePath (profile, verdict) {
+  const wp = writePathStats(profile)
+  const rr = profile.runReproducibility
+  const t = profile.thresholds
+  const lat = profile.latencies
+  if (!wp.routine && !wp.fleet.length && !wp.capacity) return ''
+  const fleetRows = wp.fleet.map((r) => `| ${r.mode === 'batch' ? `sendCommandBatch, ${r.calls} call(s) of ≤ ${rr.batchMaxDeviceIds}` : `${r.devices} × sendCommand at once`} | ${r.rep} | ${fmt(r.acceptAllMs, 0)} | ${r.allExecutedMs == null ? '**not all executed**' : fmt(r.allExecutedMs, 0)} | ${fmt(r.execMs.p50Ms)} / ${fmt(r.execMs.p99Ms)} | ${outcomeText(r.outcomes)}${r.unsettled ? `, ${r.unsettled} unsettled` : ''}${Object.keys(r.errorCodes).length ? ` (${formatErrorCodes(r.errorCodes)})` : ''} |`).join('\n')
+  const rampRows = wp.capacity
+    ? wp.capacity.steps.map((st) => `| ${st.ratePerSec} | ${fmt(st.offeredPerSec, 0)} | ${st.completed} | ${fmt(st.actionsPerSec, 0)} | ${st.peakInFlight} | ${fmt(st.latency.p50Ms)} / ${fmt(st.latency.p99Ms)} | ${st.rejected + st.timedOut} | ${st.sustainable ? 'yes' : '**no**'} |`).join('\n')
+    : ''
+  return `## Site write path
+
+What a site's commands actually do, rather than a flood: routine commands through the Gateway followed to execution, one
+command to every device at once (a fleet-wide change), and the Kernel's accept capacity as a number. Completion is the first
+poll that sees a terminal state (\`SUCCESS\` / \`FAILED\` / \`TIMEOUT\`); a command's \`updatedAt\` is not used for it, since the
+Kernel's ~5 s verification write restamps it.
+
+### Routine commands (through the Gateway)
+
+${rr.routineActionRatePerSec} \`${rr.actionType}\`/s for ${rr.routineActionDurationMs} ms (the production Gateway's per-client limit is 5/s), polled together with \`getCommandStatusBatch\` every ${rr.routineActionPollMs} ms until each settles.
+
+| Measurement | p50 ms | p95 ms | p99 ms | max ms | n | errors |
+| --- | --- | --- | --- | --- | --- | --- |
+| Accept (submit → \`QUEUED\`) | ${fmt(lat.routineActionAccept && lat.routineActionAccept.p50Ms)} | ${fmt(lat.routineActionAccept && lat.routineActionAccept.p95Ms)} | ${fmt(lat.routineActionAccept && lat.routineActionAccept.p99Ms)} | ${fmt(lat.routineActionAccept && lat.routineActionAccept.maxMs)} | ${lat.routineActionAccept ? lat.routineActionAccept.n : '_'} | ${lat.routineActionAccept ? lat.routineActionAccept.errors : '_'} |
+| Execution (Kernel accept → device ack) | ${fmt(lat.actionExec && lat.actionExec.p50Ms)} | ${fmt(lat.actionExec && lat.actionExec.p95Ms)} | ${fmt(lat.actionExec && lat.actionExec.p99Ms)} | ${fmt(lat.actionExec && lat.actionExec.maxMs)} | ${lat.actionExec ? lat.actionExec.n : '_'} | ${lat.actionExec ? lat.actionExec.errors : '_'} |
+| End to end (submit → executed, seen by client) | ${fmt(lat.actionE2e && lat.actionE2e.p50Ms)} | ${fmt(lat.actionE2e && lat.actionE2e.p95Ms)} | ${fmt(lat.actionE2e && lat.actionE2e.p99Ms)} | ${fmt(lat.actionE2e && lat.actionE2e.maxMs)} | ${lat.actionE2e ? lat.actionE2e.n : '_'} | ${lat.actionE2e ? lat.actionE2e.errors : '_'} |
+
+Outcomes: ${wp.routine ? outcomeText(wp.routine.outcomes) : '_'}. Status polling (the harness's own load on the Kernel while measuring): ${wp.routine && wp.routine.statusCalls != null ? `${wp.routine.statusCalls} calls, ${fmt(wp.routine.statusCallsPerSec, 1)}/s, at most ${wp.routine.peakAwaiting} commands in flight` : '_'}. This profile: **${verdict.actionE2eP99}**.
+
+### Fleet-wide change (every device once)
+
+| Method | Rep | All accepted ms | All executed ms | Execution p50 / p99 ms | Outcome |
+| --- | --- | --- | --- | --- | --- |
+${fleetRows}
+
+Slowest run: ${wp.fleetWorstMs == null ? '_' : (wp.fleetWorstMs === Infinity ? 'not every device executed' : `${fmt(wp.fleetWorstMs, 0)} ms`)} (green ≤ ${t.fleetActionGreenMs} ms). This profile: **${verdict.fleetAction}**.
+
+### Kernel accept capacity (direct submit ramp)
+
+A step is sustainable when its accept p99 is ≤ ${t.capacityP99Ms} ms, nothing is rejected or timed out, at least ${pct(t.capacityOfferedMinRatio)} of the step's commands were sent, and accepts/s keep up with at least ${pct(t.capacityAcceptedMinRatio)} of the offered rate (both over the send window). The ramp stops after the first step that is not.
+
+| Offered /s | Offered actual /s | Commands | Accepted /s | Peak in flight | Accept p50 / p99 ms | Rejected + timed out | Sustainable |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+${rampRows}
+
+Capacity: **${wp.capacity ? wp.capacity.capacityPerSec : '_'}/s** sustainable (Kernel ceiling ${wp.capacity ? fmt(wp.capacity.ceilingPerSec, 0) : '_'}/s), against a target of ${t.actionCapacityTargetPerSec}/s. This profile: **${verdict.actionCapacity}**.
 `
 }
 
@@ -394,17 +515,17 @@ ${latRow('Device list / registry read', 'Client → Kernel (bypasses Gateway)', 
 | Operation | Boundary | p50 ms | p95 ms | p99 ms | max ms | n | errors |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 ${latRow('Send / submit action', 'Client → Gateway → Kernel accept', lat.gatewayActionSubmit)}
-${latRow('Send / submit action (direct, under load)', 'Client → Kernel accept', lat.actionSubmit)}
-${latRow('Action execution (Kernel dispatch → Worker → device ack)', 'Kernel ActionCaller → Worker → device', null)}
-${latRow('End-to-end write action (submit → executed / terminal state)', 'Client → … → device → client-visible result', null)}
+${latRow('Send / submit action (direct, at sustainable capacity)', 'Client → Kernel accept', lat.actionSubmit)}
+${latRow('Action execution (Kernel dispatch → Worker → device ack)', 'Kernel ActionCaller → Worker → device', lat.actionExec)}
+${latRow('End-to-end write action (submit → executed / terminal state)', 'Client → … → device → client-visible result', lat.actionE2e)}
 
-Both submit rows stop when the Kernel accepts the command (\`status: 'QUEUED'\`); nothing has reached the device at that
-point. Execution and end-to-end rows are left blank: this harness does not time the dispatch → execute → terminal-state
-workflow (see "What's measured vs. left blank" in the harness README).
+Both submit rows stop when the Kernel accepts the command (\`status: 'QUEUED'\`). Execution and end-to-end come from the
+routine-rate commands in Site write path: execution is the Kernel's own accept → terminal time, end to end is submit →
+terminal state seen by the client.
 
-| Action type | reqVotes | accept p50 ms | accept p99 ms | exec-only p50 ms | exec-only p99 ms | n |
+| Action type | reqVotes | e2e p50 ms | e2e p99 ms | exec-only p50 ms | exec-only p99 ms | n |
 | --- | --- | --- | --- | --- | --- | --- |
-| ${rr.actionType} | \`_\` (allowlisted per-worker in each package's own boot.js — not read back here) | ${fmt(lat.actionSubmit.p50Ms)} | ${fmt(lat.actionSubmit.p99Ms)} | \`_\` | \`_\` | ${lat.actionSubmit.n} |
+| ${rr.actionType} | \`_\` (allowlisted per-worker in each package's own boot.js — not read back here) | ${fmt(lat.actionE2e && lat.actionE2e.p50Ms)} | ${fmt(lat.actionE2e && lat.actionE2e.p99Ms)} | ${fmt(lat.actionExec && lat.actionExec.p50Ms)} | ${fmt(lat.actionExec && lat.actionExec.p99Ms)} | ${lat.actionE2e ? lat.actionE2e.n : '_'} |
 
 ### Alerts path
 
@@ -423,17 +544,19 @@ ${Object.keys(profile.alerts.byName).length ? `Active alert names this run: ${Ob
 function renderThresholds (profile, verdict) {
   const t = profile.thresholds
   const lat = profile.latencies
+  const wp = writePathStats(profile)
   const cpu = Math.max(...Object.values(profile.resourceSummary).map((s) => s.avgCpuPct || 0))
-  const rejectsPlusTimeouts = profile.throughput.rejected + profile.throughput.timedOut + profile.actionLoad.rejected + profile.actionLoad.timedOut
-  const attempted = profile.throughput.completed + profile.throughput.rejected + profile.throughput.timedOut +
-    profile.actionLoad.completed + profile.actionLoad.rejected + profile.actionLoad.timedOut
+  const rejectsPlusTimeouts = profile.throughput.rejected + profile.throughput.timedOut + wp.actionFailed
+  const attempted = profile.throughput.completed + profile.throughput.rejected + profile.throughput.timedOut + wp.actionAttempted
   const rejectsPct = attempted > 0 ? rejectsPlusTimeouts / attempted : 0
   return `## Pass / fail thresholds
 
 | Criterion | Green | Amber | Red | Profile result |
 | --- | --- | --- | --- | --- |
 | Telemetry freshness (cycle ≤ interval) | headroom < ${t.headroomGreenBelow} | ${t.headroomGreenBelow}–${t.headroomAmberBelow} | ≥ ${t.headroomAmberBelow} | ${fmt(profile.headroomRatio, 3)} (**${verdict.telemetryFreshness}**) |
-| Action accept p99 (submit → \`QUEUED\`) | ≤ ${t.actionSubmitP99Ms} ms | n/a — binary criterion, no amber band | above green | ${fmt(lat.actionSubmit.p99Ms)} ms (**${verdict.actionSubmitP99}**) |
+| Action e2e p99 (routine, submit → executed) | ≤ ${t.actionE2eP99GreenMs} ms | ≤ ${t.actionE2eP99AmberMs} ms | above amber, or any command not executed | ${fmt(lat.actionE2e && lat.actionE2e.p99Ms)} ms (**${verdict.actionE2eP99}**) |
+| Fleet-wide action (every device executed, slowest run) | ≤ ${t.fleetActionGreenMs} ms | ≤ ${t.fleetActionAmberMs} ms | above amber, or any device not executed | ${wp.fleetWorstMs == null ? '_' : (wp.fleetWorstMs === Infinity ? 'not all executed' : `${fmt(wp.fleetWorstMs, 0)} ms`)} (**${verdict.fleetAction}**) |
+| Action accept capacity (sustainable submit rate) | ≥ ${t.actionCapacityTargetPerSec}/s | ≥ ${t.actionCapacityTargetPerSec / 2}/s | below amber | ${wp.capacity ? wp.capacity.capacityPerSec : '_'}/s (**${verdict.actionCapacity}**) |
 | Steady-state CPU (busiest process) | ≤ ${t.steadyCpuPctOfOneCore}% | n/a — binary criterion, no amber band | above green | ${fmt(cpu)}% (**${verdict.steadyCpu}**) |
 | Rejected + timed-out under sustained load | 0 | < ${(t.rejectPlusTimeoutAmberPctOfAttempted * 100).toFixed(1)}% of attempted | otherwise | ${rejectsPlusTimeouts} / ${attempted} attempted, ${(rejectsPct * 100).toFixed(2)}% (**${verdict.rejectsPlusTimeouts}**) |
 | RSS slope over 24 h soak | ≤ ${t.rssSlopeLeakMiBPerHour ?? t.rssSlopeFlatMiBPerHour} MiB/h on a ≥ 24 h soak; ≤ ${t.rssSlopeFlatMiBPerHour} MiB/h on a shorter, indicative run | red demoted to amber when soak < 24h (indicative) | above the bar on a ≥ 24 h soak (leak) | ${fmt(profile.rssSlopeMiBPerHour, 3)} MiB/h (**${verdict.rssSlope}**) |
@@ -525,6 +648,7 @@ ${renderResourceMetrics(profileWithVerdict)}
 ${renderDeviceBaseline(profile)}
 ${renderCycleHeadroom(profile, verdict)}
 ${renderThroughput(profile)}
+${renderWritePath(profile, verdict)}
 ${renderLatency(profile)}
 ${renderThresholds(profile, verdict)}
 ${renderFailureBehaviour(profile)}`
@@ -541,6 +665,7 @@ function writeReport (profile, { resultsDir }) {
 }
 
 function matrixRow (profile, verdict) {
+  const wp = writePathStats(profile)
   const cpu = Object.values(profile.resourceSummary).reduce((sum, s) => sum + (s.avgCpuPct || 0), 0)
   const rss = Object.values(profile.resourceSummary).reduce((sum, s) => sum + (s.avgRssMiB || 0), 0)
   return [
@@ -548,15 +673,15 @@ function matrixRow (profile, verdict) {
     1, 1, 1, profile.workerCount, profile.deviceCount, profile.alerts.rulesCount,
     fmt(cpu), fmt(rss, 0), '_', '_', '_',
     fmt(profile.headroomRatio, 3),
-    fmt(profile.throughput.readsPerSec), fmt(profile.actionLoad.actionsPerSec),
-    profile.throughput.rejected + profile.throughput.timedOut + profile.actionLoad.rejected + profile.actionLoad.timedOut,
-    fmt(profile.latencies.telemetrySingle.p99Ms), fmt(profile.latencies.actionSubmit.p99Ms), '_',
+    fmt(profile.throughput.readsPerSec), wp.capacity ? fmt(wp.capacity.capacityPerSec, 0) : '_',
+    profile.throughput.rejected + profile.throughput.timedOut + wp.actionFailed,
+    fmt(profile.latencies.telemetrySingle.p99Ms), fmt(profile.latencies.actionE2e && profile.latencies.actionE2e.p99Ms), '_',
     verdict.overall
   ]
 }
 
 function buildComparisonMatrixMarkdown (entries) {
-  const header = '| Profile id | Tier | Real/sim | Kernels | Gateways | Plugins | W | D | Alert rules | CPU sum % | RSS sum | Heap sum | Disk now | Disk/day | Headroom | Reads/s | Actions/s | Rejects+timeouts | Read p99 | Action accept p99 | Alert gen p99 | Status |\n' +
+  const header = '| Profile id | Tier | Real/sim | Kernels | Gateways | Plugins | W | D | Alert rules | CPU sum % | RSS sum | Heap sum | Disk now | Disk/day | Headroom | Reads/s | Actions/s | Rejects+timeouts | Read p99 | Action e2e p99 | Alert gen p99 | Status |\n' +
     '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |'
   const rows = entries.map(({ profile, verdict }) => `| ${matrixRow(profile, verdict).join(' | ')} |`)
   return [header, ...rows].join('\n') + '\n'

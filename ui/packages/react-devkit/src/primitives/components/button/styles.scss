@@ -70,16 +70,28 @@ $button-min-height-tertiary: 30px;
   }
 
   &--size {
-    &-sm {
+    // A sized button *is* its height, so nothing inside may ask for more than
+    // that. The base 10px above and below an 18px line needs 38px, which a
+    // 32px small button cannot hold; and a label that wraps to two lines needs
+    // 36px, which it cannot hold either -- "Inlet temperature" on the heatmap
+    // toolbar came out touching both edges. The block padding goes (the
+    // content is flex-centred, so it stays centred) and the label runs on
+    // rather than wrapping, letting the button widen where it has the room.
+    &-sm,
+    &-md,
+    &-lg {
+      padding-block: 0;
       min-height: unset;
+      white-space: nowrap;
+    }
+
+    &-sm {
       height: 32px;
     }
     &-md {
-      min-height: unset;
       height: 40px;
     }
     &-lg {
-      min-height: unset;
       height: 48px;
     }
   }
@@ -149,6 +161,26 @@ $button-min-height-tertiary: 30px;
     border-color: var(--mdk-button-secondary-border);
   }
 
+  /* Bare: no box, padding or control height around the content, which turns orange on hover.
+   * An icon-only ghost button is the icon itself, at 16px */
+  &--variant-ghost {
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--mdk-color-white-7);
+
+    .mdk-button__icon svg {
+      width: 16px;
+      height: 16px;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--mdk-color-primary);
+      outline-offset: 2px;
+    }
+  }
+
   &:not(:disabled):hover {
     &.mdk-button--variant-primary {
       background: var(--mdk-color-primary-button-hover);
@@ -177,6 +209,10 @@ $button-min-height-tertiary: 30px;
     &.mdk-button--variant-icon {
       background: var(--mdk-color-background-dark);
       border-color: var(--mdk-button-secondary-border-hover);
+    }
+
+    &.mdk-button--variant-ghost {
+      color: var(--mdk-color-primary);
     }
   }
 }

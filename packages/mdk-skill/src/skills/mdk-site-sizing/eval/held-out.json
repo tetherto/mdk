@@ -1,103 +1,170 @@
 {
   "bar": "the Skill's recommendations match the measured envelope on a held-out set of site descriptions.",
-  "note": "Descriptions are never the profile ids. Expected windows are read off the compiled envelope, not re-authored from the prose.",
+  "note": "Descriptions are never the profile ids. Expected windows are read off the envelope compiled from backend/tests/benchmark/published/2026-08-26-epyc7b12 (a mixed Whatsminer, Antminer and Avalon fleet) and backend/tests/benchmark/published/2026-10-27-m3max (Avalon sweeps), not re-authored from the prose.",
   "cases": [
     {
-      "id": "edge-ten-whatsminer",
-      "description": "A single rack of ten Whatsminer M56S colocated with a small edge box: 4 physical cores, 8 GiB RAM, SATA SSD.",
+      "id": "avalon-ten-edge",
+      "description": "Ten Avalon A1346 miners next to a small edge box: 4 physical cores, 8 GiB RAM, SATA SSD.",
       "expected": {
         "status": "green",
         "tier": "edge",
         "workerCount": 1,
         "matchingProfileId": "cap-10devices-1workers",
-        "supportedUpToDevices": 10,
-        "rssSumMiB": 400
+        "supportedUpToDevices": 2000,
+        "rssSumMiB": 404
       }
     },
     {
-      "id": "edge-ten-paraphrase",
-      "description": "Small box next to the rack, four cores and 8GB sata, running 10 MicroBT M56S miners.",
+      "id": "avalon-handful-pi",
+      "description": "A handful of Avalon miners on an SD-card Raspberry Pi.",
       "expected": {
         "status": "green",
         "tier": "edge",
         "workerCount": 1,
-        "matchingProfileId": "cap-10devices-1workers"
+        "matchingProfileId": "cap-10devices-1workers",
+        "rssSumMiB": 360
       }
     },
     {
-      "id": "site-server-fifty-microbt",
+      "id": "avalon-eighty-interpolated",
+      "description": "Eighty Canaan Avalons on a 16-core site server with 64 GiB and NVMe.",
+      "expected": {
+        "status": "green",
+        "tier": "site-server",
+        "workerCount": 1,
+        "matchingProfileId": "cap-100devices-1workers",
+        "supportedUpToDevices": 2000,
+        "rssSumMiB": 483
+      }
+    },
+    {
+      "id": "avalon-five-hundred-workstation",
+      "description": "Five hundred Avalon miners on one workstation, 14 cores, 36 GiB, NVMe.",
+      "expected": {
+        "status": "green",
+        "tier": "custom",
+        "workerCount": 1,
+        "matchingProfileId": "cap-500devices-1workers",
+        "rssSumMiB": 748
+      }
+    },
+    {
+      "id": "avalon-fifteen-hundred-capped",
+      "description": "About 1,500 Avalon A1346 units behind one Kernel on a 32-core NVMe server.",
+      "expected": {
+        "status": "green",
+        "tier": "site-server",
+        "workerCount": 2,
+        "matchingProfileId": "cap-2000devices-1workers",
+        "supportedUpToDevices": 2000,
+        "caveatIncludes": ["caps a Worker at 1000 devices"]
+      }
+    },
+    {
+      "id": "avalon-two-thousand-at-limit",
+      "description": "2,000 Avalons on a site-server with 64 GiB RAM.",
+      "expected": {
+        "status": "green",
+        "tier": "site-server",
+        "workerCount": 2,
+        "supportedUpToDevices": 2000
+      }
+    },
+    {
+      "id": "avalon-five-thousand-beyond",
+      "description": "5,000 Avalon miners on a 16-core NVMe site-server, five worker processes.",
+      "expected": {
+        "status": "beyond-envelope",
+        "tier": "site-server",
+        "supportedUpToDevices": 2000
+      }
+    },
+    {
+      "id": "avalon-eight-thousand-beyond",
+      "description": "8,000 Canaan Avalon miners across two halls, one 32-core server.",
+      "expected": {
+        "status": "beyond-envelope",
+        "supportedUpToDevices": 2000
+      }
+    },
+    {
+      "id": "whatsminer-fifty-from-mixed-run",
       "description": "About fifty MicroBT miners on a proper site server: 16 cores, 64 GiB, NVMe.",
       "expected": {
         "status": "green",
         "tier": "site-server",
-        "workerCount": 2,
-        "matchingProfileId": "cap-50devices-2workers",
-        "supportedUpToDevices": 100,
-        "rssSumMiB": 800
+        "workerCount": 1,
+        "matchingProfileId": "cap-4500devices-6workers/whatsminer",
+        "supportedUpToDevices": 2200
       }
     },
     {
-      "id": "site-server-eighty-interpolated",
-      "description": "80 Whatsminer M56S on a 16-core NVMe site-server with 64 GiB RAM.",
+      "id": "antminer-hundred-from-mixed-run",
+      "description": "One hundred Antminer S19 XP on a 16-core NVMe site server.",
       "expected": {
         "status": "green",
         "tier": "site-server",
-        "workerCount": 2,
-        "matchingProfileId": "cap-100devices-2workers",
-        "supportedUpToDevices": 100,
-        "rssSumMiB": 1040
+        "workerCount": 1,
+        "matchingProfileId": "cap-4500devices-6workers/antminer",
+        "supportedUpToDevices": 1550
       }
     },
     {
-      "id": "mixed-sixty-forty",
-      "description": "Sixty Whatsminer M56S and forty Antminer S19 XP sharing one 16-core NVMe site server.",
+      "id": "whatsminer-two-thousand-four-core",
+      "description": "2,000 Whatsminer M56S on a 4-core server with 32 GiB RAM.",
       "expected": {
         "status": "green",
-        "tier": "site-server",
-        "workerCount": 2,
-        "matchingProfileId": "cap-100devices-2workers-mixed",
-        "supportedUpToDevices": 100,
-        "rssSumMiB": 1300
+        "workerCount": 3,
+        "matchingProfileId": "cap-4500devices-6workers/whatsminer",
+        "supportedUpToDevices": 2200,
+        "rssSumMiB": 2042
       }
     },
     {
-      "id": "mixed-bench-fifteen",
-      "description": "A small mixed fleet like the example bench: ten Whatsminers and five Antminers, 8 cores, 32 GiB, SATA.",
-      "expected": {
-        "status": "green",
-        "tier": "site-server",
-        "workerCount": 2,
-        "matchingProfileId": "cap-15devices-2workers",
-        "rssSumMiB": 500
-      }
-    },
-    {
-      "id": "amber-two-hundred",
-      "description": "Two hundred Whatsminer M56S on a 16-core NVMe site-server, four worker processes.",
-      "expected": {
-        "status": "amber",
-        "tier": "site-server",
-        "workerCount": 4,
-        "matchingProfileId": "cap-200devices-4workers",
-        "supportedUpToDevices": 100
-      }
-    },
-    {
-      "id": "beyond-five-hundred",
-      "description": "Five hundred Whatsminer ASICs on one 16-core NVMe site-server.",
+      "id": "whatsminer-three-thousand-beyond",
+      "description": "3,000 Whatsminers on one 16-core NVMe site server.",
       "expected": {
         "status": "beyond-envelope",
         "tier": "site-server",
-        "matchingProfileId": "cap-500devices-4workers",
-        "supportedUpToDevices": 100
+        "supportedUpToDevices": 2200
       }
     },
     {
-      "id": "unmeasured-avalon",
-      "description": "A handful of Avalon miners on an SD-card Raspberry Pi.",
+      "id": "mixed-avalon-whatsminer",
+      "description": "Sixty Avalon and forty Whatsminer M56S sharing one 16-core NVMe site server.",
+      "expected": {
+        "status": "green",
+        "tier": "site-server",
+        "workerCount": 2,
+        "matchingProfileId": "cap-4500devices-6workers/avalon+whatsminer",
+        "supportedUpToDevices": 2950
+      }
+    },
+    {
+      "id": "three-families-three-thousand",
+      "description": "1,000 Whatsminer, 1,000 Antminer and 1,000 Avalon miners on one 8-core server, 32 GiB, SSD.",
+      "expected": {
+        "status": "green",
+        "workerCount": 6,
+        "matchingProfileId": "cap-4500devices-6workers",
+        "supportedUpToDevices": 4500
+      }
+    },
+    {
+      "id": "three-families-six-thousand-beyond",
+      "description": "2,000 Whatsminer, 2,000 Antminer and 2,000 Avalon miners on one 16-core NVMe site server.",
+      "expected": {
+        "status": "beyond-envelope",
+        "tier": "site-server",
+        "supportedUpToDevices": 4500
+      }
+    },
+    {
+      "id": "avalon-count-unknown",
+      "description": "Some Avalon miners, count not decided yet, on a 16-core server.",
       "expected": {
         "status": "unmeasured",
-        "tier": "edge"
+        "tier": "site-server"
       }
     }
   ]

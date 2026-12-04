@@ -42,7 +42,7 @@ afterEach(() => {
 });
 
 const PASSWORD = 'correct horse battery';
-const USER = { name: 'ankit', groups: [], disabled: false, hasPassword: true, createdAt: 't', updatedAt: 't' };
+const USER = { name: 'qa-user', groups: [], disabled: false, hasPassword: true, createdAt: 't', updatedAt: 't' };
 
 function project(kernelUp = true, rbac = ''): string {
   const dir = makeTmpDir();
@@ -57,25 +57,25 @@ function project(kernelUp = true, rbac = ''): string {
 describe('users', () => {
   it('creates a user in the Kernel, sending only the fields given', async () => {
     mockClient.upsertUser.mockResolvedValue({ created: true, user: USER });
-    const res = await ik.addUser(project(), { name: 'ankit', email: 'a@b.c', groups: ['ops'], password: PASSWORD });
+    const res = await ik.addUser(project(), { name: 'qa-user', email: 'a@b.c', groups: ['ops'], password: PASSWORD });
     expect(res).toEqual({ ok: true, value: { created: true, user: USER } });
-    expect(mockClient.upsertUser).toHaveBeenCalledWith({ name: 'ankit', email: 'a@b.c', groups: ['ops'], password: PASSWORD }, expect.anything());
-    await ik.addUser(project(), { name: 'ankit', groups: [] });
-    expect(mockClient.upsertUser).toHaveBeenLastCalledWith({ name: 'ankit' }, expect.anything());
+    expect(mockClient.upsertUser).toHaveBeenCalledWith({ name: 'qa-user', email: 'a@b.c', groups: ['ops'], password: PASSWORD }, expect.anything());
+    await ik.addUser(project(), { name: 'qa-user', groups: [] });
+    expect(mockClient.upsertUser).toHaveBeenLastCalledWith({ name: 'qa-user' }, expect.anything());
   });
 
   it('--admin writes the admin role and binding, then applies the policy', async () => {
     const dir = project();
     mockClient.upsertUser.mockResolvedValue({ created: true, user: USER });
     mockClient.applyRbac.mockResolvedValue({ changed: true, version: 'v', appliedAt: 't', previous: null });
-    const res = await ik.addUser(dir, { name: 'ankit', password: PASSWORD, admin: true });
+    const res = await ik.addUser(dir, { name: 'qa-user', password: PASSWORD, admin: true });
     expect(res.ok).toBe(true);
     expect(res.value?.binding).toEqual({ roleCreated: true, bound: true });
     const { rbac } = parse(readFileSync(join(dir, 'mdk.yaml'), 'utf8')).spec;
     expect(rbac).toEqual({
       enforcement: 'deny',
       roles: [{ name: 'admin', rules: [{ resources: ['*'], verbs: ['*'] }] }],
-      bindings: [{ role: 'admin', subjects: [{ kind: 'User', name: 'ankit' }] }],
+      bindings: [{ role: 'admin', subjects: [{ kind: 'User', name: 'qa-user' }] }],
     });
     expect(readFileSync(join(dir, 'mdk.yaml'), 'utf8')).toContain('# my stack');
     expect(mockClient.applyRbac).toHaveBeenCalledWith(rbac, expect.anything());
@@ -84,7 +84,7 @@ describe('users', () => {
   it('leaves mdk.yaml alone when the Kernel is down or refuses', async () => {
     const down = project(false);
     const before = readFileSync(join(down, 'mdk.yaml'), 'utf8');
-    const res = await ik.addUser(down, { name: 'ankit', password: PASSWORD, admin: true });
+    const res = await ik.addUser(down, { name: 'qa-user', password: PASSWORD, admin: true });
     expect(res).toMatchObject({ ok: false, message: expect.stringMatching(/Users live in the Kernel/) });
     expect(readFileSync(join(down, 'mdk.yaml'), 'utf8')).toBe(before);
 
@@ -95,19 +95,19 @@ describe('users', () => {
   it('reports a user saved without the binding, and a policy the Kernel refused', async () => {
     mockClient.upsertUser.mockResolvedValue({ created: false, user: USER });
     const broken = project(true, '  rbac:\n    roles: [{ name: admin, rules: [{ resources: [devices], verbs: [get] }] }]\n');
-    const res = await ik.addUser(broken, { name: 'ankit', admin: true });
+    const res = await ik.addUser(broken, { name: 'qa-user', admin: true });
     expect(res).toMatchObject({ ok: false, message: expect.stringMatching(/the user was saved, but the admin binding was not/) });
     expect(res.errors?.[0]).toMatch(/verb "get" applies to none/);
 
     mockClient.applyRbac.mockResolvedValue({ error: 'ERR_RBAC_POLICY_INVALID: 1 problem(s)' });
-    const refused = await ik.addUser(project(), { name: 'ankit', admin: true });
+    const refused = await ik.addUser(project(), { name: 'qa-user', admin: true });
     expect(refused).toMatchObject({ ok: false, message: expect.stringMatching(/refused the policy/) });
     expect(refused.value?.binding?.bound).toBe(true);
   });
 
   it('checks the password locally before sending it', async () => {
-    await expect(ik.addUser(project(), { name: 'ankit', password: 'short' })).rejects.toThrow(/ERR_IDENTITY_PASSWORD_WEAK/);
-    expect(() => ik.setPassword(project(), 'ankit', 'short')).toThrow(/ERR_IDENTITY_PASSWORD_WEAK/);
+    await expect(ik.addUser(project(), { name: 'qa-user', password: 'short' })).rejects.toThrow(/ERR_IDENTITY_PASSWORD_WEAK/);
+    expect(() => ik.setPassword(project(), 'qa-user', 'short')).toThrow(/ERR_IDENTITY_PASSWORD_WEAK/);
     expect(mockClient.upsertUser).not.toHaveBeenCalled();
   });
 
@@ -115,14 +115,14 @@ describe('users', () => {
     const dir = project();
     mockClient.listUsers.mockResolvedValue({ users: [USER] });
     mockClient.upsertUser.mockResolvedValue({ created: false, user: USER });
-    await ik.setPassword(dir, 'ankit', PASSWORD);
-    expect(mockClient.upsertUser).toHaveBeenLastCalledWith({ name: 'ankit', password: PASSWORD }, expect.anything());
-    await ik.setDisabled(dir, 'ankit', true);
-    expect(mockClient.upsertUser).toHaveBeenLastCalledWith({ name: 'ankit', disabled: true }, expect.anything());
+    await ik.setPassword(dir, 'qa-user', PASSWORD);
+    expect(mockClient.upsertUser).toHaveBeenLastCalledWith({ name: 'qa-user', password: PASSWORD }, expect.anything());
+    await ik.setDisabled(dir, 'qa-user', true);
+    expect(mockClient.upsertUser).toHaveBeenLastCalledWith({ name: 'qa-user', disabled: true }, expect.anything());
     mockClient.listUsers.mockResolvedValue({ users: [USER] });
     expect((await ik.listUsers(dir)).value).toEqual({ users: [USER] });
     mockClient.deleteUser.mockResolvedValue({ deleted: true });
-    expect((await ik.removeUser(dir, 'ankit')).value).toEqual({ deleted: true });
+    expect((await ik.removeUser(dir, 'qa-user')).value).toEqual({ deleted: true });
   });
   it('refuses passwd, disable and enable for a user the Kernel does not have, and writes nothing', async () => {
     const dir = project();
@@ -143,11 +143,11 @@ describe('users', () => {
     // The client throws the Kernel's refusals.
     mockClient.listUsers.mockRejectedValue(new Error('ERR_KERNEL_ACTION_FORBIDDEN: writer may not read identities'));
     mockClient.upsertUser.mockResolvedValue({ created: false, user: USER });
-    expect(await ik.setDisabled(dir, 'ankit', true)).toEqual({ ok: true, value: { created: false, user: USER } });
-    expect(mockClient.upsertUser).toHaveBeenLastCalledWith({ name: 'ankit', disabled: true }, expect.anything());
+    expect(await ik.setDisabled(dir, 'qa-user', true)).toEqual({ ok: true, value: { created: false, user: USER } });
+    expect(mockClient.upsertUser).toHaveBeenLastCalledWith({ name: 'qa-user', disabled: true }, expect.anything());
 
     mockClient.upsertUser.mockRejectedValue(new Error('ERR_KERNEL_ACTION_FORBIDDEN: viewer may not write identities'));
-    expect(await ik.setDisabled(dir, 'ankit', true)).toEqual({
+    expect(await ik.setDisabled(dir, 'qa-user', true)).toEqual({
       ok: false,
       message: 'the Kernel refused: ERR_KERNEL_ACTION_FORBIDDEN: viewer may not write identities',
     });

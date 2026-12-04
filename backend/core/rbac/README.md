@@ -72,6 +72,12 @@ lets a caller name the voter of an action (an app voting for the user it authent
 caller. `commands: read` reads the Kernel's write-command log (`command.log`), which records every `command.request`
 attempt, refused ones included.
 
+> [!WARNING]
+> `identities: write` is admin-equivalent. It creates and edits users, including their `groups` and `email`, and
+> replaces any service account's public key. Bindings match subjects by group and by email, so a holder can put any
+> user, themselves included, into a group that holds any role, or take over a service account by registering their own
+> key for it. Grant it only to the roles you would grant `*`.
+
 `workers: read` governs one thing: the Worker's RPC public key on a `worker.list` row. `workers: list` returns the
 rows; the Kernel adds `rpcKey` to a row only for a caller whose rules allow `workers: read` on that Worker, and omits
 the field otherwise. A Worker whose contract has given the Kernel no `metadata.deviceFamily` and `metadata.brand` has
@@ -79,10 +85,15 @@ no `family/brand/worker` name, so a rule scoped by `resourceNames` does not cove
 has not reached `READY` once. A Worker that did reach `READY` before a Kernel restart keeps its name, and its key, while
 it is back in `DISCOVERED` and not yet routable.
 
-A verb applies only to its own domain. So `viewer` with `resources: ["*"]` and `verbs: [get, list]` reads every route and no device.
+A verb applies only to its own domain. `workers` takes `list` and `delete`, which are also Gateway verbs, so a rule reaches
+a Kernel resource through a Gateway verb only when it names that resource exactly (`resources: [workers]`) or grants
+`verbs: ["*"]`. A wildcard never does. So `viewer` with `resources: ["*"]` and `verbs: [get, list]` reads every route,
+no device and no Worker list, and a role with `resources: ["*"]` and all five Gateway verbs cannot run `worker.terminate`.
 The validator rejects a rule whose verb fits none of its resources. `KERNEL_ACTIONS` maps every HRPC action the Kernel accepts from a
 caller to one of these checks; an action missing from it is refused. The sign-in actions (`auth.*`, listed in
-`PUBLIC_KERNEL_ACTIONS`) are the exception: the caller has no token yet, so the issuer authenticates them itself.
+`PUBLIC_KERNEL_ACTIONS`) are the exception: the caller has no token yet, so the issuer authenticates them itself. That
+includes `auth.delegate`, whose authority is the operator's token it is given: what it returns is narrower (one app, as
+actor only, a minute at most).
 
 ## Routes
 
@@ -108,25 +119,25 @@ lets a later install tell a changed request from a role the operator narrowed.
 
 ## Errors
 
-| Code                                | Fires when                                                                   | Fix                                                        |
-| ----------------------------------- | ---------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `ERR_RBAC_POLICY_INVALID`           | `spec.rbac` breaks a rule; `err.errors` lists each problem with its path     | Fix each listed path in `mdk.yaml`                         |
-| `ERR_RBAC_APP_PERMISSIONS_INVALID`  | An app requests a non-Kernel resource, or a verb its resource does not take  | Request Kernel resources and their verbs in `mdk-app.yaml` |
-| `ERR_RBAC_APP_NAME_INVALID`         | An app name is not lowercase letters, digits and dashes, starting with a letter | Rename the app                                          |
-| `ERR_RBAC_APP_NAME_RESERVED`        | An app name equals a Kernel resource                                         | Rename the app                                             |
-| `ERR_RBAC_NAME_INVALID`             | A device or worker name segment is empty or holds `/` or `*`                 | Pass plain name segments to `deviceName` / `workerName`    |
-| `ERR_RBAC_STORE_BEE_REQUIRED`       | `PolicyStore` is built without a Hyperbee                                    | Pass `{ bee }`                                             |
+| Code                               | Fires when                              | Fix                |
+| ---------------------------------- | --------------------------------------- | ------------------ |
+| `ERR_RBAC_POLICY_INVALID`          | `spec.rbac` breaks a rule; `err.errors` lists each problem with its path | Fix each listed path in `mdk.yaml` |
+| `ERR_RBAC_APP_PERMISSIONS_INVALID` | An app requests a non-Kernel resource, or a verb its resource does not take | Request Kernel resources and their verbs in `mdk-app.yaml` |
+| `ERR_RBAC_APP_NAME_INVALID`        | An app name is not lowercase letters, digits and dashes, starting with a letter | Rename the app |
+| `ERR_RBAC_APP_NAME_RESERVED`       | An app name equals a Kernel resource | Rename the app |
+| `ERR_RBAC_NAME_INVALID`            | A device or worker name segment is empty, does not start with a letter or digit, or holds a character other than letters, digits, `.`, `_`, `:`, and `-` (so `/`, `*`, and spaces are refused) | Pass plain name segments to `deviceName` / `workerName`    |
+| `ERR_RBAC_STORE_BEE_REQUIRED`      | `PolicyStore` is built without a Hyperbee | Pass `{ bee }` |
 
 ### Deny reasons
 
 `evaluate()` never throws. A request it does not allow returns `{ allowed: false, reason }` with one of these codes. The Gateway
 and the MCP server record the reason in their decision log and answer the caller with `ERR_AUTH_FORBIDDEN`.
 
-| Code                                | Fires when                                                                   | Fix                                                        |
-| ----------------------------------- | ---------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `ERR_RBAC_IDENTITY_INVALID`         | The identity is missing, its `kind` is neither `user` nor `serviceaccount`, or its `sub` is empty or holds `*` | Pass the claims of a verified token                        |
-| `ERR_RBAC_REQUEST_INVALID`          | The request is missing, its `resource` or `resourceName` is empty or holds `*`, whitespace, or an empty path segment, or its `verb` is not one the resource takes | Build the request with `kernelRequest()` or `routeRequest()` |
-| `ERR_RBAC_NO_MATCHING_RULE`         | No role bound to the identity has a rule that covers the resource, the verb, and the instance | Bind the identity to a role with a rule for the request    |
+| Code                                | Fires when                               | Fix              |
+| ----------------------------------- | ---------------------------------------- | ---------------- |
+| `ERR_RBAC_IDENTITY_INVALID`         | The identity is missing, its `kind` is neither `user` nor `serviceaccount`, or its `sub` is empty or holds `*` | Pass the claims of a verified token |
+| `ERR_RBAC_REQUEST_INVALID`          | The request is missing, its `resource` or `resourceName` is empty, longer than 512 characters, or holds `*`, whitespace, or an empty path segment, or its `verb` is not one the resource takes | Build the request with `kernelRequest()` or `routeRequest()` |
+| `ERR_RBAC_NO_MATCHING_RULE`         | No role bound to the identity has a rule that covers the resource, the verb, and the instance | Bind the identity to a role with a rule for the request |
 
 ## Next steps
 

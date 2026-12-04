@@ -1,0 +1,1 @@
+{"name":"ContainerDetailTabsProps","path":"src/domain/components/container/container-detail-tabs/index.tsx","kind":"type","description":"","public":true,"definition":"{ tabs: ContainerDetailTab[] /** The selected tab's id. */ activeTab: string onTabChange: (tabId: string) => void /** Additional class names. */ className?: string }"}

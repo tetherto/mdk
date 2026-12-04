@@ -2,9 +2,10 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { SingleStatCard } from '../single-stat-card'
 
-vi.mock('@primitives', () => ({
+vi.mock('@primitives', async () => ({
   cn: vi.fn((...args) => args.filter(Boolean).join(' ')),
   formatValueUnit: vi.fn((value, unit) => `${value}${unit}`),
+  hasContent: (await import('../../../../../primitives/utils/has-content')).hasContent,
 }))
 
 describe('SingleStatCard', () => {
@@ -37,6 +38,17 @@ describe('SingleStatCard', () => {
     const { container } = render(<SingleStatCard name="Test" value={123} variant="secondary" />)
 
     expect(container.querySelector('.mdk-single-stat-card--secondary')).toBeInTheDocument()
+  })
+
+  it('lays out the flat variant like primary, without the text wrapper', () => {
+    const { container } = render(
+      <SingleStatCard name="Hash cost" caption="per PH/s/day" value={16.39} variant="flat" />,
+    )
+
+    const card = container.querySelector('.mdk-single-stat-card--flat')
+    expect(card).toBeInTheDocument()
+    expect(card?.querySelector('.mdk-single-stat-card__text')).toBeNull()
+    expect(card?.querySelector('.mdk-single-stat-card__caption')).toHaveTextContent('per PH/s/day')
   })
 
   it('applies tertiary variant class', () => {

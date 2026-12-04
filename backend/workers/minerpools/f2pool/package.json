@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-worker-f2pool",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "private": true,
   "description": "F2Pool miner pool lib",
   "keywords": [
@@ -23,15 +23,14 @@
     "test:coverage": "NODE_ENV=test brittle --coverage 'tests/**/*.test.js'"
   },
   "dependencies": {
-    "@tetherto/hp-svc-facs-store": "^1.0.0"
+    "@tetherto/mdk-worker": "^0.15.0",
+    "@bitfinex/lib-js-util-base": "2.1.0",
+    "date-fns": "3.6.0",
+    "@tetherto/mdk-worker-mock": "^0.15.0"
   },
   "devDependencies": {
-    "@bitfinex/lib-js-util-base": "^2.1.0",
     "brittle": "3.18.0",
-    "date-fns": "3.6.0",
-    "fastify": "5.12.7",
-    "@bitfinex/lint-js": "^1.0.0",
-    "yargs": "17.7.2"
+    "@bitfinex/lint-js": "^1.0.0"
   },
   "overrides": {
     "brace-expansion": "5.0.9"

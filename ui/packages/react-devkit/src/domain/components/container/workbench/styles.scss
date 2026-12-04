@@ -1,0 +1,62 @@
+.mdk-workbench {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+
+  &__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  &__efficiency {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  &__label {
+    color: var(--mdk-color-text-secondary);
+    font-size: 12px;
+    text-transform: uppercase;
+  }
+
+  &__value {
+    color: var(--mdk-color-text-primary);
+    font-size: 16px;
+    font-weight: 600;
+  }
+
+  &__actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  &__tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  // A pressed tool is a state, not a hover: it stays lit while ordered view is on.
+  &__tool[aria-pressed='true'] {
+    border-color: var(--mdk-color-primary);
+    color: var(--mdk-color-primary);
+  }
+
+  // The grid is wider than the viewport on a full container, so it scrolls
+  // inside the workbench rather than stretching the page.
+  &__grid {
+    overflow-x: auto;
+  }
+
+  &__legend {
+    padding: 16px;
+    border: 1px solid var(--mdk-color-white-12);
+    background: var(--mdk-color-surface);
+  }
+}

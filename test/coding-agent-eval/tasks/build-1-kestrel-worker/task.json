@@ -1,0 +1,12 @@
+{
+  "id": "build-1-kestrel-worker",
+  "kind": "build",
+  "timeLimitMinutes": 45,
+  "output": "workers/kestrel",
+  "publicInterfaces": [
+    "Worker contract (contractVersion 1)",
+    "mdk create worker",
+    "mdk validate worker --strict --smoke --json",
+    "@tetherto/mdk-worker loadContract / createInstance"
+  ]
+}

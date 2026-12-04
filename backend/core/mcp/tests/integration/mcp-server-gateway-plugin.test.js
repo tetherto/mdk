@@ -52,13 +52,16 @@ function unwrap (text) {
 
 async function call (client, name, args = {}) {
   const result = await client.callTool({ name, arguments: args })
-  const text = result.isError ? result.content[0].text : unwrap(result.content[0].text)
+  // An ERR_* error from the tool is framed like any output; the masked ERR_TOOL_FAILED is not.
+  const raw = result.content[0].text
+  const text = result.isError ? (raw.startsWith('<untrusted-tool-output') ? unwrap(raw) : raw) : unwrap(raw)
   return { isError: !!result.isError, text, body: result.isError ? null : JSON.parse(text) }
 }
 
 function writeMixedApp (dir) {
   const route = (id, extra) => ({ id, description: id, http: { method: 'POST', path: `/${id}` }, handler: './controllers/whoami.js', ...extra })
   writeFixture(dir, {
+    'mdk-app.yaml': 'id: io.tether.test-mixed\nversion: 1.0.0\ndisplayName: Mixed\n',
     'mdk-plugin.json': {
       name: '@test/mdk-app-mixed',
       version: '1.0.0',
@@ -85,9 +88,10 @@ test('createMcpServer - forwards app tool calls to the app runtime and loads no 
   const port = nextPort++
   await startServer(t, path.join(dir, 'mcp'), port, { kernelBootstrap: testnet.bootstrap, kernelDhtHost: LOOPBACK }, [],
     [{ name: 'echo', appDir: ECHO_APP, keyFile: appKeyFile }],
-    { allowWrite: true, identity, keyFile: mcpKeyFile })
+    { allowWrite: true, allowUnauthenticated: true, identity, keyFile: mcpKeyFile })
   const mcp = await connectClient(t, port)
 
+  t.is(mcp.getServerVersion().version, require('../../package.json').version, 'the server reports the package version')
   t.is(globalThis.__echoAppLoads, undefined, 'serving the tools loaded no controller')
   t.alike(Object.keys(require.cache).filter((k) => k.startsWith(path.join(ECHO_APP, 'controllers'))), [], 'and none entered require.cache')
   t.ok(/^[0-9a-f]{64}$/.test(fs.readFileSync(mcpKeyFile, 'utf8')), 'the server published the key it calls runtimes with')
@@ -124,7 +128,7 @@ test('createMcpServer - a runtime that does not allow-list the MCP key refuses i
 
   const port = nextPort++
   await startServer(t, path.join(dir, 'mcp'), port, { kernelBootstrap: testnet.bootstrap, kernelDhtHost: LOOPBACK }, [],
-    [{ name: 'echo', appDir: ECHO_APP, keyFile: appKeyFile }], { allowWrite: true, keyFile: path.join(dir, 'run', 'mcp.key') })
+    [{ name: 'echo', appDir: ECHO_APP, keyFile: appKeyFile }], { allowWrite: true, allowUnauthenticated: true, keyFile: path.join(dir, 'run', 'mcp.key') })
   const mcp = await connectClient(t, port)
 
   const { isError, text } = await call(mcp, 'whoami')
@@ -203,11 +207,46 @@ test('createMcpServer - allowWrite + identity expose write and auth routes', asy
 
   const port = nextPort++
   await startServer(t, path.join(dir, 'mcp'), port, { kernelBootstrap: testnet.bootstrap, kernelDhtHost: LOOPBACK }, [], [app],
-    { allowWrite: true, identity: { user: { userId: 'mcp-agent' } } })
+    { allowWrite: true, allowUnauthenticated: true, identity: { user: { userId: 'mcp-agent' } } })
   const mcp = await connectClient(t, port)
 
   const { tools } = await mcp.listTools()
   t.alike(tools.map((tool) => tool.name).sort(), ['authed', 'ro', 'unstated', 'write'], 'every non-stream route should be exposed')
+})
+
+test('createMcpServer - the agent app, matched by its mdk-app.yaml id under any name, and an app with a broken manifest give no tools even with allowWrite', async (t) => {
+  const testnet = await createTestnet(4, t.teardown)
+  const dir = tmpDir(t)
+  const mixed = { name: 'mixed', appDir: writeMixedApp(path.join(dir, 'mixed')), keyFile: path.join(dir, 'mixed.key') }
+  const agentApp = (name, manifest) => {
+    const appDir = path.join(dir, name)
+    writeFixture(appDir, {
+      'mdk-app.yaml': manifest,
+      'mdk-plugin.json': {
+        name: `@test/mdk-app-${name}`,
+        version: '1.0.0',
+        description: 'the operator agent',
+        routes: [{ id: `${name}.approval.decide`, description: 'decide', http: { method: 'POST', path: `/${name}/approvals` }, handler: './controllers/whoami.js' }]
+      }
+    })
+    return { name, appDir, keyFile: path.join(dir, `${name}.key`) }
+  }
+  const agent = agentApp('operator', 'id: io.tether.agent\nversion: 1.0.0\ndisplayName: Operator Agent\n')
+  const broken = agentApp('broken', 'id: io.tether.agent\nversion: 1\n')
+
+  const originalWarn = console.warn
+  let warned = ''
+  console.warn = (msg) => { warned += msg }
+  t.teardown(() => { console.warn = originalWarn })
+
+  const port = nextPort++
+  await startServer(t, path.join(dir, 'mcp'), port, { kernelBootstrap: testnet.bootstrap }, [], [mixed, agent, broken],
+    { allowWrite: true, allowUnauthenticated: true, identity: { user: { userId: 'mcp-agent' } } })
+  const mcp = await connectClient(t, port)
+
+  const { tools } = await mcp.listTools()
+  t.alike(tools.map((tool) => tool.name).sort(), ['authed', 'ro', 'unstated', 'write'], 'only the other app\'s routes should be tools')
+  t.ok(warned.includes('withholding the routes of app "broken"') && warned.includes('ERR_APP_MANIFEST_INVALID'), 'the broken manifest should be named in a warning')
 })
 
 test('createMcpServer - an auth route whose permissions the identity lacks is withheld, as the Gateway verifier would refuse it', async (t) => {
@@ -216,6 +255,7 @@ test('createMcpServer - an auth route whose permissions the identity lacks is wi
   const appDir = path.join(dir, 'perms')
   const route = (id, extra) => ({ id, description: id, http: { method: 'POST', path: `/${id}` }, handler: './controllers/whoami.js', auth: true, ...extra })
   writeFixture(appDir, {
+    'mdk-app.yaml': 'id: io.tether.test-perms\nversion: 1.0.0\ndisplayName: Perms\n',
     'mdk-plugin.json': {
       name: '@test/mdk-app-perms',
       version: '1.0.0',
@@ -235,11 +275,33 @@ test('createMcpServer - an auth route whose permissions the identity lacks is wi
 
   const port = nextPort++
   await startServer(t, path.join(dir, 'mcp'), port, { kernelBootstrap: testnet.bootstrap, kernelDhtHost: LOOPBACK }, [], [app],
-    { allowWrite: true, identity: { user: { userId: 'mcp-agent' }, perms: ['read'] } })
+    { allowWrite: true, allowUnauthenticated: true, identity: { user: { userId: 'mcp-agent' }, perms: ['read'] } })
   const mcp = await connectClient(t, port)
 
   const { tools } = await mcp.listTools()
   t.alike(tools.map((tool) => tool.name), ['status'], 'only the route the identity has permissions for should be exposed')
   t.ok(warned.includes('reboot'), 'the withheld route should be named in a warning')
   t.ok((await mcp.callTool({ name: 'reboot', arguments: {} })).isError, 'calling the withheld route should fail')
+})
+
+test('createMcpServer - with a static identity, even a read-only app route needs an authority or a token', async (t) => {
+  const testnet = await createTestnet(4, t.teardown)
+  const dir = tmpDir(t)
+  const app = { name: 'mixed', appDir: writeMixedApp(path.join(dir, 'mixed')), keyFile: path.join(dir, 'mixed.key') }
+  const config = { kernelBootstrap: testnet.bootstrap, kernelDhtHost: LOOPBACK }
+  const originalWarn = console.warn
+  console.warn = () => {}
+  t.teardown(() => { console.warn = originalWarn })
+
+  // `ro` is read-only and not `auth: true`, but every app call carries the identity.
+  await t.exception(
+    createMcpServer(path.join(dir, 'mcp'), nextPort++, config, [], [app], { identity: { user: { userId: 'mcp-agent' } } }),
+    /ERR_MCP_AUTH_REQUIRED: .*\((?:[a-z_]+, )*ro(?:, [a-z_]+)*\)/
+  )
+
+  // With a token, or with no identity at all, the same read-only route serves.
+  for (const options of [{ identity: { user: { userId: 'mcp-agent' } }, token: 'local-secret' }, {}]) {
+    await startServer(t, path.join(dir, `mcp-${Object.keys(options).length}`), nextPort++, config, [], [app], options)
+  }
+  t.pass()
 })

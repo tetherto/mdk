@@ -66,6 +66,44 @@
     }
   }
 
+  // A raised tile with no border, for a row of KPIs: the caption on its own line under the
+  // name, a larger value, a quiet tag, the detail lines stacked under it
+  &--flat {
+    gap: 10px;
+    padding: 16px 16px 14px;
+    background: var(--mdk-color-surface-elevated);
+    border: none;
+
+    .mdk-single-stat-card__name {
+      font-size: 11px;
+      color: var(--mdk-color-text-muted);
+    }
+
+    .mdk-single-stat-card__caption {
+      display: block;
+      margin-left: 0;
+    }
+
+    .mdk-single-stat-card__value {
+      font-size: 18px;
+    }
+
+    .mdk-single-stat-card__tag {
+      padding: 0;
+      font-size: 11px;
+      color: var(--mdk-color-text-muted);
+      background: none;
+    }
+
+    .mdk-single-stat-card__detail {
+      @include flex_column;
+
+      gap: 2px;
+      font-size: 11px;
+      color: var(--mdk-color-text-muted);
+    }
+  }
+
   &--highlighted {
     .mdk-single-stat-card__name,
     .mdk-single-stat-card__subtitle {

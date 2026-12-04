@@ -72,6 +72,27 @@ test('a failed plain chat turn leaves no trace in history', async (t) => {
   t.is(session.messages.length, 0, 'both turn types discard a failed turn identically')
 })
 
+// A plain chat turn reads the stream itself rather than through the tool loop, so it has its own
+// copy of the error-part path and needs its own check that the provider is not quoted.
+test('a plain chat turn describes an error inside the stream, rather than quoting it', async (t) => {
+  const failingMidStream = new MockLanguageModelV3({
+    doStream: async () => ({
+      stream: convertArrayToReadableStream([
+        { type: 'error', error: new Error('AI_RetryError: Failed after 3 attempts. Last error: Cannot connect to API: connect ECONNREFUSED 127.0.0.1:11434') }
+      ])
+    })
+  })
+  const session = new Session({ provider: providerWith(failingMidStream), limits: { maxRetries: 0 } })
+
+  const events = await drain(session, 'hello')
+  const error = events.find((ev) => ev.type === EVENT.ERROR)
+
+  t.ok(error, 'the turn reported an error')
+  t.is(error.error, 'the assistant could not reach its model', 'in the operator\'s terms')
+  t.absent(/ECONNREFUSED|11434|AI_RetryError/.test(error.error), 'without the provider\'s diagnostic')
+  t.is(session.messages.length, 0, 'and the unanswered question left no trace')
+})
+
 // An abort is a clean close to the SDK, so a stalled model ends the stream quietly. The tool
 // loop checks the signal; the plain path set one and never looked at it, so a turn that timed
 // out reported DONE with empty text and exit 0 — the operator told nothing, the caller told

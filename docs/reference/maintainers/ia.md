@@ -12,7 +12,7 @@ and sibling generators emit `dist/registry.json`,
 `dist/hooks.json`, `dist/stores.json`. See [`ui/AGENTS.md`](../../../ui/AGENTS.md).
 <!-- mdk-monorepo: repoint to package-level AGENTS.md until ui/docs/AGENT_READY.md is populated -->
 
-Every public artefact adds `USAGE.md` plus runnable examples on top of its existing contract.
+Every public artifact adds `USAGE.md` plus runnable examples on top of its existing contract.
 
 Worker:
 
@@ -39,15 +39,15 @@ ui/<pkg>/src/.../<component>/
 | Location | Owns |
 |----------|------|
 | [`docs/`](../../README.md) | Goal-based router ([`README.md`](../../README.md)) and end-user-facing SoT content ([`concepts/`](../../concepts/)) |
-| [`docs/reference/maintainers/`](README.md) | Docs maintainer plumbing: this file, [`agent-ready-sdk.md`](agent-ready-sdk.md), [`tag-vocab.yaml`](tag-vocab.yaml), [`single-source-of-truth.md`](single-source-of-truth.md), and the hand-maintained [`integrations/`](integrations/index.md) catalogue (lives here, not at `docs/integrations/`, until [`check:integrations-fresh`](#checkintegrations-fresh) keeps it honest) |
+| [`docs/reference/maintainers/`](README.md) | Docs maintainer plumbing: this file, [`agent-ready-sdk.md`](agent-ready-sdk.md), [`tag-vocab.yaml`](tag-vocab.yaml), [`single-source-of-truth.md`](single-source-of-truth.md), and the hand-maintained [`integrations/`](integrations/index.md) catalog (lives here, not at `docs/integrations/`, until [`check:integrations-fresh`](#checkintegrations-fresh) keeps it honest) |
 | [`backend/core/docs/`](../../../backend/core/docs/README.md) | Core workspace conventions (`mdk`, `client`, `kernel`, `gateway`, …) |
 | [`ui/`](../../../ui/README.md) | UI workspace conventions for react-devkit, adapter, ui-foundation, CLI |
 | [`backend/workers/docs/`](../../../backend/workers/docs/architecture.md) | Workers workspace conventions (Worker lifecycle, install pattern, taxonomy) |
-| `*/packages/**/<artefact>/` | Per-artefact contract + docs: `mdk-contract.json` (Workers, existing) or JSDoc on `src/` (UI), plus `USAGE.md` and `examples/` |
+| `*/packages/**/<artifact>/` | Per-artifact contract + docs: `mdk-contract.json` (Workers, existing) or JSDoc on `src/` (UI), plus `USAGE.md` and `examples/` |
 
 ## Integration ontology
 
-The "kinds" used by the docs catalogue for browsing. Each kind is a **docs-side roll-up** over one or more `metadata.deviceFamily` values:
+The "kinds" used by the docs catalog for browsing. Each kind is a **docs-side roll-up** over one or more `metadata.deviceFamily` values:
 
 | Kind | `device-families` it covers | Examples |
 |------|-----------------------------|----------|
@@ -71,7 +71,7 @@ The overlay does two things:
 1. **Slug → display-label mappings** for `device-families`, `providers`, `tiers`, `categories`, `domains`, `kernel-capabilities`. Missing entries
 fall back to the slug. Adding a new vendor or UI category never requires a docs PR — the new slug ships through the schema or the registry, and
 the overlay catches up only when someone wants prettier display.
-2. **`integration-kinds`** — the one genuinely docs-authored section. A roll-up over `metadata.deviceFamily` for the catalogue browse under
+2. **`integration-kinds`** — the one genuinely docs-authored section. A roll-up over `metadata.deviceFamily` for the catalog browse under
 [`integrations/`](integrations/index.md).
 
 This file is a transitional shape; see [Derived vocabulary](#derived-vocabulary) for the target end state where the labels are extracted by a
@@ -88,14 +88,14 @@ Suggested CI checks that would make the IA self-enforcing. **Most are not wired 
 
 Validates every `backend/workers/**/mdk-contract.json` against [`mdk-contract.schema.json`](../../../backend/core/mdk-worker/mdk-contract.schema.json). Would fail the build on malformed contracts
 (missing required fields, wrong types, unknown enum values defined by the schema). The schema and an ajv validator already exist and run today
-in [`backend/workers/scripts/generate-catalogue.js`](../../../backend/workers/scripts/generate-catalogue.js), but only as a warn-only step, not a build-failing gate —
+in [`backend/workers/scripts/generate-catalog.js`](../../../backend/workers/scripts/generate-catalog.js), but only as a warn-only step, not a build-failing gate —
 this gate would make that same validation blocking if adopted.
 
-**Why it matters:** today a typo in `metadata.deviceFamily` (e.g. `power-meterr`) ships silently; the docs catalogue then drops that Worker
+**Why it matters:** today a typo in `metadata.deviceFamily` (e.g. `power-meterr`) ships silently; the docs catalog then drops that Worker
 from browse without telling anyone.
 
 **If not adopted:** docs maintainers notice the missing Worker during integration audits and ping the Worker author for a contract fix. The
-warn-only validation in [`generate-catalogue.js`](../../../backend/workers/scripts/generate-catalogue.js) surfaces the error in its own output, so contracts that ship cleanly through that path catches typos there.
+warn-only validation in [`generate-catalog.js`](../../../backend/workers/scripts/generate-catalog.js) surfaces the error in its own output, so contracts that ship cleanly through that path catches typos there.
 
 ### `check:facets-fresh`
 
@@ -103,20 +103,20 @@ Drift detector for the presentation overlay in [`tag-vocab.yaml`](tag-vocab.yaml
 (see [Derived vocabulary](#derived-vocabulary)) it compares overlay entries against the slugs actually shipping in contracts and JSDoc
 and reports these kinds of drift:
 
-1. **Missing labels** — a slug appears in a `mdk-contract.json` or in JSDoc but has no entry in the overlay. The catalogue falls back to the
+1. **Missing labels** — a slug appears in a `mdk-contract.json` or in JSDoc but has no entry in the overlay. The catalog falls back to the
 raw slug, so this is a soft warning, not a build break.
 2. **Orphan labels** — an entry in the overlay no longer matches any shipping slug. Soft warning, used to keep the overlay tidy.
 
 **Why it matters:** the overlay is opt-in pretty-printing, not a gatekeeper. Engineers do not need to update it when adding a new vendor —
-the schema validates the contract, the slug ships unchanged, and the catalogue keeps working. This gate would just keep the display layer honest
+the schema validates the contract, the slug ships unchanged, and the catalog keeps working. This gate would just keep the display layer honest
 without making docs a blocker for engineer changes.
 
 **Note:** `integration-kinds` is the one section that is authored in [`tag-vocab.yaml`](tag-vocab.yaml) rather than derived. `check:facets-fresh`
-would warn when a `device-families` slug appears that no `integration-kinds.*.includes` covers — the catalogue would surface the Worker, but with no
+would warn when a `device-families` slug appears that no `integration-kinds.*.includes` covers — the catalog would surface the Worker, but with no
 kind grouping. Adding a new family is the one case where the overlay actually needs a docs-side decision.
 
 **If not adopted:** docs maintainers reconcile the overlay against shipping slugs on each integration audit. The fallback to raw slug means the
-catalogue keeps working in the meantime — no production blocker.
+catalog keeps working in the meantime — no production blocker.
 
 ### `check:agent-ready` (UI side)
 
@@ -126,7 +126,7 @@ The UI workspace's lint gate fails when a public export is missing required JSDo
 **Why it matters:** the contract this IA describes only holds if every UI export actually carries the JSDoc that drives `dist/registry.json`. The
 gate is what keeps that promise honest.
 
-**If not adopted:** UI exports without JSDoc surface as raw slugs in the catalogue (same fallback as `check:facets-fresh`). Docs maintainers flag
+**If not adopted:** UI exports without JSDoc surface as raw slugs in the catalog (same fallback as `check:facets-fresh`). Docs maintainers flag
 missing tags during integration audits and request the JSDoc be added.
 
 ### `check:port-signals`
@@ -144,35 +144,35 @@ What a routing comment *points at* is already checked: `npm run link-check` reso
 
 ### `check:integrations-fresh`
 
-> Implemented. [`backend/workers/scripts/generate-catalogue.js`](../../../backend/workers/scripts/generate-catalogue.js)
-> (run `npm run regenerate-docs` from the repo root, or `npm run generate:catalogue` — also from the repo root — for this generator alone) walks
+> Implemented. [`backend/workers/scripts/generate-catalog.js`](../../../backend/workers/scripts/generate-catalog.js)
+> (run `npm run regenerate-docs` from the repo root, or `npm run generate:catalog` — also from the repo root — for this generator alone) walks
 > `backend/workers/**/mdk-contract.json`, validates each against the vendored schema
-> with ajv, and generates the catalogue at [`backend/workers/docs/supported-workers.md`](../../../backend/workers/docs/supported-workers.md) plus
-> [`catalogue.json`](../../../backend/workers/docs/catalogue.json). The user-facing entrypoint is [`docs/reference/supported-workers.md`](../supported-workers.md). The hand-maintained tables
-> under [`integrations/hardware/`](integrations/hardware/index.md) are thin pointers to the generated catalogue. Validation is warn-only
+> with ajv, and generates the catalog at [`backend/workers/docs/supported-workers.md`](../../../backend/workers/docs/supported-workers.md) plus
+> [`catalog.json`](../../../backend/workers/docs/catalog.json). The user-facing entrypoint is [`docs/reference/workers/supported-workers.md`](../workers/supported-workers.md). The hand-maintained tables
+> under [`integrations/hardware/`](integrations/hardware/index.md) are thin pointers to the generated catalog. Validation is warn-only
 > (it does not block); wiring it as a blocking CI gate is still engineering's call.
 >
-> Freshness of the generated catalogue is covered by [`npm run regenerate-docs -- --check`](single-source-of-truth.md#generation-scripts) and the
-> `docs-freshness` workflow, which **blocks** when `supported-workers.md` or `catalogue.json` no longer matches the contracts. What remains ungated is the
+> Freshness of the generated catalog is covered by [`npm run regenerate-docs -- --check`](single-source-of-truth.md#generation-scripts) and the
+> `docs-freshness` workflow, which **blocks** when `supported-workers.md` or `catalog.json` no longer matches the contracts. What remains ungated is the
 > drift described below, between shipping Workers and the hand-maintained tables under [`integrations/`](integrations/index.md).
 
-Drift detector for the hand-maintained catalogue tables under [`integrations/`](integrations/index.md). Would walk
+Drift detector for the hand-maintained catalog tables under [`integrations/`](integrations/index.md). Would walk
 `backend/workers/**/mdk-contract.json` and compare against the rows in [`integrations/hardware/*.md`](integrations/hardware/index.md) and
 [`integrations/pools.md`](integrations/pools.md) (external services have no rows yet — no Worker has shipped in that kind).
 If adopted, it would report these kinds of drift:
 
-1. **Workers missing from the catalogue** — a shipping Worker has no row in the relevant index table. The catalogue is meant to be exhaustive,
+1. **Workers missing from the catalog** — a shipping Worker has no row in the relevant index table. The catalog is meant to be exhaustive,
 so this would be a build failure.
-2. **Orphan catalogue rows** — an index-table row references a `backend/workers/...` path that no longer exists. Same severity.
+2. **Orphan catalog rows** — an index-table row references a `backend/workers/...` path that no longer exists. Same severity.
 
 **Why it matters:** today the integration index pages are hand-maintained. A new Whatsminer model added to `mdk-contract.json` ships without
-appearing in the catalogue; a deleted Worker silently leaves an orphan row. This gate would make the drift loud. The folder lives under
+appearing in the catalog; a deleted Worker silently leaves an orphan row. This gate would make the drift loud. The folder lives under
 [`docs/reference/maintainers/integrations/`](integrations/index.md) (not `docs/integrations/`) precisely because it is still plumbing — until this gate lands, the tables are
 not safe enough to be user-facing. Each index page carries an invisible `<!-- mdk-monorepo: hand-maintained ... -->` reminder at the top so
 a maintainer editing the file sees it inline. The eventual end state replaces these tables with a build step that generates them from
 `dist/index.json` (see [Derived vocabulary](#derived-vocabulary)); the gate is the bridge.
 
-**If not adopted:** docs maintainers walk the workers tree on each integration audit and update the catalogue tables manually. The tables
+**If not adopted:** docs maintainers walk the workers tree on each integration audit and update the catalog tables manually. The tables
 stay under [`maintainers/`](./README.md) and never graduate to user-facing `docs/integrations/`.
 
 ### `check:plugin-manifest`
@@ -194,7 +194,7 @@ The schema drives:
 2. **Generated HTTP references**: `npm run generate:api-reference`, registered in
    [`regenerate-docs.mjs`](../../scripts/regenerate-docs.mjs), writes `http-api.md` and `openapi.json` for:
    - the Gateway, from the route objects it registers;
-   - each app listed in [`docs/api-reference.config.json`](../../api-reference.config.json). Today that is only the mvp-site
+   - each app listed in [`docs/scripts/api-reference.config.json`](../../scripts/api-reference.config.json). Today that is only the mvp-site
      example's `site` app.
 
    Apps are built outside this repository, and this repository does not document them. A builder may generate a reference for
@@ -212,7 +212,7 @@ hardcoding a command list again — the mechanism (diff a CI-run `--help` output
 
 ### Combined effect
 
-Wired, each gate closes one drift path, named in its section above: contracts parse against the schema (`check:contract`), UI exports carry their JSDoc and prose (`check:agent-ready`), the overlay tracks what ships (`check:facets-fresh`), cross-references carry port hints (`check:port-signals`), the integration catalogue tracks shipping Workers (`check:integrations-fresh`), every `mdk-plugin.json` conforms to the route-table schema (`check:plugin-manifest`), and tutorial command lists track the source (`check:tutorial-commands-fresh`).
+Wired, each gate closes one drift path, named in its section above: contracts parse against the schema (`check:contract`), UI exports carry their JSDoc and prose (`check:agent-ready`), the overlay tracks what ships (`check:facets-fresh`), cross-references carry port hints (`check:port-signals`), the integration catalog tracks shipping Workers (`check:integrations-fresh`), every `mdk-plugin.json` conforms to the route-table schema (`check:plugin-manifest`), and tutorial command lists track the source (`check:tutorial-commands-fresh`).
 
 Unwired, maintainers chase that drift by hand: the IA still describes the shape, only enforcement is missing. The constraint surface stays in the schema and JSDoc validator; the docs layer stays an overlay, never a gatekeeper.
 
@@ -240,7 +240,7 @@ this IA is designed to avoid.
 ### Target build step
 
 A small aggregator (sibling of the `dist/contracts.json` + `dist/index.json` build named in
-[`agent-ready-sdk.md`](agent-ready-sdk.md#catalogue-aggregation)) walks `backend/workers/**/mdk-contract.json` and the
+[`agent-ready-sdk.md`](agent-ready-sdk.md#catalog-aggregation)) walks `backend/workers/**/mdk-contract.json` and the
 UI `dist/registry.json` and emits `dist/facets.json`:
 
 ```json

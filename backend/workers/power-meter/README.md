@@ -4,9 +4,9 @@ Power metering Workers. These Workers connect to electrical measurement devices,
 
 ## Packages
 
-| Directory | Package | Device |
-|-----------|---------|--------|
-| [`abb/`](./abb/README.md) | `@tetherto/mdk-worker-abb` | ABB B23, B24, M1M20, M4M20, REU615 (Modbus TCP) |
+| Directory                     | Package   | Device                                                |
+| ----------------------------- | --------- | ----------------------------------------------------- |
+| [`abb/`](./abb/README.md)     | `@tetherto/mdk-worker-abb` | ABB B23, B24, M1M20, M4M20, REU615 (Modbus TCP) |
 | [`satec/`](./satec/README.md) | `@tetherto/mdk-worker-satec` | Satec PM180 (Modbus TCP) |
 | [`schneider/`](./schneider/README.md) | `@tetherto/mdk-worker-schneider` | Schneider meters (Modbus TCP) |
 
@@ -14,12 +14,12 @@ Power metering Workers. These Workers connect to electrical measurement devices,
 
 All hardware power meter Workers report 3-phase electrical measurements:
 
-| Field | Unit | Description |
-|-------|------|-------------|
-| `voltage_v1/v2/v3` | V | Per-phase voltage |
-| `current_i1/i2/i3` | A | Per-phase current |
-| `active_power` | W | Total real power |
-| `reactive_power` | VAR | Total reactive power |
+| Field              | Unit   | Description             |
+| ------------------ | ------ | ----------------------- |
+| `voltage_v1/v2/v3` | V      | Per-phase voltage       |
+| `current_i1/i2/i3` | A      | Per-phase current       |
+| `active_power`     | W      | Total real power        |
+| `reactive_power`   | var    | Total reactive power    |
 
 SATEC and Schneider additionally report `power_factor` and `frequency`.
 

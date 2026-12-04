@@ -1,8 +1,5 @@
 import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu'
 
-import { cn } from '../../utils'
-import { Checkbox } from '../checkbox'
-import { Input } from '../input'
 import {
   type ComponentPropsWithoutRef,
   type ComponentRef,
@@ -14,6 +11,10 @@ import {
   useContext,
   useState,
 } from 'react'
+import type { ComponentSize } from '../../types'
+import { cn } from '../../utils'
+import { Checkbox } from '../checkbox'
+import { Input } from '../input'
 
 // Re-export Radix primitives
 const DropdownMenu = DropdownMenuPrimitive.Root
@@ -22,7 +23,7 @@ const DropdownMenuGroup = DropdownMenuPrimitive.Group
 const DropdownMenuPortal = DropdownMenuPrimitive.Portal
 
 // Types
-type DropdownMenuSize = 'sm' | 'md' | 'lg'
+type DropdownMenuSize = ComponentSize
 
 type BaseStaticItemProps = {
   /** Disables the item */

@@ -28,7 +28,7 @@ function fakeRbac () {
 
 const envelope = (action, payload) => build({ action, type: MESSAGE_TYPES.REQUEST, sender: 'cli', payload })
 const admin = { publicKey: 'ab'.repeat(32) }
-const authorizer = fakeAuthorizer({ sub: 'ankit@example.com' })
+const authorizer = fakeAuthorizer({ sub: 'qa-user@example.com' })
 
 test('rbac actions are caller actions', (t) => {
   t.ok(CALLER_ACTIONS.includes(ACTIONS.RBAC_GET) && CALLER_ACTIONS.includes(ACTIONS.RBAC_APPLY), 'callers may send them; spec.rbac decides who')
@@ -49,7 +49,7 @@ test('rbac.apply applies and records the caller', async (t) => {
   const rbac = fakeRbac()
   const res = await routeEnvelope(envelope(ACTIONS.RBAC_APPLY, { rbac: { roles: [] } }), { rbac, authorizer }, admin)
   t.alike(res, { changed: true, version: 'v1', appliedAt: 'now', previous: null })
-  t.alike(rbac.applied[0].meta, { source: 'apply', by: 'ankit@example.com' })
+  t.alike(rbac.applied[0].meta, { source: 'apply', by: 'qa-user@example.com' })
 })
 
 test('rbac.apply by an operator records them, via the app', async (t) => {

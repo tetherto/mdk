@@ -126,8 +126,9 @@ Everything that isn't about sizing a run:
 - Gateway rate limit (off for the harness) and the Gateway alert-poll sample size
 - Alert-induction thresholds
 - Failure-drill toggles
-- Run-reproducibility shape (`n`, soak duration, resource-sample interval, read/action load)
-- Pass/fail thresholds (headroom, action submit p99, steady CPU, rejects+timeouts, RSS slope)
+- Run-reproducibility shape (`n`, soak duration, resource-sample interval, read load, and the site write path's routine rate, fleet-wide
+  repeats and capacity-ramp steps)
+- Pass/fail thresholds (headroom, action e2e p99, fleet-wide action, action accept capacity, steady CPU, rejects+timeouts, RSS slope)
 
 all this lives in [`lib/constants.js`][benchmark-constants].
 
@@ -154,7 +155,7 @@ carrying `ERR_DEVICE_UNAVAILABLE`, not a rejected call. Two checks keep that fro
 
 `snap` is checked on its own because it is the only channel that always reads the device live, and it reports a failed
 read as `{ success: false }` rather than `{ error }`. The other channels read through the miner's 5 s device-data cache
-(`fetchDeviceData` in `backend/core/mdk/lib/things/miner.js`), so for up to 5 s after a device stops answering they
+(`fetchDeviceData` in `backend/core/mdk-worker/lib/kit/things/miner.js`), so for up to 5 s after a device stops answering they
 still return its last values.
 
 ### Run a real leak-detection soak
@@ -183,13 +184,32 @@ Measured automatically:
   own generic [`plugin/fleet-summary`][benchmark-fleet-summary-plugin] app); device list/registry read.
   Every Gateway route takes one extra HRPC hop, Gateway → app runtime, that the
   direct Client path does not.
-- **Write/action path**: submit through the Gateway
-  (`POST /api/fleet/device/{id}/action`, another route of that app) and the direct Client → Kernel path — both real HTTP/RPC round
-  trips, not simulated. Both stop the clock when the Kernel accepts the command
-  (`status: 'QUEUED'`): nothing has reached the device at that point. Execution and
-  end-to-end rows stay blank; see "Action-approval workflow steps" under Left blank.
+- **Site write path** (the report's own section, `runRoutineActions`, `runFleetAction` and `runCapacityRamp` in
+  [`lib/load.js`][benchmark-load-lib]). It measures what a site's commands do instead of flooding the Kernel:
+  - Routine commands through the Gateway (`POST /api/fleet/device/{id}/action`, another route of that app) at
+    `routineActionRatePerSec` (5/s, the production Gateway's per-client limit), polled until each settles. One shared
+    loop polls every command in flight with `getCommandStatusBatch` (chunks of `statusBatchMaxCommandIds`), so the
+    harness's own status load does not grow with the in-flight count; the report gives the status calls made and their
+    rate. Devices are
+    taken round-robin from a list interleaved by Worker, so every Worker gets its share of the sample. This gives
+    accept (submit to `QUEUED`), execution (the Kernel's own accept to terminal time) and end to end (submit to the terminal
+    state the client sees). These fill the template's execution and end-to-end rows and its "Action e2e p99" criterion
+  - A fleet-wide change: one command to every device at once, both as individual `sendCommand` calls and as
+    `sendCommandBatch` per Worker, split to `batchMaxDeviceIds` (the Kernel refuses a batch of more than 1,000 device ids
+    with `ERR_PAYLOAD_DEVICE_IDS_TOO_MANY`). Repeated `fleetActionReps` times; the slowest run is judged against
+    `fleetActionGreenMs`
+  - The Kernel's accept capacity as a number: direct `sendCommand` at each rate in `capacityRampRatesPerSec`, sent at a fixed
+    rate regardless of answers, until a step is no longer sustainable (accept p99 above `capacityP99Ms`, any reject or
+    timeout, fewer than `capacityOfferedMinRatio` (95%) of the step's commands sent, or accepts falling below
+    `capacityAcceptedMinRatio` (90%) of the offered rate, both rates over the send window). The highest sustainable rate is judged against
+    `actionCapacityTargetPerSec` (expected peak command rate times headroom); set it for your site
+
+  Completion comes from the first poll that sees `SUCCESS`, `FAILED` or `TIMEOUT`, never from a command's `updatedAt`:
+  every Kernel WAL write restamps it, including the verification read-back that runs about 5 s after a command whose
+  contract declares `verify` (`setPowerMode` does). The Gateway submit row in the latency table is still a plain
+  sequential submit through the Gateway, stopped at `QUEUED`
 - **Cycle headroom** (worst Worker) and **sustained read/action throughput**
-  (reads/s, actions/s, rejected, timed-out, peak queue depth).
+  (reads/s, rejected, timed-out, peak queue depth; actions/s is the capacity ramp's highest sustainable rate).
 - **Per-process CPU/RSS** (sampled every tick via `ps -o rss,pcpu -p <pid>`)
   and **open file descriptors** (sampled at profile start and end via
   `lsof -p <pid>` — more expensive than `ps`, so not sampled every tick),
@@ -236,13 +256,12 @@ Measured automatically:
 
 Left blank, with a note in the generated report:
 
-- **Action-approval workflow steps**: the full push → vote → execute workflow as distinct submit/approve/exec/e2e
-  rows, vote/approve as its own step, and batch actions across N devices in one call. The Avalon Worker this harness
-  drives allowlists every write action at a single required vote (its `plugin/boot.js` declares the pairs); the
-  Antspace and Bitdeer container Workers allowlist 2-vote actions (`resetCoolingSystem` and
-  `setLiquidSupplyTemperature`; `setTemperatureSettings`) whose real approval round this harness never exercises —
-  it only ever submits via `sendCommand`
-  and its Gateway-mirrored route, never the Kernel's separate `pushAction`/`voteAction`/`queryActions` pipeline
+- **Action-approval workflow steps**: the full push, vote and execute workflow as distinct submit/approve/exec/e2e
+  rows, with vote/approve as its own step. Direct commands are followed to execution (see Site write path above); the
+  approval-gated path is not. The Avalon Worker this harness
+  drives runs on `WorkerRuntimeV2`, which declares no per-action vote count, so the harness only ever submits via
+  `sendCommand` and its Gateway-mirrored route, never the Kernel's separate `pushAction`/`voteAction`/`queryActions`
+  pipeline
 - **Alert generation latency in isolation**: synchronous inside the Worker process, the same reason heap/external
   memory is blank, needs in-process instrumentation this harness doesn't have
 - **Alert fan-out to N subscribers and historical alert queries**: need Gateway capabilities, a push/subscription
@@ -266,7 +285,8 @@ lib/metrics.js                 per-process CPU/RSS sampler (ps -o rss,pcpu -p <p
                                  open-FD sampler (lsof -p <pid>, start/stop only) + dirSizeBytes
 lib/latency.js                 per-operation latency recorder (p50/p95/p99/max/n/errors)
 lib/load.js                    read/action load generators, cycle headroom, device baseline,
-                                 pollAlerts/pollAlertsViaGateway (alert-visibility latency pollers)
+                                 pollAlerts/pollAlertsViaGateway (alert-visibility latency pollers),
+                                 site write path: runRoutineActions, runFleetAction, runCapacityRamp
 lib/report.js                  pass/fail evaluation + Markdown/JSON report + comparison matrix
 lib/sweep-runner.js            spawns one child process per profile, folds results into entries
 plugin/fleet-summary/          app (mdk-app.yaml + mdk-plugin.json) every profile run mounts at `/`, run in an
@@ -301,28 +321,28 @@ device-family agnostic because it only talks to the family through
 ## Links
 
 [benchmark-config-example]: ./config/benchmark.config.json.example
-<!-- docs@tether.io: benchmark-config-example → https://github.com/tetherto/mdk/blob/main/backend/tests/benchmark/config/benchmark.config.json.example -->
+<!-- docs@tether.io: benchmark-config-example → https://github.com/tetherto/mdk/blob/v0.15.0/backend/tests/benchmark/config/benchmark.config.json.example -->
 
 [benchmark-constants]: ./lib/constants.js
-<!-- docs@tether.io: benchmark-constants → https://github.com/tetherto/mdk/blob/main/backend/tests/benchmark/lib/constants.js -->
+<!-- docs@tether.io: benchmark-constants → https://github.com/tetherto/mdk/blob/v0.15.0/backend/tests/benchmark/lib/constants.js -->
 
 [benchmark-published]: ./published/
-<!-- docs@tether.io: benchmark-published → https://github.com/tetherto/mdk/tree/main/backend/tests/benchmark/published -->
+<!-- docs@tether.io: benchmark-published → https://github.com/tetherto/mdk/tree/v0.15.0/backend/tests/benchmark/published -->
 
 [benchmark-site-lib]: ./lib/site.js
-<!-- docs@tether.io: benchmark-site-lib → https://github.com/tetherto/mdk/blob/main/backend/tests/benchmark/lib/site.js -->
+<!-- docs@tether.io: benchmark-site-lib → https://github.com/tetherto/mdk/blob/v0.15.0/backend/tests/benchmark/lib/site.js -->
 
 [benchmark-fleet-summary-plugin]: ./plugin/fleet-summary/
-<!-- docs@tether.io: benchmark-fleet-summary-plugin → https://github.com/tetherto/mdk/tree/main/backend/tests/benchmark/plugin/fleet-summary -->
+<!-- docs@tether.io: benchmark-fleet-summary-plugin → https://github.com/tetherto/mdk/tree/v0.15.0/backend/tests/benchmark/plugin/fleet-summary -->
 
 [benchmark-metrics-lib]: ./lib/metrics.js
-<!-- docs@tether.io: benchmark-metrics-lib → https://github.com/tetherto/mdk/blob/main/backend/tests/benchmark/lib/metrics.js -->
+<!-- docs@tether.io: benchmark-metrics-lib → https://github.com/tetherto/mdk/blob/v0.15.0/backend/tests/benchmark/lib/metrics.js -->
 
 [benchmark-load-lib]: ./lib/load.js
-<!-- docs@tether.io: benchmark-load-lib → https://github.com/tetherto/mdk/blob/main/backend/tests/benchmark/lib/load.js -->
+<!-- docs@tether.io: benchmark-load-lib → https://github.com/tetherto/mdk/blob/v0.15.0/backend/tests/benchmark/lib/load.js -->
 
 [benchmark-run-process]: ./processes/run-process.js
-<!-- docs@tether.io: benchmark-run-process → https://github.com/tetherto/mdk/blob/main/backend/tests/benchmark/processes/run-process.js -->
+<!-- docs@tether.io: benchmark-run-process → https://github.com/tetherto/mdk/blob/v0.15.0/backend/tests/benchmark/processes/run-process.js -->
 
 [workers-miners-readme]: ../../workers/miners/README.md
-<!-- docs@tether.io: workers-miners-readme → https://github.com/tetherto/mdk/blob/main/backend/workers/miners/README.md -->
+<!-- docs@tether.io: workers-miners-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/miners/README.md -->

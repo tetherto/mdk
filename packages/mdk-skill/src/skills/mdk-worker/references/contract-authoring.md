@@ -8,8 +8,8 @@ can't express. Real contracts to imitate:
 [`packages/cli/templates/worker/mdk-contract.json`](../../../../../cli/templates/worker/mdk-contract.json) (minimal scaffold / skill
 template), [`backend/workers/miners/avalon/mdk-contract.json`](../../../../../../backend/workers/miners/avalon/mdk-contract.json)
 (full-featured, with commands),
-[`backend/workers/temperature/seneca/plugin/mdk-contract.json`](../../../../../../backend/workers/temperature/seneca/plugin/mdk-contract.json) (read-only
-sensor; older `plugin/` layout).
+[`backend/workers/temperature/seneca/mdk-contract.json`](../../../../../../backend/workers/temperature/seneca/mdk-contract.json) (read-only
+sensor).
 
 The contract is dual-purpose: the Kernel validates commands against it, and AI
 operator agents read it as context. Every prose field you write is
@@ -60,8 +60,9 @@ One entry per channel:
   document them in `description` — extra `query` fields are passed to the
   handler as `params`.
 - `unit` whenever numeric, from the schema's closed vocabulary: `TH/s`, `W`,
-  `kW`, `J/TH`, `°C`, `%`, `rpm`, `V`, `A`, `Hz`, `s`, `count` (extended by PR
-  to the schema). Dimensionless counters declare `count`.
+  `kW`, `J/TH`, `°C`, `%`, `rpm`, `V`, `A`, `Hz`, `s`, `count`, `H/s`, `BTC`,
+  `var`, `ratio` (extended by PR to the schema). Dimensionless counters declare
+  `count`; dimensionless fractions (power factor, 0–1) declare `ratio`.
 - `description` must carry semantic boundaries an agent can reason over:
   sentinel values, staleness, validity ranges.
 - `path` (optional) is a dotted keypath (`minerData.hashrate`, `boards.0.temp`)
@@ -173,6 +174,6 @@ Checks schema conformance, handler file existence (relative to the contract's
 directory), duplicate telemetry/command names, and the numeric-bounds rule.
 Exit 0 = clean. Pass `--schema-only` to skip the semantic checks and test shape
 alone. The bundled schema is a verbatim copy of the runtime's
-[`backend/core/mdk-worker/mdk-contract.schema.json`](../../../../../../backend/core/mdk-worker/mdk-contract.schema.json); the repo-wide catalogue
-([`backend/workers/scripts/generate-catalogue.js`](../../../../../../backend/workers/scripts/generate-catalogue.js)) lints shipped
+[`backend/core/mdk-worker/mdk-contract.schema.json`](../../../../../../backend/core/mdk-worker/mdk-contract.schema.json); the repo-wide catalog
+([`backend/workers/scripts/generate-catalog.js`](../../../../../../backend/workers/scripts/generate-catalog.js)) lints shipped
 contracts against that same file.

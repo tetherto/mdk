@@ -52,7 +52,7 @@ deployment path. See [Expose data to the agent][expose-data] there.
 ## Links
 
 [agent-concept]: ../../../backend/core/agent/README.md
-<!-- docs@tether.io: agent-concept → https://github.com/tetherto/mdk/blob/main/backend/core/agent/README.md -->
+<!-- docs@tether.io: agent-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/agent/README.md -->
 
 [terminology]: ../../reference/glossary.md
 <!-- docs@tether.io: terminology → reference/glossary -->
@@ -76,7 +76,7 @@ deployment path. See [Expose data to the agent][expose-data] there.
 <!-- docs@tether.io: apps → guides/gateway/apps -->
 
 [mvp-site-example]: ../../../examples/mvp-site/README.md
-<!-- docs@tether.io: mvp-site-example → https://github.com/tetherto/mdk/blob/main/examples/mvp-site/README.md -->
+<!-- docs@tether.io: mvp-site-example → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/README.md -->
 
 [gateway-concept]: ../../../backend/core/gateway/README.md
-<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/README.md -->
+<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->

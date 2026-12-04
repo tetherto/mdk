@@ -7,11 +7,11 @@ import process from 'node:process'
 import { performance } from 'node:perf_hooks'
 import { writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { createAgent } from '../src/agent.js'
 import { EVENT } from '../src/events.js'
 import { CHARTER_VERSION } from '../src/charter.js'
-import { parseArgs, evalOptions, resolveProviderArgs, runtimeOptions, describeProvider, mcpOptions, MCP_TOKEN_ENV } from '../src/args.js'
+import { parseArgs, assertKnownFlags, helpText, evalOptions, resolveProviderArgs, runtimeOptions, describeProvider, mcpOptions, MCP_TOKEN_ENV } from '../src/args.js'
 import { PROVIDER } from '../src/provider.js'
 import { formatReport, formatResult } from '../src/report.js'
 import { DEFAULT_ENDPOINTS } from '../src/constants.js'
@@ -19,10 +19,13 @@ import { BATTERY_PATH, runBattery, coverageGaps, loadBattery, selectCases } from
 import { buildManifest, gitCommit, hashFile } from '../src/manifest.js'
 import { appendRun, writeRunFile } from '../src/ledger.js'
 import { sweep } from '../src/cache-reaper.js'
+import { terminalSafe, approvalLines } from '../src/terminal.js'
+import { evalDir } from '../src/eval-dir.js'
 
 // MDK_EVAL_DIR moves both halves together. A reader that could be redirected while the writer
 // could not would put a run in one ledger and then look for it in another.
-const EVAL_DIR = process.env.MDK_EVAL_DIR ? resolve(process.env.MDK_EVAL_DIR) : fileURLToPath(new URL('../eval/', import.meta.url))
+const PACKAGE_DIR = fileURLToPath(new URL('../', import.meta.url))
+const EVAL_DIR = evalDir()
 const LEDGER_PATH = join(EVAL_DIR, 'ledger.ndjson')
 const RUNS_DIR = join(EVAL_DIR, 'runs')
 
@@ -49,13 +52,19 @@ const PAINT = {
   bad: (s) => `${C.orange}${s}${C.reset}`
 }
 
-const args = parseArgs(process.argv.slice(2))
+const argv = process.argv.slice(2)
+const args = parseArgs(argv)
+if (args.help) {
+  console.log(helpText())
+  process.exit(0)
+}
 let provider
 let capability
 let declared
 let limits
 let mcp
 try {
+  assertKnownFlags(args)
   provider = resolveProviderArgs(args, process.env)
   ;({ capability, declared, limits } = runtimeOptions(args, provider))
   mcp = mcpOptions(args, process.env)
@@ -195,7 +204,11 @@ async function repl () {
       sent = undefined
       if (done) break
       if (ev.type === EVENT.PENDING_APPROVAL) {
-        process.stdout.write(`\n  ${C.yellow}⚠ approval${C.reset}  ${C.bold}${ev.name}${C.reset}${C.dim}(${compact(JSON.stringify(ev.args))})${C.reset}`)
+        // The operator decides on what they read here, so every argument is shown in full, one per
+        // line, and control/ANSI characters from the model are stripped first: a truncated or
+        // re-coloured prompt could hide the target or value of the write being approved.
+        process.stdout.write(`\n  ${C.yellow}⚠ approval${C.reset}  ${C.bold}${terminalSafe(ev.name)}${C.reset}`)
+        for (const line of approvalLines(ev.args)) process.stdout.write(`\n    ${line}`)
         process.stdout.write(`\n  ${C.gray}execute this action? [y/N]${C.reset} `)
         const aStart = performance.now()
         const ans = (await readLine()).trim()
@@ -203,9 +216,9 @@ async function repl () {
         sent = /^y(es)?$/i.test(ans)
         console.log(sent ? `  ${C.green}✓ approved${C.reset}` : `  ${C.gray}✗ rejected${C.reset}`)
       } else if (ev.type === EVENT.TOOL_CALL) {
-        process.stdout.write(`\n  ${C.cyan}→ tool${C.reset}   ${ev.name}${C.dim}(${compact(JSON.stringify(ev.args))})${C.reset}`)
+        process.stdout.write(`\n  ${C.cyan}→ tool${C.reset}   ${terminalSafe(ev.name)}${C.dim}(${compact(terminalSafe(JSON.stringify(ev.args)))})${C.reset}`)
       } else if (ev.type === EVENT.TOOL_RESULT) {
-        const preview = ev.text.replace(/\s+/g, ' ').trim().slice(0, 100)
+        const preview = terminalSafe(ev.text).replace(/\s+/g, ' ').trim().slice(0, 100)
         process.stdout.write(`\n  ${C.gray}← data${C.reset}   ${C.dim}${preview}${ev.text.length > 100 ? '…' : ''}${C.reset}`)
       } else if (ev.type === EVENT.TOKEN) {
         if (!answerStarted) { process.stdout.write(`\n\n  ${C.orange}▌${C.reset} ${C.bold}`); answerStarted = true }
@@ -268,7 +281,7 @@ async function runEval () {
   try {
     const manifest = buildManifest({
       batterySha256: hashFile(batteryPath ?? BATTERY_PATH),
-      agentCommit: gitCommit(EVAL_DIR),
+      agentCommit: gitCommit(PACKAGE_DIR),
       provider,
       capability,
       limits,

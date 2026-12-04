@@ -1,6 +1,6 @@
 'use strict'
 
-const PowerMeterMock = require('../../../mock/powermeter.mock')
+const PowerMeterMock = require('@tetherto/mdk-worker-mock').PowerMeterMock
 
 class SchneiderMock extends PowerMeterMock {
   static dir = __dirname

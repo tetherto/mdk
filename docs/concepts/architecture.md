@@ -94,8 +94,9 @@ which identifies the Worker.
 establish a connection to the peer (Worker) identified by that key.
 3. **Permission**: Does the Worker allow Kernel to call it? The Worker checks the caller's key against its
 [allowlist][worker-allowlist].
-4. **Request**: What does Kernel want the Worker to do? Kernel sends a [telemetry pull][mdk-protocol] (in
-our scenario, the temperature reading request) over HRPC, and the Worker replies.
+4. **Request**: What does Kernel want the Worker to do? Kernel sends a [telemetry pull][mdk-protocol], an envelope
+[`@tetherto/mdk-protocol`][protocol-package] defines (in our scenario, the temperature reading request) over HRPC, and the
+Worker replies.
 
 Knowing a public key does not by itself grant a connection or permission to call; the allowlist check happens when
 connections are established and requests are handled.
@@ -153,49 +154,52 @@ How many of each a deployment runs is covered by [scalability][scalability].
 ## Links
 
 [worker-discovery]: ../../backend/workers/docs/architecture.md#discovery-model
-<!-- docs@tether.io: worker-discovery → https://github.com/tetherto/mdk/blob/main/backend/workers/docs/architecture.md#discovery-model -->
+<!-- docs@tether.io: worker-discovery → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/architecture.md#discovery-model -->
 
 [deployment-connectivity]: deployment-topologies.md#discovery-vs-transport
-<!-- docs@tether.io: deployment-connectivity → https://github.com/tetherto/mdk/blob/main/docs/concepts/deployment-topologies.md#discovery-vs-transport -->
+<!-- docs@tether.io: deployment-connectivity → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/deployment-topologies.md#discovery-vs-transport -->
 
 [worker-allowlist]: ../../backend/core/mdk-worker/README.md#caller-allowlist
-<!-- docs@tether.io: worker-allowlist → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/README.md#caller-allowlist -->
+<!-- docs@tether.io: worker-allowlist → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#caller-allowlist -->
 
 [mdk-protocol]: ../../backend/core/kernel/README.md#mdk-protocol
-<!-- docs@tether.io: mdk-protocol → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md#mdk-protocol -->
+<!-- docs@tether.io: mdk-protocol → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#mdk-protocol -->
+
+[protocol-package]: ../../backend/core/protocol/README.md
+<!-- docs@tether.io: protocol-package → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/protocol/README.md -->
 
 [client-transport]: ../../backend/core/client/README.md#transport-details
-<!-- docs@tether.io: client-transport → https://github.com/tetherto/mdk/blob/main/backend/core/client/README.md#transport-details -->
+<!-- docs@tether.io: client-transport → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md#transport-details -->
 
 [client-concept]: ../../backend/core/client/README.md
-<!-- docs@tether.io: client-concept → https://github.com/tetherto/mdk/blob/main/backend/core/client/README.md -->
+<!-- docs@tether.io: client-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md -->
 
 [react-adapter]: ../../ui/packages/react-adapter/README.md
-<!-- docs@tether.io: react-adapter → https://github.com/tetherto/mdk/blob/main/ui/packages/react-adapter/README.md -->
+<!-- docs@tether.io: react-adapter → https://github.com/tetherto/mdk/blob/v0.15.0/ui/packages/react-adapter/README.md -->
 
 [write-actions]: ../guides/gateway/write-actions.md
 <!-- docs@tether.io: write-actions → guides/gateway/write-actions -->
 
 [kernel-concept]: ../../backend/core/kernel/README.md
-<!-- docs@tether.io: kernel-concept → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md -->
+<!-- docs@tether.io: kernel-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md -->
 
 [gateway-concept]: ../../backend/core/gateway/README.md
-<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/README.md -->
+<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->
 
 [security-boundaries]: security-boundaries.md
 <!-- docs@tether.io: security-boundaries → concepts/security-boundaries -->
 
 [workers-concept]: ../../backend/workers/README.md
-<!-- docs@tether.io: workers-concept → reference/worker -->
+<!-- docs@tether.io: workers-concept → reference/workers -->
 
 [hrpc-glossary]: ../reference/glossary.md#hyperswarm-rpc
 <!-- docs@tether.io: hrpc-glossary → reference/glossary#hyperswarm-rpc -->
 
 [mcp-readme]: ../../backend/core/mcp/README.md
-<!-- docs@tether.io: mcp-readme → https://github.com/tetherto/mdk/blob/main/backend/core/mcp/README.md -->
+<!-- docs@tether.io: mcp-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mcp/README.md -->
 
 [ai-agents-docs]: ../../backend/core/mcp/README.md#ai-agents-and-the-mcp-server
-<!-- docs@tether.io: ai-agents-docs → https://github.com/tetherto/mdk/blob/main/backend/core/mcp/README.md#ai-agents-and-the-mcp-server -->
+<!-- docs@tether.io: ai-agents-docs → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mcp/README.md#ai-agents-and-the-mcp-server -->
 
 [storage-model]: the-storage-model.md
 <!-- docs@tether.io: storage-model → concepts/the-storage-model -->
@@ -207,7 +211,7 @@ How many of each a deployment runs is covered by [scalability][scalability].
 <!-- docs@tether.io: apps-guide → guides/gateway/apps -->
 
 [app-runtime]: ../../backend/core/app-runtime/README.md
-<!-- docs@tether.io: app-runtime → https://github.com/tetherto/mdk/blob/main/backend/core/app-runtime/README.md -->
+<!-- docs@tether.io: app-runtime → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/app-runtime/README.md -->
 
 [whats-an-app]: whats-an-app.md
 <!-- docs@tether.io: whats-an-app → concepts/whats-an-app -->
@@ -216,14 +220,14 @@ How many of each a deployment runs is covered by [scalability][scalability].
 <!-- docs@tether.io: scalability → concepts/scalability -->
 
 [app-toolkit]: app-toolkit.md
-<!-- docs@tether.io: app-toolkit → https://github.com/tetherto/mdk/blob/main/docs/concepts/app-toolkit.md -->
+<!-- docs@tether.io: app-toolkit → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/app-toolkit.md -->
 
 [worker-runtime]: ../../backend/core/docs/README.md#worker-runtime-tethertomdk-worker
-<!-- docs@tether.io: worker-runtime → https://github.com/tetherto/mdk/blob/main/backend/core/docs/README.md#worker-runtime-tethertomdk-worker -->
+<!-- docs@tether.io: worker-runtime → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/docs/README.md#worker-runtime-tethertomdk-worker -->
 
 
 [core-docs]: ../../backend/core/docs/README.md
-<!-- docs@tether.io: core-docs → https://github.com/tetherto/mdk/blob/main/backend/core/docs/README.md -->
+<!-- docs@tether.io: core-docs → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/docs/README.md -->
 
 [ui-index]: ../../ui/README.md
-<!-- docs@tether.io: ui-index → https://github.com/tetherto/mdk/blob/main/ui/README.md -->
+<!-- docs@tether.io: ui-index → https://github.com/tetherto/mdk/blob/v0.15.0/ui/README.md -->

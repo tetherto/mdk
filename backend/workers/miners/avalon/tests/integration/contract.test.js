@@ -3,7 +3,7 @@
 const test = require('brittle')
 const { once } = require('node:events')
 const path = require('path')
-const { loadContract, createInstance } = require('@tetherto/mdk-worker')
+const { loadContract, createInstance, validateParams } = require('@tetherto/mdk-worker')
 const avMock = require('../../mock/server')
 
 const PKG_DIR = path.join(__dirname, '..', '..')
@@ -29,6 +29,33 @@ test('contract loads from the package root with every declared handler', (t) => 
   t.is(entries.commands.size, 4)
   for (const entry of publishedContract.capabilities.telemetry) {
     t.is(entry.handler, undefined, `${entry.name} handler path stripped from published contract`)
+  }
+})
+
+test('setPowerMode publishes its mode enum, and the Kernel/runtime param check enforces it', (t) => {
+  const { publishedContract } = loadContract(PKG_DIR)
+  const { params } = publishedContract.capabilities.commands.find((c) => c.name === 'setPowerMode')
+  const mode = params.find((p) => p.name === 'mode')
+  t.alike(mode.enum, ['sleep', 'normal', 'high'], 'enum survives into the published contract')
+  t.is(mode.required, true)
+
+  for (const value of mode.enum) t.is(validateParams(params, { mode: value }), null, `${value} accepted`)
+  t.is(validateParams(params, { mode: 'turbo' }), 'ERR_PARAM_ENUM: mode')
+  t.is(validateParams(params, { mode: 'low' }), 'ERR_PARAM_ENUM: mode', 'another vendor\'s name is rejected')
+  t.is(validateParams(params, { mode: 'HIGH' }), 'ERR_PARAM_ENUM: mode', 'names are case-sensitive')
+  t.is(validateParams(params, {}), 'ERR_PARAM_REQUIRED: mode')
+})
+
+test('every setPowerMode enum value is one the handler accepts', async (t) => {
+  const port = await startMock(t)
+  const instance = instanceFor('AV-T5', deviceOpts(port))
+  const { publishedContract } = loadContract(PKG_DIR)
+  const { params } = publishedContract.capabilities.commands.find((c) => c.name === 'setPowerMode')
+
+  const modes = params.find((p) => p.name === 'mode').enum
+  t.ok(Array.isArray(modes), 'mode declares an enum')
+  for (const mode of modes) {
+    t.alike(await instance.commands.get('setPowerMode')({ mode }), { success: true }, mode)
   }
 })
 

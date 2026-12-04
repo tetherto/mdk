@@ -1,5 +1,6 @@
 {
-  "$schema": "https://raw.githubusercontent.com/tetherto/mdk/main/backend/core/mdk-worker/mdk-contract.schema.json",
+  "$schema": "https://raw.githubusercontent.com/tetherto/mdk/v0.15.0/backend/core/mdk-worker/mdk-contract.schema.json",
+  "contractVersion": "1",
   "telemetryPollIntervalMs": 300000,
   "metadata": {
     "provider": "f2pool",
@@ -8,7 +9,7 @@
     "modelsSupported": [
       "F2POOL-BTC"
     ],
-    "overview": "Reports F2Pool mining pool account data: hashrate, workers, balances and revenue. Read-only — pool state is polled over HTTPS, no device writes."
+    "overview": "Reports F2Pool mining pool account data: hashrate, miners, balances, and revenue. Read-only — pool state is polled over HTTPS, no device writes."
   },
   "capabilities": {
     "telemetry": [
@@ -21,10 +22,10 @@
       },
       {
         "name": "workers_online",
-        "unit": "",
+        "unit": "count",
         "type": "number",
         "handler": "src/telemetry/workers-online.js",
-        "description": "Workers currently known to the pool."
+        "description": "Miners currently known to the pool."
       },
       {
         "name": "balance",
@@ -42,7 +43,6 @@
       },
       {
         "name": "transactions",
-        "unit": "",
         "type": "array",
         "handler": "src/telemetry/transactions.js",
         "description": "Earnings rows (F2Pool revenue transactions, changed_balance in BTC, mining_extra with the pps and tx_fee split) across configured accounts, fetched from the pool for the range in one call per account. start and end (ms) select the range; without them (a poll sweep) only the rows that arrived since the previous sweep, from UTC midnight on the first. aggrHourly=true returns one { ts, revenue } row per hour, the range total spread evenly."
@@ -66,7 +66,7 @@
     },
     "errors": {
       "ERR_ACCOUNTS_REQUIRED": "Device opts.accounts must be a non-empty list of F2Pool mining user names.",
-      "ERR_API_SECRET_REQUIRED": "No API secret: set F2POOL_API_SECRET in the worker env (or opts.apiSecret).",
+      "ERR_API_SECRET_REQUIRED": "No API secret: set F2POOL_API_SECRET in the Worker's environment (or opts.apiSecret).",
       "ERR_POOL_API": "The F2Pool REST API call failed, timed out or returned a non-2xx status.",
       "ERR_START_INVALID": "end was given without start.",
       "ERR_END_INVALID": "start was given without end.",

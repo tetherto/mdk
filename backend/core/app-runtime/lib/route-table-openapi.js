@@ -30,7 +30,15 @@ const APP_SECURITY_SCHEMES = {
 }
 const METHODS = ['get', 'put', 'post', 'delete', 'patch']
 
-const toOpenApiPath = (p) => p.replace(/:([A-Za-z0-9_]+)/g, '{$1}')
+// A `:name` param as the Gateway's router (find-my-way) reads it: the name runs
+// to the next `/`, `-`, `.` or `(`, so `:2fa` and `:a$b` are both params, and
+// `::` is an escaped literal colon rather than a param.
+const COLON_PARAM = /(?<!:):(?!:)([^/.\-(){}]+)/g
+const toOpenApiPath = (p) => p.replace(COLON_PARAM, '{$1}')
+// The params a route path templates, `{name}` or `:name`, once each in path order.
+const pathParams = (p) => typeof p === 'string'
+  ? [...new Set([...p.matchAll(new RegExp(`\\{([^{}]+)\\}|${COLON_PARAM.source}`, 'g'))].map(m => m[1] ?? m[2]))]
+  : []
 const templateParams = (p) => [...p.matchAll(/\{([^{}]+)\}/g)].map(m => m[1])
 const nonEmpty = (s) => typeof s === 'string' && s.trim() !== ''
 
@@ -64,7 +72,11 @@ function _fillPathParams (path, parameters, gap) {
   const declared = new Set(parameters.filter(p => p.in === 'path').map(p => p.name))
   const missing = templateParams(path).filter(n => !declared.has(n))
   if (missing.length) gap('parameters', `path parameter${missing.length > 1 ? 's' : ''} ${missing.map(n => `\`${n}\``).join(', ')} not declared`)
-  return [...parameters, ...missing.map(name => ({ in: 'path', name, required: true, schema: { type: 'string' }, description: NOT_DECLARED }))]
+  // OpenAPI requires `required: true` on a path parameter. The route table
+  // allows it to be omitted or false, so it is forced here rather than emitting
+  // a document that validators and client generators reject.
+  const declaredParams = parameters.map(p => (p.in === 'path' && p.required !== true ? { ...p, required: true } : p))
+  return [...declaredParams, ...missing.map(name => ({ in: 'path', name, required: true, schema: { type: 'string' }, description: NOT_DECLARED }))]
 }
 
 function _addOperation (paths, path, method, op) {
@@ -97,14 +109,29 @@ function routeTableToOpenApi (table, opts = {}) {
     const path = toOpenApiPath(n.path)
     const op = { operationId: route.id }
 
-    if (nonEmpty(route.description)) op.description = route.description
+    // The top-level field is the canonical one; `http.description` is the
+    // OpenAPI-shaped alternative, and a route carrying only that one is
+    // described, not a gap.
+    const description = nonEmpty(route.description) ? route.description : route.http?.description
+    if (nonEmpty(description)) op.description = description
     else gap('description', 'no description')
 
-    const declared = Array.isArray(route.http?.parameters) ? route.http.parameters : _parametersFromFastifySchema(route.schema)
+    // Declared only under `http`, so they are read from there alone.
+    if (nonEmpty(route.http?.summary)) op.summary = route.http.summary
+    if (Array.isArray(route.http?.tags) && route.http.tags.length) op.tags = route.http.tags
+    if (route.http?.deprecated === true) op.deprecated = true
+
+    // The same precedence the loader applies in `_resolveHttpFields`: an
+    // explicit `schema` is what the Gateway validates against, and the `http`
+    // forms are converted only when there is none. Reading them the other way
+    // round would document a request the runtime does not enforce.
+    const declared = route.schema
+      ? _parametersFromFastifySchema(route.schema)
+      : (Array.isArray(route.http?.parameters) ? route.http.parameters : [])
     const parameters = _fillPathParams(path, declared, gap)
     if (parameters.length) op.parameters = parameters
 
-    const requestBody = route.http?.requestBody ?? _bodyFromFastifySchema(route.schema)
+    const requestBody = route.schema ? _bodyFromFastifySchema(route.schema) : route.http?.requestBody
     if (requestBody) op.requestBody = requestBody
 
     const access = routeAccess(appName, n)
@@ -235,7 +262,13 @@ function _request (op, document) {
 }
 
 function _purpose (op) {
-  if (op.summary && op.description) return `**${String(op.summary).replace(/\.$/, '')}.** ${_escapeCell(String(op.description).replace(/\s+/g, ' ').trim())}`
+  if (op.summary && op.description) {
+    // Both halves land in one table cell, so both are flattened to a line and
+    // escaped; a summary carrying a pipe or a newline would otherwise shift or
+    // split the row.
+    const summary = _escapeCell(String(op.summary).replace(/\s+/g, ' ').trim().replace(/\.$/, ''))
+    return `**${summary}.** ${_escapeCell(String(op.description).replace(/\s+/g, ' ').trim())}`
+  }
   return _cell(op.description || op.summary || NOT_DECLARED)
 }
 
@@ -450,4 +483,4 @@ function renderRouteTableFields (schema, opts = {}) {
   return lines.join('\n')
 }
 
-module.exports = { routeTableToOpenApi, fastifyRoutesToOpenApi, renderReference, renderRouteTableFields, toOpenApiPath, NOT_DECLARED }
+module.exports = { routeTableToOpenApi, fastifyRoutesToOpenApi, renderReference, renderRouteTableFields, toOpenApiPath, pathParams, NOT_DECLARED }

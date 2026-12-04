@@ -104,10 +104,11 @@ why. Pass `showGranularity={false}` to `PeriodControl` on a page that shows one 
 | Need                                              | Use                                                                    |
 | ------------------------------------------------- | ---------------------------------------------------------------------- |
 | A value in the unit it reads best in (kW, MW)     | `scaleToUnit(value, POWER_W_SCALES)`, which returns `{ value, unit }`  |
-| One unit for a whole series, from its maximum     | `pickUnitScale(HASHRATE_TH_S_SCALES, max)`, then divide by its `factor` |
+| One unit for a whole series, from its maximum     | `scaleSeriesToUnit(values, HASHRATE_TH_S_SCALES)`, which returns `{ unit, factor, values }` with gaps as `null` |
 | A bitcoin amount                                  | `formatBitcoin(btc)` or `formatBitcoin(btc, 'sats')`                   |
+| A chart date on the site's day                    | `formatChartDate(ts, true, undefined, undefined, timezone)`; without `timezone` it is the browser's day |
 
-All three come from `@tetherto/mdk-react-devkit`. Energy has no scale list: write the payload's own unit. Shape and
+Each comes from `@tetherto/mdk-react-devkit`. Energy has no scale list: write the payload's own unit. Shape and
 format in the hook, so the component only places strings.
 
 ## CSV export

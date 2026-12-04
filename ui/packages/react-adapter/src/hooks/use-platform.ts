@@ -1,4 +1,3 @@
-import _toLower from 'lodash/toLower'
 import { useEffect, useState } from 'react'
 
 /** Canonical OS identifiers returned by {@link detectPlatform} / {@link usePlatform}. */
@@ -20,7 +19,7 @@ export type PlatformResult = OsTypeValue | 'unknown'
  * this during SSR will throw.
  */
 export const detectPlatform = (): PlatformResult => {
-  const userAgent = _toLower(navigator.userAgent)
+  const userAgent = navigator.userAgent.toLowerCase()
 
   if (/iphone|ipad|ipod/.test(userAgent)) return OS_TYPES.IOS
   if (/android/.test(userAgent)) return OS_TYPES.Android

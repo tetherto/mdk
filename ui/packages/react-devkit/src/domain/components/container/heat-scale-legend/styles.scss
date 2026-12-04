@@ -1,0 +1,75 @@
+.mdk-heat-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 3px;
+  color: var(--mdk-color-text-secondary);
+  font-size: 9px;
+  line-height: 12px;
+
+  &__top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  &__title {
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  &__keys {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  &__key {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 500;
+    white-space: nowrap;
+
+    // The same flat neutral the grid paints a tile with no reading in.
+    > [data-heat='none'] {
+      width: 9px;
+      height: 9px;
+      background: rgb(var(--mdk-color-grey-idle));
+    }
+
+    // A vacant socket is drawn as the grid draws it: outlined, not filled.
+    > [data-state='empty'] {
+      width: 9px;
+      height: 9px;
+      border: 1px solid var(--mdk-color-white-12);
+      background: var(--mdk-color-surface);
+    }
+  }
+
+  // The same three stops `HEAT_RAMP` interpolates a reading's fill between,
+  // written out because a gradient of fixed endpoints is something a
+  // stylesheet *can* hold. The spec reads this file and fails if the two drift
+  // apart, so the key cannot come to show a scale the tiles never use.
+  &__ramp {
+    height: 8px;
+    background: linear-gradient(to right, #3b82f6, #3a3531 50%, #f7931a);
+  }
+
+  // Coolest under the left end, the median centred, hottest under the right.
+  &__ticks {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 8px;
+    height: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+
+    > :last-child {
+      text-align: right;
+    }
+  }
+}

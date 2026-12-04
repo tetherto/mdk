@@ -31,7 +31,12 @@ export const AppHeaderPage = (): JSX.Element => {
       >
         <AppHeader
           sticky={false}
-          logo={<MdkWordmark size="md" />}
+          logo={
+            <span className="demo-app-header-brand">
+              <MdkWordmark variant="lockup" size="md" />
+              <span>Operation Center Lite</span>
+            </span>
+          }
           actions={
             <>
               <AlarmsBellButton counts={{ critical: 12, high: 23, medium: 4 }} />

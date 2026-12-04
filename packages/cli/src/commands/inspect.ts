@@ -1,13 +1,18 @@
 import type { Command } from 'commander';
+import { basename } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { examples } from '../lib/help.js';
 import { stringify as toYaml } from 'yaml';
-import { collectStatus, type AppReport, type StatusReport, type WorkerReport } from '../lib/status.js';
-import { STACK_FILE } from '../lib/spec.js';
+import { collectStatus, isLive, type AppReport, type StatusReport, type WorkerReport } from '../lib/status.js';
+import { formatUptime } from '../lib/pm2.js';
+import { useStackFile } from '../lib/spec.js';
 import { theme, tick } from '../lib/theme.js';
 import { failureText } from '../lib/flags.js';
 
 // Group C — Run & manage (read-only inspection commands)
 const OUTPUT_FORMATS = ['table', 'json', 'yaml'];
+const WAIT_DEFAULT_S = 120;
+const WAIT_POLL_MS = 1000;
 
 /** Green when healthy, yellow otherwise — the same convention across sections. */
 function flag(ok: boolean, label: string): string {
@@ -68,6 +73,30 @@ function appRows(items: AppReport[]): string[][] {
   ]);
 }
 
+/**
+ * How the stack runs: one row per live PM2 process, `foreground, PID N`, or not running; then any PM2 entry left
+ * stopped or errored by an earlier run, under its own label.
+ */
+function runRows(run: StatusReport['stack']['run']): string[][] {
+  const note: string[][] = run.error ? [['', theme.warn(run.error)]] : [];
+  const describe = (p: StatusReport['stack']['run']['processes'][number]): string => {
+    if (p.mode === 'foreground') return `foreground, PID ${p.pid}`;
+    const facts = [
+      p.pid !== null ? `PID ${p.pid}` : p.status ?? 'unknown',
+      p.uptimeMs !== null ? `up ${formatUptime(p.uptimeMs)}` : null,
+      p.restarts !== null ? `${p.restarts} restart${p.restarts === 1 ? '' : 's'}` : null,
+    ].filter(Boolean);
+    return `PM2 ${p.name}  ${theme.muted(facts.join(', '))}`;
+  };
+  const live = run.processes.filter(isLive);
+  const left = run.processes.filter((p) => !isLive(p));
+  const running = live.length
+    ? live.map((p, i) => [i === 0 ? 'Running' : '', describe(p)])
+    : [['Running', theme.muted('not running')]];
+  const leftover = left.map((p, i) => [i === 0 ? 'Not running' : '', describe(p)]);
+  return [...running, ...leftover, ...note];
+}
+
 /** Human-readable report: environment first, then the running stack. */
 function renderTable(report: StatusReport): string {
   const { environment: env, stack } = report;
@@ -90,10 +119,11 @@ function renderTable(report: StatusReport): string {
         `v${env.node.version}`,
         flag(env.node.ok, env.node.ok ? 'ok' : `need ${env.node.required}`),
       ],
+      ['npm', env.npm.version ? `v${env.npm.version}` : 'not found', flag(env.npm.ok, env.npm.ok ? 'ok' : `need ${env.npm.required}`)],
       ['Package manager', env.packageManager, ''],
       [
         'Spec',
-        STACK_FILE,
+        basename(env.spec.path),
         env.spec.valid ? theme.ok('ok') : theme.warn(env.spec.found ? 'invalid' : 'missing'),
       ],
       [
@@ -104,8 +134,15 @@ function renderTable(report: StatusReport): string {
           env.dependencies.ok ? 'ok' : `${env.dependencies.missing.length} not installed`,
         ),
       ],
+      // Optional, so a missing PM2 is a note, not a failure.
+      [
+        'PM2',
+        env.pm2.version ?? (env.pm2.installed ? 'installed' : 'not found'),
+        env.pm2.installed ? theme.ok('ok') : theme.muted(env.pm2.hint ?? ''),
+      ],
     ]),
   );
+  if (!env.npm.ok) out.push(theme.muted(`    fix: npm install -g "npm@${env.npm.required}"`));
   if (env.spec.error) {
     for (const line of env.spec.error.split('\n')) out.push(theme.muted(`    ${line}`));
   }
@@ -127,6 +164,7 @@ function renderTable(report: StatusReport): string {
   out.push('', theme.label('Stack'));
   out.push(
     columns(null, [
+      ...runRows(stack.run),
       ['Kernel', detail(stack.kernel, stack.kernel.key?.slice(0, 16) ?? '')],
       ...refusal,
       ['Gateway', detail(stack.gateway, stack.gateway.url ?? '')],
@@ -169,13 +207,13 @@ function renderTable(report: StatusReport): string {
 
 /**
  * Exit codes are part of the CLI contract (see the HLD §3.3):
- *   4 — precondition not met (old Node, missing/invalid spec, packages not installed)
+ *   4 — precondition not met (old Node, npm outside engines, missing/invalid spec, packages not installed)
  *   5 — stack not fully up (Kernel/Gateway unreachable, a declared worker is
  *       not registered/serving, or a declared app is not running)
  */
 function exitCodeFor(report: StatusReport): number {
   const env = report.environment;
-  if (!env.node.ok || !env.spec.valid || !env.dependencies.ok) return 4;
+  if (!env.node.ok || !env.npm.ok || !env.spec.valid || !env.dependencies.ok) return 4;
   return report.health === 'healthy' ? 0 : 5;
 }
 
@@ -188,9 +226,12 @@ export function registerStatus(program: Command): void {
         'counts, apps). Starts, stops and repairs nothing; its only write is the CLI key it publishes to ' +
         '.mdk/trusted-keys so the Kernel answers it. Use the global -o json | yaml for machine-readable output.',
     )
-    .addHelpText('after', examples('mdk status', 'mdk status -o json'))
+    .addHelpText('after', examples('mdk status', 'mdk status -o json', 'mdk status --wait 60'))
     .option('-d, --dir <path>', 'Project directory containing mdk.yaml', '.')
-    .action(async (options: { dir: string }, cmd: Command) => {
+    .option('-f, --file <path>', 'Check the stack run from this spec instead of <dir>/mdk.yaml')
+    .option('--wait [seconds]', `Check again every second until the stack is healthy or <seconds> (default ${WAIT_DEFAULT_S}) have passed`)
+    .action(async (options: { dir: string; file?: string; wait?: true | string }, cmd: Command) => {
+      useStackFile(options.file);
       const output = String(cmd.optsWithGlobals().output ?? 'table');
       if (!OUTPUT_FORMATS.includes(output)) {
         process.stderr.write(
@@ -198,10 +239,20 @@ export function registerStatus(program: Command): void {
         );
         process.exit(2);
       }
+      const waitS = options.wait === undefined ? 0 : options.wait === true ? WAIT_DEFAULT_S : Number(options.wait);
+      if (!(waitS >= 0)) {
+        process.stderr.write(`${theme.warn('error')}: --wait takes a number of seconds, got "${String(options.wait)}".\n`);
+        process.exit(2);
+      }
 
       let report: StatusReport;
       try {
+        const deadline = Date.now() + waitS * 1000;
         report = await collectStatus(options.dir);
+        while (exitCodeFor(report) === 5 && Date.now() < deadline) {
+          await sleep(WAIT_POLL_MS);
+          report = await collectStatus(options.dir);
+        }
       } catch (error) {
         process.stderr.write(
           `${theme.warn('error')}: ${failureText(error)}\n`,

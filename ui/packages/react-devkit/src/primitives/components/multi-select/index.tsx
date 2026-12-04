@@ -14,12 +14,13 @@ import {
   useState,
 } from 'react'
 
+import type { ComponentSize } from '../../types'
+import { cn } from '../../utils'
 import { Checkbox } from '../checkbox'
 import { Popover, PopoverContent, PopoverTrigger } from '../popover'
-import { cn } from '../../utils'
 import { runOnEnterOrSpace } from './keyboard-activation'
 
-export type MultiSelectSize = 'sm' | 'md' | 'lg'
+export type MultiSelectSize = ComponentSize
 export type MultiSelectVariant = 'default' | 'colored'
 
 export type MultiSelectOption = {

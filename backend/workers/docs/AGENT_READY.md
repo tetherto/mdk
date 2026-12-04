@@ -10,7 +10,7 @@ Every Worker carries one `mdk-contract.json`, validated against
 Worker Plugin package, the shape `mdk create worker` scaffolds and `mdk add worker` installs, keeps it at the package root
 beside `package.json`, as the in-repo miner, powermeter and pool Workers do; the in-repo container and sensor Workers are
 self-booting packages that keep their plugin, contract included, under `plugin/`. It is the only machine-readable
-contract in the backend: the runtime loads it, the Kernel enforces it, and the catalogue reads it.
+contract in the backend: the runtime loads it, the Kernel enforces it, and the catalog reads it.
 
 | Key | Holds |
 | --- | --- |
@@ -26,9 +26,9 @@ Every `handler` names a file that must exist; the loader fails without it. Every
 and `max`; the Kernel enforces bounds only when declared (`ERR_PARAM_RANGE`).
 [`miners/avalon/mdk-contract.json`](../miners/avalon/mdk-contract.json) is a complete in-repo example.
 
-## What the catalogue reads
+## What the catalog reads
 
-The [Supported Workers page](supported-workers.md) and its twin [`catalogue.json`](catalogue.json) are generated from
+The [Supported Workers page](supported-workers.md) and its twin [`catalog.json`](catalog.json) are generated from
 `metadata.brand`, `metadata.provider`, `metadata.deviceFamily` and `metadata.modelsSupported`, for in-repo Workers and for
 every partner Worker pinned in [`external-workers.json`](../external-workers.json). A brand flagged "v1 strictness gaps" has a
 contract without the `contractVersion` stamp.
@@ -44,7 +44,7 @@ every handler resolved on disk and compiled. `--smoke` runs the handlers against
 
 `USAGE.md` at the package root carries what the contract cannot: an overview that goes past `metadata.overview`, how to run
 the bundled mock, how devices are registered, and operational notes. It does not restate `telemetry`, `commands` or
-`health`; the catalogue reads those from the contract. [`miners/avalon/USAGE.md`](../miners/avalon/USAGE.md) is the in-repo
+`health`; the catalog reads those from the contract. [`miners/avalon/USAGE.md`](../miners/avalon/USAGE.md) is the in-repo
 example.
 
 No Worker package carries an `examples/` directory today. A single Worker runs against its bundled mock through

@@ -100,7 +100,7 @@ flowchart TD
 ## Links
 
 [gateway-concept]: ../../backend/core/gateway/README.md
-<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/README.md -->
+<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->
 
 [app-authoring]: ../guides/gateway/apps.md
 <!-- docs@tether.io: app-authoring → guides/gateway/apps -->
@@ -112,19 +112,19 @@ flowchart TD
 <!-- docs@tether.io: whats-an-app → concepts/whats-an-app -->
 
 [ui-architecture]: ../../ui/docs/ARCHITECTURE.md
-<!-- docs@tether.io: ui-architecture → https://github.com/tetherto/mdk/blob/main/ui/docs/ARCHITECTURE.md -->
+<!-- docs@tether.io: ui-architecture → https://github.com/tetherto/mdk/blob/v0.15.0/ui/docs/ARCHITECTURE.md -->
 
 [ui-foundation]: ../../ui/packages/ui-foundation/README.md
-<!-- docs@tether.io: ui-foundation → https://github.com/tetherto/mdk/blob/main/ui/packages/ui-foundation/README.md -->
+<!-- docs@tether.io: ui-foundation → https://github.com/tetherto/mdk/blob/v0.15.0/ui/packages/ui-foundation/README.md -->
 
 [ui-foundation-ref]: ../../ui/packages/ui-foundation/README.md
 <!-- docs@tether.io: ui-foundation-ref → reference/ui -->
 
 [react-adapter]: ../../ui/packages/react-adapter/README.md
-<!-- docs@tether.io: react-adapter → https://github.com/tetherto/mdk/blob/main/ui/packages/react-adapter/README.md -->
+<!-- docs@tether.io: react-adapter → https://github.com/tetherto/mdk/blob/v0.15.0/ui/packages/react-adapter/README.md -->
 
 [react-devkit]: ../../ui/packages/react-devkit/README.md
 <!-- docs@tether.io: react-devkit → reference/ui/components -->
 
 [mcp-readme]: ../../backend/core/mcp/README.md
-<!-- docs@tether.io: mcp-readme → https://github.com/tetherto/mdk/blob/main/backend/core/mcp/README.md -->
+<!-- docs@tether.io: mcp-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mcp/README.md -->

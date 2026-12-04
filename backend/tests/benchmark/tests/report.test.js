@@ -7,7 +7,7 @@ const path = require('path')
 
 const { THRESHOLDS } = require('../lib/constants')
 const { evaluateThresholds, writeReport, buildComparisonMatrixMarkdown, writeComparisonMatrix } = require('../lib/report')
-const { makeProfile, failureBehaviour, processSummary } = require('./fixtures/profile')
+const { makeProfile, failureBehaviour, processSummary, latency, fleetRun } = require('./fixtures/profile')
 
 function tmpDir (t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mdk-bench-report-'))
@@ -19,7 +19,9 @@ test('evaluateThresholds: a healthy profile is green on every criterion', (t) =>
   const verdict = evaluateThresholds(makeProfile(), THRESHOLDS)
   t.alike(verdict, {
     telemetryFreshness: 'green',
-    actionSubmitP99: 'green',
+    actionE2eP99: 'green',
+    fleetAction: 'green',
+    actionCapacity: 'green',
     steadyCpu: 'green',
     rejectsPlusTimeouts: 'green',
     rssSlope: 'green',
@@ -39,13 +41,57 @@ test('evaluateThresholds: headroom tiers green / amber / red / unmeasured', (t) 
   t.is(unmeasured.overall, '_', 'an unmeasured criterion with nothing worse reads `_`')
 })
 
-test('evaluateThresholds: action submit p99 and steady CPU are binary', (t) => {
-  const profile = makeProfile()
-  profile.latencies.actionSubmit.p99Ms = THRESHOLDS.actionSubmitP99Ms + 1
-  t.is(evaluateThresholds(profile, THRESHOLDS).actionSubmitP99, 'red')
-  profile.latencies.actionSubmit.p99Ms = null
-  t.is(evaluateThresholds(profile, THRESHOLDS).actionSubmitP99, '_')
+test('evaluateThresholds: action e2e p99 tiers, and any command not executed is red', (t) => {
+  const at = (p99Ms, errors = 0) => {
+    const profile = makeProfile()
+    profile.latencies.actionE2e = { ...latency('actionE2e', p99Ms), errors }
+    return evaluateThresholds(profile, THRESHOLDS).actionE2eP99
+  }
+  t.is(at(THRESHOLDS.actionE2eP99GreenMs), 'green')
+  t.is(at(THRESHOLDS.actionE2eP99GreenMs + 1), 'amber')
+  t.is(at(THRESHOLDS.actionE2eP99AmberMs + 1), 'red')
+  t.is(at(10, 1), 'red', 'a routine command that did not execute')
 
+  const unmeasured = makeProfile({ routineActions: null })
+  unmeasured.latencies.actionE2e = latency('actionE2e', null)
+  unmeasured.latencies.actionE2e.n = 0
+  t.is(evaluateThresholds(unmeasured, THRESHOLDS).actionE2eP99, '_')
+  delete unmeasured.latencies.actionE2e
+  t.is(evaluateThresholds(unmeasured, THRESHOLDS).actionE2eP99, '_', 'an older profile without the row')
+
+  const refusedAtSubmit = makeProfile({ routineActions: { ratePerSec: 5, durationMs: 30000, attempted: 150, outcomes: { SUCCESS: 149 }, errorCodes: { ERR_RBAC_DENIED: 1 } } })
+  t.is(refusedAtSubmit.latencies.actionE2e.errors, 0, 'a refused submit never reaches the e2e recorder')
+  t.is(evaluateThresholds(refusedAtSubmit, THRESHOLDS).actionE2eP99, 'red', 'it is still a command that did not execute')
+
+  const noneExecuted = makeProfile({ routineActions: { ratePerSec: 5, durationMs: 30000, attempted: 150, outcomes: { FAILED: 150 }, errorCodes: {} } })
+  noneExecuted.latencies.actionE2e = { ...latency('actionE2e', null), n: 0, errors: 150 }
+  t.is(evaluateThresholds(noneExecuted, THRESHOLDS).actionE2eP99, 'red', 'no e2e sample because every command failed is red, not `_`')
+})
+
+test('evaluateThresholds: fleet-wide action is judged on its slowest run', (t) => {
+  const withRuns = (...runs) => evaluateThresholds(makeProfile({ fleetActions: runs }), THRESHOLDS).fleetAction
+  t.is(withRuns(fleetRun(1, 'individual', 1000), fleetRun(1, 'batch', THRESHOLDS.fleetActionGreenMs)), 'green')
+  t.is(withRuns(fleetRun(1, 'individual', 1000), fleetRun(1, 'batch', THRESHOLDS.fleetActionGreenMs + 1)), 'amber')
+  t.is(withRuns(fleetRun(1, 'batch', THRESHOLDS.fleetActionAmberMs + 1)), 'red')
+  t.is(withRuns(fleetRun(1, 'individual', 1000), fleetRun(1, 'batch', null, { succeeded: 4, failed: 1 })), 'red', 'a device that did not execute')
+  t.is(withRuns(), '_')
+  t.is(evaluateThresholds(makeProfile({ fleetActions: undefined }), THRESHOLDS).fleetAction, '_')
+})
+
+test('evaluateThresholds: action accept capacity against the target', (t) => {
+  const withCapacity = (capacityPerSec) => {
+    const profile = makeProfile()
+    profile.actionCapacity = { ...profile.actionCapacity, capacityPerSec }
+    return evaluateThresholds(profile, THRESHOLDS).actionCapacity
+  }
+  t.is(withCapacity(THRESHOLDS.actionCapacityTargetPerSec), 'green')
+  t.is(withCapacity(THRESHOLDS.actionCapacityTargetPerSec / 2), 'amber')
+  t.is(withCapacity(THRESHOLDS.actionCapacityTargetPerSec / 2 - 1), 'red')
+  t.is(withCapacity(0), 'red', 'not even the first step was sustainable')
+  t.is(evaluateThresholds(makeProfile({ actionCapacity: null }), THRESHOLDS).actionCapacity, '_')
+})
+
+test('evaluateThresholds: steady CPU is binary', (t) => {
   const busy = makeProfile()
   busy.resourceSummary.kernel = processSummary('kernel', { avgCpuPct: THRESHOLDS.steadyCpuPctOfOneCore + 1 })
   busy.resourceSummary.gateway = processSummary('gateway', { avgCpuPct: null })
@@ -58,14 +104,21 @@ test('evaluateThresholds: rejects + timeouts scale amber/red with volume attempt
 
   const many = makeProfile({
     throughput: { completed: 10, rejected: 0, timedOut: 0, peakQueueDepth: 1, readsPerSec: 1 },
-    actionLoad: { completed: 10, rejected: 5, timedOut: 5, peakInFlight: 1, actionsPerSec: 1 }
+    routineActions: { ratePerSec: 5, durationMs: 1000, attempted: 10, outcomes: { SUCCESS: 5, FAILED: 5 }, errorCodes: {} }
   })
-  t.is(evaluateThresholds(many, THRESHOLDS).rejectsPlusTimeouts, 'red')
+  t.is(evaluateThresholds(many, THRESHOLDS).rejectsPlusTimeouts, 'red', 'routine commands that did not execute count')
 
-  const noActions = makeProfile({ actionLoad: null, throughput: { completed: 0, rejected: 0, timedOut: 0, peakQueueDepth: 0, readsPerSec: 0 } })
+  const fleetFailed = makeProfile({ fleetActions: [fleetRun(1, 'batch', null, { succeeded: 0, failed: 5 })], throughput: { completed: 10, rejected: 0, timedOut: 0, peakQueueDepth: 1, readsPerSec: 1 } })
+  t.is(evaluateThresholds(fleetFailed, THRESHOLDS).rejectsPlusTimeouts, 'red', 'fleet-wide commands that did not execute count')
+
+  const overloadedRamp = makeProfile()
+  overloadedRamp.actionCapacity = { ...overloadedRamp.actionCapacity, rejected: 50, timedOut: 50 }
+  t.is(evaluateThresholds(overloadedRamp, THRESHOLDS).rejectsPlusTimeouts, 'green', 'the deliberately overloaded ramp step is not counted')
+
+  const noActions = makeProfile({ routineActions: null, fleetActions: null, actionCapacity: null, throughput: { completed: 0, rejected: 0, timedOut: 0, peakQueueDepth: 0, readsPerSec: 0 } })
   t.is(evaluateThresholds(noActions, THRESHOLDS).rejectsPlusTimeouts, 'green')
 
-  const allFailed = makeProfile({ actionLoad: null, throughput: { completed: 0, rejected: 3, timedOut: 0, peakQueueDepth: 0, readsPerSec: 0 } })
+  const allFailed = makeProfile({ routineActions: null, fleetActions: null, throughput: { completed: 0, rejected: 3, timedOut: 0, peakQueueDepth: 0, readsPerSec: 0 } })
   t.is(evaluateThresholds(allFailed, THRESHOLDS).rejectsPlusTimeouts, 'red')
 })
 
@@ -132,6 +185,10 @@ test('writeReport: writes JSON + template-shaped Markdown (drills skipped)', (t)
     '## Device baseline (MDK overhead)',
     '## Cycle headroom (devices per Worker signal)',
     '## Throughput under load',
+    '## Site write path',
+    '### Routine commands (through the Gateway)',
+    '### Fleet-wide change (every device once)',
+    '### Kernel accept capacity (direct submit ramp)',
     '## Latency metrics template',
     '## Pass / fail thresholds',
     '## Failure behaviour'
@@ -142,6 +199,36 @@ test('writeReport: writes JSON + template-shaped Markdown (drills skipped)', (t)
   t.ok(md.includes('**indicative**'), 'short soak labelled indicative')
   t.ok(md.includes('Active alert names this run: chips_temp_critical (5).'))
   t.ok(md.includes('**Overall: GREEN**'))
+  t.ok(md.includes('| Action e2e p99 (routine, submit → executed) |'), 'e2e criterion row')
+  t.ok(md.includes('| Fleet-wide action (every device executed, slowest run) |'), 'fleet criterion row')
+  t.ok(md.includes('Capacity: **100/s** sustainable'), 'capacity summarised')
+  t.ok(md.includes('| 200 | 200 | 2000 | 180 | 400 | 1250.0 / 2500.0 | 0 | **no** |'), 'unsustainable ramp step flagged')
+  t.ok(md.includes('| 5 × sendCommand at once | 1 | 1250 | 2500 |'), 'individual fleet run')
+  t.ok(md.includes('| sendCommandBatch, 1 call(s) of ≤ 1000 | 1 | 2000 | 4000 |'), 'batch fleet run')
+})
+
+test('writeReport: a fleet run that did not reach every device, and a profile without the write path', (t) => {
+  const dir = tmpDir(t)
+  const profile = makeProfile({
+    fleetActions: [fleetRun(1, 'batch', null, { succeeded: 4, failed: 1, unsettled: 1, outcomes: { SUCCESS: 4 }, errorCodes: { ERR_COMMAND_UNCONFIRMED: 1 } })]
+  })
+  const { mdPath, verdict } = writeReport(profile, { resultsDir: dir })
+  t.is(verdict.fleetAction, 'red')
+  const md = fs.readFileSync(mdPath, 'utf8')
+  t.ok(md.includes('**not all executed**'))
+  t.ok(md.includes('1 unsettled'))
+  t.ok(md.includes('`ERR_COMMAND_UNCONFIRMED` 1'))
+  t.ok(md.includes('Slowest run: not every device executed'))
+
+  const bare = makeProfile({ routineActions: null, fleetActions: null, actionCapacity: null, profileId: 'bare' })
+  delete bare.latencies.actionExec
+  delete bare.latencies.actionE2e
+  delete bare.latencies.routineActionAccept
+  const out = writeReport(bare, { resultsDir: dir })
+  const bareMd = fs.readFileSync(out.mdPath, 'utf8')
+  t.absent(bareMd.includes('## Site write path'), 'section omitted when nothing was measured')
+  t.is(out.verdict.actionE2eP99, '_')
+  t.ok(bareMd.includes('| MDK overhead (action exec p99) |'))
 })
 
 test('writeReport: failure drills, unlabelled processes and unmatched config entries', (t) => {

@@ -8,7 +8,7 @@ const spawnSyncMock = vi.hoisted(() => vi.fn());
 vi.mock('../../src/lib/npm.js', () => ({
   installDeps: installDepsMock,
   installScaffold: () => ({ ok: true, dir: '/does/not/matter' }),
-  npmBin: () => 'npm',
+  npmCommand: (args: string[]) => ['npm', args],
   npmNeedsShell: () => false,
 }));
 vi.mock('node:child_process', () => ({ spawnSync: spawnSyncMock }));
@@ -75,14 +75,21 @@ describe('createApp — starter UI', () => {
       'typecheck:ui': 'npm --prefix ui-src run typecheck',
       'typecheck:plugin': 'npm --prefix ui-src run typecheck:plugin',
       typecheck: 'npm run typecheck:plugin && npm run typecheck:ui',
+      lint: 'npm --prefix ui-src run lint',
+      test: 'node --test',
     });
     expect(pkg.devDependencies).toBeUndefined();
     expect(pkg.files).toEqual(['mdk-app.yaml', 'plugin/', 'ui/', 'README.md']);
+    expect(existsSync(join(dir, 'test', 'summary.js'))).toBe(true);
 
     const ui = JSON.parse(read(dir, 'ui-src/package.json'));
-    expect(ui).toMatchObject({ name: 'demo-ui', private: true, scripts: { build: 'vite build' } });
+    expect(ui).toMatchObject({
+      name: 'demo-ui',
+      private: true,
+      scripts: { build: 'vite build', lint: 'cd .. && oxlint plugin test ui-src' },
+    });
     expect(Object.keys(ui.devDependencies)).toEqual(
-      expect.arrayContaining(['vite', 'react', '@tetherto/mdk-react-adapter', '@tetherto/mdk-react-devkit']),
+      expect.arrayContaining(['vite', 'react', 'oxlint', '@tetherto/mdk-react-adapter', '@tetherto/mdk-react-devkit']),
     );
     expect(ui.dependencies).toBeUndefined();
   });

@@ -6,12 +6,26 @@
 /** A CSV cell value. `null` and `undefined` become an empty cell. */
 export type CsvValue = string | number | boolean | null | undefined
 
+/** A field holding a comma, a quote or a line break is quoted (RFC 4180). */
+const NEEDS_QUOTES = /[",\r\n]/
+
 /**
- * One cell, quoted when it holds a comma, a quote or a line break (RFC 4180).
+ * Text starting with one of these runs as a *formula* when the file is opened
+ * in a spreadsheet. Exported rows carry device-reported values — a serial, a
+ * name, a position — so a device reporting `=cmd|…` would otherwise become an
+ * executable cell on whichever machine opens the export. A leading apostrophe
+ * makes a spreadsheet show it as plain text; numbers are untouched.
+ */
+const FORMULA_START = /^[=+\-@\t\r]/
+
+/**
+ * One cell: quoted where the format demands it, and defused where a
+ * spreadsheet would otherwise execute it.
  */
 const csvCell = (value: CsvValue): string => {
-  const text = value === null || value === undefined ? '' : String(value)
-  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
+  const raw = value === null || value === undefined ? '' : String(value)
+  const text = typeof value === 'string' && FORMULA_START.test(raw) ? `'${raw}` : raw
+  return NEEDS_QUOTES.test(text) ? `"${text.replaceAll('"', '""')}"` : text
 }
 
 /**
@@ -48,7 +62,9 @@ export const downloadText = (text: string, filename = 'export.txt', type = 'text
   link.href = url
   link.download = filename
   link.click()
-  URL.revokeObjectURL(url)
+  // Revoking in the same task can cancel the download before it starts
+  // (Safari), so the URL is released once the click has been handled.
+  setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 
 /**
@@ -69,3 +85,49 @@ export const downloadCsv = <Row extends Record<string, CsvValue>>(
  */
 export const downloadJson = (data: unknown, filename = 'export.json'): void =>
   downloadText(JSON.stringify(data, null, 2), filename, 'application/json')
+
+/**
+ * One CSV column of a {@link toCsvColumns} export: its header and how a row
+ * fills it.
+ *
+ * The column-spec form exists beside {@link toCsv} because the two serve
+ * different callers. `toCsv` takes rows that are already flat records and uses
+ * their keys as headers. This one takes a typed extractor per column, so a
+ * caller can name the unit in the header, pull a value out of a nested shape,
+ * and round it — without first flattening everything into a record.
+ *
+ * Numbers go in plain, with no unit and no thousands separator, so a
+ * spreadsheet can sum them. `undefined` leaves the field empty, which is not
+ * the same as a zero.
+ *
+ * @category utils
+ */
+export type CsvColumn<Row> = {
+  header: string
+  value: (row: Row) => string | number | undefined
+}
+
+/**
+ * A number rounded for a CSV field; undefined stays empty.
+ *
+ * @category utils
+ */
+export const csvNumber = (value: number | undefined, fractionDigits: number): number | undefined =>
+  value === undefined ? undefined : Number(value.toFixed(fractionDigits))
+
+/**
+ * Rows as CSV text through a column spec: a header line, then one line per
+ * row, CRLF-separated as RFC 4180 asks. Cells are defused and quoted by the
+ * same rules as {@link toCsv}.
+ *
+ * Text only — writing it to a file is {@link downloadText}'s job.
+ *
+ * @category utils
+ */
+export const toCsvColumns = <Row>(columns: CsvColumn<Row>[], rows: Row[]): string =>
+  [
+    columns.map((column) => csvCell(column.header)),
+    ...rows.map((row) => columns.map((column) => csvCell(column.value(row)))),
+  ]
+    .map((fields) => fields.join(','))
+    .join('\r\n')

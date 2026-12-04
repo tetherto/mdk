@@ -21,6 +21,15 @@ export const CurrencyTogglerExample = () => {
         value={advancedCurrency}
         onChange={setAdvancedCurrency}
       />
+
+      {/* In a narrow card, four options wrap onto a second line instead of overflowing */}
+      <div className="mdk-example-col mdk-example-col--narrow">
+        <CurrencyToggler
+          currencies={['USD', 'BTC', 'Sats', 'USDT']}
+          value={currency}
+          onChange={setCurrency}
+        />
+      </div>
     </div>
   )
 }

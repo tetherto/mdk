@@ -15,29 +15,29 @@ test('requires a bee', (t) => {
 
 test('user login issues an access token carrying email and groups', async (t) => {
   const { iss } = await issuer(t)
-  const { created, user } = await iss.upsertUser({ name: 'ankit', email: 'ankit@example.com', groups: ['ops-team', 'ops-team'], password: PASSWORD })
+  const { created, user } = await iss.upsertUser({ name: 'qa-user', email: 'qa-user@example.com', groups: ['ops-team', 'ops-team'], password: PASSWORD })
   t.ok(created)
   t.alike(user.groups, ['ops-team'])
   t.ok(user.hasPassword)
   t.absent('passwordHash' in user, 'hashes never leave the issuer')
 
-  const tokens = await iss.login({ username: 'ankit', password: PASSWORD })
+  const tokens = await iss.login({ username: 'qa-user', password: PASSWORD })
   t.is(tokens.tokenType, 'Bearer')
   t.is(tokens.expiresIn, 600)
   const claims = iss.verify(tokens.accessToken)
-  t.is(claims.sub, 'ankit')
+  t.is(claims.sub, 'qa-user')
   t.is(claims.kind, 'user')
-  t.is(claims.email, 'ankit@example.com')
+  t.is(claims.email, 'qa-user@example.com')
   t.alike(claims.groups, ['ops-team'])
-  t.alike(identityFromClaims(claims), { kind: 'user', sub: 'ankit', email: 'ankit@example.com', groups: ['ops-team'] })
+  t.alike(identityFromClaims(claims), { kind: 'user', sub: 'qa-user', email: 'qa-user@example.com', groups: ['ops-team'] })
 })
 
 test('wrong password, unknown user and disabled user get the same error', async (t) => {
   const { iss } = await issuer(t)
-  await iss.upsertUser({ name: 'ankit', password: PASSWORD })
+  await iss.upsertUser({ name: 'qa-user', password: PASSWORD })
   await iss.upsertUser({ name: 'off', password: PASSWORD, disabled: true })
   await iss.upsertUser({ name: 'nopass' })
-  t.is(await code(iss.login({ username: 'ankit', password: 'wrong password!!' })), 'ERR_IDENTITY_INVALID_CREDENTIALS')
+  t.is(await code(iss.login({ username: 'qa-user', password: 'wrong password!!' })), 'ERR_IDENTITY_INVALID_CREDENTIALS')
   t.is(await code(iss.login({ username: 'ghost', password: PASSWORD })), 'ERR_IDENTITY_INVALID_CREDENTIALS')
   t.is(await code(iss.login({ username: 'off', password: PASSWORD })), 'ERR_IDENTITY_INVALID_CREDENTIALS')
   t.is(await code(iss.login({ username: 'nopass', password: PASSWORD })), 'ERR_IDENTITY_INVALID_CREDENTIALS')
@@ -46,23 +46,23 @@ test('wrong password, unknown user and disabled user get the same error', async 
 
 test('repeated failures lock the name out, growing, then expire', async (t) => {
   const { iss, now } = await issuer(t, { issuer: { throttle: { maxFailures: 3, baseLockSec: 30, maxLockSec: 60 } } })
-  await iss.upsertUser({ name: 'ankit', password: PASSWORD })
-  for (let i = 0; i < 3; i++) await code(iss.login({ username: 'ankit', password: 'wrong password!!' }))
-  t.is(await code(iss.login({ username: 'ankit', password: PASSWORD })), 'ERR_IDENTITY_LOGIN_THROTTLED', 'even the right password')
+  await iss.upsertUser({ name: 'qa-user', password: PASSWORD })
+  for (let i = 0; i < 3; i++) await code(iss.login({ username: 'qa-user', password: 'wrong password!!' }))
+  t.is(await code(iss.login({ username: 'qa-user', password: PASSWORD })), 'ERR_IDENTITY_LOGIN_THROTTLED', 'even the right password')
   now.advance(31)
-  t.is(await code(iss.login({ username: 'ankit', password: 'wrong password!!' })), 'ERR_IDENTITY_INVALID_CREDENTIALS')
+  t.is(await code(iss.login({ username: 'qa-user', password: 'wrong password!!' })), 'ERR_IDENTITY_INVALID_CREDENTIALS')
   now.advance(31)
-  t.is(await code(iss.login({ username: 'ankit', password: PASSWORD })), 'ERR_IDENTITY_LOGIN_THROTTLED', 'second lock is longer')
+  t.is(await code(iss.login({ username: 'qa-user', password: PASSWORD })), 'ERR_IDENTITY_LOGIN_THROTTLED', 'second lock is longer')
   now.advance(30)
-  t.ok(await iss.login({ username: 'ankit', password: PASSWORD }))
+  t.ok(await iss.login({ username: 'qa-user', password: PASSWORD }))
 })
 
 test('refresh rotates; reusing a refresh token revokes the session', async (t) => {
   const { iss, now } = await issuer(t)
-  await iss.upsertUser({ name: 'ankit', groups: ['a'], password: PASSWORD })
-  const first = await iss.login({ username: 'ankit', password: PASSWORD })
+  await iss.upsertUser({ name: 'qa-user', groups: ['a'], password: PASSWORD })
+  const first = await iss.login({ username: 'qa-user', password: PASSWORD })
   now.advance(60)
-  await iss.upsertUser({ name: 'ankit', groups: ['a', 'b'] })
+  await iss.upsertUser({ name: 'qa-user', groups: ['a', 'b'] })
   const second = await iss.refresh({ refreshToken: first.refreshToken })
   t.not(second.refreshToken, first.refreshToken)
   t.alike(claimsOf(second).groups, ['a', 'b'], 'claims are rebuilt from the current record')
@@ -74,8 +74,8 @@ test('refresh rotates; reusing a refresh token revokes the session', async (t) =
 
 test('concurrent refreshes of one token: both get the same successor, and the session lives on', async (t) => {
   const { iss, now } = await issuer(t)
-  await iss.upsertUser({ name: 'ankit', password: PASSWORD })
-  const { refreshToken } = await iss.login({ username: 'ankit', password: PASSWORD })
+  await iss.upsertUser({ name: 'qa-user', password: PASSWORD })
+  const { refreshToken } = await iss.login({ username: 'qa-user', password: PASSWORD })
   const [a, b] = await Promise.all([iss.refresh({ refreshToken }), iss.refresh({ refreshToken })])
   t.is(a.refreshToken, b.refreshToken, 'two tabs end up holding one refresh token')
   t.ok(iss.verify(a.accessToken) && iss.verify(b.accessToken))
@@ -85,8 +85,8 @@ test('concurrent refreshes of one token: both get the same successor, and the se
 
 test('a thief who refreshes first is caught: the victim shares the successor, and the next reuse revokes it all', async (t) => {
   const { iss, now } = await issuer(t)
-  await iss.upsertUser({ name: 'ankit', password: PASSWORD })
-  const stolen = (await iss.login({ username: 'ankit', password: PASSWORD })).refreshToken
+  await iss.upsertUser({ name: 'qa-user', password: PASSWORD })
+  const stolen = (await iss.login({ username: 'qa-user', password: PASSWORD })).refreshToken
 
   const thief = await iss.refresh({ refreshToken: stolen })
   now.advance(2)
@@ -103,8 +103,8 @@ test('a thief who refreshes first is caught: the victim shares the successor, an
 
 test('a reuse within the window, once the successor was itself used, is theft', async (t) => {
   const { iss, now } = await issuer(t)
-  await iss.upsertUser({ name: 'ankit', password: PASSWORD })
-  const first = await iss.login({ username: 'ankit', password: PASSWORD })
+  await iss.upsertUser({ name: 'qa-user', password: PASSWORD })
+  const first = await iss.login({ username: 'qa-user', password: PASSWORD })
   const second = await iss.refresh({ refreshToken: first.refreshToken })
   await iss.refresh({ refreshToken: second.refreshToken })
   now.advance(1)
@@ -113,8 +113,8 @@ test('a reuse within the window, once the successor was itself used, is theft', 
 
 test('the shared successor is stored sealed, never in the clear', async (t) => {
   const { iss, bee } = await issuer(t)
-  await iss.upsertUser({ name: 'ankit', password: PASSWORD })
-  const { refreshToken } = await iss.login({ username: 'ankit', password: PASSWORD })
+  await iss.upsertUser({ name: 'qa-user', password: PASSWORD })
+  const { refreshToken } = await iss.login({ username: 'qa-user', password: PASSWORD })
   const next = await iss.refresh({ refreshToken })
   const dump = []
   for await (const node of bee.createReadStream()) dump.push(node.value.toString())
@@ -132,12 +132,12 @@ test('a bound session counts a reuse from another caller key as theft, even with
 
 test('refresh tokens and sessions expire', async (t) => {
   const { iss, now } = await issuer(t, { issuer: { refreshTtlSec: 3600, familyTtlSec: 5000 } })
-  await iss.upsertUser({ name: 'ankit', password: PASSWORD })
-  const a = await iss.login({ username: 'ankit', password: PASSWORD })
+  await iss.upsertUser({ name: 'qa-user', password: PASSWORD })
+  const a = await iss.login({ username: 'qa-user', password: PASSWORD })
   now.advance(3601)
   t.is(await code(iss.refresh({ refreshToken: a.refreshToken })), 'ERR_IDENTITY_REFRESH_EXPIRED')
 
-  const b = await iss.login({ username: 'ankit', password: PASSWORD })
+  const b = await iss.login({ username: 'qa-user', password: PASSWORD })
   now.advance(3000)
   const c = await iss.refresh({ refreshToken: b.refreshToken })
   t.ok(c.refreshExpiresIn <= 2000, 'capped at the session lifetime')
@@ -147,8 +147,8 @@ test('refresh tokens and sessions expire', async (t) => {
 
 test('malformed and forged refresh tokens are invalid', async (t) => {
   const { iss } = await issuer(t)
-  await iss.upsertUser({ name: 'ankit', password: PASSWORD })
-  const { refreshToken } = await iss.login({ username: 'ankit', password: PASSWORD })
+  await iss.upsertUser({ name: 'qa-user', password: PASSWORD })
+  const { refreshToken } = await iss.login({ username: 'qa-user', password: PASSWORD })
   const [id] = refreshToken.split('.')
   for (const bad of [undefined, '', 'x', `${id}.${'A'.repeat(43)}`, `${'B'.repeat(22)}.${'A'.repeat(43)}`, `${refreshToken}.x`]) {
     t.is(await code(iss.refresh({ refreshToken: bad })), 'ERR_IDENTITY_REFRESH_INVALID')
@@ -168,6 +168,65 @@ test('password change, disabling and deletion end sessions', async (t) => {
     t.is(await code(iss.refresh({ refreshToken })), expected)
   }
   t.absent(await iss.deleteUser('nobody'))
+})
+
+// Hold the next sign-in inside scrypt, after it has read the user record.
+function holdNextHash (iss) {
+  let release
+  let entered
+  const gate = new Promise((resolve) => { release = resolve })
+  const inside = new Promise((resolve) => { entered = resolve })
+  const original = iss._hashSlot.bind(iss)
+  iss._hashSlot = async (fn) => {
+    iss._hashSlot = original
+    entered()
+    await gate
+    return original(fn)
+  }
+  return { inside, release }
+}
+
+test('a sign-in in flight when the password changes or the user is disabled creates no session', async (t) => {
+  const { iss } = await issuer(t)
+  for (const change of [
+    (i) => i.upsertUser({ name: 'u', password: 'another password!' }),
+    (i) => i.upsertUser({ name: 'u', disabled: true })
+  ]) {
+    await iss.upsertUser({ name: 'u', password: PASSWORD, disabled: false })
+    const hold = holdNextHash(iss)
+    const pending = code(iss.login({ username: 'u', password: PASSWORD }))
+    await hold.inside
+    await change(iss)
+    hold.release()
+    t.is(await pending, 'ERR_IDENTITY_INVALID_CREDENTIALS', 'the old password no longer opens a session')
+  }
+  let families = 0
+  for await (const node of iss.bee.createReadStream({ gte: 'subfam/user/u/', lt: 'subfam/user/u/\xff' })) if (node) families++
+  t.is(families, 0, 'no session was created')
+})
+
+test('a sign-in in flight survives an unrelated change to the user', async (t) => {
+  const { iss } = await issuer(t)
+  await iss.upsertUser({ name: 'u', password: PASSWORD, groups: ['a'] })
+  const hold = holdNextHash(iss)
+  const pending = iss.login({ username: 'u', password: PASSWORD })
+  await hold.inside
+  await iss.upsertUser({ name: 'u', groups: ['b'] })
+  hold.release()
+  const tokens = await pending
+  t.alike(claimsOf(tokens).groups, ['b'], 'the session carries the current record')
+})
+
+test('deletes take the same lock as upserts', async (t) => {
+  const { iss } = await issuer(t)
+  await iss.upsertUser({ name: 'u', password: PASSWORD })
+  await iss.upsertServiceAccount({ name: 'app:x', publicKey: generateCredential().publicKey })
+  const keys = []
+  const withLock = iss._withLock.bind(iss)
+  iss._withLock = (key, fn) => { keys.push(key); return withLock(key, fn) }
+  t.ok(await iss.deleteUser('u'))
+  t.ok(await iss.deleteServiceAccount('app:x'))
+  t.alike(keys, ['user:u', 'sa:app:x'])
 })
 
 test('password change, disabling, deletion and new groups refuse access tokens already issued', async (t) => {
@@ -386,4 +445,205 @@ test('a verifier built from the JWKS checks issuer and audience', async (t) => {
   t.exception(() => createVerifier({ jwks, audience: 'other', now: iss.now }).verify(accessToken), /ERR_IDENTITY_TOKEN_AUDIENCE/)
   t.exception(() => createVerifier({ jwks: { keys: [] }, now: iss.now }).verify(accessToken), /ERR_IDENTITY_TOKEN_KEY_UNKNOWN/)
   t.exception(() => createVerifier(), /ERR_IDENTITY_JWKS_REQUIRED/)
+})
+
+// ─── Delegated actor tokens ─────────────────────────────────────
+
+test('delegate: a short-lived token for the same user that only the named app may present', async (t) => {
+  const { iss, now } = await issuer(t, { issuer: { delegateTtlSec: 45 } })
+  const cred = generateCredential()
+  await iss.upsertServiceAccount({ name: 'app:ops-center', publicKey: cred.publicKey })
+  await iss.upsertUser({ name: 'alice', email: 'alice@example.com', groups: ['ops-team'], password: PASSWORD })
+  const { accessToken } = await iss.login({ username: 'alice', password: PASSWORD })
+
+  const d = await iss.delegate({ token: accessToken, to: 'app:ops-center' })
+  t.is(d.tokenType, 'Bearer')
+  t.is(d.expiresIn, 45)
+  t.absent(d.refreshToken, 'no refresh token')
+  const claims = iss.verify(d.accessToken, { presenter: 'app:ops-center' })
+  t.is(claims.sub, 'alice')
+  t.is(claims.kind, 'user')
+  t.is(claims.azp, 'app:ops-center')
+  t.is(claims.email, 'alice@example.com')
+  t.alike(claims.groups, ['ops-team'])
+  t.is(claims.ver, decodeJwt(accessToken).claims.ver, 'same token version as the operator')
+
+  t.exception(() => iss.verify(d.accessToken), /ERR_IDENTITY_TOKEN_BINDING/, 'refused at a front door (no presenter)')
+  t.exception(() => iss.verify(d.accessToken, { presenter: 'app:other' }), /ERR_IDENTITY_TOKEN_BINDING/, 'refused for another app')
+  t.exception(() => createVerifier({ jwks: iss.jwks(), now: iss.now }).verify(d.accessToken), /ERR_IDENTITY_TOKEN_BINDING/, 'refused by a JWKS verifier too')
+
+  now.advance(45 + 31) // past the TTL and the verifier's clock-skew allowance
+  t.exception(() => iss.verify(d.accessToken, { presenter: 'app:ops-center' }), /EXPIRED/, 'expires after the TTL')
+})
+
+test('delegate: never outlives the operator token', async (t) => {
+  const { iss, now } = await issuer(t)
+  const cred = generateCredential()
+  await iss.upsertServiceAccount({ name: 'app:ops-center', publicKey: cred.publicKey })
+  await iss.upsertUser({ name: 'alice', password: PASSWORD })
+  const { accessToken } = await iss.login({ username: 'alice', password: PASSWORD })
+  now.advance(590) // 10 s left on the operator's token
+  const d = await iss.delegate({ token: accessToken, to: 'app:ops-center' })
+  t.is(d.expiresIn, 10)
+  t.is(decodeJwt(d.accessToken).claims.exp, decodeJwt(accessToken).claims.exp)
+})
+
+test('delegate: refuses service-account, bound, delegated, expired and garbage tokens, and bad names', async (t) => {
+  const { iss, now } = await issuer(t)
+  const cred = generateCredential()
+  await iss.upsertServiceAccount({ name: 'app:ops-center', publicKey: cred.publicKey })
+  await iss.upsertUser({ name: 'alice', password: PASSWORD })
+  const user = (await iss.login({ username: 'alice', password: PASSWORD })).accessToken
+  const sa = (await iss.token({ assertion: createAssertion({ name: 'app:ops-center', privateKey: cred.privateKeyPem, now: iss.now }) })).accessToken
+  const bound = (await iss.token({ assertion: createAssertion({ name: 'app:ops-center', privateKey: cred.privateKeyPem, now: iss.now }), cnf: CALLER })).accessToken
+  const delegated = (await iss.delegate({ token: user, to: 'app:ops-center' })).accessToken
+
+  const to = 'app:ops-center'
+  t.is(await code(iss.delegate({ token: sa, to })), 'ERR_IDENTITY_DELEGATE_INVALID', 'a service account cannot be delegated')
+  t.is(await code(iss.delegate({ token: bound, to })), 'ERR_IDENTITY_DELEGATE_INVALID', 'nor a bound token')
+  t.is(await code(iss.delegate({ token: delegated, to })), 'ERR_IDENTITY_DELEGATE_INVALID', 'nor a delegated one')
+  t.is(await code(iss.delegate({ token: 'garbage', to })), 'ERR_IDENTITY_DELEGATE_INVALID')
+  t.ok((await iss.delegate({ token: user, to: 'app:ghost' })).accessToken, 'an account that does not exist yet: only it could present the token')
+  t.is(await code(iss.delegate({ token: user, to: 'Not A Name' })), 'ERR_IDENTITY_DELEGATE_INVALID', 'only to a service account name')
+  t.is(await code(iss.delegate({ token: user, to: 'gateway' })), 'ERR_IDENTITY_DELEGATE_INVALID', 'only to an app, not another service account')
+  t.is(await code(iss.delegate({ token: user })), 'ERR_IDENTITY_DELEGATE_INVALID')
+  now.advance(601) // expired, but within the verifier's clock-skew allowance
+  t.is(await code(iss.delegate({ token: user, to })), 'ERR_IDENTITY_DELEGATE_INVALID', 'no lifetime left to hand on')
+  now.advance(31)
+  t.is(await code(iss.delegate({ token: user, to })), 'ERR_IDENTITY_DELEGATE_INVALID', 'an expired token')
+})
+
+test('delegate: revoked with the operator (password change, disable, delete)', async (t) => {
+  const { iss } = await issuer(t)
+  const cred = generateCredential()
+  await iss.upsertServiceAccount({ name: 'app:ops-center', publicKey: cred.publicKey })
+  await iss.upsertUser({ name: 'alice', password: PASSWORD })
+  const { accessToken } = await iss.login({ username: 'alice', password: PASSWORD })
+  const d = await iss.delegate({ token: accessToken, to: 'app:ops-center' })
+  t.ok(iss.verify(d.accessToken, { presenter: 'app:ops-center' }))
+  await iss.upsertUser({ name: 'alice', password: 'another long password' })
+  t.exception(() => iss.verify(d.accessToken, { presenter: 'app:ops-center' }), /ERR_IDENTITY_TOKEN_REVOKED/)
+})
+
+// ─── Login throttle and hashing limits ─────────────────────────
+
+test('concurrent wrong guesses cannot exceed maxFailures per lock window', async (t) => {
+  const { iss } = await issuer(t, { issuer: { throttle: { maxFailures: 3, baseLockSec: 30, maxLockSec: 60 } } })
+  await iss.upsertUser({ name: 'qa-user', password: PASSWORD })
+
+  const codes = await Promise.all(Array.from({ length: 10 }, (_, i) => code(iss.login({ username: 'qa-user', password: `wrong-guess-${i}-xx` }))))
+  t.is(codes.filter((c) => c === 'ERR_IDENTITY_INVALID_CREDENTIALS').length, 3, 'only maxFailures guesses are checked')
+  t.is(codes.filter((c) => c === 'ERR_IDENTITY_LOGIN_THROTTLED').length, 7, 'the rest are refused before scrypt')
+  t.is(await code(iss.login({ username: 'qa-user', password: PASSWORD })), 'ERR_IDENTITY_LOGIN_THROTTLED', 'and the name is now locked')
+})
+
+test('after a lock expires a locked-out name gets one guess at a time', async (t) => {
+  const { iss, now } = await issuer(t, { issuer: { throttle: { maxFailures: 2, baseLockSec: 30, maxLockSec: 60 } } })
+  await iss.upsertUser({ name: 'qa-user', password: PASSWORD })
+  for (let i = 0; i < 2; i++) await code(iss.login({ username: 'qa-user', password: 'wrong-password-xx' }))
+  now.advance(31)
+  const codes = await Promise.all([1, 2, 3].map((i) => code(iss.login({ username: 'qa-user', password: `wrong-${i}-password-xx` }))))
+  t.alike(codes.sort(), ['ERR_IDENTITY_INVALID_CREDENTIALS', 'ERR_IDENTITY_LOGIN_THROTTLED', 'ERR_IDENTITY_LOGIN_THROTTLED'])
+})
+
+test('concurrent sign-ins share a bounded scrypt queue', async (t) => {
+  const { iss } = await issuer(t, { issuer: { hashing: { maxConcurrent: 1, maxQueued: 2 } } })
+  const names = ['u-one', 'u-two', 'u-three', 'u-four', 'u-five', 'u-six']
+  for (const name of names) await iss.upsertUser({ name, password: PASSWORD })
+  const results = await Promise.all(names.map((username) => code(iss.login({ username, password: PASSWORD }))))
+  t.is(results.filter((c) => c === null).length, 3, 'one running and two queued sign in')
+  t.is(results.filter((c) => c === 'ERR_IDENTITY_LOGIN_BUSY').length, 3, 'the rest are refused, not queued without bound')
+  t.is(iss._hashRunning, 0, 'every slot is released')
+  t.is(await code(iss.login({ username: 'u-one', password: PASSWORD })), null, 'and sign-in works again')
+})
+
+test('the throttle map stays bounded without evicting a live lockout', async (t) => {
+  const { iss, now } = await issuer(t, { issuer: { throttle: { maxFailures: 1, baseLockSec: 30, maxLockSec: 60 } } })
+  await code(iss.login({ username: 'victim', password: 'wrong-password-xx' }))
+  t.is(await code(iss.login({ username: 'victim', password: 'wrong-password-xx' })), 'ERR_IDENTITY_LOGIN_THROTTLED')
+
+  // Flood with names that failed once and are not locked (as if from random names).
+  for (let i = 0; i < 10050; i++) iss._failures.set(`n${i}`, { count: 0, until: 0, pending: 0, last: now() })
+  iss._pruneFailures()
+  t.ok(iss._failures.size <= 10000, `bounded (${iss._failures.size})`)
+  t.ok(iss._failures.has('victim'), 'the locked name survives')
+
+  // A long-expired lockout is pruned like any stale entry.
+  now.advance(3600)
+  for (let i = 0; i < 10050; i++) iss._failures.set(`m${i}`, { count: 0, until: 0, pending: 0, last: now() })
+  iss._pruneFailures()
+  t.absent(iss._failures.has('victim'), 'stale once its lock is long over')
+})
+
+test('a password stored with weaker scrypt parameters is re-hashed at sign-in', async (t) => {
+  const opened = await openBee(t)
+  const weak = await issuer(t, { ...opened, issuer: { scryptParams: { N: 1024, r: 8, p: 1 } } })
+  await weak.iss.upsertUser({ name: 'qa-user', password: PASSWORD })
+  const before = (await opened.bee.get('users/qa-user'))
+  const hashOf = (node) => JSON.parse(node.value.toString()).passwordHash
+
+  const strong = await issuer(t, { ...opened, issuer: { scryptParams: { N: 2048, r: 8, p: 1 } } })
+  await strong.iss.login({ username: 'qa-user', password: PASSWORD })
+  const after = hashOf(await opened.bee.get('users/qa-user'))
+  t.ok(hashOf(before).startsWith('scrypt$1024$'))
+  t.ok(after.startsWith('scrypt$2048$'), 'upgraded to the issuer parameters')
+  t.ok((await strong.iss.login({ username: 'qa-user', password: PASSWORD })).accessToken, 'and still signs in')
+})
+
+test('two sign-ins that both re-hash the same password both succeed', async (t) => {
+  const opened = await openBee(t)
+  const weak = await issuer(t, { ...opened, issuer: { scryptParams: { N: 1024, r: 8, p: 1 } } })
+  await weak.iss.upsertUser({ name: 'qa-user', password: PASSWORD })
+  const { iss } = await issuer(t, { ...opened, issuer: { scryptParams: { N: 2048, r: 8, p: 1 } } })
+
+  // Hold both password checks until both sign-ins have read the weak hash.
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const original = iss._hashSlot.bind(iss)
+  let held = 0
+  let bothInside
+  const inside = new Promise((resolve) => { bothInside = resolve })
+  iss._hashSlot = async (fn) => {
+    if (held < 2) {
+      if (++held === 2) bothInside()
+      await gate
+    }
+    return original(fn)
+  }
+  const first = iss.login({ username: 'qa-user', password: PASSWORD })
+  const second = iss.login({ username: 'qa-user', password: PASSWORD })
+  await inside
+  release()
+  const results = await Promise.allSettled([first, second])
+  t.alike(results.map((r) => r.status), ['fulfilled', 'fulfilled'], 'neither is refused by the other\'s re-hash')
+  t.absent(iss._failures.get('qa-user')?.count, 'and neither counts as a failed attempt')
+  const stored = JSON.parse((await opened.bee.get('users/qa-user')).value.toString()).passwordHash
+  t.ok(stored.startsWith('scrypt$2048$'), 'the hash was upgraded')
+})
+
+test('a sign-in refused as busy is not a failed attempt, so a flood cannot lock real users out', async (t) => {
+  const { iss } = await issuer(t, { issuer: { throttle: { maxFailures: 2, baseLockSec: 30, maxLockSec: 60 }, hashing: { maxConcurrent: 1, maxQueued: 0 } } })
+  await iss.upsertUser({ name: 'qa-user', password: PASSWORD })
+
+  // Hold the only slot so every attempt for qa-user is refused as busy.
+  let release
+  const held = iss._hashSlot(() => new Promise((resolve) => { release = resolve }))
+  for (let i = 0; i < 5; i++) {
+    t.is(await code(iss.login({ username: 'qa-user', password: PASSWORD })), 'ERR_IDENTITY_LOGIN_BUSY')
+  }
+  t.absent(iss._failures.has('qa-user'), 'no failure was recorded for the busy replies')
+  release()
+  await held
+
+  t.ok((await iss.login({ username: 'qa-user', password: PASSWORD })).accessToken, 'the user signs in once the server has room')
+})
+
+test('a store error before the password is checked does not count as a failure either', async (t) => {
+  const { iss } = await issuer(t, { issuer: { throttle: { maxFailures: 1, baseLockSec: 30, maxLockSec: 60 } } })
+  await iss.upsertUser({ name: 'qa-user', password: PASSWORD })
+  const realGet = iss._get.bind(iss)
+  iss._get = async () => { throw new Error('store down') }
+  await t.exception(iss.login({ username: 'qa-user', password: PASSWORD }), /store down/)
+  iss._get = realGet
+  t.ok((await iss.login({ username: 'qa-user', password: PASSWORD })).accessToken, 'not locked out by the outage')
 })

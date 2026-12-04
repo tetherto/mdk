@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
+import { fr } from 'date-fns/locale'
+
 import { DatePicker, DateRangePicker } from '../index'
 
 // February 2026 starts on a Sunday and spans four week rows; without fixedWeeks it draws 4
@@ -77,7 +79,7 @@ describe('DateRangePicker month', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: /03\/10\/2025/ }))
 
-    expect(caption()).toEqual(['March 2025', 'April 2025'])
+    expect(caption()).toEqual(['Mar 2025', 'Apr 2025'])
   })
 
   it('moves to a preset when it is clicked', () => {
@@ -94,7 +96,7 @@ describe('DateRangePicker month', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Pick range' }))
     fireEvent.click(screen.getByRole('button', { name: 'Summer' }))
 
-    expect(caption()).toEqual(['July 2025', 'August 2025'])
+    expect(caption()).toEqual(['Jul 2025', 'Aug 2025'])
   })
 })
 
@@ -112,5 +114,71 @@ describe('DateRangePicker default presets', () => {
     const [range] = onSelect.mock.calls[0] ?? []
     expect(range.from.toDateString()).toBe(sixDaysAgo.toDateString())
     expect(range.to.toDateString()).toBe(today.toDateString())
+  })
+})
+
+describe('DateRangePicker summary', () => {
+  it('counts whole calendar days, both ends included, whatever time each end carries', () => {
+    // A preset's end is "now", a clicked start is midnight; 20 to 26 Nov is still 7 days
+    const range = { from: new Date(2026, 10, 20, 18, 0), to: new Date(2026, 10, 26, 9, 30) }
+    render(<DateRangePicker placeholder="Pick range" selected={range} />)
+    fireEvent.click(screen.getByRole('button', { name: /11\/20\/2026/ }))
+
+    expect(screen.getByText('7 days selected')).toBeInTheDocument()
+  })
+})
+
+describe('DateRangePicker meta row', () => {
+  it('leaves the summary on its own without presets, and drops the row when it is empty', () => {
+    const range = { from: new Date(2026, 7, 4), to: new Date(2026, 7, 27) }
+    const { unmount } = render(<DateRangePicker selected={range} showPresets={false} />)
+    fireEvent.click(screen.getByRole('button', { name: /08\/04\/2026/ }))
+    const meta = document.querySelector('.mdk-date-picker__meta')
+    expect(meta?.children).toHaveLength(1)
+    expect(meta?.firstElementChild).toHaveClass('mdk-date-picker__summary')
+    unmount()
+
+    render(<DateRangePicker placeholder="Pick range" showPresets={false} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Pick range' }))
+    expect(document.querySelector('.mdk-date-picker__meta')).toBeNull()
+  })
+})
+
+describe('DateRangePicker footer', () => {
+  it('disables Clear Selection and Apply Range while nothing is picked', () => {
+    render(<DateRangePicker placeholder="Pick range" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Pick range' }))
+
+    expect(screen.getByRole('button', { name: 'Clear Selection' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Apply Range' })).toBeDisabled()
+  })
+})
+
+describe('Month captions', () => {
+  const captions = (): string[] =>
+    Array.from(document.querySelectorAll('.rdp-caption_label')).map((e) => e.textContent ?? '')
+
+  it('read "Feb 2026" in both pickers', () => {
+    render(<DatePicker placeholder="Pick" defaultMonth={FEBRUARY_2026} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Pick' }))
+
+    expect(captions()).toEqual(['Feb 2026'])
+  })
+
+  it("follow the picker's locale", () => {
+    render(<DateRangePicker placeholder="Pick range" defaultMonth={FEBRUARY_2026} locale={fr} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Pick range' }))
+
+    expect(captions()).toEqual(['févr. 2026', 'mars 2026'])
+  })
+})
+
+describe('DateRangePicker summary count', () => {
+  it('reads "1 day selected" for a single day', () => {
+    const day = new Date(2026, 10, 20)
+    render(<DateRangePicker selected={{ from: day, to: day }} />)
+    fireEvent.click(screen.getByRole('button', { name: /11\/20\/2026/ }))
+
+    expect(screen.getByText('1 day selected')).toBeInTheDocument()
   })
 })

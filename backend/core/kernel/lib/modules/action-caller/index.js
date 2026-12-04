@@ -137,6 +137,27 @@ class ActionCaller {
     return owned
   }
 
+  /**
+   * The devices an action call writes, for checking against spec.rbac.
+   *
+   * A device call writes its own device. A rack action is Worker-wide: it
+   * reboots, registers, updates or forgets on the Worker it runs on, so it
+   * writes every device that Worker holds. The id in a rack call comes from
+   * the caller's params (`rackActionId`) and only labels the call; checking
+   * it would let a caller allowed one device name that device and act on a
+   * whole Worker. A Worker holding no device yields [], which the caller
+   * checks as an unscoped write.
+   *
+   * @param {string} action
+   * @param {string} workerId
+   * @param {{ id: string }} call
+   * @returns {string[]}
+   */
+  writeTargets (action, workerId, call) {
+    if (!this.rackActions.has(action)) return [call.id]
+    return this._registry.devicesOf(workerId)
+  }
+
   _ownsDevice (workerId, deviceId) {
     const entry = this._registry.resolveWorkerForDevice(deviceId)
     return !!entry && entry.workerId === workerId

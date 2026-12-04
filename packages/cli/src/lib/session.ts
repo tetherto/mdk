@@ -109,6 +109,18 @@ function expired(message: string): Error {
 }
 
 /**
+ * Throws ERR_CLI_SESSION_EXPIRED, naming when it ran out, once the session's
+ * refresh token has expired. The one rule for "this session is over", shared by
+ * Kernel calls (sessionTokenSource) and `mdk whoami`. An expired access token
+ * alone does not count: it is renewed on the next call.
+ */
+export function assertSessionLive(session: Session, now: number): void {
+  if (now >= session.refreshExpiresAt) {
+    throw expired(`the session ran out on ${new Date(session.refreshExpiresAt).toISOString()}`);
+  }
+}
+
+/**
  * A token source for @tetherto/mdk-client from the session on disk.
  * `refresh` trades a refresh token with the issuer (`client.refreshToken`).
  */
@@ -123,7 +135,7 @@ export function sessionTokenSource(
       const session = readSession(projectDir);
       if (!session) throw expired('no session');
       if (!forceRenew && now() < session.expiresAt - RENEW_MARGIN_MS) return session.accessToken;
-      if (now() >= session.refreshExpiresAt) throw expired('the session ran out');
+      assertSessionLive(session, now());
       const res = await refresh(session.refreshToken);
       if ('error' in res) throw expired(res.error.split('\n')[0] ?? res.error);
       const next = sessionFrom(session.username, res, now());

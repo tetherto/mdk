@@ -3,7 +3,7 @@
 const test = require('brittle')
 const path = require('node:path')
 
-const { createModuleContext } = require('../../../../backend/core/mdk-worker/lib/module-context')
+const { createModuleContext } = require('@tetherto/mdk-worker/lib/module-context')
 
 const CONTRACT = '../../../../backend/core/agent/src/tools.js'
 const PLUGIN_DIR = path.join(__dirname, '..', '..', 'backend', 'mcp-plugins', 'site')

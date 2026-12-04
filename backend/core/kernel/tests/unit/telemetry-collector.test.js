@@ -682,3 +682,17 @@ test('telemetry - pullWorkers aggregate refuses hostile op names and bad nested 
   t.is(sends, 0, 'nothing was sent')
   t.alike(Object.getPrototypeOf((await tc.pullWorkers({ type: 'aggregate', workers: ['w1'], ops: SPEC_OPS })).ops), Object.prototype)
 })
+
+test('telemetry - a snapshot merge keeps only the devices bound to the worker that answered', async (t) => {
+  const tc = createCollector(snapshotWorkers(), (channel) => {
+    if (channel.id === 'c1') return snapshotResponse(channel)
+    // w2 also answers for w1's device, an unknown one and a `__proto__` key.
+    const devices = JSON.parse('{"wm003":{"hashrate":92},"wm001":{"hashrate":0},"ghost":{"hashrate":1},"__proto__":{"polluted":true}}')
+    return { payload: { devices, snapshotTs: 2000 } }
+  })
+
+  const result = await tc.pullWorkers({ type: 'snapshot', workers: ['w1', 'w2'] })
+  t.alike(result.devices, { wm001: { hashrate: 90 }, wm002: { hashrate: 91 }, wm003: { hashrate: 92 } })
+  t.is(Object.getPrototypeOf(result.devices), Object.prototype, 'no prototype was set from the payload')
+  t.absent(({}).polluted)
+})

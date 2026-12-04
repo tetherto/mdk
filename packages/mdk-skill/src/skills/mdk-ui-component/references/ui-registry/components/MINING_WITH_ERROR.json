@@ -1,0 +1,1 @@
+{"name":"MINING_WITH_ERROR","path":"src/domain/utils/container-layout.ts","description":"A miner that reports an error while still hashing — a state of its own, because it belongs to neither group it sits between","tier":"advanced","public":true,"category":"misc","domainContext":"mining-operations","props":[]}

@@ -18,7 +18,7 @@ const RULE_KEYS = ['resources', 'verbs', 'resourceNames'];
 const INSTALL_SCRIPTS = ['preinstall', 'install', 'postinstall'];
 // The app runtime's own rules (@tetherto/mdk-app-runtime lib/manifest.js): a
 // looser pattern here would pass a package the runtime then refuses to start.
-const ID_PATTERN = /^[a-z][a-z0-9]*(\.[a-z0-9][a-z0-9-]*)+$/;
+export const ID_PATTERN = /^[a-z][a-z0-9]*(\.[a-z0-9][a-z0-9-]*)+$/;
 const SEMVER_PATTERN =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
 
@@ -57,7 +57,16 @@ export interface ValidateAppOptions {
 }
 
 interface RouteTable {
-  routes: Array<{ id: string; handler: string; description?: unknown; permissions?: unknown; schema?: { body?: unknown }; http?: { requestBody?: unknown } }>;
+  routes: Array<{
+    id: string;
+    handler: string;
+    description?: unknown;
+    permissions?: unknown;
+    stream?: unknown;
+    path?: unknown;
+    schema?: { body?: unknown };
+    http?: { path?: unknown; description?: unknown; parameters?: unknown; requestBody?: unknown };
+  }>;
 }
 
 interface PluginLoader {
@@ -72,6 +81,7 @@ interface RouteTableValidation {
 
 interface AppRuntime {
   validateRouteTable(table: unknown, opts?: { strict?: boolean }): RouteTableValidation;
+  pathParams(path: unknown): string[];
 }
 
 // `ERR_X: /path text` from the schema, labelled with the file like the loader's own errors.
@@ -82,6 +92,9 @@ const labelled = (name: string, finding: string): string => {
 
 export const isMapping = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** A string with something besides whitespace: the test the reference generator applies to a description. */
+const nonEmpty = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
 
 const isNameList = (value: unknown): boolean =>
   Array.isArray(value) && value.length > 0 && value.every((s) => typeof s === 'string' && s !== '');
@@ -263,6 +276,67 @@ function requestBodySchema(route: RouteTable['routes'][number]): { schema: unkno
   return { schema, optional: requestBody.required !== true };
 }
 
+interface RouteTableSchema {
+  properties: { routes: { items: { properties: Record<string, unknown> } } };
+}
+
+let routeKeys: { route: string[]; http: string[] } | null = null;
+
+/** The keys a route and its `http` block may carry, read from the route-table schema so the two cannot drift. */
+function allowedRouteKeys(): { route: string[]; http: string[] } {
+  if (!routeKeys) {
+    const schema = require('@tetherto/mdk-app-runtime/mdk-plugin.schema.json') as RouteTableSchema;
+    const route = schema.properties.routes.items.properties;
+    const http = route.http as { properties: Record<string, unknown> };
+    routeKeys = { route: Object.keys(route), http: Object.keys(http.properties) };
+  }
+  return routeKeys;
+}
+
+/**
+ * Route keys the loader and MCP never read: a misplaced key (`parameters` or
+ * `requestBody` beside `http` rather than in it) passes every other check, yet
+ * the route's MCP tool then has no inputs for them and the handler runs without
+ * them. Path params and http.parameters that do not match are reported too.
+ */
+function routeShapeWarnings(name: string, route: RouteTable['routes'][number]): string[] {
+  const warnings: string[] = [];
+  // Checked here rather than as additionalProperties in the route-table schema:
+  // a schema finding cannot say that an http key belongs under http, which is
+  // the usual mistake.
+  const { route: allowed, http: httpKeys } = allowedRouteKeys();
+  for (const key of Object.keys(route)) {
+    if (allowed.includes(key)) continue;
+    const hint = httpKeys.includes(key) ? `it belongs under http (http.${key})` : `allowed: ${allowed.join(', ')}`;
+    warnings.push(`${name}: route "${route.id}" has unknown key "${key}", which the Gateway and its MCP tool ignore (${hint})`);
+  }
+  // A stream route produces no MCP tool, and its params reach only its handler.
+  if (route.stream === true) return warnings;
+  const http = isMapping(route.http) ? route.http : {};
+  const declared = new Set(
+    (Array.isArray(http.parameters) ? http.parameters : [])
+      .filter((p): p is Record<string, unknown> => isMapping(p) && p.in === 'path' && typeof p.name === 'string')
+      .map((p) => p.name as string),
+  );
+  // The loader's own fallback: an empty http.path reads the flat path.
+  const { pathParams } = require('@tetherto/mdk-app-runtime') as AppRuntime;
+  const templated = pathParams(http.path || route.path);
+  for (const param of templated) {
+    if (declared.has(param)) continue;
+    warnings.push(
+      `${name}: route "${route.id}" path param "${param}" is not declared in http.parameters, so its MCP tool has no "${param}" input and the handler runs with params.${param} undefined ` +
+        `(add { "in": "path", "name": "${param}", "required": true, "schema": { "type": "string" } })`,
+    );
+  }
+  for (const param of declared) {
+    if (templated.includes(param)) continue;
+    warnings.push(
+      `${name}: route "${route.id}" declares path param "${param}" in http.parameters, but its path has no {${param}}, so its MCP tool takes a "${param}" input that no Gateway request carries`,
+    );
+  }
+  return warnings;
+}
+
 function checkRouteTable(dir: string, errors: string[], warnings: string[]): { routes: number; pluginDir: string | null } {
   const name = ROUTE_TABLES.find((candidate) => existsSync(join(dir, candidate)));
   if (!name) {
@@ -292,8 +366,13 @@ function checkRouteTable(dir: string, errors: string[], warnings: string[]): { r
   const { routes } = table as RouteTable;
   for (const route of routes) {
     checkModule(dir, pluginDir, route.handler, `${name}: route "${route.id}" handler`, errors);
-    if (typeof route.description !== 'string' || !route.description.trim()) {
-      warnings.push(`${name}: route "${route.id}" has no description, so its API reference shows Purpose as "Not declared" and its MCP tool falls back to the app's description`);
+    warnings.push(...routeShapeWarnings(name, route));
+    if (!nonEmpty(route.description)) {
+      // The reference generator falls back to http.description; the MCP tool reads only the top-level field.
+      const httpDescription = isMapping(route.http) ? route.http.description : undefined;
+      warnings.push(nonEmpty(httpDescription)
+        ? `${name}: route "${route.id}" has no top-level description, so its MCP tool falls back to the app's description (the API reference uses http.description)`
+        : `${name}: route "${route.id}" has no description, so its API reference shows Purpose as "Not declared" and its MCP tool falls back to the app's description`);
     }
     // Read only by an authVerifier: spec.rbac, which mdk run always enforces, decides who may call a route.
     if (route.permissions !== undefined) {
@@ -338,6 +417,10 @@ export function validateApp(dir: string, opts: ValidateAppOptions = {}): AppVali
   if (manifest !== undefined) {
     checkManifest(manifest, pkg, errors);
   }
+  const id = isMapping(manifest) && typeof manifest.id === 'string' ? manifest.id : undefined;
+  if (id?.startsWith('com.example.')) {
+    warnings.push(`${APP_MANIFEST}: "id" ${id} is the scaffold placeholder; set your own reverse-DNS id (mdk create app --id) before publishing`);
+  }
 
   const { routes, pluginDir } = checkRouteTable(dir, errors, warnings);
   const main = isMapping(manifest) ? manifest.main : undefined;
@@ -347,7 +430,6 @@ export function validateApp(dir: string, opts: ValidateAppOptions = {}): AppVali
 
   const ui = existsSync(join(dir, 'ui'));
   if (ui) {
-    const id = isMapping(manifest) && typeof manifest.id === 'string' ? manifest.id : undefined;
     const check = checkAppUi(dir, { id, runContract: opts.runUiContract });
     errors.push(...check.errors);
     warnings.push(...check.warnings);

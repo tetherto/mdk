@@ -15,8 +15,8 @@ optional overlay mode, and item-click + active-item highlighting.
 | `expanded` | Optional | `boolean` | - | Controlled expanded state |
 | `header` | Optional | `React.ReactNode` | - | Header content (e.g. logo, app name) |
 | `onClose` | Optional | `VoidFunction` | - | Called when the backdrop or ESC closes |
-| `onExpandedChange` | Optional | `((expanded: boolean) => void)` | - | Setter for the expanded state |
-| `onItemClick` | Optional | `((item: SidebarMenuItem) => void)` | - | Item-click handler |
+| `onExpandedChange` | Optional | `(expanded: boolean) => void` | - | Setter for the expanded state |
+| `onItemClick` | Optional | `(item: SidebarMenuItem) => void` | - | Item-click handler |
 | `overlay` | Optional | `boolean` | `false` | Show as fixed overlay with backdrop |
 | `visible` | Optional | `boolean` | `true` | Hide entirely without unmounting |
 <!-- END GENERATED: props -->

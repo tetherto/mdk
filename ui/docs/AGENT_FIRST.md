@@ -123,7 +123,7 @@ Every public export carries a small set of structured JSDoc tags:
 are hidden from the registry entirely.
 
 The full contract — including paste-ready templates and the error
-catalogue the CI gate emits — lives in
+catalog the CI gate emits — lives in
 [`../packages/react-devkit/AGENT_READY.md`](../packages/react-devkit/AGENT_READY.md).
 
 ### 2. `dist/registry.json` (the discovery surface)
@@ -537,12 +537,29 @@ manifests and controller contract.
 The frontend only requires that app to honour two ends of a redirect:
 
 - a **start endpoint** at `${VITE_OAUTH_BASE_URL}/oauth/google`, which
-  `<SignInGoogleButton>` navigates to;
-- a **return redirect** to the frontend carrying the token as
-  `?authToken=<jwt>` — `http://localhost:3030/?authToken=…` on the MDK UI
-  Shell default port. `gatewayRedirectAuth()`'s `bootstrap`, run by
-  `MdkProvider` on mount, captures it and scrubs it from the address bar;
-  `useTokenPolling` then refreshes it before it expires.
+  `<SignInGoogleButton>` navigates to. It arrives with a one-time
+  `?state=<nonce>` that MDK generated;
+- a **return redirect** to the frontend carrying the token *and that same
+  nonce*: `?authToken=<jwt>&state=<nonce>` —
+  `http://localhost:3030/?authToken=…&state=…` on the MDK UI Shell default
+  port. `gatewayRedirectAuth()`'s `bootstrap`, run by `MdkProvider` on mount,
+  checks the nonce against the one this tab is waiting for, then captures the
+  token and scrubs both from the address bar; `useTokenPolling` refreshes it
+  before it expires.
+
+  **Echo `state` back unchanged or the token is refused.** Accepting a token
+  that no sign-in asked for is login CSRF: any link could put an operator
+  inside the sender's session. `gatewayRedirectAuth({ requireState: false })`
+  disables the check while you add it, and reopens the hole while set.
+
+  Note this is not a straight forward of the query parameter. The `state` you
+  send on to Google is your own CSRF defence for that leg and has to stay
+  yours, so carry MDK's nonce across the hop separately — a cookie on the
+  callback path, say — and attach it on the final redirect to the UI.
+
+  If your Google sign-in instead ends in an httpOnly refresh cookie and no
+  token on the URL, you want `passwordAuth()`, not this provider: there is no
+  callback token to verify, and none of the above applies.
 
 Everything else — which provider, where the client id and secret live, who
 counts as an allowed user — is your app's business.
@@ -587,8 +604,10 @@ npm run dev
 
 Open `http://localhost:3030`. On the no-sign-in path the shell renders
 straight away. With sign-in wired, click **Sign in with Google** and use an
-account your identity app allows: you land back at `/?authToken=…`, the FE
-extracts the token, strips it from the URL, and shows the shell.
+account your identity app allows: you land back at `/?authToken=…&state=…`,
+the FE checks the nonce, extracts the token, strips both from the URL, and
+shows the shell. If you land back without `state`, the console says so and you
+stay signed out — your identity app is dropping the parameter.
 
 ## Known limitation — no data without miners
 

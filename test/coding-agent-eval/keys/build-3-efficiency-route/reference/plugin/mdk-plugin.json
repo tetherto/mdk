@@ -1,0 +1,14 @@
+{
+  "name": "efficiency",
+  "version": "0.1.0",
+  "description": "MDK app: hall mining efficiency from every miner's hashrate and power.",
+  "routes": [
+    {
+      "id": "efficiency.fleet",
+      "description": "Per-miner and hall efficiency in J/TH, with the miners that did not answer.",
+      "handler": "./controllers/fleet.js",
+      "safety": "read-only",
+      "http": { "method": "GET", "path": "/api/efficiency/fleet" }
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { validateApp } from './app-package.js';
 import { addAppToStackFile } from './app-scaffold.js';
@@ -12,6 +12,10 @@ import { resolveProjectPackageDir } from './runtime.js';
 import { shortName, toAppName } from './spec.js';
 import type { StackFileUpdate } from './scaffold.js';
 import { addWorkerToStackFile } from './worker-scaffold.js';
+import { catalogWorkerForSource } from './catalog.js';
+import { hasExampleConfig, readExampleConfig, type ExampleConfig } from './worker-example-config.js';
+import { SMOKE_CONFIG_FILE } from './worker-smoke.js';
+import { DEFAULT_TELEMETRY_POLL_INTERVAL_MS } from './worker-telemetry.js';
 import { validateWorker } from './worker-package.js';
 
 export type PackageKind = 'app' | 'worker';
@@ -26,6 +30,18 @@ export interface AddPackageOptions {
   name?: string;
   /** Run `npm install` (default: true). A GitHub source needs it to learn the package name. */
   install?: boolean;
+  /**
+   * A worker: read `devices[].opts` from the package's own example config.
+   * That runs one file from the package. Unset, it runs for a package on disk
+   * (`path`) and for a first-party catalog worker, never for any other npm or
+   * GitHub package; `true` asks for it, `false` refuses it.
+   */
+  seedDeviceOpts?: boolean;
+  /**
+   * A worker: declare a package already on disk at this path instead of
+   * installing one. npm is not involved and `mdk.yaml` references it by path.
+   */
+  path?: string;
   /** An app whose requested Kernel access changed: replace its role in spec.rbac with the new request. */
   acceptPermissions?: boolean;
   /** An app whose requested Kernel access changed: keep its role in spec.rbac as it is. */
@@ -48,6 +64,18 @@ export interface AddPackageResult {
   stackFile?: StackFileUpdate;
   /** A worker without a bundled mock needs its `devices[].opts` filled in. */
   needsDeviceOpts?: boolean;
+  /** Declared from disk with `--path`: npm was not involved at all. */
+  declaredByPath?: boolean;
+  /** A worker whose contract sets no sweep interval: the one written into its `mdk.yaml` config. */
+  seededPollIntervalMs?: number;
+  /**
+   * A worker: the `devices[].opts` keys its own example config contributed
+   * (`blanked` when their values were emptied), or why it could not be read.
+   * Absent for a package that ships no example config at all.
+   */
+  exampleDeviceOpts?: { keys: string[]; blanked: boolean } | { error: string };
+  /** A worker from npm or GitHub that ships an example config which was not run, since nobody asked (`--seed-opts`). */
+  seedSkipped?: boolean;
   /** An app: what install did to its role in spec.rbac (see GrantAction), and its service account. */
   grant?: GrantSummary;
   /** An app: its service-account credential in this instance (`.mdk/credentials`), never in the package. */
@@ -60,7 +88,7 @@ const fail = (message: string, extra: Partial<AddPackageResult> = {}): AddPackag
   ...extra,
 });
 
-function readDependencies(dir: string): Record<string, string> {
+export function readDependencies(dir: string): Record<string, string> {
   try {
     const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
       dependencies?: Record<string, string>;
@@ -82,7 +110,7 @@ function installedName(before: Record<string, string>, after: Record<string, str
  * A third-party package's install scripts would run before it is validated, and
  * a range would let the next install pick a version nobody checked.
  */
-const ADD_INSTALL_ARGS = ['--ignore-scripts', '--save-exact'];
+export const ADD_INSTALL_ARGS = ['--ignore-scripts', '--save-exact'];
 
 const MANIFESTS = ['package.json', 'package-lock.json'];
 
@@ -104,7 +132,7 @@ function asWritten(original: string, value: unknown): string {
  * the lockfile has none to copy. If either write fails, both files are put back
  * as npm left them (bare spec, still consistent), and undefined is returned.
  */
-function pinGitCommit(dir: string, name: string): string | undefined {
+export function pinGitCommit(dir: string, name: string): string | undefined {
   const pkgFile = join(dir, 'package.json');
   const lockFile = join(dir, 'package-lock.json');
   let pkgText: string;
@@ -182,6 +210,70 @@ function listedAppName(dir: string, reference: string): string | undefined {
 }
 
 /**
+ * `mdk add worker --path <dir>`: declares a Worker package that is already on
+ * disk, with the same validation, the same example-config seeding and the same
+ * `mdk.yaml` entry as an installed one — the step the guide used to ask
+ * operators to write by hand.
+ *
+ * npm is not involved: the package stays where it is and `mdk.yaml` references
+ * it by path, so there is no dependency to record and nothing to restore.
+ */
+function addWorkerFromPath(opts: AddPackageOptions, raw: string): AddPackageResult {
+  const packageDir = resolve(opts.dir, raw);
+  if (!existsSync(join(packageDir, 'package.json'))) {
+    return fail(`No package.json in ${packageDir}. --path takes the Worker package's own directory.`);
+  }
+
+  let packageName: string;
+  try {
+    packageName = (JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8')) as { name?: string }).name ?? '';
+  } catch (error) {
+    return fail(`Could not read ${join(packageDir, 'package.json')}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!packageName) return fail(`${join(packageDir, 'package.json')} has no "name".`);
+
+  // `mdk run` resolves a relative reference against the project directory, so
+  // store it that way: an absolute path would not survive moving the project.
+  const rel = relative(resolve(opts.dir), packageDir).split(sep).join('/');
+  const reference = rel && !rel.startsWith('..') ? `./${rel}` : rel || '.';
+
+  const { errors, telemetryPollIntervalMs } = validateWorker(packageDir);
+  if (errors.length) {
+    return fail(`${reference} is not a valid worker; mdk.yaml was not changed.`, { errors, packageName, reference });
+  }
+
+  const instanceName = toAppName(opts.name?.trim() || shortName(packageName));
+  const mock = detectMockModule(packageDir);
+  const seededPollIntervalMs = telemetryPollIntervalMs === undefined ? DEFAULT_TELEMETRY_POLL_INTERVAL_MS : undefined;
+  const example =
+    opts.seedDeviceOpts !== false && hasExampleConfig(packageDir) ? readExampleConfig(packageDir) : undefined;
+  const { update, deviceOptKeys, deviceOptsBlanked } = addWorkerToStackFile(opts.dir, instanceName, reference, {
+    mock,
+    telemetryPollIntervalMs: seededPollIntervalMs,
+    exampleConfig: example?.ok ? example.config : undefined,
+  });
+  if (update === 'name-taken') {
+    return fail(
+      `spec.workers already has a worker named "${instanceName}" with another package; mdk.yaml was not changed. ` +
+        'Pick another name with --name.',
+      { packageName, reference, instanceName, stackFile: update },
+    );
+  }
+  return {
+    ok: true,
+    packageName,
+    reference,
+    instanceName,
+    stackFile: update,
+    needsDeviceOpts: !mock,
+    installed: false,
+    declaredByPath: true,
+    ...(update === 'added' && seededPollIntervalMs !== undefined ? { seededPollIntervalMs } : {}),
+    ...(update === 'added' ? exampleDeviceOptsReport(deviceOptKeys, deviceOptsBlanked, example) : {}),
+  };
+}
+
+/**
  * `mdk add app|worker <source>`: installs the package from npm or GitHub, checks it is a
  * valid app or worker, and registers it in `mdk.yaml`. `package.json` is updated by npm
  * itself, and restored if the package is refused. `mdk.yaml` is only touched once the
@@ -193,9 +285,11 @@ export function addPackage(opts: AddPackageOptions): AddPackageResult {
     return fail(`No mdk.yaml in ${opts.dir}. Run \`mdk onboard\` first, or pass --dir <project>.`);
   }
 
+  if (opts.path !== undefined) return addWorkerFromPath(opts, opts.path);
+
   let source;
   try {
-    source = parseSource(opts.source);
+    source = parseSource(opts.source, opts.kind);
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));
   }
@@ -235,7 +329,8 @@ export function addPackage(opts: AddPackageOptions): AddPackageResult {
   }
 
   const app = opts.kind === 'app' ? validateApp(packageDir) : undefined;
-  const errors = app ? app.errors : validateWorker(packageDir).errors;
+  const worker = app ? undefined : validateWorker(packageDir);
+  const errors = app ? app.errors : worker!.errors;
   if (errors.length) {
     return refuse(`${reference} is not a valid ${opts.kind}; mdk.yaml was not changed.`, {
       errors,
@@ -305,7 +400,27 @@ export function addPackage(opts: AddPackageOptions): AddPackageResult {
   }
 
   const mock = detectMockModule(packageDir);
-  const { update } = addWorkerToStackFile(opts.dir, instanceName, reference, { mock });
+  // A contract that declares its own interval keeps it: the vendor picked what the
+  // device tolerates, and the in-repo Workers alone span 30 s to 5 min. Only a
+  // contract with none gets a seed, so the Worker polls and the series exists.
+  const seededPollIntervalMs =
+    worker!.telemetryPollIntervalMs === undefined ? DEFAULT_TELEMETRY_POLL_INTERVAL_MS : undefined;
+  // The package's own example config is the only machine-readable statement of
+  // what its plugin reads per device — no contract carries a config schema. It
+  // costs a child process, so skip it when the operator asked us not to run the
+  // package's code, and when there is nothing to read.
+  // Installed from npm or GitHub, the package is third-party code until shown
+  // otherwise: its smoke.config.js runs only when asked (--seed-opts) or when
+  // its source is a first-party catalog worker's. Judged by the source given,
+  // not `packageName`: a GitHub repo chooses that name itself.
+  const seedInstalled = opts.seedDeviceOpts === true || (opts.seedDeviceOpts === undefined && !!catalogWorkerForSource(source));
+  const example = seedInstalled && hasExampleConfig(packageDir) ? readExampleConfig(packageDir) : undefined;
+  const seedSkipped = !seedInstalled && opts.seedDeviceOpts === undefined && hasExampleConfig(packageDir);
+  const { update, deviceOptKeys, deviceOptsBlanked } = addWorkerToStackFile(opts.dir, instanceName, reference, {
+    mock,
+    telemetryPollIntervalMs: seededPollIntervalMs,
+    exampleConfig: example?.ok ? example.config : undefined,
+  });
   if (update === 'name-taken') {
     return refuse(
       `spec.workers already has a worker named "${instanceName}" with another package; mdk.yaml was not changed. ` +
@@ -313,7 +428,37 @@ export function addPackage(opts: AddPackageOptions): AddPackageResult {
       { packageName, reference, instanceName, stackFile: update },
     );
   }
-  return { ok: true, packageName, reference, instanceName, stackFile: update, needsDeviceOpts: !mock, installed: install, commit };
+  return {
+    ok: true,
+    packageName,
+    reference,
+    instanceName,
+    stackFile: update,
+    needsDeviceOpts: !mock,
+    installed: install,
+    commit,
+    ...(update === 'added' && seededPollIntervalMs !== undefined ? { seededPollIntervalMs } : {}),
+    ...(update === 'added' ? exampleDeviceOptsReport(deviceOptKeys, deviceOptsBlanked, example) : {}),
+    ...(update === 'added' && seedSkipped ? { seedSkipped } : {}),
+  };
+}
+
+/**
+ * What to tell the operator about the example config: the keys it contributed,
+ * or — only when the package shipped one and it could not be read — why not. A
+ * package without one says nothing, since most third-party packages do not ship
+ * one and a note on every add would be noise.
+ */
+function exampleDeviceOptsReport(
+  keys: string[] | undefined,
+  blanked: boolean | undefined,
+  example: ExampleConfig | undefined,
+): Pick<AddPackageResult, 'exampleDeviceOpts'> {
+  if (keys?.length) return { exampleDeviceOpts: { keys, blanked: !!blanked } };
+  if (example && !example.ok && example.error !== `no ${SMOKE_CONFIG_FILE}`) {
+    return { exampleDeviceOpts: { error: example.error } };
+  }
+  return {};
 }
 
 /**

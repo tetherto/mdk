@@ -35,3 +35,5 @@ full-width layout. Forwards refs and all native `<button>` attributes.
 - `aria-busy` is set when `loading` is true
 - When `loading` is true the inner spinner is the only child; `icon` and
   `children` are hidden.
+- `variant="ghost"` is bare: no box, padding or control height, light text that turns orange on hover. An icon-only
+  ghost button is the icon itself, at 16px, e.g. an expand toggle in a `ChartContainer` header.

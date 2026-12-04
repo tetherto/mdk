@@ -55,7 +55,7 @@ export function useMinerRows(miners: Miner[], { search, family, status, containe
         (family === ALL || r.family === family) &&
         (status === ALL || r.status === status) &&
         (container === ALL || r.container === container) &&
-        (!q || [r.code, r.deviceId, r.workerId, r.container].some((v) => v?.toLowerCase().includes(q))),
+        (!q || [r.code, r.deviceId, r.workerId, r.container, r.pdu].some((v) => v?.toLowerCase().includes(q))),
     );
   }, [rows, search, family, status, container]);
 

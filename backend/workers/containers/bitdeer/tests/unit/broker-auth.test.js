@@ -193,3 +193,32 @@ test('validateCredentials rejects malformed maps', (t) => {
     t.exception(() => validateCredentials(bad), /ERR_MQTT_CREDENTIALS_INVALID/, JSON.stringify(bad))
   }
 })
+
+test('the mock logs in with its mqttCredentials and is refused without them', async (t) => {
+  const mockServer = require('../../mock/server')
+  const creds = { [CID]: { username: 'u1', password: 'p1' } }
+  const { aedes, port } = await startBroker(t, { credentials: creds })
+  const seen = delivered(aedes, [`${CID}RunningInfo`], 500)
+  const quiet = console.error
+  console.error = () => {}
+  t.teardown(() => { console.error = quiet })
+
+  const start = (opts) => {
+    const mock = mockServer.createServer({ host: '127.0.0.1', port, containerId: CID, model: 'm56', ...opts })
+    t.teardown(() => mock.exit())
+    return mock
+  }
+  const refused = (mock) => new Promise((resolve) => mock.server.once('error', resolve))
+  const good = start({ mqttCredentials: creds })
+  const wrong = start({ username: 'u1', password: 'nope' })
+  const wrongErr = refused(wrong)
+  const anonymous = start({})
+  const anonymousErr = refused(anonymous)
+
+  t.ok(/Bad username or password/i.test((await wrongErr).message), 'a wrong password is refused by the broker')
+  t.ok(/Bad username or password|Not authorized/i.test((await anonymousErr).message), 'an anonymous mock is refused by the broker')
+  t.ok((await seen()).includes(`${CID}RunningInfo`), 'telemetry from the logged-in mock reaches the broker')
+  t.ok(good.server.connected, 'the mock with the right credentials is connected')
+  t.absent(wrong.server.connected, 'the mock with a wrong password stays disconnected')
+  t.absent(anonymous.server.connected, 'the anonymous mock stays disconnected')
+})

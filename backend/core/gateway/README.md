@@ -25,10 +25,10 @@ With an authority, which is a Kernel or a Gateway credential and what `mdk run` 
 ## HTTP API overview
 
 The Gateway declares no application routes of its own. Every REST route it serves comes from one of these sources, all wired in
-[`http.node.wrk.js`](workers/http.node.wrk.js):
+[`http.node.wrk.js`](workers/http.node.wrk.js) onto the Gateway's own Fastify server, [`lib/http-server.js`](lib/http-server.js):
 
-| Source | How it arrives | Set it up |
-|--------|----------------|-----------|
+| Source                      | How it arrives                   | Set it up                        |
+|-----------------------------|----------------------------------|----------------------------------|
 | Sign-in routes | `/auth/*`, registered when the Gateway has an authority. The [Gateway HTTP API reference](docs/http-api.md) is generated from the route objects it registers | Give the Gateway a Kernel ([Kernel connection](#kernel-connection)), then [create the first operator](../../../docs/guides/security/create-the-first-operator.md) to sign in as |
 | Apps | Every app the stack declares in `spec.apps[]`, or that you pass as `apps`, and nothing else. Mounted under `/apps/<name>` unless the app sets `mount` | [Create an app](../../../docs/guides/gateway/apps.md#create-an-app), then [declare and mount it](../../../docs/guides/gateway/apps.md#declare-and-mount-it) |
 | `additionalRoutes` | Raw Fastify route objects you pass to `startGateway()` | [Raw Fastify routes](#raw-fastify-routes) |
@@ -63,8 +63,8 @@ identity reaches the app as `req._info`, and app code never sees credentials it 
 call, and the wait for a stream's response head, is bounded by the [`appTimeoutMs` option](#app-forwarding) (default `60000`);
 past it the Gateway answers `504` `ERR_APP_RUNTIME_TIMEOUT`. A client that disconnects first aborts its call: while the runtime connection is
 still opening the request is never sent, and a stream's channel is closed so the controller's response emits `close`. A `cache`
-route is cached under the app name, route id, and the named request fields (plus a hash of the caller's identity on an `auth: true`
-route), and is not aborted, since waiting requests share it.
+route is cached under the app name, route id, and the named request fields (plus a hash of the caller's identity on a route checked against
+`spec.rbac` or marked `auth: true`), and is not aborted, since waiting requests share it.
 
 A stream route's body is held at the Gateway while the HTTP client reads it, up to the [`maxStreamBufferBytes` option](#app-forwarding)
 per stream (default `16777216`, 16 MiB). A client that falls further behind gets a truncated response: the status and headers are
@@ -81,31 +81,37 @@ The Gateway has no push channel — clients poll its HTTP routes for updates.
 
 ## Configuration
 
-Config files are written to `opts.root/config/facs/` by `startGateway()`. Example files ship in `backend/core/gateway/config/facs/*.example`.
+Config files are written to `opts.root/config/` by `startGateway()`. Example files ship in `backend/core/gateway/config/**/*.example`.
 Edit the generated files to persist your changes across restarts. `./setup-config.sh` seeds the active files from those examples;
 an existing file is left alone so local edits survive a re-run, and `-f` overwrites it.
 
-| File | Controls |
-|------|---------|
-| `httpd.config.json` | Fastify HTTP server options |
-| `store.config.json` | Hyperbee store path; the store holds identity seeds only |
-| `net.config.json` | IP assignment (DHCP facility) |
-| `logging.config.json` | Log level, format |
+| File                     | Controls                                                               |
+|--------------------------|------------------------------------------------------------------------|
+| `common.json`            | The HTTP server (`host`, `staticRootPath`), the hardening options below, logging verbosity (`debug`) and timeouts |
+| `facs/store.config.json` | Hyperbee store path; the store holds identity seeds only |
+| `facs/net.config.json`   | IP assignment (DHCP facility) |
+| `facs/logging.config.json` | Log level, format |
+
+The HTTP port is the worker's `port` (`startGateway({ port })`, or `--port`). The bind address is `host`: the worker ctx
+(`--host`) first, then `common.json`, then `h0.host` in a `config/facs/httpd.config.json` left from an older Gateway, which is
+still read but no longer written. Unset, Fastify binds `localhost`. `startGateway({ httpd: { h0: { host } } })` still works and
+writes that `host` to `common.json`.
 
 HTTP hardening is read from `startGateway()` options first, then from `common.json`, then from the defaults below. A
 custom `authVerifier` is a function, so only `startGateway()` (or a programmatic worker `ctx`) can pass one. There are no
 built-in verifiers. `staticRootPath` is the exception: the worker reads it from `common.json` only, so set it there or
 through `startGateway({ common })`, as for the [app forwarding options](#app-forwarding).
 
-| Option | Default | Effect |
-|--------|---------|--------|
-| `authVerifier` | none | Without an authority only: `async (request, route) => identity \| false`. Runs for every `auth: true` route; see [security model](#security-model) |
-| `allowedHosts` | `[]` | Extra `Host` values served, as `name` (any port) or `name:port`. `localhost`, `127.0.0.1`, and `[::1]` on the bound port, plus a specific bind address, are always allowed. `["*"]` turns the check off |
-| `trustProxy` | `false` | Fastify `trustProxy`. Behind a proxy you control, set the proxy's address or subnet (`"10.0.0.1"`, `"10.0.0.0/8"`, or a list): the client IP is then the `X-Forwarded-For` entry that proxy added. `true` trusts every hop, so a client chooses its own IP (and its rate-limit bucket), `X-Forwarded-Host` and `X-Forwarded-Proto`; it is safe only behind a proxy that replaces all three headers with values it sets itself, and the Gateway warns at boot that a client can set its own IP. A hop count (`1`, or `--trust-proxy 1`) is refused with `ERR_GATEWAY_TRUST_PROXY_INVALID`, since Fastify treats it as trusting no proxy. `--trust-proxy` is the standalone worker's flag; under `mdk run`, set `spec.gateway.config.trustProxy` |
+| Option         | Default | Effect                                                                 |
+|----------------|---------|------------------------------------------------------------------------|
+| `authVerifier` | none    | Without an authority only: `async (request, route) => identity \| false`. Runs for every `auth: true` route; see [security model](#security-model) |
+| `allowUnauthenticated` | `false` | Local tests only. A Gateway that mounts apps with neither an authority nor an `authVerifier` checks no caller, and refuses to start ([`ERR_GATEWAY_AUTH_REQUIRED`](#boot-and-wiring-errors)) unless this is `true` |
+| `allowedHosts` | `[]`    | Extra `Host` values served, as `name` (any port) or `name:port`. `localhost`, `127.0.0.1`, and `[::1]` on the bound port, plus a specific bind address, are always allowed. `["*"]` turns the check off |
+| `trustProxy`   | `false` | Fastify `trustProxy`. Behind a proxy you control, set the proxy's address or subnet (`"10.0.0.1"`, `"10.0.0.0/8"`, or a list): the client IP is then the `X-Forwarded-For` entry that proxy added. `true` trusts every hop, so a client chooses its own IP (and its rate-limit bucket), `X-Forwarded-Host` and `X-Forwarded-Proto`; it is safe only behind a proxy that replaces all three headers with values it sets itself, and the Gateway warns at boot that a client can set its own IP. A hop count (`1`, or `--trust-proxy 1`) is refused with [`ERR_GATEWAY_TRUST_PROXY_INVALID`](#boot-and-wiring-errors), since Fastify treats it as trusting no proxy. `--trust-proxy` is the standalone worker's flag; under `mdk run`, set `spec.gateway.config.trustProxy` |
 | `bodyLimit` | `1048576` | Largest request body in bytes; a larger one gets `413` |
 | `rateLimit` | `{ max: 300, timeWindow: "1 minute" }` | [`@fastify/rate-limit`](https://github.com/fastify/fastify-rate-limit) options, keyed by client IP; `false` disables |
 | `helmet` | Helmet defaults without `upgrade-insecure-requests` | [`@fastify/helmet`](https://github.com/fastify/fastify-helmet) options; `false` disables |
-| `staticRootPath` | unset | Directory served at `GET /*` (with `index.html` for unknown paths). Must be an absolute path: a relative one stops the Gateway at start with `FST_STATIC_INVALID_OPTION`. Static serving is off unless you set it. Read from `common.json` only, never from a top-level `startGateway()` option |
+| `staticRootPath` | unset | Directory served at `GET /*` (with `index.html` for unknown paths). Dotfiles and dot-directories (`.env`, `.git/`) are never served. Must be an absolute path: a relative one stops the Gateway at start with `FST_STATIC_INVALID_OPTION`. Static serving is off unless you set it. Read from `common.json` only, never from a top-level `startGateway()` option |
 
 ```js
 await startGateway({
@@ -133,10 +139,10 @@ only, not from a top-level `startGateway()` option. Every way of setting them wr
   `maxStreamBufferBytes` applies only to the Gateway's HTTP stream routes.
 - Edit `common.json` directly. `./setup-config.sh` seeds it from `common.json.example`, which carries both values.
 
-| Option | Default | Effect |
-|--------|---------|--------|
-| `appTimeoutMs` | `60000` | Milliseconds allowed for an app's reply on a non-stream route, or for a stream's response head. Past it the Gateway answers `504` `ERR_APP_RUNTIME_TIMEOUT` |
-| `maxStreamBufferBytes` | `16777216` (16 MiB) | Bytes of unread body the Gateway holds per stream. Past it the connection closes after the response head and the Gateway logs `ERR_APP_STREAM_OVERFLOW` at `warn`. When omitted, the Gateway passes nothing and the [runtime client](../app-runtime/README.md#client-api) applies its own 16 MiB cap |
+| Option         | Default | Effect                                                                 |
+|----------------|---------|------------------------------------------------------------------------|
+| `appTimeoutMs` | `60000` | Milliseconds allowed for an app's reply on a non-stream route, or for a stream's response head. Past it the Gateway answers `504` [`ERR_APP_RUNTIME_TIMEOUT`](docs/http-api.md#errors-on-every-app-route) |
+| `maxStreamBufferBytes` | `16777216` (16 MiB) | Bytes of unread body the Gateway holds per stream. Past it the connection closes after the response head and the Gateway logs [`ERR_APP_STREAM_OVERFLOW`](../app-runtime/README.md#errors-in-the-client-library) at `warn`. When omitted, the Gateway passes nothing and the [runtime client](../app-runtime/README.md#client-api) applies its own 16 MiB cap |
 
 Both take a positive integer; a digit string (`"60000"`) is accepted, and an omitted or `null` value means the default.
 Anything else fails boot with `ERR_GATEWAY_APP_TIMEOUT_INVALID` or `ERR_GATEWAY_STREAM_BUFFER_INVALID`.
@@ -174,10 +180,8 @@ On a private DHT, pass `bootstrap` and `dhtHost` to `startGateway()` (`ctx.kerne
 facility, its Kernel client, and its client to app runtimes. The [private DHT guide](../../../docs/guides/deployment/private-dht.md)
 covers the whole stack.
 
-Kernel's allowlist (`hrpc.whitelist`) is fail-closed: empty admits nobody, so [each app runtime's Kernel public key must be admitted
-before the connection is accepted](../kernel/README.md#caller-admission-and-authorization). A runtime writes that key to its `kernelKeyFile`;
-`mdk run` points it into the trusted-keys dir, where the Kernel admits it. It is derived from a seed persisted in the runtime's store,
-so it survives restarts. `startGateway({ kernel })` from `@tetherto/mdk-core` also admits the Gateway's own DHT key (`status.rpcClientKey`)
+Kernel admits no caller by default, so [each app runtime's Kernel public key must be admitted](../mdk/README.md#trust-and-admission)
+before the connection is accepted. `startGateway({ kernel })` from `@tetherto/mdk-core` also admits the Gateway's own DHT key (`status.rpcClientKey`)
 on an in-process Kernel and publishes it to the trusted-keys dir for same-machine Kernels and Workers.
 
 ## Security model
@@ -203,9 +207,12 @@ on an in-process Kernel and publishes it to the trusted-keys dir for same-machin
   decision, reason, role, policyVersion }`, including `unauthenticated` refusals and sign-in attempts at `POST /auth/login` and
   `POST /auth/token`.
 - **The identity, never the token, reaches app code**: the runtime receives `{ kind, sub, email, groups }` as `req._info`;
-  `authorization`, `proxy-authorization`, and `cookie` headers are stripped. A signed-in user's access token travels beside the
-  request as its `actor`, which the runtime sends only to the Kernel through `req.mdk`, so the Kernel verifies the user and checks
-  their rules as well as the app's. A call the Kernel refuses with `ERR_KERNEL_ACTION_FORBIDDEN` reaches HTTP as `403`; the
+  `authorization`, `proxy-authorization`, and `cookie` headers are stripped. A signed-in user's access token never leaves the
+  Gateway: the request's `actor` is that token delegated to the app's service account `app:<name>` (`auth.delegate`), which lives
+  a minute at most, is refused by the Gateway and the MCP server, and is accepted by the Kernel only as the actor of a call that
+  app makes. The runtime sends it only to the Kernel through `req.mdk`, so the Kernel verifies the user and checks their rules as
+  well as the app's. A custom `authority` must implement `delegate(token, to)`, or requests from signed-in users answer `503`
+  `ERR_GATEWAY_ACTOR_UNAVAILABLE`; a request is never forwarded as the app alone in the user's place. A call the Kernel refuses with `ERR_KERNEL_ACTION_FORBIDDEN` reaches HTTP as `403`; the
   [controller status rule](docs/http-api.md#errors-on-every-app-route) gives the status of any other refusal.
 - **Sign-in routes**: the `/auth` routes proxy the Kernel's token issuer. [Each route's inputs, response statuses, and error
   codes](docs/http-api.md), with full schemas in its [`openapi.json`](docs/openapi.json), are generated from the route objects the
@@ -224,7 +231,11 @@ Without an authority (a Gateway started with neither a Kernel nor a credential),
   reaches the controller as `req._info` ([auth and permissions](../../../docs/guides/gateway/apps.md#auth-and-permissions))
 - **There is no built-in verifier**: an `authVerifier` given by name (the removed `"loopback"`) is refused at boot with
   `ERR_GATEWAY_AUTH_VERIFIER_INVALID`
-- **Routes without `"auth": true` are open**: any caller that passes the Host check reaches them, with `req._info` set to `{}`
+- **Routes without `"auth": true` are open**: any caller that passes the Host check reaches them, with `req._info` set to `{}`.
+  The Gateway lists them in a warning at boot
+- **Apps need a guard**: a Gateway that mounts apps with neither an authority nor an `authVerifier` refuses to start with
+  `ERR_GATEWAY_AUTH_REQUIRED`, which also names a `kernelKey` given without the `gatewayCredential` that builds the authority.
+  `allowUnauthenticated: true` starts it anyway, for a local test
 
 Whichever path applies:
 
@@ -249,14 +260,11 @@ not marked `auth: true` keeps one shared entry per key
   key to every runtime, written to `gatewayKeyFile` (and `status.appClientKey`) and derived from a seed at
   `<root>/identity/seedRuntimeClient` (`0600`), so it survives restarts. The key file is replaced atomically with mode `0644`
   in a directory created `0700`, since runtimes refuse an allowed-key file that is group/other-writable or owned by another user
-- **Static files**: static serving goes through `@fastify/static`, which `@tetherto/svc-facs-httpd@2.0.1` pins to `^9`. That range carries
-  GHSA-8pvw-jcv7-9cmj and GHSA-83w8-p2f5-377r. Add the override in [Known dependency advisory](#known-dependency-advisory) to your
-  app, or leave `staticRootPath` unset in production and serve the UI from a separate web server or proxy
-- **Kernel connection security**: the HRPC connection is an encrypted Noise channel. Kernel's HRPC firewall is fail-closed: each app
-  runtime's Kernel public key (its `kernelKeyFile`, stable across restarts) must be admitted (`hrpc.whitelist`, `kernel.allowKey()`, or
-  the trusted-keys dir). Workers that app clients call directly must allow the same key (`allowedKeys`).
-  See [Kernel Transport](../kernel/README.md#transports) and the `auth-whitelist` example
-  for the key exchange pattern
+- **Static files**: static serving goes through `@fastify/static`, which this package depends on directly; it is off unless
+  `staticRootPath` is set. Dotfiles are never served, and the rate limit covers static files and the `index.html` 404 page
+- **Kernel connection security**: the HRPC connection is an encrypted Noise channel. Each app runtime's Kernel public key
+  must be [admitted to the Kernel](../mdk/README.md#trust-and-admission). The [Kernel transport](../kernel/README.md#transports)
+  and the [`auth-allowlist` example](../../../examples/mvp-site/backend/auth-allowlist.example.js) show the key exchange
 - Connecting admits a caller and grants it nothing: Kernel checks the access token on every request an app runtime sends and judges it
   against `spec.rbac`
 - Human and AI callers reach the same routes on the same terms: a user and a service account are checked against the same
@@ -264,32 +272,8 @@ not marked `auth: true` keeps one shared entry per key
 
 ## Known dependency advisory
 
-A fresh install of `@tetherto/mdk-gateway` (and of `@tetherto/mdk-core` and `@tetherto/mdk-mcp`, which depend on it) resolves
-`@fastify/static@9.x` through `@tetherto/svc-facs-httpd@2.0.1`. `npm audit` then reports one high advisory
-(GHSA-8pvw-jcv7-9cmj, GHSA-83w8-p2f5-377r) on `@fastify/static`, and moderate ones on the packages that pull it in. The
-vulnerable code runs only when `staticRootPath` is set; static serving is off by default.
-
-The fix needs a `svc-facs-httpd` release on `@fastify/static ^10.1.2`. Until then, add an override to your app's **root**
-`package.json`. npm applies `overrides` only from the project being installed, so this package cannot set it for you:
-
-```json
-{
-  "overrides": {
-    "@fastify/static": "^10.1.2"
-  }
-}
-```
-
-Then reinstall and confirm:
-
-```bash
-npm install
-npm ls @fastify/static     # @fastify/static@10.x under @tetherto/svc-facs-httpd
-npm audit --omit=dev       # no @fastify/static advisory
-```
-
-`svc-facs-httpd` uses `@fastify/static` only through `register(...)` with `root`, `prefix` and `constraints`, plus `reply.sendFile`
-for the 404 page, and these work unchanged on 10.x. Remove the override once a `svc-facs-httpd` release requires `^10`.
+The Gateway runs its own Fastify server and depends on `fastify` and `@fastify/static` directly, on releases clear of
+GHSA-8pvw-jcv7-9cmj and GHSA-83w8-p2f5-377r. An app needs no root `overrides` entry for `fastify` or `@fastify/static`.
 
 ## Extend the Gateway
 
@@ -314,7 +298,7 @@ The Gateway forwards no service account's token, so for a service account `req.m
 The plugins MDK ships run the same way, only when a stack declares them; nothing auto-registers.
 
 The [Gateway apps guide](../../../docs/guides/gateway/apps.md) covers the authoring steps and the controller contract, and the
-[supported apps reference](../../../docs/reference/supported-apps.md) lists which apps ship and where they live. Every route-table
+[supported apps reference](../../../docs/reference/apps/supported-apps.md) lists which apps ship and where they live. Every route-table
 field is in the [route-table field reference](../app-runtime/docs/route-table-fields.md). The loader enforces the fields checked
 "Always" at boot; the rest are checked by `mdk validate app` and CI. [What the loader throws](#errors) is linked from here.
 
@@ -351,31 +335,31 @@ which throws on the first problem. Its codes are listed in app-runtime's
 ### Boot and wiring errors
 
 The Gateway throws these codes while it starts or while its modules load, before it serves a request. The option codes belong to
-the [hardening options](#configuration) and the [app forwarding options](#app-forwarding).
+the [hardening options](#configuration). The [app forwarding options](#app-forwarding) and `localAuthority()` are checked by
+app-runtime, whose [Gateway helper errors](../app-runtime/README.md#errors-in-the-gateway-helpers) list their codes.
 
-| Code                                   | Fires when                                                                                   | Fix                                                      |
-| -------------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `ERR_HTTP_PORT_INVALID`                | The HTTP worker starts with no `port`                                                        | Pass a port                                              |
-| `ERR_GATEWAY_AUTH_VERIFIER_INVALID`    | `authVerifier` is a name, such as the removed `"loopback"`, or any other value that is not a function | Pass a function, or remove `authVerifier`                |
-| `ERR_GATEWAY_ALLOWED_HOSTS_INVALID`    | `allowedHosts` is neither an array nor a comma-separated string, or an entry or the bind address is not `name` or `name:port` | Fix the entry the message names                          |
-| `ERR_GATEWAY_TRUST_PROXY_INVALID`      | `trustProxy` is a hop count: a number or a digit string                                      | Give the proxy's address or CIDR                         |
-| `ERR_GATEWAY_BODY_LIMIT_INVALID`       | `bodyLimit` is not a positive integer or a digit string                                      | Pass the limit in bytes                                  |
-| `ERR_GATEWAY_APP_TIMEOUT_INVALID`      | `appTimeoutMs` is set and is not a positive integer or a digit string                        | Pass milliseconds, or omit it for the default            |
-| `ERR_GATEWAY_STREAM_BUFFER_INVALID`    | `maxStreamBufferBytes` is set and is not a positive integer or a digit string                | Pass bytes, or omit it for the default                   |
-| `ERR_GATEWAY_AUTHORITY_KERNEL_INVALID` | `localAuthority()` is called with anything but a started `KernelManager`                     | Start the Kernel before passing it                       |
-| `ERR_NO_PLUGIN_CONTEXT`                | [`@tetherto/mdk-gateway/plugin`](plugin.js) is required outside a loaded plugin, such as a controller required directly in a test | Load the plugin through an app runtime                   |
-| `ERR_AUTH_ROUTE_STATUS_UNKNOWN`        | A sign-in route in [`auth-routes.js`](workers/lib/auth-routes.js) declares an error whose status, given or looked up from its code, is not an integer | Give the code an integer status                          |
+| Code                                 | Fires when                            | Fix                   |
+| ------------------------------------ | ------------------------------------- | --------------------- |
+| `ERR_HTTP_PORT_INVALID`              | The HTTP worker starts with no `port` | Pass a port      |
+| `ERR_GATEWAY_AUTH_REQUIRED`          | Apps are mounted but there is no authority (`kernel`, `kernelKey` with `gatewayCredential`, or `authority`) and no `authVerifier` | Give the Gateway an authority or an `authVerifier`; `allowUnauthenticated: true` only for a local test |
+| `ERR_GATEWAY_ON_READY_INVALID`       | A plugin context's `onReady` is called with something that is not a function | Pass a function |
+| `ERR_GATEWAY_AUTH_VERIFIER_INVALID`  | `authVerifier` is a name, such as the removed `"loopback"`, or any other value that is not a function | Pass a function, or remove `authVerifier` |
+| `ERR_GATEWAY_ALLOWED_HOSTS_INVALID`  | `allowedHosts` is neither an array nor a comma-separated string, or an entry or the bind address is not `name` or `name:port` | Fix the entry the message names |
+| `ERR_GATEWAY_TRUST_PROXY_INVALID`    | `trustProxy` is a hop count: a number or a digit string | Give the proxy's address or CIDR |
+| `ERR_GATEWAY_BODY_LIMIT_INVALID`     | `bodyLimit` is not a positive integer or a digit string | Pass the limit in bytes  |
+| `ERR_GATEWAY_HTTPD_CONFIG_INVALID`   | A `config/facs/httpd.config.json` in the Gateway's root (or its `<env>.` or `.js` variant) cannot be loaded or parsed | Fix the file, or delete it and set the bind address as `host` in `common.json` |
+| `ERR_NO_PLUGIN_CONTEXT`              | [`@tetherto/mdk-gateway/plugin`](plugin.js) is required outside a loaded plugin, such as a controller required directly in a test | Load the plugin through an app runtime |
+| `ERR_AUTH_ROUTE_STATUS_UNKNOWN`      | A sign-in route in [`auth-routes.js`](workers/lib/auth-routes.js) declares an error whose status, given or looked up from its code, is not an integer | Give the code an integer status                          |
 
 ### Decision log reasons
 
-The `authz` line the Gateway [logs for every decision](#security-model) carries a `reason` that the HTTP caller never receives:
-the caller gets `401 ERR_AUTH_UNAUTHORIZED` or `403 ERR_AUTH_FORBIDDEN`. A Gateway whose Kernel runs in another process sets two
-reasons itself.
+A refused sign-in (`auth.login`) logs `subDigest`, the first 16 hex characters of the SHA-256 of the submitted user name,
+instead of the name: a password typed into the username field never reaches the log, and repeated failures for one name
+still share a value to alert on. An allowed sign-in logs the name as `sub`.
 
-| Code                                   | Fires when                                                                                   | Fix                                                      |
-| -------------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `ERR_RBAC_POLICY_STALE`                | No policy poll has succeeded for `maxStaleMs` (60 s by default), so every request is denied  | Restore the Gateway's connection to the Kernel           |
-| `ERR_IDENTITY_TOKEN_REVOKED`           | A token's subject is missing from the Gateway's copy of the token versions, or its `ver` is not the current one, after one extra poll | Refresh, or sign in again                                |
+The `authz` line the Gateway [logs for every decision](#security-model) carries a `reason` that the HTTP caller never receives:
+the caller gets `401 ERR_AUTH_UNAUTHORIZED` or `403 ERR_AUTH_FORBIDDEN`. A Gateway whose Kernel runs in another process decides
+with app-runtime's `remoteAuthority()`, which sets [two reasons of its own](../app-runtime/README.md#errors-in-the-gateway-helpers).
 
 Every other `ERR_*` reason comes from the package that made the decision: identity's
 [access token verification](../identity/README.md#access-token-verification) codes on a `401`, and the RBAC package's
@@ -385,24 +369,37 @@ Every other `ERR_*` reason comes from the package that made the decision: identi
 
 ```text
 gateway/
+├── plugin.js                     # @tetherto/mdk-gateway/plugin: the per-plugin context a plugin file requires
+├── worker.js                     # bfx-svc-boot-js worker CLI
+├── setup-config.sh               # Copies config/*.example to real config files
+├── lib/
+│   └── http-server.js            # The Fastify server: plugins, hooks, routes, static files, error handler, close
 ├── workers/
-│   ├── http.node.wrk.js          # WrkServerHttp — Fastify worker, mounts app routes
+│   ├── http.node.wrk.js          # WrkServerHttp — boots the server, mounts app routes
 │   └── lib/
+│       ├── auth-routes.js        # /auth/* sign-in routes, through the Kernel's token issuer
+│       ├── authority.js          # Re-exports the authority from @tetherto/mdk-app-runtime
+│       ├── authz.js              # Per-route access control against the spec.rbac in force
 │       ├── plugin-loader.js      # Re-exports @tetherto/mdk-app-runtime's manifest loader
 │       ├── plugin-adapter.js     # Converts app routes to Fastify handlers that forward to the runtime, applies caching
 │       ├── plugin-gateway.js     # Builds a plugin's context ({ config }), for the MCP server
 │       ├── security.js           # authVerifier hook, Host allowlist, hardening defaults
+│       ├── shared-responses.js   # The responses the Gateway and app runtime answer on every app route
+│       ├── logger.js             # One log destination for Fastify and every plugin's logger
 │       ├── constants.js
 │       ├── utils.js
 │       └── server/lib/           # cachedRoute.js and send200.js, used by the adapter
 ├── config/
-│   └── facs/                     # Example config files (*.json.example)
+│   ├── common.json.example       # HTTP server and hardening options
+│   └── facs/                     # net and store facility examples (*.json.example)
 ├── db/                           # Local store directory (identity seeds)
+├── docs/                         # openapi.json and http-api.md, generated by npm run generate:api-reference
 └── tests/
+    ├── fixtures/                 # echo-app and shared helpers
     ├── unit/lib/                 # One suite per lib module
     └── integration/
         ├── api.test.js           # HTTP route tests
-        └── app-forwarding.test.js # The Gateway against real app runtimes
+        └── workers/              # Test subclass of WrkServerHttp
 ```
 
 ## Next steps
@@ -411,7 +408,7 @@ gateway/
 - [Secure the site](../../../docs/guides/security/index.md): admit this Gateway to Kernel and lock down the fleet
 - [Add routes with apps](../../../docs/guides/gateway/apps.md)
 - [Look up the sign-in routes](docs/http-api.md): each route's inputs, response statuses and error codes, generated from the route objects the Gateway registers
-- Browse the [supported apps reference](../../../docs/reference/supported-apps.md)
+- Browse the [supported apps reference](../../../docs/reference/apps/supported-apps.md)
 - See a complete [worked example](../../../examples/mvp-site/README.md)
 - Browse the [`startGateway()` options](../mdk/README.md)
 - Reach MDK over MCP — run the standalone [`@tetherto/mdk-mcp`](../mcp/README.md) process (`mdk run mcp`), which derives

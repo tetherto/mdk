@@ -4,7 +4,8 @@
 
 /**
  * Standard component size variants
- * Used by Button, Badge, Checkbox, Switch, Radio, Spinner, Indicator, EmptyState, Pagination
+ * Used by Button, Badge, Checkbox, Switch, Radio, Spinner, Indicator, EmptyState, Pagination,
+ * Select, MultiSelect, DropdownMenu and MdkWordmark
  */
 export type ComponentSize = 'sm' | 'md' | 'lg'
 

@@ -6,11 +6,14 @@
  * Opens a Hyperbee via hp-svc-facs-store and creates named sub-databases
  * for each Kernel concern:
  * - registry: Worker Registry (workerId → worker mapping)
+ * - deviceMetadata: the device metadata each Worker declared (workerId → schema and values)
  * - capabilities: Worker capability schemas (mdk-contract.json per worker)
  * - commandWal: Write-Ahead Log for Command State Machine
  * - rbac: the spec.rbac in force and its apply history (@tetherto/mdk-rbac PolicyStore)
  * - identity: users, service accounts, signing keys and sessions (@tetherto/mdk-identity TokenIssuer)
  * - commandLog: write-command log (every command.request attempt and outcome)
+ * - actionAuthz: per approval action, the principals spec.rbac allowed to push
+ *   or approve it, re-checked against the policy in force when it executes
  *
  * Note: Telemetry storage is intentionally NOT here.
  * Workers own their own telemetry storage per HLD §4.3.1.
@@ -37,11 +40,13 @@ async function createStores (storeFactory) {
   await db.ready()
 
   const registry = db.sub('kernel-registry')
+  const deviceMetadata = db.sub('kernel-device-metadata')
   const capabilities = db.sub('ork-capabilities')
   const commandWal = db.sub('kernel-command-wal')
   const rbac = db.sub('kernel-rbac')
   const identity = db.sub('kernel-identity')
   const commandLog = db.sub('kernel-command-log')
+  const actionAuthz = db.sub('kernel-action-authz')
 
   const actionApproverDb = storeFactory.getBee(
     { name: ACTION_APPROVER_DB }
@@ -51,11 +56,13 @@ async function createStores (storeFactory) {
   return {
     db,
     registry,
+    deviceMetadata,
     capabilities,
     commandWal,
     rbac,
     identity,
     commandLog,
+    actionAuthz,
     actionApprover: actionApproverDb,
 
     async close () {

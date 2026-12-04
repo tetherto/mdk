@@ -27,7 +27,7 @@ Form primitives built on react-hook-form. Use with a `useForm()` instance.
 
 | Prop | Status | Type / Options | Default | Description |
 |------|--------|----------------|---------|-------------|
-| `checkboxProps` | Optional | `({ checked?: CheckedState; defaultChecked?: CheckedState; disabled?: boolean; size?: CheckboxSize; color?: ComponentColor; radius?: BorderRadius; className?: string; indicatorClassName?: string; onCheckedChange?: ((checked: CheckedState) =>… /* see source */` | - | - |
+| `checkboxProps` | Optional | `{ checked?: CheckedState; defaultChecked?: CheckedState; disabled?: boolean; size?: CheckboxSize; color?: ComponentColor; radius?: BorderRadius; className?: string; indicatorClassName?: string; onCheckedChange?: ((checked: CheckedState) =>… /* see source */` | - | - |
 | `description` | Optional | `string` | - | - |
 | `label` | Optional | `string` | - | - |
 | `layout` | Optional | `"row" \| "column"` | - | - |
@@ -109,7 +109,7 @@ Form primitives built on react-hook-form. Use with a `useForm()` instance.
 | `description` | Optional | `string` | - | - |
 | `label` | Optional | `string` | - | - |
 | `placeholder` | Optional | `string` | - | - |
-| `textAreaProps` | Optional | `(Omit<TextAreaProps, "ref"> & React.RefAttributes<HTMLTextAreaElement>)` | - | - |
+| `textAreaProps` | Optional | `Omit<TextAreaProps, "ref"> & React.RefAttributes<HTMLTextAreaElement>` | - | - |
 
 ### `FormRadioOption`
 

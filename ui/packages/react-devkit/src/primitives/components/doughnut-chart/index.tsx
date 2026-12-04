@@ -5,6 +5,7 @@ import { cn } from '../../utils'
 import { colorWithAlpha } from '../../utils/chart-options'
 import { buildChartTooltip } from '../../utils/chart-tooltip'
 import type { ChartTooltipConfig } from '../../utils/chart-tooltip'
+import type { ReactNode } from 'react'
 import {
   forwardRef,
   lazy,
@@ -74,6 +75,12 @@ export type DoughnutChartProps = {
    * @default 0
    */
   minSliceAngle?: number
+  /**
+   * Shown in the ring when the legend has hidden every slice that has a value, so the chart
+   * does not go blank. `null` shows nothing
+   * @default 'All slices hidden'
+   */
+  allHiddenMessage?: ReactNode
   /** Formats slice values in the built-in legend and default tooltip (default: raw number). */
   formatValue?: (value: number) => string
   /** Additional class for the root element */
@@ -110,6 +117,7 @@ export const DoughnutChart = forwardRef<HTMLDivElement, DoughnutChartProps>(
       tooltip: tooltipConfig,
       formatValue,
       minSliceAngle = 0,
+      allHiddenMessage = 'All slices hidden',
       className,
     },
     ref,
@@ -208,6 +216,10 @@ export const DoughnutChart = forwardRef<HTMLDivElement, DoughnutChartProps>(
       }))
     }, [])
 
+    // The legend has switched off every slice that would draw, leaving an empty ring
+    const allHidden =
+      data.some((_d, i) => hiddenItems[i]) && data.every((d, i) => hiddenItems[i] || !(d.value > 0))
+
     const legendEl = (
       <div className="mdk-doughnut-chart__legend">
         {data.map((item, i) => {
@@ -254,6 +266,11 @@ export const DoughnutChart = forwardRef<HTMLDivElement, DoughnutChartProps>(
         <Suspense fallback={null}>
           <DoughnutCanvas ref={chartRef} data={chartData} options={mergedOptions} />
         </Suspense>
+        {allHidden && allHiddenMessage !== null && (
+          <div className="mdk-doughnut-chart__all-hidden" role="status">
+            {allHiddenMessage}
+          </div>
+        )}
       </div>
     )
 

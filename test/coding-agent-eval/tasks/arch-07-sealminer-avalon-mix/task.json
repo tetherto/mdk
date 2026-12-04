@@ -1,0 +1,12 @@
+{
+  "id": "arch-07-sealminer-avalon-mix",
+  "kind": "architecture",
+  "group": "unmeasured",
+  "timeLimitMinutes": 15,
+  "output": "answer.json",
+  "publicInterfaces": [
+    "docs: guides/deployment/benchmark-results",
+    "skill: mdk-site-sizing",
+    "workers catalog"
+  ]
+}

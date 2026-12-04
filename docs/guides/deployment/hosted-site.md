@@ -36,9 +36,6 @@ listener port to open between MDK processes; what each host needs is UDP reachab
 | Devices  | Other containers, meters, sensors | Vendor API port, vendor authentication                                    | From the owning Worker only                    |
 | Devices  | Pool APIs                 | HTTPS outbound                                                                    | From the pool Worker only                      |
 
-Docker ports published by `startServices()` bind `127.0.0.1` unless `host` is set, so a containerised stack exposes nothing to
-the backend network by accident.
-
 ## What MDK can and cannot do here
 
 MDK can:
@@ -53,8 +50,6 @@ MDK can:
   ([write-command log][write-command-log])
 - Admit callers to each Worker by key (`allowedKeys`, fail-closed) ([Worker allowlist][worker-allowlist])
 - Admit Workers to Kernel by key (`discovery.workerKeys`, fail-closed)
-- Restrict the device addresses a Worker may register to a CIDR allowlist, `conf.thing.allowedAddressCidrs`
-  ([device addresses][device-addresses])
 - Serve the Gateway only to known `Host` names, rate limit by client IP, cap body size and send Helmet headers
 - Expose only read-only tools over MCP by default, require each agent's own access token on `/mcp`, and bind MCP to loopback
   with no option to do otherwise
@@ -152,7 +147,7 @@ model never executes a write that no one approved.
 Each row names the setting, its configuration surface, and the value for each profile. Some controls are available through
 `mdk.yaml`; others require programmatic startup or component configuration files.
 
-`mdk run` does not expose pinned Worker admission or the Gateway bind address as stack settings. It admits callers from the
+`mdk run` does not expose pinned Worker admission as a stack setting. It admits callers from the
 trusted-keys directory, which lets them connect and nothing more, so both profiles are reached from `spec.rbac` rather than from
 the admission list. A host that names every caller key itself disables automatic directory admission with `trustedKeysDir: false`.
 The [trust and admission reference][trust-and-admission] describes automatic key exchange. Pinned Worker admission through
@@ -161,20 +156,19 @@ The [trust and admission reference][trust-and-admission] describes automatic key
 | Setting                          | `mdk.yaml`                                  | Programmatic                                              | Profile A                         | Profile B                                  |
 | -------------------------------- | ------------------------------------------- | --------------------------------------------------------- | --------------------------------- | ------------------------------------------ |
 | Access policy                    | `spec.rbac`, written by `mdk rbac init`, `mdk user add` and `mdk sa add`, applied on `mdk rbac apply` | `getKernel({ rbac })` | Read verbs, plus `policy: write` for policy maintenance; no wildcard grants | Adds `devices: write`, `actions: write` and `actions: vote` on named roles |
-| Kernel caller allowlist          | Not exposed; trusted-directory callers are admitted | `getKernel({ hrpc: { whitelist }, trustedKeysDir: false })`; explicitly manage later admissions | Every backend caller key, and no roles | Same |
+| Kernel caller allowlist          | Not exposed; trusted-directory callers are admitted | `getKernel({ hrpc: { allowlist }, trustedKeysDir: false })`; explicitly manage later admissions | Every backend caller key, and no roles | Same |
 | Worker admission to Kernel       | Not exposed; CLI uses local discovery      | `getKernel({ discovery: { workerKeys } })`, `kernel.allowWorkerKey()` for topic discovery | Every topic-discovered Worker key, pinned | Same |
 | `allowAnyWorker`                 | never                                       | `discovery.allowAnyWorker`                                | `false`                           | `false`                                    |
-| Worker caller allowlist          | set by `mdk run` from the trusted-keys dir  | boot function `allowedKeys`, `MDK_WORKER_ALLOWED_KEYS` for `worker.js` | The Kernel client key alone      | Same                             |
-| Device address allowlist         | Not exposed                                 | `conf.thing.allowedAddressCidrs` on Worker boot functions | The device VLAN CIDR              | Same                                       |
-| DHT bootstrap list and bind interface | `spec.network.dht` (`host`, `port`, `bootstrap`) | `getKernel({ hrpc: { bootstrap, dhtHost } })`, `bootstrap` and `dhtHost` on Worker boot functions and `startGateway()`; `MDK_DHT_BOOTSTRAP` and `MDK_DHT_HOST` for `worker.js` | The [private profile][private-dht] if outbound UDP is blocked | Same |
-| Gateway bind address             | Not exposed; configure the Gateway HTTP facility | `startGateway({ httpd })` overrides or the Gateway's `config/facs/httpd.config.json` | The proxy-facing interface | Same |
+| Worker caller allowlist          | set by `mdk run` from the trusted-keys dir  | `WorkerRuntimeV2` `allowedKeys`, `MDK_WORKER_ALLOWED_KEYS` for `worker.js` | The Kernel client key alone      | Same                             |
+| DHT bootstrap list and bind interface | `spec.network.dht` (`host`, `port`, `bootstrap`) | `getKernel({ hrpc: { bootstrap, dhtHost } })`, `bootstrap` and `dhtHost` on `WorkerRuntimeV2` and `startGateway()`; `MDK_DHT_BOOTSTRAP` and `MDK_DHT_HOST` for `worker.js` | The [private profile][private-dht] if outbound UDP is blocked | Same |
+| Gateway bind address             | `spec.gateway.config.host`                 | `startGateway({ common: { host } })` or `host` in the Gateway's `config/common.json` | The proxy-facing interface | Same |
 | Gateway `allowedHosts`           | `spec.gateway.config.allowedHosts`          | `startGateway({ allowedHosts })`                          | The names operators type          | Same                                       |
 | Gateway `trustProxy`             | `spec.gateway.config.trustProxy`            | `startGateway({ trustProxy })`                            | Your proxy's address or subnet, never `true` | Same                          |
 | Gateway `rateLimit`              | `spec.gateway.config.rateLimit`             | `startGateway({ rateLimit })`                             | Default `300` per minute per IP   | Lower on write routes                      |
 | Gateway identity                 | Not exposed; `spec.gateway.config.authVerifier` is refused | `startGateway({ kernel })` in process, or `startGateway({ gatewayCredential })` against a Kernel elsewhere | The Kernel's token issuer | Same |
 | MCP                              | `spec.mcp` absent, or `port`, `allowWrite`, `allowTools` | `createMcpServer(root, port, config, pluginDirs, apps, options)` | Absent, or defaults | `allowWrite` only for agents whose rules cover the tools |
 | Signal handling                  | handled by `mdk run`                        | `handleSignals: true` on `getKernel`, `createMcpServer` and a standalone `startGateway` (ignored with an in-process `kernel`); `worker.js` installs no handlers | Set where offered, so a supervisor stop runs cleanup | Same |
-| Secrets                          | `${VAR}` placeholders resolved from the environment, then `.env` (mode `0600`) | Injected by your secret manager  | Never in `mdk.yaml`, git or a contract | Same |
+| Secrets                          | `${VAR}` placeholders resolved from the environment, then `.env` (keep it mode `0600`) | Injected by your secret manager  | Never in `mdk.yaml`, git, or a contract | Same |
 
 When Gateway is started with `startGateway({ kernel })` using a Kernel returned by `getKernel()`, set `handleSignals: true` on
 `getKernel()` so Kernel's cleanup also stops Gateway. A custom host can instead own signal handling and shut down its components through the
@@ -192,10 +186,10 @@ When Gateway is started with `startGateway({ kernel })` using a Kernel returned 
 ## Links
 
 [shutdown-api]: ../../../backend/core/mdk/README.md#shutdownhandle--promisevoid
-<!-- docs@tether.io: shutdown-api → https://github.com/tetherto/mdk/blob/main/backend/core/mdk/README.md#shutdownhandle--promisevoid -->
+<!-- docs@tether.io: shutdown-api → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md#shutdownhandle--promisevoid -->
 
 [trust-and-admission]: ../../../backend/core/mdk/README.md#trust-and-admission
-<!-- docs@tether.io: trust-and-admission → https://github.com/tetherto/mdk/blob/main/backend/core/mdk/README.md#trust-and-admission -->
+<!-- docs@tether.io: trust-and-admission → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md#trust-and-admission -->
 
 [private-dht]: private-dht.md
 <!-- docs@tether.io: private-dht → guides/deployment/private-dht -->
@@ -204,34 +198,32 @@ When Gateway is started with `startGateway({ kernel })` using a Kernel returned 
 <!-- docs@tether.io: security-blueprint → guides/security -->
 
 [locked-down-site]: ../../concepts/deployment-topologies.md#locked-down-managed-site
-<!-- docs@tether.io: locked-down-site → https://github.com/tetherto/mdk/blob/main/docs/concepts/deployment-topologies.md#locked-down-managed-site -->
+<!-- docs@tether.io: locked-down-site → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/deployment-topologies.md#locked-down-managed-site -->
 
 [transport-comparison]: ../../concepts/transport-comparison.md
 <!-- docs@tether.io: transport-comparison → concepts/transport-comparison -->
 
 [kernel-admission]: ../../../backend/core/kernel/README.md#caller-admission-and-authorization
-<!-- docs@tether.io: kernel-admission → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md#caller-admission-and-authorization -->
+<!-- docs@tether.io: kernel-admission → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#caller-admission-and-authorization -->
 
 [write-command-log]: ../../../backend/core/kernel/README.md#write-command-log
-<!-- docs@tether.io: write-command-log → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md#write-command-log -->
+<!-- docs@tether.io: write-command-log → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#write-command-log -->
 
 [rbac-policy]: ../../../backend/core/rbac/README.md
-<!-- docs@tether.io: rbac-policy → https://github.com/tetherto/mdk/blob/main/backend/core/rbac/README.md -->
+<!-- docs@tether.io: rbac-policy → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/rbac/README.md -->
 
-[cli-access-policy]: ../../reference/tooling/cli.md#mdk-rbac
-<!-- docs@tether.io: cli-access-policy → reference/tooling/cli#mdk-rbac -->
+[cli-access-policy]: ../../reference/command-line/cli.md#mdk-rbac
+<!-- docs@tether.io: cli-access-policy → reference/command-line/cli#mdk-rbac -->
 
 [first-operator]: ../security/create-the-first-operator.md
 <!-- docs@tether.io: first-operator → guides/security/create-the-first-operator -->
 
 [worker-allowlist]: ../../../backend/core/mdk-worker/README.md#caller-allowlist
-<!-- docs@tether.io: worker-allowlist → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/README.md#caller-allowlist -->
+<!-- docs@tether.io: worker-allowlist → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#caller-allowlist -->
 
-[device-addresses]: ../../../backend/core/mdk/README.md#device-data-and-caller-input
-<!-- docs@tether.io: device-addresses → https://github.com/tetherto/mdk/blob/main/backend/core/mdk/README.md#device-data-and-caller-input -->
 
 [app-runtime]: ../../../backend/core/app-runtime/README.md
-<!-- docs@tether.io: app-runtime → https://github.com/tetherto/mdk/blob/main/backend/core/app-runtime/README.md -->
+<!-- docs@tether.io: app-runtime → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/app-runtime/README.md -->
 
 [write-actions]: ../gateway/write-actions.md
 <!-- docs@tether.io: write-actions → guides/gateway/write-actions -->
@@ -239,8 +231,8 @@ When Gateway is started with `startGateway({ kernel })` using a Kernel returned 
 [app-auth]: ../gateway/apps.md#auth-and-permissions
 <!-- docs@tether.io: app-auth → guides/gateway/apps#auth-and-permissions -->
 
-[environment]: ../../reference/environment.md
-<!-- docs@tether.io: environment → reference/environment -->
+[environment]: ../../reference/setup/environment.md
+<!-- docs@tether.io: environment → reference/setup/environment -->
 
 [run-avalon]: ../miners/run-avalon-worker.md
 <!-- docs@tether.io: run-avalon → guides/miners/run-avalon-worker -->
@@ -255,4 +247,4 @@ When Gateway is started with `startGateway({ kernel })` using a Kernel returned 
 <!-- docs@tether.io: run-antminer → guides/miners/run-antminer-worker -->
 
 [mcp-readme]: ../../../backend/core/mcp/README.md
-<!-- docs@tether.io: mcp-readme → https://github.com/tetherto/mdk/blob/main/backend/core/mcp/README.md -->
+<!-- docs@tether.io: mcp-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mcp/README.md -->

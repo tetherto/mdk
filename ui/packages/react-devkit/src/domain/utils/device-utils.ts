@@ -2,10 +2,22 @@ import type { UnknownRecord } from '@primitives'
 import {
   FALLBACK,
   formatHashrateUnit,
+  formatNumber,
+  formatValueUnit,
   HASHRATE_LABEL_DIVISOR,
   UNITS,
 } from '@primitives'
-import { appendContainerToTag, appendIdToTag, appendIdToTags, isAntminer, isAvalon, isContainer, isMiner, isWhatsminer, removeContainerPrefix } from '@tetherto/mdk-ui-foundation'
+import {
+  appendContainerToTag,
+  appendIdToTag,
+  appendIdToTags,
+  isAntminer,
+  isAvalon,
+  isContainer,
+  isMiner,
+  isWhatsminer,
+  removeContainerPrefix,
+} from '@tetherto/mdk-ui-foundation'
 import _capitalize from 'lodash/capitalize'
 import _find from 'lodash/find'
 import _isBoolean from 'lodash/isBoolean'
@@ -16,10 +28,7 @@ import _orderBy from 'lodash/orderBy'
 import _round from 'lodash/round'
 import _slice from 'lodash/slice'
 import _toUpper from 'lodash/toUpper'
-import {
-  MINER_MODEL_TO_TYPE_MAP,
-  MinerStatuses,
-} from '../constants/device-constants'
+import { MINER_MODEL_TO_TYPE_MAP, MinerStatuses } from '../constants/device-constants'
 import type { Device, DeviceData } from '../types/device'
 import { MINER_POWER_MODE } from './status-utils'
 
@@ -37,8 +46,6 @@ const allUnits = _orderBy(
   ['desc'],
 )
 
-
-
 export const getMinerName = (type: string): string => {
   const [, name, id] = _slice(type.match(separateByTwoHyphensRegExp), 1)
   return `${_capitalize(MINER_MODEL_TO_TYPE_MAP[name as keyof typeof MINER_MODEL_TO_TYPE_MAP])} ${_toUpper(id)}`
@@ -46,8 +53,7 @@ export const getMinerName = (type: string): string => {
 
 const getLast = (data: UnknownRecord): UnknownRecord => (data?.last as UnknownRecord) || {}
 
-const getSnap = (data: UnknownRecord): UnknownRecord =>
-  (getLast(data)?.snap as UnknownRecord) || {}
+const getSnap = (data: UnknownRecord): UnknownRecord => (getLast(data)?.snap as UnknownRecord) || {}
 
 const getStats = (data: UnknownRecord): UnknownRecord =>
   (getSnap(data)?.stats as UnknownRecord) || {}
@@ -242,3 +248,134 @@ export const getMinerShortCode = (
 
   return codeTag ? codeTag.replace('code-', '') : defaultValue
 }
+
+// ============================================================================
+// Fixed-unit display
+//
+// `getHashrateString` above picks a unit from the magnitude, which is right for
+// a header stat but wrong for a table: a column whose unit changes per row
+// cannot be compared down. The formatters below pin one unit and one number of
+// decimals, so a container card, a rack table and a socket tile all read the
+// same. They are thin wrappers over the `@primitives` formatters — the rounding
+// and the locale stay in one place.
+// ============================================================================
+
+export const TH_PER_PH = 1000
+export const W_PER_KW = 1000
+export const W_PER_MW = 1_000_000
+
+export const thsToPhs = (ths: number): number => ths / TH_PER_PH
+export const wToKw = (w: number): number => w / W_PER_KW
+export const wToMw = (w: number): number => w / W_PER_MW
+
+/** W per TH/s; undefined without hashrate, so the UI shows the fallback instead of dividing by zero. */
+export const toEfficiencyWPerThs = (powerW: number, hashrateThs: number): number | undefined =>
+  hashrateThs > 0 ? powerW / hashrateThs : undefined
+
+/**
+ * How many decimals each fixed-unit formatter shows. Reach for these when
+ * formatting a value by hand — a socket tile, say — so it matches the cards
+ * and tables around it instead of picking its own precision.
+ *
+ * @category misc
+ * @domain mining-operations
+ * @tier advanced
+ */
+export const DISPLAY_FRACTION_DIGITS = {
+  HASHRATE_PH: 2,
+  HASHRATE_TH: 2,
+  /** A miner's hash rate on a socket tile, where there is room for whole TH/s only. */
+  HASHRATE_TH_SOCKET: 0,
+  /** A miner's power on a socket tile, in kW. */
+  POWER_KW_SOCKET: 1,
+  POWER_MW: 3,
+  POWER_W: 0,
+  POWER_KW: 0,
+  /** One miner's power in kW, where a whole number would hide the difference. */
+  POWER_KW_MINER: 2,
+  FREQUENCY: 0,
+  /** A socket's current, from its PDU. */
+  CURRENT: 1,
+  EFFICIENCY: 2,
+  TEMPERATURE: 1,
+  /** A consumption breakdown: kW and shares to two decimals. */
+  BREAKDOWN: 2,
+} as const
+
+/** Fixed decimals, with thousands separators, in the shared locale. */
+export const formatFixed = (value: number, fractionDigits: number): string =>
+  formatNumber(value, {
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits,
+  })
+
+/**
+ * Rounds to the decimals shown, so values that differ only past them (float
+ * noise in summed readings) compare equal: a chart of them draws a flat line.
+ */
+export const roundTo = (value: number, fractionDigits: number): number => {
+  const scale = 10 ** fractionDigits
+  return Math.round(value * scale) / scale
+}
+
+const withFixedUnit = (value: number, fractionDigits: number, unit: string): string =>
+  formatValueUnit(value, unit, {
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits,
+  })
+
+/** Efficiency with its unit, or the fallback when there is no hashrate to divide by. */
+export const formatEfficiency = (
+  wPerThs: number | undefined,
+  unit: string = UNITS.EFFICIENCY_W_PER_TH,
+): string =>
+  wPerThs === undefined
+    ? FALLBACK
+    : withFixedUnit(wPerThs, DISPLAY_FRACTION_DIGITS.EFFICIENCY, unit)
+
+export const formatPowerMw = (mw: number): string =>
+  withFixedUnit(mw, DISPLAY_FRACTION_DIGITS.POWER_MW, UNITS.POWER_MW)
+
+export const formatPowerKw = (kw: number): string =>
+  withFixedUnit(kw, DISPLAY_FRACTION_DIGITS.POWER_KW, UNITS.POWER_KW)
+
+export const formatPowerW = (w: number): string =>
+  withFixedUnit(w, DISPLAY_FRACTION_DIGITS.POWER_W, UNITS.POWER_W)
+
+/**
+ * One miner's power, in kW: "8.12 kW". Two decimals, unlike a container's — a
+ * whole number would show every miner in a rack drawing the same 3 kW.
+ */
+export const formatMinerPowerKw = (w: number): string =>
+  withFixedUnit(wToKw(w), DISPLAY_FRACTION_DIGITS.POWER_KW_MINER, UNITS.POWER_KW)
+
+export const formatFrequencyMhz = (mhz: number): string =>
+  withFixedUnit(mhz, DISPLAY_FRACTION_DIGITS.FREQUENCY, UNITS.FREQUENCY_MHZ)
+
+/** A socket's current from its PDU, in A. */
+export const formatCurrentA = (amps: number): string =>
+  withFixedUnit(amps, DISPLAY_FRACTION_DIGITS.CURRENT, UNITS.AMPERE)
+
+export const formatHashratePhs = (phs: number): string =>
+  withFixedUnit(phs, DISPLAY_FRACTION_DIGITS.HASHRATE_PH, UNITS.HASHRATE_PH_S)
+
+export const formatHashrateThs = (ths: number): string =>
+  withFixedUnit(ths, DISPLAY_FRACTION_DIGITS.HASHRATE_TH, UNITS.HASHRATE_TH_S)
+
+export const formatTemperatureC = (celsius: number): string =>
+  withFixedUnit(celsius, DISPLAY_FRACTION_DIGITS.TEMPERATURE, UNITS.TEMPERATURE_C)
+
+/**
+ * A whole percentage, with no space before the sign: "80%". Takes the
+ * percentage itself, not a 0-1 fraction — unlike `getPercentFormattedNumber`.
+ *
+ * Non-finite input gives the bare fallback: these two formatters append to the
+ * formatted number, and `formatFixed` already falls back to `-`, so without
+ * the guard they would read "-%" and "- miners".
+ */
+export const formatPercent = (pct: number): string =>
+  Number.isFinite(pct) ? `${formatFixed(pct, 0)}${UNITS.PERCENT}` : FALLBACK
+
+/** A count with its noun, singular for exactly one: "1 container", "4 containers". */
+export const formatCount = (count: number, singular: string, plural = `${singular}s`): string =>
+  Number.isFinite(count) ? `${formatFixed(count, 0)} ${count === 1 ? singular : plural}` : FALLBACK

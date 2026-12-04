@@ -1,8 +1,8 @@
 # MDK protocol
 
 Load this before writing anything that builds, sends, or answers an envelope.
-Source of truth: [`backend/core/kernel/lib/protocol/`](../../../../../../backend/core/kernel/lib/protocol/) ([`actions.js`](../../../../../../backend/core/kernel/lib/protocol/actions.js),
-[`envelope.js`](../../../../../../backend/core/kernel/lib/protocol/envelope.js), [`schemas.js`](../../../../../../backend/core/kernel/lib/protocol/schemas.js)). Protocol version: `0.2.0`.
+Source of truth: [`backend/core/protocol/`](../../../../../../backend/core/protocol/README.md) ([`actions.js`](../../../../../../backend/core/protocol/actions.js),
+[`envelope.js`](../../../../../../backend/core/protocol/envelope.js), [`schemas.js`](../../../../../../backend/core/protocol/schemas.js)). Protocol version: `0.2.0`.
 
 ## The envelope
 
@@ -34,14 +34,14 @@ Kernel→Worker messages (`telemetry.pull`, `health.ping` and the rest) carry
 neither.
 **Add no other transport-level field — extend `payload`.** Envelopes are
 validated structurally (`ERR_ENVELOPE_*`) and, per action, by payload
-validators in [`schemas.js`](../../../../../../backend/core/kernel/lib/protocol/schemas.js) (`ERR_PAYLOAD_*`); unknown actions are rejected
+validators in [`schemas.js`](../../../../../../backend/core/protocol/schemas.js) (`ERR_PAYLOAD_*`); unknown actions are rejected
 with `ERR_ENVELOPE_ACTION_UNKNOWN`. On the wire an envelope is
 JSON-serialized to a Buffer and sent over the `'mdk'` HRPC method.
 
 Build responses with `buildResponse(requestEnvelope, action, payload, sender)`
 — it flips `target` to the request's `sender` and carries `deviceId` over.
 
-## Action set ([`actions.js`](../../../../../../backend/core/kernel/lib/protocol/actions.js))
+## Action set ([`actions.js`](../../../../../../backend/core/protocol/actions.js))
 
 | Direction | Request → Response | Purpose |
 | --- | --- | --- |
@@ -51,15 +51,18 @@ Build responses with `buildResponse(requestEnvelope, action, payload, sender)`
 | Kernel → Worker (scheduled) | `state.pull` → `state.response` | Device online/offline snapshot |
 | Client → Kernel → Worker | `command.request` → `command.result` | Execute a device command |
 | Client → Kernel | `command.status` → `command.status.response` | Query command lifecycle |
+| Client → Kernel | `command.request-batch` | One command to many devices, each admitted and logged as its own `command.request` |
+| Client → Kernel | `command.status-batch` | Many commands' states in one read, with counts and `settled` |
 | Client → Kernel | `command.cancel` → `command.cancel.response` | Cancel a pending command |
 | Client → Kernel | `command.log` | Read the write-command log (`commands: read`) |
 | Kernel → Worker (scheduled) | `health.ping` → `health.pong` | Liveness |
 | Gateway → Kernel only | `worker.list`, `device.capabilities`, `worker.terminate` | Kernel queries (never forwarded to Workers) |
+| Client → Kernel only | `device.query` | Read the device metadata Workers declared, with a mingo `query` and `fields` projection; returns only devices the caller may `devices: read` (`mdkClient.queryDevices`) |
 | Gateway → Kernel | `action.push`, `action.push-batch`, `action.get`, `action.get-batch`, `action.query`, `action.vote`, `action.cancel-batch` | Write-action approval lifecycle |
 | Client → Kernel | `auth.login`, `auth.refresh`, `auth.token`, `auth.logout`, `auth.jwks` | Sign-in; the only actions that carry no `auth` token |
 | Client → Kernel | `rbac.get`, `rbac.apply` | Read and replace `spec.rbac` (`policy: read` / `policy: write`) |
 | Client → Kernel | `identity.user.*`, `identity.sa.*`, `identity.keys.rotate` | Users, service accounts and issuer keys (`identities: read` / `identities: write`) |
-| Kernel → Worker | `write.calls.request` → `write.calls.response` | Write-call resolution (only when worker-infra services are injected) |
+| Kernel → Worker | `write.calls.request` → `write.calls.response` | Write-call resolution (only when a host injects store services) |
 
 Also defined there: `COMMAND_SCOPES` (`device` | `worker` | `rack`),
 `MESSAGE_TYPES`, and `VALID_COMMAND_RESULT_STATUSES`
@@ -83,26 +86,31 @@ Payload shape: `{ query: { type, ...params } }`, `deviceId` in the envelope.
 - `type: 'snapshot'` — the stored series of a Worker whose contract declares
   `telemetryPollIntervalMs`, no device call: with no `deviceId`,
   `{ devices: { [deviceId]: { metrics } }, snapshotTs }` (latest point per
-  device; `metrics`, `from`, `to`, `granularity` narrow it). Through the Kernel
+  device; `metrics`, `from`, `to`, `granularity` narrow it; `granularity` is a
+  duration string (`'5s'`, `'1m'`, `'1h'`, `'1d'`) or a whole number of ms, at
+  least 1, and a range over 100000 steps is refused with
+  `ERR_GRANULARITY_TOO_FINE`). Through the Kernel
   with `query.workers: [workerId…]` the answers of several Workers are merged
   (`mdkClient.pullSnapshot`). `ERR_TELEMETRY_STORE_DISABLED` when the Worker
   does not poll.
 - `type: 'aggregate'` — `{ ops: { [name]: result }, deviceCount }`, an op spec
-  (`{ op, src?, group?, filter? }` over `metrics.<name>`, `info.<label>` or
-  `deviceId`) run on the Worker over the latest stored point of every device;
+  (`{ op, src?, group?, filter? }` over `metrics.<name>`, a declared
+  `metadata.<field>` or `deviceId`) run on the Worker over the latest stored point of every device;
   the Kernel merges partials across `query.workers` (`mdkClient.pullAggregate`).
 - `type: 'archive'`: `{ deviceId, days: [{ day, bytes }] }`, the NDJSON day
   files a Worker whose config sets `telemetryArchive` holds for that device.
   Device-scoped: `ERR_DEVICE_ID_REQUIRED` without a `deviceId`,
   `ERR_TELEMETRY_ARCHIVE_DISABLED` when the archive is off. The matching
   write is the published `restoreTelemetry` command (`{ from, to }`), which
-  puts a range back into the series at full resolution; a range older than
+  widens the range to whole rollup buckets and puts them back into the series at
+  full resolution, returning the widened `from` and `to`; a range older than
   `keepMs` is refused with `ERR_TELEMETRY_RESTORE_RANGE`.
 - `type: '<channel>'` — any single declared telemetry name, with the rest of
   `query` passed to the handler as params:
   `{ query: { type: 'history', limit: 3 } }` → `{ name, value }`.
-- Worker-infra built-in types (`logs`, `settings`, `stats`, `config`, …) are
-  served from injected services before plugin channels are consulted.
+- Store-service built-in types (`logs`, `settings`, `stats`, `config`, …) are
+  served from the store services a host injects as `opts.services`, before plugin
+  channels are consulted.
 
 Per-field handler errors come back inside the payload
 (`metrics.<name> = { error }`); an offline device yields

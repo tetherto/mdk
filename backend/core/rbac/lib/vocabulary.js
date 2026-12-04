@@ -13,8 +13,11 @@
 // `actions: delegate` lets a caller name the voter of a push or vote (an app
 // voting for the user it authenticated); without it the voter is the caller.
 //
-// A request's verb must belong to its resource's domain, so `viewer` with
-// resources ["*"] and verbs [get, list] reads every route and no device.
+// A request's verb must belong to its resource's domain. `workers: list` and
+// `workers: delete` share their names with Gateway verbs, so the evaluator
+// lets a rule reach a Kernel resource through a Gateway verb only when it
+// names that resource exactly or grants verbs ["*"]: `viewer` with resources
+// ["*"] and verbs [get, list] reads every route, no device and no Worker list.
 
 const KERNEL_RESOURCES = Object.freeze({
   devices: Object.freeze(['read', 'write']),
@@ -34,17 +37,24 @@ const ALL_VERBS = Object.freeze([...new Set([...GATEWAY_VERBS, ...KERNEL_VERBS])
 // Every HRPC action the Kernel accepts from a caller, and the check it makes.
 // `name` says which resourceName the Kernel resolves before evaluating:
 //   device  — the target device, as family/brand/worker/device. A command
-//             scoped to a worker or rack is checked once per device it reaches.
-//   command — the device the referenced command targets.
+//             scoped to a worker or rack, or sent to a list of devices, is
+//             checked once per device it reaches.
+//   command — the device the referenced command targets (each one, for a list).
 //   worker  — the target worker, as family/brand/worker.
+//   each    — every device the action answers with, checked in turn as
+//             family/brand/worker/device: one the caller may not read is left
+//             out of the answer rather than refusing the whole request.
 //   null    — no instance; a rule with resourceNames never matches.
 // An action missing here is refused: the Kernel fails closed on anything new.
 const KERNEL_ACTIONS = Object.freeze({
   'telemetry.pull': Object.freeze({ resource: 'devices', verb: 'read', name: 'device' }),
   'state.pull': Object.freeze({ resource: 'devices', verb: 'read', name: 'device' }),
   'device.capabilities': Object.freeze({ resource: 'devices', verb: 'read', name: 'device' }),
+  'device.query': Object.freeze({ resource: 'devices', verb: 'read', name: 'each' }),
   'command.request': Object.freeze({ resource: 'devices', verb: 'write', name: 'device' }),
+  'command.request-batch': Object.freeze({ resource: 'devices', verb: 'write', name: 'device' }),
   'command.status': Object.freeze({ resource: 'devices', verb: 'read', name: 'command' }),
+  'command.status-batch': Object.freeze({ resource: 'devices', verb: 'read', name: 'command' }),
   'command.cancel': Object.freeze({ resource: 'devices', verb: 'write', name: 'command' }),
   'command.log': Object.freeze({ resource: 'commands', verb: 'read', name: null }),
   'worker.list': Object.freeze({ resource: 'workers', verb: 'list', name: null }),
@@ -69,8 +79,9 @@ const KERNEL_ACTIONS = Object.freeze({
 
 // Sign-in actions: the caller has no token yet, so there is nothing to
 // evaluate. The issuer authenticates them itself (password, signed assertion,
-// refresh token), and every other action needs a token.
-const PUBLIC_KERNEL_ACTIONS = Object.freeze(['auth.login', 'auth.refresh', 'auth.token', 'auth.logout', 'auth.jwks'])
+// refresh token, or for auth.delegate the operator's token being narrowed),
+// and every other action needs a token.
+const PUBLIC_KERNEL_ACTIONS = Object.freeze(['auth.login', 'auth.refresh', 'auth.token', 'auth.logout', 'auth.jwks', 'auth.delegate'])
 
 function isKernelResource (resource) {
   return Object.hasOwn(KERNEL_RESOURCES, resource)

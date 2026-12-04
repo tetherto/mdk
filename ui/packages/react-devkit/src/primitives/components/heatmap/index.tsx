@@ -93,4 +93,11 @@ export const Heatmap = forwardRef<HTMLDivElement, HeatmapProps>(
 Heatmap.displayName = 'Heatmap'
 
 export { HeatmapLegend } from './heatmap-legend'
-export type { HeatmapCell, HeatmapCellContext, HeatmapLegendProps, HeatmapProps } from './types'
+export { HEATMAP_LEGEND_VARIANTS } from './types'
+export type {
+  HeatmapCell,
+  HeatmapCellContext,
+  HeatmapLegendProps,
+  HeatmapLegendVariant,
+  HeatmapProps,
+} from './types'

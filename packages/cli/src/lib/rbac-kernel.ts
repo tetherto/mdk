@@ -62,7 +62,11 @@ export async function applyStackRbac(projectDir: string): Promise<RbacApplyResul
 
   const res = await withKernelClient(projectDir, (client) => client.applyRbac(rbac ?? null, { timeout: KERNEL_TIMEOUT_MS }));
   if ('down' in res) {
-    return { ok: false, local, kernel: 'down', message: `${res.down}. spec.rbac is valid; the Kernel applies it when it next starts.` };
+    // Before the first `mdk run` there is no Kernel to apply to, which is the expected state, not a fault.
+    const message = res.neverStarted
+      ? 'spec.rbac is valid; the Kernel has not started yet and applies it when `mdk run` starts it.'
+      : `${res.down}. spec.rbac is valid; the Kernel applies it when it next starts.`;
+    return { ok: false, local, kernel: 'down', message };
   }
   const reply = res.value;
   if (isAccessRefusal(reply)) return { ok: false, local, kernel: 'up', accessRefused: true, message: `spec.rbac was not applied: ${reply.error}` };

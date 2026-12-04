@@ -13,10 +13,16 @@ runtime; it runs no app code.
   in `credentialFile`. The Kernel checks every call against what `spec.rbac` grants that account. Controllers never see a Kernel
   key or the credential, and Kernel fields in either config layer are dropped, so an app cannot build a client of its own.
 - **Operator identity at the Kernel**: each request's `req.mdk` is the Kernel client for work done for that request. When the
-  Gateway forwarded a signed-in user, it is `config.mdkClient.withActor(<their token>)`: every call carries the operator's token
+  Gateway forwarded a signed-in user, it is `config.mdkClient.withActor(<actor token>)`: every call carries the actor token
   beside the app's, the Kernel allows it only when `spec.rbac` allows both, and the write-command log records the operator via
-  `app:<name>`. Otherwise `req.mdk` is `config.mdkClient`. The token never appears on `req`. Use `req.mdk` in controllers, and
-  `config.mdkClient` for background work done as the app alone.
+  `app:<name>`. Otherwise `req.mdk` is `config.mdkClient`. Use `req.mdk` in controllers, and `config.mdkClient` for background
+  work done as the app alone.
+- **The actor token is not the operator's session**: the Gateway and the MCP server never forward an operator's own access
+  token. They forward it delegated to `app:<name>` (`auth.delegate`, see `actorToken`): a token that lives a minute at most,
+  that the Gateway and the MCP server refuse, and that the Kernel accepts only as the actor of a call `app:<name>` makes. The
+  token never appears on `req`, but app code runs in the runtime's process, so in-process isolation is not a security boundary:
+  an app can read whatever the runtime holds. A malicious app can act for the operator, within both its own and the operator's
+  `spec.rbac` grants, only while their request's token is still valid; it cannot sign in as them anywhere.
 - **Closed front door**: the HRPC server accepts only the keys in `allowedKeys` and `allowedKeyFiles`. An empty allow set denies
   everyone, as an empty allowlist does at the [Kernel listener](../kernel/README.md#caller-admission-and-authorization).
 
@@ -28,12 +34,12 @@ answers that specifier itself, so the app runtime and its apps don't need `@teth
 `createAppRuntime(opts)` returns `{ name, manifest, routes, start(), stop(), getPublicKey(), getKernelPublicKey() }`. `start()`
 resolves `{ publicKey }`; `start()` and `stop()` are idempotent.
 
-| Option | Status | Type | Default | Description |
-|--------|--------|------|---------|-------------|
-| `name` | Required | `string` | None | Operator-owned handle; also the log namespace `mdk:app:<name>` |
-| `appDir` | Required | `string` | None | App directory holding `mdk-app.yaml` and the route table |
-| `config` | Optional | `object` | `{}` | Operator overrides; wins over the manifest's `config` defaults |
-| `kernelKey` | Optional | `string` | None | Kernel listener public key the runtime's client dials; without it `config.mdkClient` fails each call with `ERR_MDK_CLIENT_UNAVAILABLE` |
+| Option   | Status   | Type     | Default | Description                                            |
+|----------|----------|----------|---------|--------------------------------------------------------|
+| `name`   | Required | `string` | None    | Operator-owned handle; also the log namespace `mdk:app:<name>` |
+| `appDir` | Required | `string` | None    | App directory holding `mdk-app.yaml` and the route table |
+| `config` | Optional | `object` | `{}`    | Operator overrides, deep-merged over the manifest's `config` defaults; [how the two layers merge, and the keys only the runtime sets](../../../docs/guides/gateway/apps.md#supplying-per-app-config) |
+| `kernelKey` | Optional | `string` | None | Kernel listener public key the runtime's client dials; without it `config.mdkClient` fails each call with [`ERR_MDK_CLIENT_UNAVAILABLE`](../client/README.md#errors) |
 | `kernelBootstrap` | Optional | `array` | None | DHT bootstrap for the runtime's Kernel client |
 | `kernelDhtHost` | Optional | `string` | All interfaces | Interface the runtime's Kernel client binds |
 | `credentialFile` | Optional | `string` | None | The app's service-account credential, JSON `{ name, privateKeyPem }` (`mdk add app` writes it to `.mdk/credentials/apps/<name>.json`). `name` must be `app:<name>` |
@@ -51,10 +57,10 @@ resolves `{ publicKey }`; `start()` and `stop()` are idempotent.
 runtime's Kernel client dials with, available before `start()`. A runtime with a `kernelKey` and no credential logs a warning:
 the Kernel refuses every call that carries no token.
 
-| Code                                   | Fires when                                                       | Fix                                               |
-| -------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------- |
-| `ERR_APP_RUNTIME_CREDENTIAL_UNREADABLE` | `credentialFile` is missing or not JSON                         | Point it at the file `mdk add app` wrote          |
-| `ERR_APP_RUNTIME_CREDENTIAL_MISMATCH`  | The credential's `name` is not `app:<name>`, or it has no private key | Pass this app's own credential              |
+| Code             | Fires when                            | Fix                                                               |
+| ---------------- | ------------------------------------- | ----------------------------------------------------------------- |
+| `ERR_APP_RUNTIME_CREDENTIAL_UNREADABLE` | `credentialFile` is missing or not JSON | Point it at the file `mdk add app` wrote |
+| `ERR_APP_RUNTIME_CREDENTIAL_MISMATCH`  | The credential's `name` is not `app:<name>`, or it has no private key | Pass this app's own credential |
 
 `bin/run-app.js` (`mdk-app-runtime`) is what `mdk run` spawns for each app: it reads the options as JSON from
 `MDK_APP_RUNTIME_OPTIONS`, reports `{ type: 'ready', publicKey }` or `{ type: 'error', message }` over IPC, and stops on
@@ -62,7 +68,7 @@ the Kernel refuses every call that carries no token.
 
 A caller whose key is allowed is fully trusted: it reaches every route without the Gateway's auth, schema checks or rate limit,
 and the `identity` it sends arrives as the controller's `req._info` as is (its `actor` token goes only to the Kernel, which
-verifies it itself). Allow only the Gateway's key, and keep its key file
+verifies it itself and accepts it only when it was delegated to this app's service account). Allow only the Gateway's key, and keep its key file
 writable by the runtime's user alone. On Linux, `MDK_APP_RUNTIME_OPTIONS` stays readable in `/proc/<pid>/environ` (to the same
 user and root) after the runtime deletes it from `process.env`.
 
@@ -71,8 +77,8 @@ user and root) after the runtime deletes it from `process.env`.
 `createRuntimeClient({ seed, bootstrap, dhtHost, dht, rpc, poolLingerMs, maxStreamBufferBytes })` is the caller side, used by the Gateway:
 one key (derived from `seed`, or the injected `rpc`'s) for every runtime it calls.
 
-| Member | Description |
-|--------|-------------|
+| Member      | Description                                                                         |
+|-------------|-------------------------------------------------------------------------------------|
 | `publicKey` | `Buffer`: the key every runtime sees; list it in their `allowedKeyFiles` |
 | `connect()` | Opens the transport |
 | `invoke(runtimeKey, routeId, req, { identity, timeoutMs, signal })` | Unary call; `req` is `{ params, query, body, headers }`. Rejects with an error carrying `.statusCode`. Aborting `signal` while the connection is still opening drops the request before it is sent |
@@ -88,18 +94,18 @@ directory holding the route table (`<appDir>/plugin`, then `<appDir>`), and `PLU
 The stream protocol has no flow control, and the transport does not slow the runtime down when the caller stops reading. So
 each stream's unread body is capped at `maxStreamBufferBytes` (default 16 MiB): past it the client destroys the stream with
 `ERR_APP_STREAM_OVERFLOW` and closes the channel, the runtime stops sending, and the handler's `raw` emits `'close'`. Behind
-the Gateway, an HTTP client that reads too slowly gets a truncated response, and the Gateway logs the overflow at `warn`. On the runtime side, `raw.write()` returns
-`false` while the connection's send buffer is full and `raw` emits `'drain'` when it empties, so a handler that respects
-`write()`'s return value (or pipes with `stream.pipeline`) does not pile data up in the runtime.
+the Gateway, an HTTP client that reads too slowly gets a truncated response, and the Gateway logs the overflow at `warn`. On
+the runtime side, `raw.write()` returns `false` while the connection's send buffer is full and `raw` emits `'drain'` when it
+empties, so a handler that respects `write()`'s return value (or pipes with `stream.pipeline`) does not pile data up in the runtime.
 
 ## Manifest
 
 `loadAppManifest(appDir)` / `validateAppManifest(obj, label)` read and validate `mdk-app.yaml`; other keys pass through.
 
-| Field | Status | Description |
-|-------|--------|-------------|
-| `id` | Required | Reverse-DNS id, e.g. `io.tether.example` |
-| `version` | Required | semver |
+| Field     | Status   | Description                                                                |
+|-----------|-------  -|----------------------------------------------------------------------------|
+| `id`      | Required | Reverse-DNS id, e.g. `io.tether.example` |
+| `version` | Required | semver                                   |
 | `displayName` | Required | Human name |
 | `description` | Optional | One-line summary |
 | `permissions` | Required (`[]` for none) | Rules `{ resources, verbs, resourceNames? }` over Kernel resources: the access the app's service account is granted as role `app-<name>` in `spec.rbac`, which the Kernel enforces on every call |
@@ -114,13 +120,13 @@ from it. The loader's own check stays the authority at startup: the schema's bas
 its rules for the OpenAPI-shaped form are errors only in a table that declares a `routeTableVersion`, warnings otherwise. The stamp is
 the schema generation the table is written against, currently `"1"`, as `contractVersion` is for a Worker contract.
 
-| Export | What it does |
-| ------ | ------------ |
-| `PLUGIN_FILE` | The route table's filename |
+| Export        | What it does                                                                      |
+| ------------- | --------------------------------------------------------------------------------- |
+| `PLUGIN_FILE` | The route table's filename                                                        |
 | `validateRouteTable(table, { strict })` | Checks a parsed table against the schema and returns `{ ok, errors, warnings }`. `strict: true` makes the OpenAPI-shaped rules errors in any table |
-| `routeTableToOpenApi(table, { appName, mount })` | Returns `{ document, gaps }`: the table as an OpenAPI 3.1 document served under `mount` (default `/apps/<appName>`), and what the table does not declare. `appName` is the app's `spec.apps` name, which the RBAC resource in each operation's `x-mdk-access` is built from. Each operation also declares a bearer `security` requirement whose role name is that RBAC requirement, `<verb> <resource>`, so standard OpenAPI tools see that a token is needed. The document holds only what the table declares |
+| `routeTableToOpenApi(table, { appName, mount })` | Returns `{ document, gaps }`: the table as an OpenAPI 3.1 document served under `mount` (default `/apps/<appName>`), and what the table does not declare. `appName` is the app's `spec.apps` name, which the RBAC resource in each operation's `x-mdk-access` is built from. Each operation also declares a bearer `security` requirement whose role name is that RBAC requirement, `<verb> <resource>`, so standard OpenAPI tools see that a token is needed. A route's `http.summary`, `http.tags` and `http.deprecated` carry over to its operation, and `http.description` stands in when the top-level `description` is absent. An explicit `schema` wins over `http.parameters` and `http.requestBody`, as in the loader. The document holds only what the table declares |
 | `fastifyRoutesToOpenApi(routes, { title, version, server, components })` | The same for Fastify route objects registered in code, such as the Gateway's sign-in routes. Reads OpenAPI's `schema.responses`, which Fastify ignores, never Fastify's `schema.response`; `components` is copied into the document for those responses to refer to |
-| `renderReference(document, gaps, { generatedBy, source, openapiFile })` | The Markdown HTTP reference for a document. Purpose comes from each route's `description`, an Errors section lists every declared error code with its status, after any component responses that carry an `x-mdk-stage`, once each by stage, and anything undeclared shows as "Not declared" |
+| `renderReference(document, gaps, { generatedBy, source, openapiFile })` | The Markdown HTTP reference for a document. Purpose comes from each route's `description`, with its `summary` in bold ahead of it when it has one (the summary alone when there is no description), an Errors section lists every declared error code with its status, after any component responses that carry an `x-mdk-stage`, once each by stage, and anything undeclared shows as "Not declared" |
 
 An app in its own repository generates its reference with these, without a Gateway or any other app:
 
@@ -156,8 +162,8 @@ the app's route table declares.
 
 Thrown when an app runtime starts, before it serves:
 
-| Code | Fires when |
-| --- | --- |
+| Code           | Fires when                                                                       |
+| -------------- | -------------------------------------------------------------------------------- |
 | `ERR_APP_MANIFEST_MISSING` / `ERR_APP_MANIFEST_INVALID` | `mdk-app.yaml` absent or invalid |
 | `ERR_PLUGIN_*` | A route table or handler problem at load: see [Route table load errors](#route-table-load-errors) |
 | `ERR_APP_RUNTIME_NAME_REQUIRED` / `ERR_APP_RUNTIME_APP_DIR_REQUIRED` | `createAppRuntime` was called without `name` or `appDir` |
@@ -171,20 +177,37 @@ Thrown when an app runtime starts, before it serves:
 
 Thrown by the runtime client to the process that calls it, such as the Gateway:
 
-| Code | Fires when |
-| --- | --- |
+| Code                      | Fires when                                                            |
+| ------------------------- | --------------------------------------------------------------------- |
 | `ERR_APP_REQUEST_ABORTED` | The caller's `signal` aborted the call. Its status is `499`: the HTTP caller has gone, so no one receives it |
-| `ERR_APP_REQUEST_FAILED` | The runtime answered a failure without an `ERR_*` code, such as a unary controller's error it masked. The client's error carries this `code`, the runtime's status, and the status text as its message. Behind the Gateway, the HTTP caller receives that status and the status text, never this code. |
+| `ERR_APP_REQUEST_FAILED`  | The runtime answered a failure without an `ERR_*` code, such as a unary controller's error it masked. The client's error carries this `code`, the runtime's status, and the status text as its message. Behind the Gateway, the HTTP caller receives that status and the status text, never this code. |
 | `ERR_APP_RUNTIME_CLIENT_NOT_CONNECTED` | A client call before `connect()` |
 | `ERR_APP_RUNTIME_CLIENT_OPTIONS_INVALID` | `createRuntimeClient` got a `maxStreamBufferBytes` that is not a positive number |
 | `ERR_APP_STREAM_OVERFLOW` | A stream's reader fell more than `maxStreamBufferBytes` behind: the client destroys the stream with this error (status `502`) and closes the channel. It fires only after the stream's head, so behind the Gateway the HTTP caller gets a truncated response, never this error, and the Gateway logs it at `warn` |
+
+### Errors in the Gateway helpers
+
+The Gateway resolves its app forwarding options and decides each request with [`lib/forwarding.js`](./lib/forwarding.js) and
+[`lib/authority.js`](./lib/authority.js). The option and `localAuthority()` codes fail the Gateway's boot; the two
+`remoteAuthority()` codes are decision reasons in the Gateway's `authz` log line, never sent to the HTTP caller; the two
+`actorToken()` codes answer the request the Gateway or the MCP server was about to forward.
+
+| Code                              | Fires when                        | Fix                       |
+| --------------------------------- | --------------------------------- | ------------------------- |
+| `ERR_GATEWAY_APP_TIMEOUT_INVALID` | `appTimeoutMs` is set and is not a positive integer or a digit string | Pass milliseconds, or omit it for the default |
+| `ERR_GATEWAY_STREAM_BUFFER_INVALID` | `maxStreamBufferBytes` is set and is not a positive integer or a digit string | Pass bytes, or omit it for the default |
+| `ERR_GATEWAY_AUTHORITY_KERNEL_INVALID` | `localAuthority()` is called with anything but a started `KernelManager` | Start the Kernel before passing it |
+| `ERR_RBAC_POLICY_STALE` | `remoteAuthority()` has had no successful policy poll for `maxStaleMs` (60 s by default), so it denies every request | Restore the Gateway's connection to the Kernel |
+| `ERR_IDENTITY_TOKEN_REVOKED` | `remoteAuthority()` finds a token's subject missing from its copy of the token versions, or its `ver` not the current one, after one extra poll | Refresh, or sign in again |
+| `ERR_GATEWAY_ACTOR_REFUSED` | `actorToken()` (status `401`): the issuer refused to delegate the operator's token to `app:<name>`, because it was revoked or expired since it was verified. The request is not forwarded | Sign in again |
+| `ERR_GATEWAY_ACTOR_UNAVAILABLE` | `actorToken()` (status `503`): the delegated token could not be had (the Kernel is unreachable), or the authority has no `delegate`. The request is not forwarded as the app alone | Restore the connection to the Kernel, then retry |
 
 ### Route-table tools
 
 From the validator and the reference generator, at authoring or build time:
 
-| Code | Fires when |
-| --- | --- |
+| Code                           | Fires when                                                       |
+| ------------------------------ | ---------------------------------------------------------------- |
 | `ERR_PLUGIN_MANIFEST_TYPE` / `_ENUM` / `_MINIMUM` / `_REQUIRED` / `_UNEXPECTED` | Findings `validateRouteTable` returns, not throws: a field of the wrong type, a value outside its allowed set, a number below its minimum, a missing required field, or a key the schema does not allow |
 | `ERR_ROUTE_REFERENCE_APP_NAME` | `routeTableToOpenApi` was called without `appName` |
 
@@ -195,13 +218,14 @@ the first problem. The Gateway reads route tables only; an app runtime also load
 codes come from the app runtime. The MCP server's and the Worker runtime's own loaders reuse some of these codes for their own
 manifests; this table describes app-runtime's loader.
 
-| Code | Fires when | Fix |
-| --- | --- | --- |
+| Code                          | Fires when                                              | Fix                                            |
+| ----------------------------- | ------------------------------------------------------- | ---------------------------------------------- |
 | `ERR_PLUGIN_MANIFEST_MISSING` | No `mdk-plugin.json` in `<appDir>/plugin` or `<appDir>` | Add the route table, or fix the app's `appDir` |
-| `ERR_PLUGIN_MANIFEST_INVALID` | The manifest fails to parse as JSON, parses to a non-object value (such as a bare string or number), is missing `name` or `version`, or has no non-empty `routes` array; or a route is missing `id`/`handler`/a valid `method`/`path`, has a `path` that does not start with `/`, has a non-boolean `auth`, or has an invalid `verb` or `resourceName`. A JSON array manifest passes the object check and fails on the missing `name` field instead, with the same code and a different message. | Fix the field the error message names. [`mdk validate app`](../../../packages/cli/README.md) checks a table against these rules and the [route-table schema](./docs/route-table-fields.md) before it ships |
+| `ERR_PLUGIN_MANIFEST_INVALID` | The manifest fails to parse as JSON, parses to a non-object value (such as a bare string or number), is missing `name` or `version`, or has no non-empty `routes` array; or a route is missing `id`/`handler`/a valid `method`/`path`, has a `path` that does not start with `/`, has a non-boolean `auth`, or has an invalid `verb` or `resourceName`. A JSON array manifest passes the object check and fails on the missing `name` field instead: with the same code and a different message. | Fix the field the error message names. [`mdk validate app`](../../../packages/cli/README.md) checks a table against these rules and the [route-table schema](./docs/route-table-fields.md) before it ships |
 | `ERR_PLUGIN_ROUTE_DUPLICATE_ID` | Two routes in the same manifest share an `id` | Rename one of the duplicate route ids |
 | `ERR_PLUGIN_ROUTE_DUPLICATE_PATH` | Two routes in the same manifest share a method and path (`/x/{id}` and `/x/:id` are the same path) | Remove or move one of them |
 | `ERR_PLUGIN_HANDLER_NOT_FOUND` | A route's `handler` (or the app's `main`) file path doesn't exist | Fix the `handler` path for that route |
 | `ERR_PLUGIN_HANDLER_LOAD_FAILED` | The `handler` (or `main`) file exists but cannot load: a dependency is not installed, or it throws when required. The message carries the cause | Install the app's dependencies, or fix the error the message names |
 | `ERR_PLUGIN_HANDLER_NOT_FUNCTION` | A route's resolved handler module (or named export) isn't a function | Export a function from the file |
 | `ERR_PLUGIN_HANDLER_OUTSIDE_PLUGIN` | A route's `handler` (or the app's `main`) is absolute or resolves outside the plugin directory | Move the handler into the plugin and use a relative path |
+| `ERR_MODULE_CONTEXT_DIR_REQUIRED` | `createModuleContext` (`@tetherto/mdk-app-runtime/lib/module-context`) is called without a non-empty `dir` string | Pass the directory the plugin's modules resolve from |

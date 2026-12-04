@@ -1,6 +1,6 @@
 'use strict'
 
-const SensorMock = require('../../../mock/sensor.mock')
+const SensorMock = require('@tetherto/mdk-worker-mock').SensorMock
 
 class SenecaMock extends SensorMock {
   static dir = __dirname

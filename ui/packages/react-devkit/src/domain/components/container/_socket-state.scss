@@ -1,0 +1,36 @@
+// The one place a socket state becomes a colour.
+//
+// A tile, a legend swatch and a selected-socket chip all carry the same
+// `data-state`, and an operator reads them against each other — a key that
+// came to mean something the tiles do not would be worse than no key at all.
+// Each caller decides how to paint with `--mdk-socket-rgb` (a tint, a solid
+// fill, a border); only the mapping is shared.
+@mixin socket-state-colors {
+  --mdk-socket-rgb: var(--mdk-color-grey-idle);
+
+  &[data-state='error'] {
+    --mdk-socket-rgb: var(--mdk-color-error);
+  }
+
+  &[data-state='sleep'] {
+    --mdk-socket-rgb: var(--mdk-color-sleep-blue);
+  }
+
+  &[data-state='low'] {
+    --mdk-socket-rgb: var(--mdk-color-low-yellow);
+  }
+
+  &[data-state='normal'] {
+    --mdk-socket-rgb: var(--mdk-color-success);
+  }
+
+  &[data-state='high'] {
+    --mdk-socket-rgb: var(--mdk-color-purple-high);
+  }
+
+  // Amber, not red: the miner is faulty but still earning, and red is the
+  // colour of one that has stopped.
+  &[data-state='mining-error'] {
+    --mdk-socket-rgb: var(--mdk-color-orange-warning);
+  }
+}

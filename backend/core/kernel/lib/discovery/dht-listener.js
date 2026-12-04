@@ -5,6 +5,7 @@ const debug = require('debug')('mdk:kernel:discovery')
 const { ACTIONS, MESSAGE_TYPES } = require('../protocol/actions')
 const { build: buildEnvelope, validate: validateEnvelope } = require('../protocol/envelope')
 const { validateIdentityResponse, validateCapabilityResponse } = require('../protocol/schemas')
+const { validateWorkerMetadata } = require('../modules/device-metadata')
 
 function normalizeKey (key) {
   return Buffer.isBuffer(key) ? key.toString('hex') : String(key).toLowerCase()
@@ -37,6 +38,8 @@ class DHTListener {
   constructor (opts) {
     this.topic = opts.topic
     this.registry = opts.registry
+    // Optional: without it, Worker metadata is checked but not kept.
+    this.deviceMetadata = opts.deviceMetadata || null
     this.workerChannel = opts.workerChannel
     this._swarmOpts = opts.swarmOpts || {}
     this._swarm = null
@@ -190,6 +193,7 @@ class DHTListener {
         if (!identity) continue
         const newDeviceIds = identity.devices.map(d => d.deviceId)
         await this.registry.syncDeviceIds(worker.workerId, newDeviceIds, worker.channel)
+        await this._storeMetadata(worker.workerId, identity)
       } catch (err) {
         debug(`identity refresh failed for ${worker.workerId}: ${err.message}`)
       }
@@ -262,11 +266,13 @@ class DHTListener {
       }
       const wasRefused = this._conflicts.delete(rpcKey)
       this._unreachable.delete(rpcKey)
+      const metadataError = await this._storeMetadata(identity.workerId, identity)
 
       const contract = await this._pullCapabilities(channel)
       if (!contract || !this._validateContract(contract)) {
         debug(`invalid contract from ${identity.workerId}`)
         await this.registry.terminate(identity.workerId)
+        if (this.deviceMetadata) await this.deviceMetadata.delete(identity.workerId)
         return { registered: false, error: 'ERR_WORKER_CONTRACT_INVALID', workerId: identity.workerId }
       }
 
@@ -276,11 +282,31 @@ class DHTListener {
       // It may have come back without a device another Worker was refused for,
       // or still with it, which turns an ownerPending refusal into a real one.
       this.retryRefusedBy(identity.workerId)
-      return { registered: true, workerId: identity.workerId }
+      return { registered: true, workerId: identity.workerId, ...(metadataError ? { metadataError } : {}) }
     } catch (err) {
       debug(`peer registration failed: ${err.message}`)
       return { registered: false, error: 'ERR_WORKER_REGISTRATION_FAILED' }
     }
+  }
+
+  // Metadata is labels only: metadata that does not match the schema the
+  // same Worker declared, or a store that fails to keep it, is logged and
+  // leaves what the store holds, never failing the registration or refresh
+  // it rides on (that would make every device on the Worker unroutable).
+  // Returns the validation error, or null.
+  async _storeMetadata (workerId, identity) {
+    const check = validateWorkerMetadata(identity.metadataSchema, identity.devices)
+    if (!check.valid) {
+      debug(`metadata from ${workerId} not stored: ${check.error}`)
+      return check.error
+    }
+    if (!this.deviceMetadata) return null
+    try {
+      await this.deviceMetadata.set(workerId, _metadataOf(identity))
+    } catch (err) {
+      debug(`metadata store failed for ${workerId}: ${err.message}`)
+    }
+    return null
   }
 
   /**
@@ -386,6 +412,14 @@ class DHTListener {
     if (!contract.capabilities || typeof contract.capabilities !== 'object') return false
     if (!contract.metadata || typeof contract.metadata !== 'object') return false
     return true
+  }
+}
+
+// The metadata store's view of an identity.response's metadata.
+function _metadataOf (identity) {
+  return {
+    metadataSchema: identity.metadataSchema || null,
+    metadata: Object.fromEntries(identity.devices.filter(d => d.metadata).map(d => [d.deviceId, d.metadata]))
   }
 }
 

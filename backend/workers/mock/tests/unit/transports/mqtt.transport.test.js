@@ -25,7 +25,7 @@ class FakeMqttClient extends EventEmitter {
 }
 
 function fakeMqtt (client) {
-  return { connect: (url) => { client.connectedTo = url; return client } }
+  return { connect: (url, opts) => { client.connectedTo = url; client.connectOpts = opts; return client } }
 }
 
 test('listen() connects the mqtt client and runs the emitter handler', (t) => {
@@ -51,6 +51,39 @@ test('listen() connects the mqtt client and runs the emitter handler', (t) => {
   t.alike(emitterCalls[0].ctx, { ok: true })
   t.alike(emitterCalls[0].state, { s: 1 })
   t.pass()
+})
+
+test('listen() logs in with ctx username/password when set', (t) => {
+  const client = new FakeMqttClient()
+  const transport = new MqttTransport(makeMock({ username: 'd40', password: 'secret' }), { emitter: () => () => {} })
+  transport._require = () => fakeMqtt(client)
+  transport.listen('127.0.0.1', 10883)
+  t.alike(client.connectOpts, { username: 'd40', password: 'secret' })
+})
+
+test('listen() connects anonymously without a username', (t) => {
+  const client = new FakeMqttClient()
+  const transport = new MqttTransport(makeMock(), { emitter: () => () => {} })
+  transport._require = () => fakeMqtt(client)
+  transport.listen('127.0.0.1', 10883)
+  t.alike(client.connectOpts, {})
+})
+
+test('a refused login is logged, not thrown', (t) => {
+  const client = new FakeMqttClient()
+  const transport = new MqttTransport(makeMock(), { emitter: () => () => {} })
+  transport._require = () => fakeMqtt(client)
+  transport.listen('127.0.0.1', 10883)
+  const logged = []
+  const orig = console.error
+  console.error = (msg) => logged.push(msg)
+  try {
+    t.execution(() => client.emit('error', new Error('Connection refused: Bad username or password')))
+  } finally {
+    console.error = orig
+  }
+  t.is(logged.length, 1)
+  t.ok(logged[0].includes('Bad username or password'))
 })
 
 test('listening getter reflects client.connected', (t) => {

@@ -6,6 +6,7 @@ import { cn } from '../../utils'
 import { SimpleTooltip } from '../tooltip'
 import { columnIds } from './data-table.constants'
 import { getTableCellAlignClassName } from './data-table-cell-align'
+import { getColumnWidthStyle } from './data-table-column-width'
 
 type TableHeaderProps<I> = {
   table: Table<I>
@@ -21,8 +22,8 @@ export const TableHeader = <I = unknown,>({ table }: TableHeaderProps<I>): JSX.E
     return (
       <th
         colSpan={header.colSpan}
-        // oxlint-disable-next-line react/forbid-dom-props -- column width from the table's computed column sizes
-        style={{ width: header.getSize() }}
+        // oxlint-disable-next-line react/forbid-dom-props -- width only for columns that set a size
+        style={getColumnWidthStyle(header.column)}
         className={cn(
           {
             sortable: header.column.getCanSort(),

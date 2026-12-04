@@ -13,8 +13,10 @@ export type {
   ConversationState,
   ConversationStorage,
   ConversationStore,
+  ConversationStoreApi,
   ConversationStoreOptions,
   MessageRole,
+  SessionSource,
 } from './conversation-store'
 export {
   CONVERSATION_STORAGE_KEY,

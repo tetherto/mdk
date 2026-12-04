@@ -1,0 +1,1 @@
+{"name":"COMMANDS_OFF_MESSAGE","path":"src/domain/components/container/power-commands.ts","description":"Shown wherever a power control is off because the site has commands disabled — a read-only demo, or an operator without the right","tier":"advanced","public":true,"category":"misc","domainContext":"mining-operations","props":[]}

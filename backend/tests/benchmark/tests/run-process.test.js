@@ -13,6 +13,26 @@ const { ResourceSampler } = require('../lib/metrics')
 const { pollAlerts, pollAlertsViaGateway } = require('../lib/load')
 const { resolveProfileSpec, runChecklist, loadConfig } = require('../processes/run-process')
 
+// The site write path shrunk to a few milliseconds per phase.
+const FAST_WRITE_PATH = {
+  // At least 3 commands by the second scheduling tick (>= 5 ms), so the
+  // round-robin reaches both d-0 (accepted) and d-1 (refused) even on a slow runner
+  routineActionRatePerSec: 500,
+  routineActionDurationMs: 100,
+  routineActionPollMs: 2,
+  fleetActionReps: 1,
+  fleetActionPollMs: 2,
+  fleetActionTimeoutMs: 500,
+  fleetActionCooldownMs: 0,
+  // A stall crossing the end of a ramp step loses stall x rate sends, and the 95%
+  // offered-rate tolerance allows 5% of rate x step, so a step absorbs a stall of
+  // 5% of its length whatever the rate. 1 s steps absorb the 50 ms stalls of a
+  // shared test run; production steps are 10 s.
+  capacityRampRatesPerSec: [50, 100],
+  capacityRampStepMs: 1000,
+  capacityRampCooldownMs: 0
+}
+
 function withArgv (t, args) {
   const original = process.argv
   process.argv = [process.execPath, 'run-process.js', ...args]
@@ -62,6 +82,7 @@ test('resolveProfileSpec: --workers-json wins over every other flag', (t) => {
 // The Kernel client surface runChecklist drives; both devices report an
 // induced alert.
 function fakeClient () {
+  let seq = 0
   return {
     async pullTelemetry (id, query) {
       if (query && query.type === 'list') return { things: ['d-0', 'd-1'].map((thingId) => ({ id: thingId, last: { alerts: [{ name: 'chips_temp_critical' }] } })) }
@@ -71,15 +92,30 @@ function fakeClient () {
       return { workers: [{ workerId: 'bench-worker-0', state: 'READY', deviceIds: ['d-0', 'd-1'] }] }
     },
     async sendCommand () {
-      return { ok: true }
+      return { commandId: `cmd-${++seq}`, status: 'QUEUED' }
+    },
+    async sendCommandBatch (deviceIds) {
+      return { status: 'QUEUED', results: deviceIds.map((deviceId) => ({ deviceId, commandId: `cmd-${++seq}`, status: 'QUEUED' })) }
+    },
+    async getCommandStatus (commandId) {
+      return settledStatus(commandId)
+    },
+    async getCommandStatusBatch (commandIds) {
+      return { commands: commandIds.map(settledStatus) }
     }
   }
+}
+
+function settledStatus (commandId) {
+  const now = Date.now()
+  return { commandId, status: 'SUCCESS', createdAt: now - 3, updatedAt: now }
 }
 
 // The fleet app's routes as the Gateway serves them. Every other request (or
 // one without the bearer token) fails, which runChecklist records as errors.
 function fakeGateway (t, { token }) {
   const seen = { authorized: 0, unauthorized: 0 }
+  let commandSeq = 0
   const server = http.createServer((req, res) => {
     if (req.headers.authorization !== `Bearer ${token}`) {
       seen.unauthorized++
@@ -90,7 +126,7 @@ function fakeGateway (t, { token }) {
     const reply = (body) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body))
     if (req.url === GATEWAY_DEFAULTS.requestPath) return reply({ deviceCount: 2 })
     if (req.url === GATEWAY_DEFAULTS.deviceTelemetryPath('d-0')) return reply({ metrics: {} })
-    if (req.url === GATEWAY_DEFAULTS.deviceActionPath('d-0') && req.method === 'POST') return reply({ ok: true })
+    if (req.url === GATEWAY_DEFAULTS.deviceActionPath('d-0') && req.method === 'POST') return reply({ deviceId: 'd-0', action: 'setPowerMode', result: { commandId: `gw-${++commandSeq}`, status: 'QUEUED' } })
     if (req.url === GATEWAY_DEFAULTS.deviceAlertsPath('d-1')) return reply({ alerts: [{ name: 'chips_temp_critical' }] })
     res.writeHead(500).end()
   })
@@ -104,7 +140,7 @@ function fakeGateway (t, { token }) {
 
 test('runChecklist: measures every row against a fake Kernel client and Gateway', { timeout: 30000 }, async (t) => {
   const originalRR = { ...RUN_REPRODUCIBILITY }
-  Object.assign(RUN_REPRODUCIBILITY, { n: 4, readLoadDurationMs: 50, readLoadConcurrency: 2, actionLoadDurationMs: 50, actionLoadRatePerSec: 50 })
+  Object.assign(RUN_REPRODUCIBILITY, { n: 4, readLoadDurationMs: 50, readLoadConcurrency: 2, ...FAST_WRITE_PATH })
   t.teardown(() => Object.assign(RUN_REPRODUCIBILITY, originalRR))
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mdk-bench-checklist-'))
@@ -176,8 +212,20 @@ test('runChecklist: measures every row against a fake Kernel client and Gateway'
   t.is(lat.gatewayTelemetrySingle.errors, 2)
   t.is(lat.gatewayActionSubmit.n, 2)
   t.is(lat.gatewayActionSubmit.errors, 2)
-  t.ok(lat.actionSubmit.n > 0)
+  t.ok(lat.actionSubmit.n > 0, 'direct submit latency from the capacity ramp')
   t.is(seen.unauthorized, 0)
+
+  // Site write path: routine through the Gateway (d-1 has no action route, so those fail at submit)
+  t.ok(result.routineActions.attempted > 0)
+  t.ok(lat.routineActionAccept.n > 0)
+  t.ok(lat.routineActionAccept.errors > 0, 'd-1 is refused by the fake Gateway')
+  t.is(lat.actionExec.p99Ms, 3, 'execution read from the Kernel status')
+  t.is(lat.actionE2e.n, lat.routineActionAccept.n)
+  t.is(result.fleetActions.length, 2, 'one individual and one batch run per rep')
+  t.alike(result.fleetActions.map((r) => r.mode), ['individual', 'batch'])
+  t.ok(result.fleetActions.every((r) => r.succeeded === 2 && r.allExecutedMs != null))
+  t.is(result.actionCapacity.capacityPerSec, 100)
+  t.is(result.actionCapacity.steps.length, 2)
 
   // no in-repo miner family declares ALERT_INDUCTION thresholds (WorkerRuntimeV2 has no alerts service)
   t.is(result.alerts.rulesCount, 0)
@@ -189,7 +237,7 @@ test('runChecklist: measures every row against a fake Kernel client and Gateway'
 
 test('runChecklist: Gateway calls without a token source go out unauthenticated', { timeout: 30000 }, async (t) => {
   const originalRR = { ...RUN_REPRODUCIBILITY }
-  Object.assign(RUN_REPRODUCIBILITY, { n: 2, readLoadDurationMs: 20, readLoadConcurrency: 1, actionLoadDurationMs: 20, actionLoadRatePerSec: 50 })
+  Object.assign(RUN_REPRODUCIBILITY, { n: 2, readLoadDurationMs: 20, readLoadConcurrency: 1, ...FAST_WRITE_PATH })
   t.teardown(() => Object.assign(RUN_REPRODUCIBILITY, originalRR))
 
   const { port, seen } = await fakeGateway(t, { token: 'unit-token' })

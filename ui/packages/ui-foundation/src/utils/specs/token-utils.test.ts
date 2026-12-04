@@ -52,9 +52,38 @@ describe('getRolesFromAuthToken', () => {
       expect(getRolesFromAuthToken(token)).toEqual(['admin', 'viewer'])
     })
 
-    it('should not match uppercase roles (regex only matches [a-z_*:])', () => {
+    it('should not match uppercase roles', () => {
       const token = 'roles:Admin:MODERATOR'
       expect(getRolesFromAuthToken(token)).toEqual([])
+    })
+  })
+
+  /* `roles` must be a whole colon-delimited segment. The parse used to find the
+   * substring `roles:` anywhere, so token material that merely contained it
+   * produced a role list the Gateway never granted — and `gatewayRedirectAuth`
+   * re-sends that list on every refresh. */
+  describe('segment anchoring', () => {
+    it.each([
+      { token: 'user_roles:admin:viewer', description: 'an id ending in "roles"' },
+      { token: 'session:abc:myroles:admin', description: 'a segment ending in "roles"' },
+      { token: 'session:abc:rolesx:admin', description: 'a segment starting with "roles"' },
+    ])('returns no roles for $description', ({ token }) => {
+      expect(getRolesFromAuthToken(token)).toEqual([])
+    })
+
+    it('still reads a properly delimited roles segment', () => {
+      expect(getRolesFromAuthToken('user_roles:123:roles:admin')).toEqual(['admin'])
+    })
+
+    it('stops at the first segment that is not role-shaped', () => {
+      /* The old regex captured `[a-z_*:]*`, which cut `x9y` in half and kept
+       * the `x`. Trailing token material is not a role. */
+      expect(getRolesFromAuthToken('roles:admin:x9y:viewer')).toEqual(['admin'])
+      expect(getRolesFromAuthToken('roles:admin:Viewer')).toEqual(['admin'])
+    })
+
+    it('does not let a crafted token invent a wildcard grant', () => {
+      expect(getRolesFromAuthToken('attacker_roles:*')).toEqual([])
     })
   })
 })

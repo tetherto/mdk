@@ -6,6 +6,7 @@ $chart-container-compact-width: 560px;
   @include flex_column;
 
   gap: 16px;
+  font-family: var(--font-mono);
   container-type: inline-size;
   container-name: mdk-chart-container;
   min-width: 0;
@@ -53,18 +54,20 @@ $chart-container-compact-width: 560px;
     }
   }
 
+  /* When the title and the controls don't fit on one line, the controls drop under the title
+   * rather than squeezing it */
   &__header {
     &-row {
       @include flex_align_start_between;
 
+      flex-wrap: wrap;
       gap: 1rem;
       width: 100%;
       margin-bottom: 0;
     }
 
     &-left {
-      flex: 1 1 100%;
-      width: 100%;
+      flex: 1 1 auto;
       min-width: 0;
     }
 
@@ -97,10 +100,19 @@ $chart-container-compact-width: 560px;
     &-value {
       @include flex_align;
 
+      flex-wrap: wrap;
       align-items: baseline;
       gap: 0.25rem;
       flex-shrink: 0;
       white-space: nowrap;
+
+      /* On a line of its own above the number */
+      &__label {
+        flex-basis: 100%;
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--mdk-color-text-disabled);
+      }
 
       &__number {
         font-size: 28px;
@@ -176,6 +188,12 @@ $chart-container-compact-width: 560px;
 
   &__time-range {
     @include chart_stat_value;
+  }
+
+  &__error {
+    @include flex_center;
+
+    min-height: 200px;
   }
 
   &__empty {

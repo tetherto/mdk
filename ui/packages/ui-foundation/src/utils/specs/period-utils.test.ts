@@ -4,12 +4,23 @@ import {
   allowedGranularities,
   granularityDisabledReason,
   periodRange,
+  periodSearchParams,
   presetGranularity,
+  shiftDay,
   zonedDayOf,
   zonedDayStart,
 } from '../period-utils'
 
 const DAY = 86_400_000
+
+describe('shiftDay', () => {
+  it('moves a day by whole calendar days, across months, years and leap days', () => {
+    expect(shiftDay('2026-03-01', -1)).toBe('2026-02-28')
+    expect(shiftDay('2024-03-01', -1)).toBe('2024-02-29')
+    expect(shiftDay('2026-12-31', 1)).toBe('2027-01-01')
+    expect(shiftDay('2026-10-23', 0)).toBe('2026-10-23')
+  })
+})
 
 describe('zonedDayStart / zonedDayOf', () => {
   it("gives the instant of a day's local midnight", () => {
@@ -38,9 +49,19 @@ describe('periodRange', () => {
       start: endOfMinute - DAY,
       end: endOfMinute,
     })
-    expect(periodRange({ preset: '30d', granularity: 'day' }, 'UTC', now).start).toBe(
-      endOfMinute - 30 * DAY,
-    )
+    expect(periodRange({ preset: '30d', granularity: 'day' }, 'UTC', now).end).toBe(endOfMinute)
+  })
+
+  it('starts a preset counted in days at midnight of its first whole day, today included', () => {
+    const start = (preset: '7d' | '30d' | '90d' | '12m', timezone = 'UTC') =>
+      periodRange({ preset, granularity: 'day' }, timezone, now).start
+    // Last 7 days on Oct 23 is Oct 17 to 23
+    expect(start('7d')).toBe(Date.UTC(2026, 9, 17))
+    expect(start('30d')).toBe(Date.UTC(2026, 8, 24))
+    expect(start('90d')).toBe(Date.UTC(2026, 6, 26))
+    expect(start('12m')).toBe(Date.UTC(2025, 9, 24))
+    // Midnight in the site's timezone, not UTC
+    expect(start('7d', 'Europe/Paris')).toBe(Date.UTC(2026, 9, 16, 22))
   })
 
   it('starts year to date at local January 1', () => {
@@ -71,8 +92,18 @@ describe('periodRange', () => {
 
   it('defaults a custom range with no days to the last 30 days', () => {
     const { start, end } = periodRange({ preset: 'custom', granularity: 'day' }, 'UTC', now)
-    expect(start).toBe(Date.UTC(2026, 8, 23))
+    // Sep 24 to Oct 23: the same 30 days as the 30d preset
+    expect(start).toBe(Date.UTC(2026, 8, 24))
     expect(end).toBe(Date.UTC(2026, 9, 24))
+  })
+})
+
+describe('periodSearchParams', () => {
+  it('writes a period query as the search params a report route reads', () => {
+    const start = Date.UTC(2026, 9, 1)
+    const end = Date.UTC(2026, 10, 1)
+    const params = periodSearchParams({ start, end, granularity: 'day' })
+    expect(params.toString()).toBe(`start=${start}&end=${end}&granularity=day`)
   })
 })
 

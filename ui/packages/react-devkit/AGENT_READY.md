@@ -203,7 +203,7 @@ monotonicity** job, which compares it against the pull request base as sets:
 removing a path passes, adding one fails. So the baseline cannot be grown to
 baseline-in a new prop table — it can only shrink as tables migrate to JSDoc.
 
-## Error catalogue
+## Error catalog
 
 Every rule emitted by `check:agent-ready` and the one-line fix:
 

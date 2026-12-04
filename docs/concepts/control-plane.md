@@ -118,7 +118,7 @@ group is `deviceId`.
 > One `pullAggregate` call over every Worker returns the fleet's overall average: each Worker contributes a running accumulator, Kernel folds
 > them, and the division happens once, so every device counts once wherever it lives. A simple average of per-Worker or per-group averages
 > answers a different question, one where a Worker holding three devices weighs as much as one holding three hundred. Compose that
-> deliberately. For a grouping a device carries as an `info` label, a container say, take the per-group figures from a `group_avg` op and mean
+> deliberately. For a grouping a device carries as a `metadata` label, a container say, take the per-group figures from a `group_avg` op and mean
 > those. Weighting each Worker equally needs the other route, reading each Worker on its own, because a Worker is not a source an op can group
 > on. Nothing in the answer says which of the two you asked for, so pick the one the question needs.
 > `deviceCount` is the number of devices whose latest stored point holds a reading, not how many fed a given operation, so it is not a
@@ -129,9 +129,13 @@ controller][app-fleet-reads] works a fleet read through end to end.
 
 ### Direct commands
 
-Direct commands are immediate writes that do not require approval. [The app controller][write-a-controller] performs whatever validation
+Direct commands are immediate writes that do not require approval. [The app controller][build-an-app-controllers] performs whatever validation
 you have written into it, then sends a [`command.request`][command-request] to Kernel. Kernel resolves the owning Worker, validates the
 command against the Worker's capabilities, and hands the command to the crash-recoverable command state machine.
+
+To send one command to many devices in one request, the controller calls [`sendCommandBatch`][client-send-command-batch]. Kernel admits
+each device as its own `command.request`, so one device's rejection does not stop the others, but it refuses the whole batch unless the
+caller may write every device listed.
 
 > [!NOTE]
 > For command-dispatch module details, use the [Kernel README][kernel-readme].
@@ -283,37 +287,40 @@ The write-action flow is reachable from two different layers depending on where 
 ## Links
 
 [gateway-readme]: ../../backend/core/gateway/README.md
-<!-- docs@tether.io: gateway-readme → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/README.md -->
+<!-- docs@tether.io: gateway-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->
 
 [kernel-readme]: ../../backend/core/kernel/README.md
-<!-- docs@tether.io: kernel-readme → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md -->
+<!-- docs@tether.io: kernel-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md -->
 
 [worker-readme]: ../../backend/workers/README.md
-<!-- docs@tether.io: worker-readme → https://github.com/tetherto/mdk/blob/main/backend/workers/README.md -->
+<!-- docs@tether.io: worker-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/README.md -->
 
 [react-adapter-readme]: ../../ui/packages/react-adapter/README.md
-<!-- docs@tether.io: react-adapter-readme → https://github.com/tetherto/mdk/blob/main/ui/packages/react-adapter/README.md -->
+<!-- docs@tether.io: react-adapter-readme → https://github.com/tetherto/mdk/blob/v0.15.0/ui/packages/react-adapter/README.md -->
 
 [deployment-topologies]: deployment-topologies.md
-<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/main/docs/concepts/deployment-topologies.md -->
+<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/deployment-topologies.md -->
 
 [workers-discovery]: ../../backend/workers/docs/architecture.md#discovery-model
-<!-- docs@tether.io: workers-discovery → https://github.com/tetherto/mdk/blob/main/backend/workers/docs/architecture.md#discovery-model -->
+<!-- docs@tether.io: workers-discovery → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/architecture.md#discovery-model -->
 
 [action-manager]: ../../backend/core/kernel/README.md#actionmanager
-<!-- docs@tether.io: action-manager → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md#actionmanager -->
+<!-- docs@tether.io: action-manager → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#actionmanager -->
 
 [action-caller]: ../../backend/core/kernel/README.md#actioncaller
-<!-- docs@tether.io: action-caller → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md#actioncaller -->
+<!-- docs@tether.io: action-caller → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#actioncaller -->
 
-[command-request]: ../reference/protocol/messages.md#envelope
-<!-- docs@tether.io: command-request → reference/protocol/messages#envelope -->
+[command-request]: ../reference/api/protocol-messages.md#envelope
+<!-- docs@tether.io: command-request → reference/api/protocol-messages#envelope -->
 
 [write-a-controller]: ../guides/gateway/apps.md#22-write-a-controller
 <!-- docs@tether.io: write-a-controller → guides/gateway/apps#22-write-a-controller -->
 
+[build-an-app-controllers]: ../guides/apps/build-an-app.md#32-write-the-controllers
+<!-- docs@tether.io: build-an-app-controllers → guides/apps/build-an-app#32-write-the-controllers -->
+
 [client-in-app]: ../../backend/core/client/README.md#use-in-an-app
-<!-- docs@tether.io: client-in-app → https://github.com/tetherto/mdk/blob/main/backend/core/client/README.md#use-in-an-app -->
+<!-- docs@tether.io: client-in-app → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md#use-in-an-app -->
 
 [app-auth]: ../guides/gateway/apps.md#auth-and-permissions
 <!-- docs@tether.io: app-auth → guides/gateway/apps#auth-and-permissions -->
@@ -322,19 +329,21 @@ The write-action flow is reachable from two different layers depending on where 
 <!-- docs@tether.io: app-authoring → guides/gateway/apps -->
 
 [mcp-readme]: ../../backend/core/mcp/README.md
-<!-- docs@tether.io: mcp-readme → https://github.com/tetherto/mdk/blob/main/backend/core/mcp/README.md -->
+<!-- docs@tether.io: mcp-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mcp/README.md -->
 
 [write-actions-how-to]: ../guides/gateway/write-actions.md
 <!-- docs@tether.io: write-actions-guides → guides/gateway/write-actions -->
 
 [client-readme]: ../../backend/core/client/README.md
-<!-- docs@tether.io: client-readme → https://github.com/tetherto/mdk/blob/main/backend/core/client/README.md -->
+<!-- docs@tether.io: client-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md -->
+[client-send-command-batch]: ../../backend/core/client/README.md#sendcommandbatchdeviceids-command-params--promiseobject
+<!-- docs@tether.io: client-send-command-batch → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md#sendcommandbatchdeviceids-command-params--promiseobject -->
 
 [fleet-reads]: ../../backend/core/client/README.md#client-methods
-<!-- docs@tether.io: fleet-reads → https://github.com/tetherto/mdk/blob/main/backend/core/client/README.md#client-methods -->
+<!-- docs@tether.io: fleet-reads → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md#client-methods -->
 
 [worker-telemetry-collector]: ../../backend/core/mdk-worker/README.md#telemetry-collector
-<!-- docs@tether.io: worker-telemetry-collector → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/README.md#telemetry-collector -->
+<!-- docs@tether.io: worker-telemetry-collector → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#telemetry-collector -->
 
 [app-fleet-reads]: ../guides/gateway/apps.md#read-hardware-data
 <!-- docs@tether.io: app-fleet-reads → guides/gateway/apps#read-hardware-data -->
@@ -342,7 +351,7 @@ The write-action flow is reachable from two different layers depending on where 
 [hrpc-glossary]: ../reference/glossary.md#hyperswarm-rpc
 
 [kernel-admission]: ../../backend/core/kernel/README.md#caller-admission-and-authorization
-<!-- docs@tether.io: kernel-admission → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md#caller-admission-and-authorization -->
+<!-- docs@tether.io: kernel-admission → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#caller-admission-and-authorization -->
 
 [mcp-allowlist]: ../guides/security/index.md#step-2-admit-the-gateway-to-kernel
 <!-- docs@tether.io: mcp-allowlist → guides/security#step-2-admit-the-gateway-to-kernel -->

@@ -49,7 +49,14 @@ export const AppHeader = ({
   className,
   sticky = true,
 }: AppHeaderProps): JSX.Element => (
-  <header className={cn('mdk-app-header', sticky && 'mdk-app-header--sticky', className)}>
+  <header
+    className={cn(
+      'mdk-app-header',
+      sticky && 'mdk-app-header--sticky',
+      logo ? 'mdk-app-header--with-logo' : null,
+      className,
+    )}
+  >
     {logo ? <div className="mdk-app-header__logo">{logo}</div> : null}
     {start ? <div className="mdk-app-header__start">{start}</div> : null}
     <div className="mdk-app-header__main">{children}</div>

@@ -1,0 +1,12 @@
+{
+  "id": "arch-03-avalon-2000-one-kernel",
+  "kind": "architecture",
+  "group": "inside",
+  "timeLimitMinutes": 15,
+  "output": "answer.json",
+  "publicInterfaces": [
+    "docs: guides/deployment/benchmark-results",
+    "skill: mdk-site-sizing",
+    "workers catalog"
+  ]
+}

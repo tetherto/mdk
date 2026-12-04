@@ -5,7 +5,8 @@ What a coding agent can rely on when building against the packages under [`backe
 ## Public surface
 
 Every core package declares an `exports` map in its `package.json`. Import only the entry points and subpaths it lists;
-anything else fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`. Each package README lists its public surface:
+anything else fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`. The package reference lists
+[every exported subpath](../../../docs/reference/setup/packages.md#export-subpaths). Each package README describes its public surface:
 [Kernel](../kernel/README.md), [client](../client/README.md), [Worker runtime](../mdk-worker/README.md),
 [MCP server](../mcp/README.md), [bootstrap](../mdk/README.md), [Gateway](../gateway/README.md),
 [app runtime](../app-runtime/README.md), [identity](../identity/README.md), [RBAC](../rbac/README.md).
@@ -18,7 +19,7 @@ each one, and the fix, next to the code that throws them. Match on the code, nev
 ## Protocol
 
 The MDK Protocol envelope and action set are exported by `@tetherto/mdk-kernel`; Workers and clients import them from
-there. The [protocol reference](../../../docs/reference/protocol/messages.md) documents every message.
+there. The [protocol reference](../../../docs/reference/api/protocol-messages.md) documents every message.
 
 ## Reading the fleet
 

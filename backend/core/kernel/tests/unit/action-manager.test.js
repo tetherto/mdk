@@ -56,6 +56,8 @@ function createManager (overrides = {}) {
       },
       requiredPerms: ['miner']
     }),
+    // ActionCaller.writeTargets for a device call: the call's own device.
+    writeTargets: (action, workerId, call) => [call.id],
     ...overrides.actionCaller
   }
 
@@ -700,4 +702,170 @@ test('action manager - a push reaching a device the caller may not write is refu
   t.is(ok.id, 42)
   const batch = await manager.pushActionsBatch({ batchActionsPayload: [req], voter: 'v' }, { canWrite: () => false })
   t.is(batch[0].id, null, 'the rule carries into batches')
+})
+
+// ─── Rack actions: authorized against the Worker, not the id the caller names ───
+
+function rackHarness (workers) {
+  const { ActionCaller } = require('../../lib/modules/action-caller')
+  const registry = {
+    getReadyWorkers: () => workers,
+    resolveWorkerForDevice: (id) => {
+      const w = workers.find((w) => w.deviceIds.includes(id))
+      return w ? { workerId: w.workerId, channel: w.channel } : null
+    },
+    devicesOf: (workerId) => [...((workers.find((w) => w.workerId === workerId) || {}).deviceIds || [])]
+  }
+  // A Worker echoes the rack action id it was asked about as its call id.
+  const workerChannel = {
+    send: async (channel, env) => ({ payload: { calls: [{ id: env.payload.rackActionId, tags: [] }], reqVotes: 1 } })
+  }
+  return new ActionCaller({ registry, workerChannel, dispatcher: { dispatch: async () => ({ commandId: 'c', status: 'QUEUED' }) } })
+}
+
+test('action manager - a rack action push is checked against every device of the Worker, not the id the caller names', async (t) => {
+  const actionCaller = rackHarness([
+    { workerId: 'w-a', deviceFamily: 'miner', channel: 'ch-a', deviceIds: ['AM-001', 'AM-002'] }
+  ])
+  const { manager, pushed } = createManager({ managerOpts: { actionCaller } })
+  const onlyOne = (id) => id === 'AM-001'
+
+  const reboot = { query: {}, action: 'rackReboot', params: [{ id: 'AM-001' }], voter: 'v' }
+  t.alike(await manager.pushAction(reboot, { canWrite: onlyOne }), { id: null, errors: ['ERR_KERNEL_ACTION_FORBIDDEN: may not write AM-002'] },
+    'naming the one device the caller may write does not cover the whole Worker')
+
+  const forget = { query: {}, action: 'forgetThings', params: [{ workerId: 'w-a', id: 'AM-001', query: { id: 'AM-002' } }], voter: 'v' }
+  t.alike(await manager.pushAction(forget, { canWrite: onlyOne }), { id: null, errors: ['ERR_KERNEL_ACTION_FORBIDDEN: may not write AM-002'] })
+  t.is(pushed.length, 0)
+
+  const ok = await manager.pushAction(reboot, { canWrite: (id) => id === 'AM-001' || id === 'AM-002' })
+  t.is(ok.id, 42, 'allowed once the caller may write every device of the Worker')
+})
+
+test('action manager - a rack action on a Worker holding no device needs an unscoped device write', async (t) => {
+  const actionCaller = rackHarness([{ workerId: 'w-empty', deviceFamily: 'miner', channel: 'ch', deviceIds: [] }])
+  const { manager } = createManager({ managerOpts: { actionCaller } })
+  const register = { query: {}, action: 'registerThing', params: [{ workerId: 'w-empty', id: 'NEW-1' }], voter: 'v' }
+
+  const seen = []
+  const refused = await manager.pushAction(register, { canWrite: (id) => { seen.push(id); return id !== undefined } })
+  t.alike(refused, { id: null, errors: ['ERR_KERNEL_ACTION_FORBIDDEN: may not write worker w-empty'] })
+  t.alike(seen, [undefined], 'checked as a write with no device name')
+  t.is((await manager.pushAction(register, { canWrite: () => true })).id, 42)
+})
+
+test('action manager - a vote on a stored rack action is checked against every device of the Worker', async (t) => {
+  const actionCaller = rackHarness([
+    { workerId: 'w-a', deviceFamily: 'miner', channel: 'ch-a', deviceIds: ['AM-001', 'AM-002'] }
+  ])
+  const votes = []
+  const { manager } = createManager({
+    managerOpts: { actionCaller },
+    actionApprover: {
+      getAction: async () => ({ data: { action: 'rackReboot', payload: [[{ id: 'AM-001' }], { 'w-a': { calls: [{ id: 'AM-001' }] } }, ['miner']] } }),
+      voteAction: async (v) => { votes.push(v) }
+    }
+  })
+  await t.exception(() => manager.voteAction({ id: 1, voter: 'u', approve: true }, { canWrite: (id) => id === 'AM-001' }),
+    /ERR_KERNEL_ACTION_FORBIDDEN: may not write AM-002/)
+  t.is(votes.length, 0)
+})
+
+// ─── Authorization at execution ───────────────────────────────
+
+// An in-memory stand-in for a Hyperbee sub. Every call yields first, as a real
+// store does, so interleaved callers really do interleave.
+function memoryBee () {
+  const m = new Map()
+  const tick = () => new Promise((resolve) => setImmediate(resolve))
+  return {
+    m,
+    async get (k) { await tick(); return m.has(k) ? { value: m.get(k) } : null },
+    async put (k, v) { await tick(); m.set(k, v) },
+    async del (k) { await tick(); m.delete(k) },
+    async * createReadStream ({ gt, lt }) {
+      await tick()
+      for (const k of [...m.keys()].sort()) if (k > gt && k < lt) yield { key: k, value: m.get(k) }
+    }
+  }
+}
+
+function executionHarness (canWriteAs) {
+  const authzStore = memoryBee()
+  const called = []
+  const box = {}
+  const { manager } = createManager({
+    actionApprover: { initWrk: (wrk) => { box.proxy = wrk } },
+    actionCaller: { callTargets: async (...args) => { called.push(args); return 'ran' } },
+    managerOpts: { authzStore, canWriteAs }
+  })
+  return { manager, authzStore, called, box }
+}
+
+const TARGETS = { 'worker-1': { calls: [{ id: 'dev-1' }] } }
+const viaApp = { identity: { kind: 'serviceaccount', sub: 'app:ops' }, actor: { kind: 'user', sub: 'alice' } }
+const bob = { identity: { kind: 'user', sub: 'bob' } }
+
+test('action manager - an approved action is stopped at execution when the policy no longer allows a principal', async (t) => {
+  const { manager, authzStore, called, box } = executionHarness(() => false)
+  await manager.start()
+
+  const pushed = await manager.pushAction({ query: {}, action: 'reboot', params: [], voter: 'alice' }, { canWrite: () => true, principal: viaApp })
+  t.is(pushed.id, 42)
+  t.is(authzStore.m.size, 1, 'the pusher is recorded with the action')
+
+  await t.exception(() => box.proxy.reboot([{ actionId: 42, user: 'alice' }], TARGETS, ['miner']),
+    /ERR_KERNEL_ACTION_FORBIDDEN: alice \(via app:ops\) may no longer write dev-1/)
+  t.is(called.length, 0, 'nothing reaches a Worker')
+  t.is(authzStore.m.size, 0, 'the record is consumed')
+})
+
+test('action manager - an approved action runs when every recorded principal is still allowed', async (t) => {
+  const checks = []
+  const { manager, called, box } = executionHarness((p, id) => { checks.push([p.actor ? p.actor.sub : p.identity.sub, id]); return true })
+  await manager.start()
+
+  await manager.pushAction({ query: {}, action: 'reboot', params: [], voter: 'alice' }, { canWrite: () => true, principal: viaApp })
+  await manager.voteAction({ id: 42, voter: 'bob', approve: true }, { canWrite: () => true, principal: bob })
+  await manager.voteAction({ id: 42, voter: 'carol', approve: false }, { canWrite: () => true, principal: { identity: { kind: 'user', sub: 'carol' } } })
+
+  t.is(await box.proxy.reboot([{ actionId: 42, user: 'alice' }], TARGETS, ['miner']), 'ran')
+  t.is(called.length, 1)
+  t.alike(checks, [['alice', 'dev-1'], ['bob', 'dev-1']], 'the pusher and approving voters are re-checked; a rejecting vote is not')
+})
+
+test('action manager - an in-process action has no principal to re-check', async (t) => {
+  const { manager, authzStore, called, box } = executionHarness(() => false)
+  await manager.start()
+  await manager.pushAction({ query: {}, action: 'reboot', params: [], voter: 'kernel' })
+  t.is(authzStore.m.size, 0)
+  t.is(await box.proxy.reboot([{ actionId: 42, user: 'kernel' }], TARGETS, ['miner']), 'ran')
+  t.is(called.length, 1)
+})
+
+test('action manager - approving votes that arrive together are all re-checked at execution', async (t) => {
+  const checked = []
+  const { manager, authzStore, box } = executionHarness((p, id) => { checked.push(p.identity.sub); return p.identity.sub !== 'carol' })
+  await manager.start()
+
+  await manager.pushAction({ query: {}, action: 'reboot', params: [], voter: 'alice' }, { canWrite: () => true, principal: { identity: { kind: 'user', sub: 'alice' } } })
+  // Two approving votes at once: a shared read-modify-write record lost one of them.
+  await Promise.all([
+    manager.voteAction({ id: 42, voter: 'bob', approve: true }, { canWrite: () => true, principal: bob }),
+    manager.voteAction({ id: 42, voter: 'carol', approve: true }, { canWrite: () => true, principal: { identity: { kind: 'user', sub: 'carol' } } })
+  ])
+  t.is(authzStore.m.size, 3, 'the pusher and both voters are recorded')
+
+  // carol's access was removed after she voted: the action must not run.
+  await t.exception(() => box.proxy.reboot([{ actionId: 42, user: 'alice' }], TARGETS, ['miner']), /ERR_KERNEL_ACTION_FORBIDDEN: carol may no longer write dev-1/)
+  t.ok(checked.includes('bob') && checked.includes('carol'))
+  t.is(authzStore.m.size, 0, 'the records are consumed')
+})
+
+test('action manager - a repeated vote by the same caller does not grow the record', async (t) => {
+  const { manager, authzStore } = executionHarness(() => true)
+  await manager.start()
+  await manager.pushAction({ query: {}, action: 'reboot', params: [], voter: 'alice' }, { canWrite: () => true, principal: viaApp })
+  for (let i = 0; i < 3; i++) await manager.voteAction({ id: 42, voter: 'bob', approve: true }, { canWrite: () => true, principal: bob })
+  t.is(authzStore.m.size, 2)
 })

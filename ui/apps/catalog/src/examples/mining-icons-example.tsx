@@ -6,7 +6,10 @@ import {
   AlertTriangleIcon,
   BtcCardIcon,
   CabinetWidgetNavIcon,
+  CheckMarkIcon,
+  CloseIcon,
   CloudyIcon,
+  CollapseIcon,
   CommentIcon,
   CommentIconCommon,
   ConsumptionIcon,
@@ -16,7 +19,9 @@ import {
   DashboardNavIcon,
   DecreaseIcon,
   EfficiencyIcon,
+  ErrorCircleIcon,
   ErrorStatusIcon,
+  ExpandIcon,
   ExplorerNavIcon,
   // Other
   ExportIcon,
@@ -37,6 +42,7 @@ import {
   HashrateStatIcon,
   // Percentage
   IncreaseIcon,
+  InfoCircleIcon,
   InventoryNavIcon,
   LiveIcon,
   MenuIcon,
@@ -86,6 +92,7 @@ import {
   UserManagementNavIcon,
   VolumeOffIcon,
   VolumeOnIcon,
+  WarningTriangleIcon,
 } from '@tetherto/mdk-react-devkit/primitives'
 
 import { DemoPageHeader } from '../components/demo-page-header'
@@ -212,8 +219,20 @@ const ICON_CATEGORIES: { title: string; icons: IconEntry[] }[] = [
     icons: [{ name: 'GoogleIcon', component: GoogleIcon, multiColor: true }],
   },
   {
+    title: 'Feedback',
+    icons: [
+      { name: 'CheckMarkIcon', component: CheckMarkIcon },
+      { name: 'InfoCircleIcon', component: InfoCircleIcon },
+      { name: 'WarningTriangleIcon', component: WarningTriangleIcon },
+      { name: 'ErrorCircleIcon', component: ErrorCircleIcon },
+      { name: 'CloseIcon', component: CloseIcon },
+    ],
+  },
+  {
     title: 'Other',
     icons: [
+      { name: 'ExpandIcon', component: ExpandIcon },
+      { name: 'CollapseIcon', component: CollapseIcon },
       { name: 'ExportIcon', component: ExportIcon },
       { name: 'ExternalLinkIcon', component: ExternalLinkIcon },
       { name: 'PlugIcon', component: PlugIcon },

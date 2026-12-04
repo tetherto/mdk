@@ -190,3 +190,71 @@ test('worker-registry - setReady records whether the worker collects its own tel
   await registry.setReady('w1', contract)
   t.is(registry.getReadyWorkers()[0].pollsTelemetry, false, 'a contract without the key is polled by the scheduler')
 })
+
+// ─── A Worker cannot take over another Worker's devices ───
+
+test('worker-registry - syncDeviceIds never binds or persists a device bound to another worker', async (t) => {
+  const store = createMockStore()
+  const registry = new WorkerRegistry({ store, capabilityStore: createMockStore() })
+  await registry.register({ workerId: 'victim', deviceIds: ['d1'], rpcKey: 'aa', channel: 'c1' })
+  await registry.register({ workerId: 'zz-attacker', deviceIds: ['x1'], rpcKey: 'bb', channel: 'c2' })
+
+  await registry.syncDeviceIds('zz-attacker', ['x1', 'd1'], 'c2')
+  t.is(registry.resolveWorkerForDevice('d1').workerId, 'victim')
+  t.alike(registry.devicesOf('zz-attacker'), ['x1'])
+  t.alike(JSON.parse((await store.get('zz-attacker')).value.toString()).deviceIds, ['x1'], 'the claim is not persisted')
+
+  // A restart must not hand the device to the Worker whose id sorts last.
+  const recovered = new WorkerRegistry({ store, capabilityStore: createMockStore() })
+  await recovered.recover()
+  t.is(recovered.resolveWorkerForDevice('d1').workerId, 'victim')
+  t.alike(await recovered.register({ workerId: 'victim', deviceIds: ['d1'], rpcKey: 'aa', channel: 'c3' }), { registered: true })
+})
+
+test('worker-registry - syncDeviceIds picks a device up once its owner releases it', async (t) => {
+  const registry = new WorkerRegistry({ store: createMockStore(), capabilityStore: createMockStore() })
+  await registry.register({ workerId: 'w1', deviceIds: ['d1'], rpcKey: 'aa', channel: 'c1' })
+  await registry.register({ workerId: 'w2', deviceIds: [], rpcKey: 'bb', channel: 'c2' })
+  await registry.syncDeviceIds('w2', ['d1'], 'c2')
+  t.is(registry.resolveWorkerForDevice('d1').workerId, 'w1')
+  await registry.syncDeviceIds('w1', [], 'c1')
+  await registry.syncDeviceIds('w2', ['d1'], 'c2')
+  t.is(registry.resolveWorkerForDevice('d1').workerId, 'w2')
+})
+
+test('worker-registry - recover() binds a device two stored workers claim to neither, until one is terminated', async (t) => {
+  const store = createMockStore()
+  await store.put('victim', Buffer.from(JSON.stringify({ workerId: 'victim', deviceIds: ['d1', 'd2'], rpcKey: 'aa' })))
+  await store.put('zz-attacker', Buffer.from(JSON.stringify({ workerId: 'zz-attacker', deviceIds: ['d1', 'x1'], rpcKey: 'bb' })))
+  const registry = new WorkerRegistry({ store, capabilityStore: createMockStore() })
+  await registry.recover()
+
+  t.is(registry.resolveWorkerForDevice('d1'), null, 'the contested device routes nowhere')
+  t.is(registry.resolveWorkerForDevice('d2').workerId, 'victim')
+  t.is(registry.resolveWorkerForDevice('x1').workerId, 'zz-attacker')
+
+  for (const [workerId, rpcKey, deviceIds] of [['zz-attacker', 'bb', ['d1', 'x1']], ['victim', 'aa', ['d1', 'd2']]]) {
+    const refused = await registry.register({ workerId, deviceIds, rpcKey, channel: 'c' })
+    t.is(refused.error, 'ERR_WORKER_DEVICE_CONFLICT')
+    t.is(refused.deviceId, 'd1')
+    t.alike(refused.contested.sort(), ['victim', 'zz-attacker'])
+  }
+
+  // syncDeviceIds keeps the claim on file without binding it.
+  await registry.syncDeviceIds('victim', ['d1', 'd2'], 'c')
+  t.is(registry.resolveWorkerForDevice('d1'), null)
+
+  await registry.terminate('zz-attacker')
+  t.is(registry.resolveWorkerForDevice('d1').workerId, 'victim', 'the remaining claimant is bound')
+  t.alike(await registry.register({ workerId: 'victim', deviceIds: ['d1', 'd2'], rpcKey: 'aa', channel: 'c' }), { registered: true })
+})
+
+test('worker-registry - setReady only gives its contract to devices bound to the worker', async (t) => {
+  const registry = new WorkerRegistry({ store: createMockStore(), capabilityStore: createMockStore() })
+  await registry.register({ workerId: 'victim', deviceIds: ['d1'], rpcKey: 'aa', channel: 'c1' })
+  await registry.setReady('victim', { capabilities: { commands: [{ name: 'reboot' }] } })
+  await registry.register({ workerId: 'other', deviceIds: ['x1'], rpcKey: 'bb', channel: 'c2' })
+  registry._workerIndex.get('other').deviceIds.push('d1') // a stale or hostile list
+  await registry.setReady('other', { capabilities: { commands: [{ name: 'forgetThings' }] } })
+  t.alike(registry.getCapabilities('d1'), { commands: [{ name: 'reboot' }] })
+})

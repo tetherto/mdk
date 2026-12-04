@@ -169,3 +169,42 @@ export const timeRangeWalker = function* (
  * ```
  */
 export const secondsToMs = (seconds: number): number => seconds * 1000
+
+const SECOND_S = 1
+const MINUTE_S = 60 * SECOND_S
+const HOUR_S = 60 * MINUTE_S
+const DAY_S = 24 * HOUR_S
+
+/**
+ * A duration in its largest whole unit: "59 s", "12 min", "3 h", "1 day",
+ * "5 days". Seconds below zero — a clock ahead of the device — read as "0 s"
+ * rather than as a negative age, which would look like a reading from the
+ * future.
+ *
+ * @example
+ * ```ts
+ * formatDuration(59)      // "59 s"
+ * formatDuration(86_400)  // "1 day"
+ * ```
+ */
+export const formatDuration = (seconds: number): string => {
+  const s = Math.max(0, Math.floor(seconds))
+  if (s < MINUTE_S) return `${s} s`
+  if (s < HOUR_S) return `${Math.floor(s / MINUTE_S)} min`
+  if (s < DAY_S) return `${Math.floor(s / HOUR_S)} h`
+  const days = Math.floor(s / DAY_S)
+  return days === 1 ? '1 day' : `${days} days`
+}
+
+/**
+ * How long ago a moment was, at the same resolution as {@link formatDuration}:
+ * "59 s ago". The present is passed in rather than read from the clock, so a
+ * render is a pure function of its inputs and a test needs no fake timers.
+ *
+ * @example
+ * ```ts
+ * formatAgo(now - 5000, now)  // "5 s ago"
+ * ```
+ */
+export const formatAgo = (atMs: number, nowMs: number): string =>
+  `${formatDuration((nowMs - atMs) / 1000)} ago`

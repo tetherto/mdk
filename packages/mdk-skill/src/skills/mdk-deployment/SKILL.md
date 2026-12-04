@@ -35,8 +35,8 @@ installs on its own, so its React is never hoisted alongside those links.
 
 ## `mdk.yaml` essentials
 
-The [stack file reference](../../../../../docs/reference/mdk-yaml.md) shows the minimal `mdk.yaml` (the header and
-`spec.gateway`) and maps every block under `spec` to the page that teaches it. A deployment merges
+The [stack file reference](../../../../../docs/reference/setup/mdk-yaml.md) shows the `mdk.yaml` the CLI generates for a
+Worker and an app, with a note on each block under `spec` and the page that teaches it. A deployment merges
 these keys into that file's existing `spec`; pasting the block below the file adds a second top-level `spec`, which the
 CLI's YAML parser rejects (`Map keys must be unique`):
 
@@ -71,6 +71,11 @@ entry yourself, then check it with `mdk validate app <name>` / `mdk validate wor
 
 `spec.gateway.plugins` is rejected by the CLI; move each entry to `spec.apps` with a `name`.
 
+`mdk onboard` writes `spec.network.dht`, so its stack runs its own DHT bootstrap; do not add the block again. A
+hand-written `mdk.yaml` without it joins the public HyperDHT. For an air-gapped site, or where outbound UDP is blocked
+and no Worker registers (`ERR_WORKER_IDENTITY_UNAVAILABLE` or `ERR_CHANNEL_NOT_CONNECTED`), add `spec.network.dht`;
+the [private DHT guide](../../../../../docs/guides/deployment/private-dht.md#b-mdk-run) gives the keys.
+
 ## Run commands
 
 ```bash
@@ -81,6 +86,9 @@ mdk run worker <name>       # e.g. mdk run worker demo-miner
 mdk run app <name>          # one app runtime, in the foreground
 mdk run dashboard [name]    # the scaffolded UI shell's dev server
 mdk run mcp                 # standalone MCP server for AI agents (needs Kernel running first)
+mdk run --detach            # the same, in the background under PM2 (npm install -g pm2); returns once it is up
+mdk restart                 # pm2 restart a detached stack, same Workers and apps
+mdk stop                    # stop the stack, detached or foreground, from any terminal
 ```
 
 `mdk run` with no target boots everything together; that's not a spec setting,
@@ -91,7 +99,7 @@ terminals when debugging one tier. Gateway port is `spec.gateway.port`
 and accepts calls only from the Gateway's key; the Gateway forwards each request to it.
 
 Like the dashboard, `mcp` is never part of the default `all` target — always
-start it explicitly, in its own terminal, after `mdk run kernel` (a standalone
+start it explicitly, in its own terminal or with `mdk run mcp --detach`, after `mdk run kernel` (a standalone
 `mdk run mcp` has no in-process Kernel handle to reuse). It reads `spec.apps` and exposes each
 declared app's routes as agent-callable tools, over `spec.mcp.port` if set,
 else `spec.gateway.port + 100`. Routes not marked `"safety": "read-only"` are withheld
@@ -106,10 +114,19 @@ may write the policy makes `mdk run` refuse to boot the Kernel: run `mdk rbac in
 Ctrl+C / SIGTERM stops components in reverse boot order (Gateway → apps → Workers →
 Kernel) and always exits, even if a component's own shutdown hangs.
 
+To keep the stack running without holding a terminal (an agent session, CI, a site), use `mdk run --detach`. It runs the
+stack under PM2 as one process per project (`mdk-<stack>-<hash>`), exits `0` once the stack logs `Stack running.`, and
+exits `1` with the end of the log when the boot fails, so there is nothing to poll. The log is `.mdk/logs/<process>.log`.
+Stop it with `mdk stop` and restart it with `mdk restart`; never kill whatever process holds the Gateway port. `mdk stop`
+stops a foreground `mdk run` from another terminal too (`SIGTERM` to the process holding its run lock), and returns once
+the Gateway port is free. On Windows only a detached stack stops gracefully, so use `--detach` there. Without PM2,
+`--detach` fails with `npm install -g pm2`.
+
 ### Verify
 
 ```bash
-mdk status                              # environment + Kernel/Gateway/worker health, exit code encodes it
+mdk status                              # environment + how it runs + Kernel/Gateway/worker health, exit code encodes it
+mdk status --wait                       # check every second until healthy (default 120 s)
 mdk status -o json | jq .health
 ```
 
@@ -122,7 +139,9 @@ the [rule a route needs](../mdk-app-rbac/SKILL.md) is that skill's subject.
 
 `mdk status` never starts, stops or repairs anything — it probes the Kernel
 over HRPC and the Gateway over HTTP, reports declared-vs-registered Workers, and
-counts an app as running while a live process holds its run lock.
+counts an app as running while a live process holds its run lock. Its `Running` line (`stack.run` in `-o json`) says how
+the stack runs: the PM2 process name, PID, uptime and restart count, or `foreground, PID <n>`; PM2 appears among the
+environment checks, with its install command when missing.
 Exit codes: `0` healthy, `4` precondition not met (bad Node, invalid
 `mdk.yaml`, packages not installed), `5` stack not fully up.
 
@@ -137,6 +156,7 @@ open the page route added by `mdk-ui-component`.
 | New Worker package | `mdk create worker <name>` → then `mdk-worker`         |
 | New app            | `mdk create app <name>` (`mdk-create-app`) → then `mdk-app-routes` for its routes |
 | Published app      | `mdk add app <npm-or-github-source>`                   |
+| Remove an app      | `mdk stop`, then `mdk remove app <name>`               |
 | New dashboard app  | `mdk create dashboard`                                 |
 
 The `create` commands run `npm install` by default (`--no-install` to skip) and, for

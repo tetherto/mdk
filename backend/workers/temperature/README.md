@@ -27,23 +27,8 @@ container-A
 
 ## Quickstart
 
-```js
-const { getKernel } = require('@tetherto/mdk-core')
-const { startSenecaWorker } = require('@tetherto/mdk-worker-seneca')
-
-const kernel = await getKernel()
-
-const worker = await startSenecaWorker({
-  workerId: 'seneca-rack-1',
-  storeDir: './store/seneca-rack-1',
-  allowedKeys: [kernel.getClientPublicKey()],
-  seedDevices: [{
-    info: { serialNum: 'SEN-A', container: 'container-A', pos: 'lv_1' },
-    opts: { address: '192.168.1.200', port: 502, unitId: 0, register: 3 }
-  }]
-})
-await kernel.registerWorker(worker.runtime.getPublicKey())
-```
-
-`allowedKeys` lists the RPC callers the Worker accepts. The Worker refuses to start without it
-(`ERR_WORKER_ALLOWED_KEYS_REQUIRED`), so pass the Kernel's client key.
+Declare a Worker under [`spec.workers` in `mdk.yaml`](../../../docs/reference/setup/mdk-yaml.md#5-workers-the-worker-package-and-mock) and
+[`mdk run`](../../../docs/reference/command-line/cli.md#mdk-run-target-name) boots it. To host one in your own process
+instead, set up [`WorkerRuntimeV2`](../../../docs/guides/workers/test-a-worker.md#write-the-host-module) as the package
+shows: [host a Seneca Worker](./seneca/README.md#usage). The [Worker install pattern](../docs/install-pattern.md) covers
+what every Worker package shares.

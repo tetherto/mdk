@@ -22,7 +22,7 @@ const GROUP_BY_KEYPATHS = [
 ]
 
 const TEMPLATE_FILES = [
-  '../../../mdk/lib/templates/stats.js',
+  '../../../mdk-worker/lib/kit/templates/stats.js',
   '../../../../workers/containers/bitdeer/lib/templates/stats.js',
   '../../../../workers/containers/antspace/lib/templates/stats.js',
   '../../../../workers/temperature/seneca/lib/templates/stats.js'

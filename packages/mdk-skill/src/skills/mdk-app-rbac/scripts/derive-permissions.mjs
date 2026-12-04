@@ -32,13 +32,16 @@ export const METHODS = Object.freeze({
   listWorkers: { action: 'worker.list', resource: 'workers', verb: 'list', name: null },
   terminateWorker: { action: 'worker.terminate', resource: 'workers', verb: 'delete', name: 'worker' },
   getCapabilities: { action: 'device.capabilities', resource: 'devices', verb: 'read', name: 'device' },
+  queryDevices: { action: 'device.query', resource: 'devices', verb: 'read', name: 'each' },
   pullTelemetry: { action: 'telemetry.pull', resource: 'devices', verb: 'read', name: 'device' },
   pullSnapshot: { action: 'telemetry.pull', resource: 'devices', verb: 'read', name: 'device' },
   pullAggregate: { action: 'telemetry.pull', resource: 'devices', verb: 'read', name: 'device' },
   pullWorkerQuery: { action: 'telemetry.pull', resource: 'devices', verb: 'read', name: 'device' },
   pullState: { action: 'state.pull', resource: 'devices', verb: 'read', name: 'device' },
   getCommandStatus: { action: 'command.status', resource: 'devices', verb: 'read', name: 'command' },
+  getCommandStatusBatch: { action: 'command.status-batch', resource: 'devices', verb: 'read', name: 'command' },
   sendCommand: { action: 'command.request', resource: 'devices', verb: 'write', name: 'device' },
+  sendCommandBatch: { action: 'command.request-batch', resource: 'devices', verb: 'write', name: 'device' },
   getCommandLog: { action: 'command.log', resource: 'commands', verb: 'read', name: null },
   getAction: { action: 'action.get', resource: 'actions', verb: 'read', name: null },
   getActionsBatch: { action: 'action.get-batch', resource: 'actions', verb: 'read', name: null },
@@ -57,6 +60,9 @@ export const METHODS = Object.freeze({
   deleteServiceAccount: { action: 'identity.sa.delete', resource: 'identities', verb: 'write', name: null },
   rotateSigningKey: { action: 'identity.keys.rotate', resource: 'identities', verb: 'write', name: null }
 })
+
+// Pushes the Kernel also checks devices: write for, on every device the action resolves to.
+export const PUSHES = Object.freeze(['pushAction', 'pushActionsBatch'])
 
 // Client helpers that reach the Kernel through listWorkers (worker.list). `key`
 // ones read a worker's RPC key, which worker.list returns only with workers: read.
@@ -106,6 +112,8 @@ function * sourceFiles (dir) {
 }
 
 const CALL = new RegExp(`\\.(${[...Object.keys(METHODS), ...Object.keys(HELPERS), 'withActor'].join('|')})\\s*\\(`, 'g')
+// The action name anywhere in the plugin, so a push that takes it from a constant or a batch entry counts too.
+const REGISTER = /(['"`])registerThing\1/
 
 /**
  * The source without its comments, line structure kept so positions survive:
@@ -132,6 +140,7 @@ export function scan (appDir) {
       for (const m of code.matchAll(CALL)) {
         calls.push({ method: m[1], file: path.relative(appDir, file), line: i + 1 })
       }
+      if (REGISTER.test(code)) calls.push({ method: 'registerThing', file: path.relative(appDir, file), line: i + 1 })
     })
   }
   return { root, calls }
@@ -147,21 +156,24 @@ export function derive (calls) {
   }
   for (const call of calls) {
     let method = call.method
-    if (method === 'withActor') continue
+    if (method === 'withActor' || method === 'registerThing') continue
     if (HELPERS[method]) {
       if (HELPERS[method].key) add('workers', 'read')
       method = HELPERS[method].via
     }
     const { resource, verb } = METHODS[method]
     add(resource, verb)
+    if (PUSHES.includes(method)) add('devices', 'write')
   }
+  const pushes = calls.some((c) => PUSHES.includes(c.method))
+  const provisioning = pushes && calls.some((c) => c.method === 'registerThing')
   const rules = [...byResource.entries()]
     .sort((a, b) => RESOURCE_ORDER.indexOf(a[0]) - RESOURCE_ORDER.indexOf(b[0]))
     .map(([resource, verbs]) => ({
       resources: [resource],
       verbs: [...verbs].sort((a, b) => VERB_ORDER.indexOf(a) - VERB_ORDER.indexOf(b))
     }))
-  return { rules, actor }
+  return { rules, actor, pushes, provisioning }
 }
 
 /** The index of the first rule that is not `{ resources: string[], verbs: string[] }`, or -1. */
@@ -170,14 +182,47 @@ export function malformedRule (rules) {
   return rules.findIndex((r) => !r || typeof r !== 'object' || !strings(r.resources) || !strings(r.verbs))
 }
 
-/** Every resource:verb pair a rule set allows, a `*` expanded over the verbs each resource takes. */
+// Verbs that Gateway routes use too. The Kernel evaluator (@tetherto/mdk-rbac)
+// lets a rule reach a Kernel resource through one of these (`workers: list`,
+// `workers: delete`) only when the rule names that resource exactly or grants
+// verbs ["*"]; a wildcard written for routes does not reach it.
+const GATEWAY_VERBS = new Set(['get', 'list', 'create', 'update', 'delete'])
+
+function globMatches (pattern, value) {
+  if (pattern === '*') return true
+  if (!pattern.includes('*')) return pattern === value
+  const parts = pattern.split('*')
+  const head = parts[0]
+  const tail = parts[parts.length - 1]
+  if (value.length < head.length + tail.length || !value.startsWith(head) || !value.endsWith(tail)) return false
+  let at = head.length
+  const end = value.length - tail.length
+  for (const part of parts.slice(1, -1)) {
+    const found = value.indexOf(part, at)
+    if (found === -1 || found + part.length > end) return false
+    at = found + part.length
+  }
+  return true
+}
+
+/**
+ * Every resource:verb pair a rule set allows, as the Kernel evaluates it: a
+ * resource pattern expanded over the Kernel resources it matches, `*` verbs
+ * over the verbs each resource takes, and a Gateway-named verb reaching a
+ * Kernel resource only through a rule that names that resource exactly.
+ */
 function allowed (rules) {
   const pairs = new Set()
   for (const rule of rules) {
-    const resources = rule.resources.includes('*') ? RESOURCE_ORDER : rule.resources
-    for (const resource of resources) {
-      const verbs = rule.verbs.includes('*') ? RESOURCE_VERBS[resource] || [] : rule.verbs
-      for (const verb of verbs) pairs.add(`${resource}:${verb}`)
+    const verbAny = rule.verbs.includes('*')
+    for (const resource of RESOURCE_ORDER) {
+      if (!rule.resources.some((p) => globMatches(p, resource))) continue
+      const literal = rule.resources.includes(resource)
+      const verbs = verbAny ? RESOURCE_VERBS[resource] : rule.verbs.filter((v) => RESOURCE_VERBS[resource].includes(v))
+      for (const verb of verbs) {
+        if (!verbAny && !literal && GATEWAY_VERBS.has(verb)) continue
+        pairs.add(`${resource}:${verb}`)
+      }
     }
   }
   return pairs
@@ -199,16 +244,30 @@ function toYaml (rules) {
 }
 
 /**
- * The `yaml` package: from the app's dependencies, the project the command runs
- * in (an MDK project has it), or next to this script; null when none has it.
+ * The `yaml` package: from the project the command runs in (an MDK project has
+ * it) or next to this script; null when neither has it. Never from the app
+ * being checked: this script reviews untrusted vendor apps, and resolving
+ * `yaml` from their directory would load whatever `node_modules/yaml` the
+ * vendor committed or bundled, running their code on the reviewer's machine.
  */
 function yamlLib (appDir) {
-  for (const from of [path.join(appDir, 'package.json'), path.join(process.cwd(), 'package.json'), import.meta.url]) {
+  for (const from of [path.join(process.cwd(), 'package.json'), import.meta.url]) {
+    let resolved
     try {
-      return createRequire(from)('yaml')
-    } catch {}
+      resolved = createRequire(from).resolve('yaml')
+    } catch {
+      continue
+    }
+    // A cwd inside the app under review would resolve into its node_modules.
+    if (isInside(resolved, appDir)) continue
+    return createRequire(from)('yaml')
   }
   return null
+}
+
+function isInside (file, dir) {
+  const rel = path.relative(fs.realpathSync(dir), fs.realpathSync(file))
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
 }
 
 function main (argv) {
@@ -222,7 +281,7 @@ function main (argv) {
   const scanned = scan(appDir)
   if (!scanned) usage(`no mdk-plugin.json in ${appDir}/plugin or ${appDir}`)
   const { root, calls } = scanned
-  const { rules, actor } = derive(calls)
+  const { rules, actor, pushes, provisioning } = derive(calls)
 
   const methods = new Map()
   for (const c of calls) {
@@ -239,7 +298,7 @@ function main (argv) {
   let yaml = null
   if (flags.has('--check') || flags.has('--write')) {
     yaml = yamlLib(appDir)
-    if (!yaml) usage('--check and --write need the `yaml` package: run from the MDK project, or `npm install --no-save yaml` in the app')
+    if (!yaml) usage('--check and --write need the `yaml` package: run from the MDK project (the site) as working directory, or record the check as not run. Never install packages inside the app under review.')
   }
   if (flags.has('--check')) {
     const doc = yaml.parse(fs.readFileSync(path.join(appDir, 'mdk-app.yaml'), 'utf8')) || {}
@@ -257,18 +316,23 @@ function main (argv) {
   }
 
   if (flags.has('--json')) {
-    console.log(JSON.stringify({ appDir, rules, actor, evidence, ...(diff ? { check: diff } : {}), written: flags.has('--write') }, null, 2))
+    console.log(JSON.stringify({ appDir, rules, actor, provisioning, evidence, ...(diff ? { check: diff } : {}), written: flags.has('--write') }, null, 2))
   } else {
     console.log(`Kernel calls in ${path.relative(process.cwd(), root) || '.'}:`)
     if (!evidence.length) console.log('  (none: the plugin makes no Kernel call)')
     for (const e of evidence) {
-      const what = e.resource ? `${e.resource}:${e.verb} (${e.action})` : 'acts as the operator'
-      console.log(`  ${e.method.padEnd(22)} ${what.padEnd(40)} ${e.at.join(', ')}`)
+      const what = e.resource
+        ? `${e.resource}:${e.verb} (${e.action})${PUSHES.includes(e.method) ? ' + devices:write' : ''}`
+        : e.method === 'registerThing' ? 'pushed action: devices:write unscoped' : 'acts as the operator'
+      console.log(`  ${e.method.padEnd(22)} ${what.padEnd(50)} ${e.at.join(', ')}`)
     }
     console.log('\nmdk-app.yaml needs at least:\n')
     console.log(toYaml(rules).replace(/^/gm, '  '))
-    if (rules.some((r) => r.resources[0] === 'devices')) {
+    if (provisioning) {
+      console.log('  Keep devices: write unscoped: registerThing names a device the registry does not know yet, so a rule with resourceNames never matches it.')
+    } else if (rules.some((r) => r.resources[0] === 'devices')) {
       console.log('  Scope device rules with resourceNames ["family/brand/worker/device"] patterns, e.g. ["miner/*"].')
+      if (pushes) console.log('  A push whose action can be registerThing (one read from the request, say) needs devices: write unscoped.')
     }
     if (actor) console.log('  withActor: routes act as the operator too, so the user\'s own role must allow the same resource and verb.')
     if (diff) {

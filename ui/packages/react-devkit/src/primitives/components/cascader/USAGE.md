@@ -12,7 +12,7 @@ A two-panel hierarchical selection component. The left panel lists categories; t
 | `disabled` | Optional | `boolean` | `false` | Disable the entire cascader (input and all options) |
 | `dropdownClassName` | Optional | `string` | - | Custom className for the dropdown panels container |
 | `multiple` | Optional | `boolean` | `false` | Enable multiple selection mode - true: Shows checkboxes, allows multiple selections, displays selected items as tags - false: Shows radio buttons, allows single selection |
-| `onChange` | Optional | `((value: CascaderValue \| CascaderValue[] \| null) => void)` | - | Callback when selection changes - For single select: receives CascaderValue or null - For multiple select: receives CascaderValue[] or null |
+| `onChange` | Optional | `(value: CascaderValue \| CascaderValue[] \| null) => void` | - | Callback when selection changes - For single select: receives CascaderValue or null - For multiple select: receives CascaderValue[] or null |
 | `placeholder` | Optional | `string` | `"Select..."` | Placeholder text shown in the input when no selections are made |
 | `value` | Optional | `CascaderValue \| CascaderValue[]` | - | Current selected value(s) - For single select: CascaderValue (e.g., ['category', 'option']) - For multiple select: CascaderValue[] (e.g., [['cat1', 'opt1'], ['cat2', 'opt2']]) |
 

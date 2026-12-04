@@ -10,8 +10,8 @@ const Hyperbee = require('hyperbee')
 const createTestnet = require('hyperdht/testnet')
 const HyperswarmRPC = require('@hyperswarm/rpc')
 const DHT = require('hyperdht')
-const WorkerRuntime = require('../../../mdk-worker/lib/worker-runtime')
-const { mergeBuiltinCommands } = require('../../../mdk-worker/lib/service-builtins')
+const WorkerRuntime = require('@tetherto/mdk-worker').WorkerRuntime
+const { mergeBuiltinCommands } = require('@tetherto/mdk-worker/testing')
 const parityPlugin = require('../fixtures/parity-plugin')
 const { WorkerRegistry } = require('../../lib/modules/worker-registry')
 const { CommandStateMachine } = require('../../lib/modules/command-state-machine')
@@ -315,9 +315,13 @@ test('parity - command dispatch: registerThing creates new device', async (t) =>
     action: ACTIONS.COMMAND_REQUEST,
     type: MESSAGE_TYPES.REQUEST,
     sender: 'test:client:parity',
-    deviceId: 'wm001',
+    // registerThing acts on the whole Worker, so it is sent Worker-scoped:
+    // addressed to a device it is refused (ERR_COMMAND_WORKER_SCOPE_REQUIRED).
+    deviceId: null,
     payload: {
       command: 'registerThing',
+      scope: 'worker',
+      workerId: 'wm-rack-1',
       params: {
         info: { serialNum: 'WM004', model: 'M56S' },
         opts: { address: '192.168.1.13', port: 4028 }

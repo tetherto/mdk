@@ -3,11 +3,12 @@
 /**
  * A stand-in KernelAuthorizer for router tests: `allow(action)` decides, the
  * identity is `{ kind: 'serviceaccount', sub }` bound to `roles`, and
- * `delegate` grants `actions: delegate`, `canRead(workerId, actor)` grants `workers: read`. An envelope with an `actor` token
+ * `delegate` grants `actions: delegate`, `canRead(workerId, actor)` grants `workers: read`,
+ * `canReadDevice(deviceId, actor)` grants `devices: read`. An envelope with an `actor` token
  * acts for the user named by the token itself, bound to `actorRoles`.
  * `calls` records what was asked.
  */
-function fakeAuthorizer ({ allow = () => true, sub = 'app:test', roles = ['test'], actorRoles = ['operator'], delegate = false, canWrite = () => true, canRead = () => true } = {}) {
+function fakeAuthorizer ({ allow = () => true, sub = 'app:test', roles = ['test'], actorRoles = ['operator'], delegate = false, canWrite = () => true, canRead = () => true, canReadDevice = () => true } = {}) {
   const calls = []
   return {
     calls,
@@ -21,7 +22,8 @@ function fakeAuthorizer ({ allow = () => true, sub = 'app:test', roles = ['test'
     },
     canDelegate: () => delegate,
     canWriteDevice: (_identity, deviceId, actor) => canWrite(deviceId, actor),
-    canReadWorker: (_identity, workerId, actor) => canRead(workerId, actor)
+    canReadWorker: (_identity, workerId, actor) => canRead(workerId, actor),
+    canReadDevice: (_identity, deviceId, actor) => canReadDevice(deviceId, actor)
   }
 }
 

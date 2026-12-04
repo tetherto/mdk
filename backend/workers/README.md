@@ -1,7 +1,7 @@
 ---
 title: Workers
 description: Device protocol adapters that wrap APIs and expose them through the MDK Protocol
-docs@tether_slug: reference/worker
+docs@tether_slug: reference/workers
 todo: Ported to user docs as reference, breaks Diátaxis
 ---
 
@@ -73,10 +73,6 @@ miners/avalon/
   smoke.config.js          # device spec for `mdk validate worker --smoke`
 ```
 
-The Antspace, Bitdeer and Seneca Workers still ship the older module-exporting shape (`plugin/index.js` with
-`connect()`, booted by `plugin/boot.js` on `WorkerRuntime` v1); the [store services surface][worker-runtime-store]
-describes what that shape adds and why it is deprecated.
-
 ### 2. `WorkerRuntimeV2`
 
 [`WorkerRuntimeV2`][worker-runtime-v2] hosts every device behind one HRPC channel to Kernel. It:
@@ -124,7 +120,9 @@ spec:
             opts: { address: 127.0.0.1, port: 14030, password: admin }
 ```
 
-In your own Node.js process, point `WorkerRuntimeV2` at the package directory with the same device list:
+In your own Node.js process, point `WorkerRuntimeV2` at the package directory, here with one real device.
+The sample reads the miner's password from `AVALON_PASSWORD`, exported or loaded with `node --env-file=.env`; with it unset, the Worker fails to start with an error that includes
+[`ERR_DEVICE_CONFIG_INVALID`](miners/avalon/README.md#errors).
 
 ```js
 const path = require('path')
@@ -137,7 +135,7 @@ const runtime = new WorkerRuntimeV2(path.dirname(require.resolve('@tetherto/mdk-
   workerId: 'avalon-rack-1',
   storeDir: './store/avalon-rack-1',
   allowedKeys: [kernel.getClientPublicKey()],
-  devices: [{ deviceId: 'AV-001', config: { address: '192.168.1.10', port: 4028, password: 'admin' } }]
+  devices: [{ deviceId: 'AV-001', config: { address: '192.168.1.10', port: 4028, password: process.env.AVALON_PASSWORD } }]
 })
 await runtime.start()
 await kernel.registerWorker(runtime.getPublicKey())
@@ -150,9 +148,8 @@ The device list is fixed at construction: adding or removing a device is a confi
 own `README.md` (and `USAGE.md`, e.g. [`miners/avalon/USAGE.md`][avalon-usage]) documents its device options.
 
 > [!CAUTION]
-> `registerThing`, `ctx.services` and the `createWorkerInfra` wiring in the Antspace, Bitdeer and Seneca `boot.js`
-> are the deprecated [store services surface][worker-runtime-store]. They keep working for those Workers; a Worker on
-> [`WorkerRuntimeV2`][worker-runtime-v2] doesn't use them.
+> `registerThing` and `ctx.services` are the deprecated [store services surface][worker-runtime-store]
+> of `WorkerRuntime` v1. No first-party Worker uses them, and a Worker on [`WorkerRuntimeV2`][worker-runtime-v2] can't.
 
 The `registerWorker()` call above is the same-process shape. Separate processes on one machine, or Workers on other
 hosts, publish the key to a shared directory or join a DHT topic instead: the [discovery model][discovery-model]
@@ -201,25 +198,25 @@ also run just its own mock on its default port, e.g. `cd miners/avalon && npm ru
 ## Links
 
 [miners-readme]: ./miners/README.md
-<!-- docs@tether.io: miners-readme → https://github.com/tetherto/mdk/blob/main/backend/workers/miners/README.md -->
+<!-- docs@tether.io: miners-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/miners/README.md -->
 
 [containers-readme]: ./containers/README.md
-<!-- docs@tether.io: containers-readme → https://github.com/tetherto/mdk/blob/main/backend/workers/containers/README.md -->
+<!-- docs@tether.io: containers-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/containers/README.md -->
 
 [minerpools-readme]: ./minerpools/README.md
-<!-- docs@tether.io: minerpools-readme → https://github.com/tetherto/mdk/blob/main/backend/workers/minerpools/README.md -->
+<!-- docs@tether.io: minerpools-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/minerpools/README.md -->
 
 [power-meter-readme]: ./power-meter/README.md
-<!-- docs@tether.io: power-meter-readme → https://github.com/tetherto/mdk/blob/main/backend/workers/power-meter/README.md -->
+<!-- docs@tether.io: power-meter-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/power-meter/README.md -->
 
 [temperature-readme]: ./temperature/README.md
-<!-- docs@tether.io: temperature-readme → https://github.com/tetherto/mdk/blob/main/backend/workers/temperature/README.md -->
+<!-- docs@tether.io: temperature-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/temperature/README.md -->
 
 [minimal-dashboard]: ../../docs/tutorials/build-a-dashboard.md
 <!-- docs@tether.io: minimal-dashboard → tutorials/build-a-dashboard -->
 
 [install-pattern]: docs/install-pattern.md
-<!-- docs@tether.io: install-pattern → https://github.com/tetherto/mdk/blob/main/backend/workers/docs/install-pattern.md -->
+<!-- docs@tether.io: install-pattern → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/install-pattern.md -->
 
 [build-a-worker]: ../../docs/guides/workers/build-a-worker.md
 <!-- docs@tether.io: build-a-worker → guides/workers/build-a-worker -->
@@ -228,26 +225,26 @@ also run just its own mock on its default port, e.g. `cd miners/avalon && npm ru
 <!-- docs@tether.io: test-a-worker → guides/workers/test-a-worker -->
 
 [avalon-contract]: ./miners/avalon/mdk-contract.json
-<!-- docs@tether.io: avalon-contract → https://github.com/tetherto/mdk/blob/main/backend/workers/miners/avalon/mdk-contract.json -->
+<!-- docs@tether.io: avalon-contract → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/miners/avalon/mdk-contract.json -->
 
 [mdk-e2e-server]: ./miners/avalon/mock/server.js
-<!-- docs@tether.io: mdk-e2e-server → https://github.com/tetherto/mdk/blob/main/backend/workers/miners/avalon/mock/server.js -->
+<!-- docs@tether.io: mdk-e2e-server → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/miners/avalon/mock/server.js -->
 
 [worker-runtime-v2]: ../core/mdk-worker/lib/worker-runtime-v2.js
-<!-- docs@tether.io: worker-runtime-v2 → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/lib/worker-runtime-v2.js -->
+<!-- docs@tether.io: worker-runtime-v2 → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/lib/worker-runtime-v2.js -->
 
 
 [worker-runtime-store]: ../core/mdk-worker/README.md#store-services
-<!-- docs@tether.io: worker-runtime-store → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/README.md#store-services -->
+<!-- docs@tether.io: worker-runtime-store → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#store-services -->
 
 [contract-schema]: ../core/mdk-worker/mdk-contract.schema.json
-<!-- docs@tether.io: contract-schema → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/mdk-contract.schema.json -->
+<!-- docs@tether.io: contract-schema → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/mdk-contract.schema.json -->
 
 [discovery-model]: docs/architecture.md#discovery-model
-<!-- docs@tether.io: discovery-model → https://github.com/tetherto/mdk/blob/main/backend/workers/docs/architecture.md#discovery-model -->
+<!-- docs@tether.io: discovery-model → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/architecture.md#discovery-model -->
 
 [avalon-usage]: ./miners/avalon/USAGE.md
-<!-- docs@tether.io: avalon-usage → https://github.com/tetherto/mdk/blob/main/backend/workers/miners/avalon/USAGE.md -->
+<!-- docs@tether.io: avalon-usage → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/miners/avalon/USAGE.md -->
 
-[npm-version]: ../../docs/reference/environment.md#why-npm-stays-below-12
-<!-- docs@tether.io: npm-version → reference/environment -->
+[npm-version]: ../../docs/reference/setup/environment.md#why-npm-stays-below-12
+<!-- docs@tether.io: npm-version → reference/setup/environment -->

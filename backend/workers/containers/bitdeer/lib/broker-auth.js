@@ -91,10 +91,10 @@ function _containerOf (topic, names, containerIds) {
  * container's telemetry. The worker's own aedes.publish / aedes.subscribe
  * calls do not pass through these hooks.
  *
- * `containerIds` is read live, so the boot can fill it once devices are known.
+ * `containerIds` and `credentials` are read live, so devices joining a shared
+ * broker can register theirs after it starts.
  */
 function secureBroker (aedes, { containerIds, credentials, telemetryTopics, commandTopics }) {
-  const entries = credentials ? Object.entries(credentials) : []
   const containers = new WeakMap()
   // containerId -> the anonymous connection bound to it, until that connection closes.
   const owners = new Map()
@@ -115,6 +115,8 @@ function secureBroker (aedes, { containerIds, credentials, telemetryTopics, comm
   })
 
   aedes.authenticate = (client, username, password, cb) => {
+    // Read live: devices joining a shared broker add their credentials later.
+    const entries = credentials ? Object.entries(credentials) : []
     if (!entries.length) return cb(null, true)
     let matched = null
     for (const [containerId, entry] of entries) {

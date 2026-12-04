@@ -34,27 +34,22 @@ export const ProfileMenuPage = (): JSX.Element => {
       </DemoBlock>
 
       <DemoBlock
-        title="Reference-app-style structure"
-        description="Avatar + email/role on top, divider, Change Timezone with description line, Sign Out with exit icon."
+        title="Account menu"
+        description="Identity row (email, role) on top, the timezone under a Timezone overline, Sign Out, and the version as the footer."
       >
         <ProfileMenu
-          user={
-            <>
-              <span className="mdk-profile-menu__user-email">you@example.com</span>
-              <span className="mdk-profile-menu__user-role">Admin</span>
-            </>
-          }
+          identity={{ primary: 'operator@miningos.io', role: 'Admin' }}
+          footer="1.8.0 · 5cf81f4"
           items={[
             {
-              label: 'Change Timezone',
+              overline: 'Timezone',
+              label: 'America/Campo_Grande',
               icon: <ClockIcon />,
-              description: 'Current: Europe/Podgorica',
               onSelect: () => showToast('Open timezone picker'),
             },
             {
               label: 'Sign Out',
               icon: <SignOutIcon />,
-              danger: true,
               onSelect: () => showToast('Signed out', { variant: 'success' }),
             },
           ]}

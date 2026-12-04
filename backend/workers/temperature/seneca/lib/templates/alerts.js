@@ -1,6 +1,6 @@
 'use strict'
 
-const { templates, utils } = require('@tetherto/mdk-core')
+const { templates, utils } = require('@tetherto/mdk-worker/kit')
 
 const { isValidSnap, isOffline } = utils
 const baseSpecs = templates.alerts.specs

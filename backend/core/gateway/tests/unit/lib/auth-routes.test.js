@@ -304,11 +304,17 @@ test('auth routes - sign-ins log the decision', async (t) => {
   await call('/auth/token', { token: async () => { throw new Error('down') } }, { body: { assertion: 'a' }, log })
   t.alike(logged, [
     { route: 'auth.login', sub: 'alice', decision: 'allow' },
-    { route: 'auth.login', sub: 'alice', decision: 'deny', reason: 'ERR_IDENTITY_INVALID_CREDENTIALS' },
+    // A refused name is logged as a digest: it may be a password typed into the wrong field.
+    { route: 'auth.login', subDigest: require('crypto').createHash('sha256').update('alice').digest('hex').slice(0, 16), decision: 'deny', reason: 'ERR_IDENTITY_INVALID_CREDENTIALS' },
     { route: 'auth.token', decision: 'allow' },
     { route: 'auth.token', decision: 'deny', reason: 'down' }
   ])
   t.absent(JSON.stringify(logged).includes('"p"'), 'the password is not logged')
+
+  // A password typed into the username field never reaches the log.
+  const typo = []
+  await call('/auth/login', refused, { body: { username: 'hunter2-secret', password: 'p' }, log: { info: (entry) => typo.push(entry.authz) } })
+  t.absent(JSON.stringify(typo).includes('hunter2-secret'))
 })
 
 test('auth routes - refresh takes the body token over the cookie and answers the way it arrived', async (t) => {
@@ -360,4 +366,18 @@ test('auth routes - /auth/me reads one bearer token', async (t) => {
   t.is(seen.length, 4, 'a malformed header never reaches the verifier')
   const refused = await call('/auth/me', { verify: async () => { throw new Error('ERR_IDENTITY_TOKEN_EXPIRED') } }, { headers: { authorization: 'Bearer t' } })
   t.alike([refused.error.statusCode, refused.error.message], [401, 'ERR_AUTH_UNAUTHORIZED'], 'the verifier\'s reason is not echoed')
+})
+
+test('auth routes - a busy issuer answers 503 with Retry-After, in process and from a remote Kernel', async (t) => {
+  // In process the error carries `code`; from a Kernel in another process only the message.
+  const inProcess = { login: async () => { throw Object.assign(new Error('ERR_IDENTITY_LOGIN_BUSY: too many sign-ins in progress; retry shortly'), { code: 'ERR_IDENTITY_LOGIN_BUSY' }) } }
+  const remote = { login: async () => { throw new Error('ERR_IDENTITY_LOGIN_BUSY: too many sign-ins in progress; retry shortly') } }
+  for (const authority of [inProcess, remote]) {
+    const res = await call('/auth/login', authority, { body: { username: 'u', password: 'p' } })
+    t.is(res.error.statusCode, 503, 'retryable, not a 400')
+    t.ok(res.error.message.startsWith('ERR_IDENTITY_LOGIN_BUSY'))
+    t.is(res.headers['retry-after'], '1')
+  }
+  const other = await call('/auth/login', { login: async () => { throw Object.assign(new Error('ERR_IDENTITY_INVALID_CREDENTIALS'), { code: 'ERR_IDENTITY_INVALID_CREDENTIALS' }) } }, { body: { username: 'u', password: 'p' } })
+  t.absent(other.headers['retry-after'], 'only a busy refusal carries Retry-After')
 })

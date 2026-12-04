@@ -5,7 +5,7 @@ fresh app is wired end to end:
 
 - **Sign-in**: the `/signin` page (a password form for an MDK stack's Gateway, or a Google button for an OAuth
   identity app) and the token lifecycle (`useTokenPolling`, `RequireAuth`).
-- **App frame** — header (logo + user/timezone/sign-out menu) and sidebar.
+- **App frame** — header (logo + user/timezone/sign-out menu, ending with the build's version) and sidebar.
 - **A Home landing page** — a placeholder that confirms auth + the frame work.
 
 **No example pages** ship out of the box. Add your own (see
@@ -18,7 +18,7 @@ components in `@tetherto/mdk-react-devkit`**.
 
 ## Quickstart
 
-Scaffold the shell into an MDK stack and start it. [`mdk create dashboard`](../../packages/cli/README.md) writes `.env`
+Scaffold the shell into an MDK stack and start it. [`mdk create dashboard`](../../docs/reference/command-line/cli.md#mdk-create-dashboard-name) writes `.env`
 for you: `VITE_GATEWAY_URL` and `VITE_OAUTH_BASE_URL` point at the Gateway port in the stack's `mdk.yaml`,
 `VITE_AUTH_MODE=password`, and `VITE_AUTH_BYPASS=false`.
 
@@ -65,7 +65,7 @@ dashboard` does) and the sign-in page shows a password form instead of the Googl
 failure modes.
 
 [`src/auth.ts`](./src/auth.ts) builds the session with `passwordAuth()` from `@tetherto/mdk-ui-foundation`. The access token
-is short-lived and renewed silently; the refresh token stays in the Gateway's httpOnly cookie, out of reach of page scripts,
+is short-lived and renewed silently; the refresh token stays in the Gateway's `httpOnly` cookie, out of reach of page scripts,
 and a reload restores the session before the router's guard runs.
 
 ## Google OAuth setup
@@ -78,7 +78,9 @@ This app needs that identity app to honour two ends of a redirect:
 
 - a **start endpoint** at `${VITE_OAUTH_BASE_URL}/oauth/google`, which the
   sign-in button navigates to;
-- a **return redirect** to `http://localhost:3030/?authToken=<jwt>` (the
+- a **return redirect** to `http://localhost:3030/?authToken=<jwt>&state=<nonce>`,
+  echoing back unchanged the `state` MDK sent to the start endpoint — a token
+  without it is refused as login CSRF (the
   frontend port set in [`vite.config.ts`](./vite.config.ts)).
 
 You also need a Google OAuth 2.0 client:
@@ -114,6 +116,21 @@ accompanying [`src/vite-env.d.ts`](./src/vite-env.d.ts) declares the typed shape
 surface as type errors. `VITE_GATEWAY_URL` is a config-time-only variable read directly in
 [`vite.config.ts`](./vite.config.ts) (it configures the dev-server proxy itself), so it isn't part of that runtime
 `import.meta.env` shape.
+
+### Build version
+
+The user menu's last line shows the build, e.g. `v0.13.1 · b223361`; hovering it, or reaching it with the arrow keys,
+shows the branch, the full commit and the build time (UTC). [`vite.config.ts`](./vite.config.ts) reads them when the dev server starts or a build
+runs, from `package.json`'s `version` and the git checkout ([`vite/build-info.ts`](./vite/build-info.ts)), and passes
+them as `VITE_APP_VERSION`, `VITE_GIT_BRANCH`, `VITE_GIT_COMMIT` and `VITE_BUILD_TIME`. A value already set in the
+environment or in the mode's `.env` files (e.g. `.env.production`) wins, so a build without `.git` (a Docker context, a
+tarball) can pass its own:
+
+```bash
+VITE_GIT_COMMIT=$CI_COMMIT_SHA VITE_GIT_BRANCH=$CI_COMMIT_REF_NAME npm run build
+```
+
+What cannot be read shows as `unknown`, and the line drops the commit.
 
 ## Known limitation: no data without miners
 
@@ -196,6 +213,11 @@ Installing or removing an app means restarting `mdk run dashboard`, or rebuildin
   `/apps`, because `/apps/<name>/` is the Gateway's: it forwards those paths to the app's own routes.
 - **Panels** (`panels` with `slot: 'home'`) are rendered on Home.
 - **Sections** (`section` on a route, plus an optional `sections` list) group an app's pages in the sidebar.
+- **Header** (`header`, optional): the header shows the MDK lockup with the app's `displayName`, and the app's `header`
+  content in the middle, on the app's pages, and on every page when it is the only app installed.
+- **Icon** (`icon`, optional): the sidebar row that stands for the app shows it, and falls back to a generic glyph when the
+  app ships none. A collapsed sidebar shows no labels, so the icon is all an operator sees on that row. A lone app whose
+  pages use `section` gets no row of its own: its sections are the top-level rows, and their icons stand in.
 
 Each route takes these fields:
 
@@ -236,8 +258,12 @@ export default defineMdkApp({
 `mdk validate app` and the shell reject a `section` that is empty or not a string, and in `sections` a missing label,
 two sections with the same label, or an `icon` that is not a React component.
 
+`mdk validate app` and the shell also reject an app `icon` or `header` that is not a React component, such as a URL string. Which app
+the header shows follows `headerBrandApp` in [`src/apps/brand.ts`](src/apps/brand.ts), and the
+[UI module fields](../../docs/guides/gateway/apps.md#the-apps-ui-module) list `header` and `icon`.
+
 Each app renders inside its own error boundary and `MdkAppProvider`. An app that fails to load is listed on Home and
-does not affect the others. The code is in `src/apps/`: [`InstalledAppPage.tsx`](src/apps/InstalledAppPage.tsx) mounts an app's pages, [`AppPanels.tsx`](src/apps/AppPanels.tsx) renders its Home panels and load errors, and [`paths.ts`](src/apps/paths.ts) builds the `/app/<name>/…` paths and sidebar items.
+does not affect the others. The code is in `src/apps/`: [`InstalledAppPage.tsx`](src/apps/InstalledAppPage.tsx) mounts an app's pages, [`AppPanels.tsx`](src/apps/AppPanels.tsx) renders its Home panels and load errors, and the `/app/<name>/…` paths and sidebar entries come from MDK itself — `buildAppPagePath` and friends from `@tetherto/mdk-ui-foundation`, `appPageSidebarItems` from `@tetherto/mdk-react-devkit`.
 
 An app's UI is a plain ES module that imports React and the MDK packages by bare specifier. The shell maps those
 specifiers to its own instances through an import map written by
@@ -261,8 +287,8 @@ export default defineConfig({
 })
 ```
 
-The entry default-exports `defineMdkApp({ id, displayName, routes, panels, sections })` from
-`@tetherto/mdk-react-adapter`; `sections` is optional.
+The entry default-exports `defineMdkApp({ id, displayName, routes, panels, sections, icon, header })` from
+`@tetherto/mdk-react-adapter`; `sections`, `icon`, and `header` are optional.
 Inside an app, `useMdkApp().apiUrl('/status')` gives the URL of the app's own route under the name it was installed
 as.
 

@@ -1,4 +1,6 @@
 import { Button, type ButtonProps } from '@primitives'
+import { useMdkAuth } from '@tetherto/mdk-react-adapter'
+import { beginGatewayRedirect } from '@tetherto/mdk-ui-foundation'
 import { forwardRef, type JSX } from 'react'
 
 const GoogleLogo = (): JSX.Element => (
@@ -32,6 +34,9 @@ export type SignInGoogleButtonProps = Omit<ButtonProps, 'onClick' | 'children'> 
   /**
    * Base URL of the OAuth backend (no trailing slash). Click navigates to
    * `${oauthBaseUrl}/oauth/google`.
+   *
+   * `''` means this origin — the same-origin deployment, where the Gateway is
+   * behind the UI's own host — and navigates to `/oauth/google`.
    */
   oauthBaseUrl: string
   /**
@@ -41,14 +46,25 @@ export type SignInGoogleButtonProps = Omit<ButtonProps, 'onClick' | 'children'> 
   label?: string
   /**
    * Override the click behaviour entirely. When set, `oauthBaseUrl` is ignored.
+   *
+   * Your handler is then responsible for starting the flow the way the
+   * provider expects — call `beginGatewayRedirect` rather than assigning
+   * `window.location.href`, or the `state` nonce is never minted and
+   * `gatewayRedirectAuth` will refuse the token the redirect comes back with.
+   *
    * @default redirect
    */
   onClick?: () => void
 }
 
 /**
- * One-click Google OAuth sign-in trigger. Defaults to a full-page redirect
- * to `${oauthBaseUrl}/oauth/google`, the Gateway's Google sign-in route.
+ * One-click Google OAuth sign-in trigger. Starts the active `AuthProvider`'s
+ * `signIn`, falling back to a full-page redirect to
+ * `${oauthBaseUrl}/oauth/google` when the provider has none.
+ *
+ * Either route mints the one-time `state` nonce that `bootstrap` checks on the
+ * way back, which is what makes the returned token trustworthy. Do not
+ * hand-roll the navigation.
  *
  * @category auth
  * @kernelCapability authentication
@@ -62,15 +78,17 @@ export type SignInGoogleButtonProps = Omit<ButtonProps, 'onClick' | 'children'> 
  */
 const SignInGoogleButton = forwardRef<HTMLButtonElement, SignInGoogleButtonProps>(
   ({ oauthBaseUrl, label = 'Sign in with Google', onClick, ...buttonProps }, ref) => {
+    const auth = useMdkAuth()
+
     const handleClick = (): void => {
       if (onClick) return onClick()
       if (typeof window === 'undefined') return
-      // Trim trailing slashes without a regex: an unanchored `/\/+$/` backtracks
-      // polynomially (ReDoS) on long slash-heavy input; this linear scan does not.
-      let end = oauthBaseUrl.length
-      while (end > 0 && oauthBaseUrl.charAt(end - 1) === '/') end -= 1
-      const trimmed = oauthBaseUrl.slice(0, end)
-      window.location.href = `${trimmed}/oauth/google`
+      /* The provider owns the flow when it has one: it knows its own
+       * `oauthBaseUrl` and mints the `state` nonce its `bootstrap` will demand.
+       * Reaching for `window.location` here instead — which this button used to
+       * do — produced a redirect no provider was expecting. */
+      if (auth.signIn) return void auth.signIn()
+      beginGatewayRedirect({ oauthBaseUrl })
     }
 
     return (

@@ -10,7 +10,7 @@ A colored pill/badge used to display statuses, counts, or labels. Supports color
 | `children` | Optional | `React.ReactNode` | - | Children content (can include text, icons, multiple elements) |
 | `className` | Optional | `string` | - | Custom className for the root element |
 | `color` | Optional | `"red" \| "gray" \| "blue" \| "yellow" \| "green" \| "purple" \| "amber" \| "slate"` | `"gray"` | Color variant of the indicator |
-| `onClick` | Optional | `(VoidFunction & React.MouseEventHandler<HTMLDivElement>)` | - | Click handler |
+| `onClick` | Optional | `VoidFunction & React.MouseEventHandler<HTMLDivElement>` | - | Click handler |
 | `size` | Optional | `"sm" \| "md" \| "lg"` | `"md"` | Size variant of the indicator |
 | `vertical` | Optional | `boolean` | `false` | When true, adds extra spacing between child elements and stacks them vertically. Useful for displaying multiple pieces of information (e.g. status + count) in a clear way |
 <!-- END GENERATED: props -->

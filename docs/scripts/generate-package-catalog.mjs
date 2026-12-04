@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// Generates docs/reference/packages.md, the reader-facing list of every package in this monorepo.
+// Generates docs/reference/setup/packages.md, the reader-facing list of every package in this monorepo.
 //
 // Everything is inferred, so no package carries metadata for this page. The group comes from where a
 // package lives and availability from `private`. A package with an mdk-contract.json is an
 // integration: its section, name, models, and purpose come from the contract's metadata. Every other
-// package shows its package.json description. Contract schema conformance is checked by
-// backend/workers/scripts/generate-catalogue.js, not here.
+// package shows its package.json description. The export subpaths are the keys of each package.json
+// `exports` map, as written. Contract schema conformance is checked by
+// backend/workers/scripts/generate-catalog.js, not here.
 //
 //   npm run generate:package-catalog        rewrite the page (repo root)
 //   npm run regenerate-docs -- --check      report whether it is stale
@@ -19,7 +20,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const OUT = 'docs/reference/packages.md'
+const OUT = 'docs/reference/setup/packages.md'
 const GITHUB_BLOB = 'https://github.com/tetherto/mdk/blob/'
 // The ref each package link carries on the page as it stands. A link is written on `main` and
 // release:bump pins it to the release tag, so regenerating keeps a pin and gives a package added
@@ -47,6 +48,20 @@ const FAMILY_LABELS = {
   minerpool: 'Mining pools'
 }
 const OTHER_EXTENSIONS = 'Plugins and tooling'
+
+// The subpaths an `exports` field opens, or null when the package has no map: Node reads a missing
+// or null field the same way and leaves deep imports open. A string, an array, or an object keyed by
+// conditions (`import`, `default`) rather than by subpath is sugar for the root alone. A subpath
+// mapped to null is closed, so a map can open nothing at all (`{}`, or every subpath null).
+// Only a top-level null counts as closed: a subpath whose conditions all resolve to null, such as
+// `{ './a': { import: null } }`, still lists as open. No package in this repo uses that form.
+const exportSubpaths = (exports) => {
+  if (exports == null) return null
+  if (typeof exports !== 'object' || Array.isArray(exports)) return ['.']
+  const keys = Object.keys(exports)
+  if (keys.length && !keys.some((key) => key.startsWith('.'))) return ['.']
+  return keys.filter((key) => exports[key] !== null)
+}
 
 export function buildCatalog (root, manifestPaths) {
   const entries = []
@@ -83,7 +98,8 @@ export function buildCatalog (root, manifestPaths) {
       purpose,
       availability: pkg.private ? 'workspace' : 'publishable',
       docs: path.posix.join(dir, fs.existsSync(path.join(root, dir, 'README.md')) ? 'README.md' : 'package.json'),
-      models: contract?.modelsSupported ?? []
+      models: contract?.modelsSupported ?? [],
+      exports: exportSubpaths(pkg.exports)
     })
   }
 
@@ -97,9 +113,10 @@ const cell = (value) => String(value).replace(/[\\|]/g, '\\$&').trimEnd().replac
 export function render (entries, current = '') {
   const refs = refsIn(current)
   const links = []
+  const slugOf = (entry) => entry.name.slice(entry.name.indexOf('/') + 1)
   const packageLink = (entry) => {
-    const slug = entry.name.slice(entry.name.indexOf('/') + 1)
-    links.push(`[${slug}]: ${path.posix.relative('docs/reference', entry.docs)}\n<!-- docs@tether.io: ${slug} → ${GITHUB_BLOB}${refs.get(entry.docs) ?? 'main'}/${entry.docs} -->`)
+    const slug = slugOf(entry)
+    links.push(`[${slug}]: ${path.posix.relative(path.posix.dirname(OUT), entry.docs)}\n<!-- docs@tether.io: ${slug} → ${GITHUB_BLOB}${refs.get(entry.docs) ?? 'main'}/${entry.docs} -->`)
     return `[\`${entry.name}\`][${slug}]`
   }
   const table = (rows, integrations) => {
@@ -130,10 +147,27 @@ export function render (entries, current = '') {
     }
   }
 
+  // Reuses the definitions the package tables wrote: every entry is in one of them.
+  const exporting = entries.filter((e) => e.exports)
+  if (exporting.length) {
+    body += `## Export subpaths
+
+A package in this table declares an \`exports\` map in its \`package.json\`, which closes deep imports: only the subpaths listed here resolve, and
+any other path fails with \`ERR_PACKAGE_PATH_NOT_EXPORTED\`. \`.\` is the package root, and \`./<subpath>\` is imported as
+\`<package>/<subpath>\`. \`None\` marks a map that opens no path, the package root included. A package missing from this table declares no
+\`exports\` map, so its deep imports stay open.
+
+| Package | Subpaths |
+| --- | --- |
+`
+    for (const e of exporting) body += `| [\`${e.name}\`][${slugOf(e)}] | ${e.exports.map((subpath) => `\`${subpath.replace(/[\\|]/g, '\\$&')}\``).join(', ') || '`None`'} |\n`
+    body += '\n'
+  }
+
   return `---
 title: Packages
-description: Every package in the MDK monorepo, grouped into Core, Extensions, UI, and Tools, with what each is for and how to get it.
-docs@tether_slug: reference/packages
+description: Every package in the MDK monorepo, grouped into Core, Extensions, UI, and Tools, with what each is for, how to get it, and the subpaths it exports.
+docs@tether_slug: reference/setup/packages
 ---
 
 <!-- GENERATED FILE, DO NOT EDIT. Run \`npm run generate:package-catalog\` from the repo root. Sources: each package's package.json and, for integrations, its mdk-contract.json. -->
@@ -155,10 +189,10 @@ ${body}## Next steps
 
 ## Links
 
-[supported-workers]: supported-workers.md
-<!-- docs@tether.io: supported-workers → reference/supported-workers -->
+[supported-workers]: ../workers/supported-workers.md
+<!-- docs@tether.io: supported-workers → reference/workers/supported-workers -->
 
-[build-a-worker]: ../guides/workers/build-a-worker.md
+[build-a-worker]: ../../guides/workers/build-a-worker.md
 <!-- docs@tether.io: build-a-worker → guides/workers/build-a-worker -->
 
 ${links.join('\n\n')}

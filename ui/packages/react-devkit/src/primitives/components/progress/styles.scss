@@ -1,0 +1,52 @@
+/* ========================================
+   Progress Component Styles
+   A track (the root) and its fill (the indicator), as the Slider draws its rail and range
+   ======================================== */
+
+.mdk-progress {
+  position: relative;
+  width: 100%;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-color: var(--mdk-color-white-alpha-024);
+
+  &--thin {
+    height: 4px;
+  }
+}
+
+.mdk-progress__indicator {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background-color: var(--mdk-color-primary);
+  transition: transform 0.3s ease;
+
+  // The amount is unknown (Radix's `data-state`): a third of the track slides across it
+  .mdk-progress[data-state='indeterminate'] & {
+    width: 33%;
+    animation: mdk-progress-indeterminate 1.4s ease-in-out infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+
+    // A dimmed full-width bar instead, so it doesn't read as a finished one
+    .mdk-progress[data-state='indeterminate'] & {
+      animation: none;
+      width: 100%;
+      opacity: 0.4;
+    }
+  }
+}
+
+@keyframes mdk-progress-indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(300%);
+  }
+}

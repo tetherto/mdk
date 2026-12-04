@@ -1,0 +1,7 @@
+id: com.example.efficiency
+version: 0.1.0
+displayName: "efficiency"
+permissions:
+  - { resources: [workers], verbs: [list] }
+  - { resources: [devices], verbs: [read] }
+config: {}

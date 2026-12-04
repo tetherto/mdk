@@ -4,7 +4,9 @@ const { phasePowersKw } = require('./../utils')
 const { MAPPINGS, DEVICE_TYPE_MAP } = require('../../lib/utils/constants')
 
 function generatePDU (type) {
-  const deviceType = DEVICE_TYPE_MAP[type]
+  // The mock base lowercases the type (d40_m56); DEVICE_TYPE_MAP is keyed D40_M56.
+  const key = Object.keys(DEVICE_TYPE_MAP).find((k) => k.toLowerCase() === String(type).toLowerCase())
+  const deviceType = DEVICE_TYPE_MAP[key]
   if (!deviceType || !MAPPINGS[deviceType]) {
     return []
   }

@@ -1,6 +1,8 @@
 {
   "recurse": false,
   "checkFragments": true,
+  "directoryListing": true,
+  "_directoryListing_note": "docs link to folders (docs/concepts/, ui/packages/react-devkit/src/domain/); without this, linkinator's local server answers a folder with no index.html with 404.",
   "concurrency": 50,
   "timeout": 30000,
   "retry": true,

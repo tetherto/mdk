@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-kernel",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "MDK Kernel - Orchestration Kernel",
   "main": "index.js",
   "keywords": [
@@ -22,22 +22,26 @@
     "test:coverage": "NODE_ENV=test brittle --coverage 'tests/**/*.test.js'"
   },
   "dependencies": {
-    "@bitfinex/lib-js-util-base": "^2.1.0",
-    "@hyperswarm/rpc": "^3.5.0",
-    "@tetherto/hp-svc-facs-store": "^1.0.0",
-    "@tetherto/mdk-identity": "^0.14.0",
-    "@tetherto/mdk-rbac": "^0.14.0",
-    "@tetherto/mdk-stats": "^0.14.0",
-    "@tetherto/svc-facs-action-approver": "^1.0.0",
-    "async": "^3.2.6",
-    "debug": "^4.4.1",
+    "@bitfinex/lib-js-util-base": "2.1.0",
+    "@hyperswarm/rpc": "3.5.1",
+    "@tetherto/hp-svc-facs-store": "2.0.2",
+    "@tetherto/mdk-identity": "^0.15.0",
+    "@tetherto/mdk-protocol": "^0.15.0",
+    "@tetherto/mdk-rbac": "^0.15.0",
+    "@tetherto/mdk-stats": "^0.15.0",
+    "@tetherto/svc-facs-action-approver": "1.0.2",
+    "async": "3.2.6",
+    "debug": "4.4.1",
     "hyperdht": "6.34.1",
-    "hyperswarm": "^4.17.0",
-    "mingo": "^6.4.15"
+    "hyperswarm": "4.17.2",
+    "mingo": "6.7.2",
+    "corestore": "7.16.1",
+    "hyperbee": "2.27.3"
   },
   "devDependencies": {
     "brittle": "3.18.0",
-    "@bitfinex/lint-js": "^1.0.0"
+    "@bitfinex/lint-js": "^1.0.0",
+    "@tetherto/mdk-worker": "^0.15.0"
   },
   "repository": {
     "type": "git",
@@ -59,6 +63,7 @@
     "./protocol/envelope": "./lib/protocol/envelope.js",
     "./protocol/params": "./lib/protocol/params.js",
     "./protocol/schemas": "./lib/protocol/schemas.js",
+    "./device-metadata": "./lib/modules/device-metadata/index.js",
     "./testing": "./lib/testing.js",
     "./dht": "./lib/dht-port.js",
     "./package.json": "./package.json"

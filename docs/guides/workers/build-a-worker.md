@@ -2,6 +2,7 @@
 title: Build a third-party Worker
 description: Integrate your own hardware, firmware, or data feed with MDK by shipping a Worker package from your own repo — no monorepo fork required
 docs@tether_slug: guides/workers/build-a-worker
+lastReviewedAt: "0.15.0"
 ---
 
 ## TL;DR
@@ -38,8 +39,8 @@ and handler files; `WorkerRuntimeV2` loads them directly rather than requiring a
 [`worker-runtime-v2.js`][worker-runtime-v2] for the full shape of that module.
 
 The same shape ships as the template `mdk create worker` scaffolds ([`packages/cli/templates/worker/`][worker-template]).
-It needs **zero** of this monorepo's optional worker-infra services (provisioning stores, alert templates, stats
-aggregation), just [`WorkerRuntimeV2`][worker-runtime-v2] and the directory-loaded Worker plugin shape.
+It needs **zero** of the optional [`@tetherto/mdk-worker/kit`][mdk-worker-kit] building blocks (device classes, store-backed
+services, alert and stats templates), just [`WorkerRuntimeV2`][worker-runtime-v2] and the directory-loaded Worker plugin shape.
 This guide adds production-oriented validation, recovery, audit, and tests that the deliberately small template does not include.
 
 > [!NOTE]
@@ -75,7 +76,7 @@ placeholder `vendor`. Its tests run with **zero** dependency on `WorkerRuntimeV2
 
 ## Prerequisites
 
-- Node.js `>=24` (all MDK core packages declare this `engines` constraint)
+- [Node.js][node] [>=24][node-version]
 - npm 11 [(< 12)][npm-version]
 - A device or firmware API you can talk to from Node — HTTP, TCP, Modbus, MQTT, serial, whatever your hardware speaks
 - Comfort with plain async JS — no MDK-specific framework knowledge is required to write the device client
@@ -91,8 +92,11 @@ placeholder `vendor`. Its tests run with **zero** dependency on `WorkerRuntimeV2
 Create your own repo (or a directory inside your existing one). `mdk create worker <name> --org your-org` scaffolds
 one into a project's `workers/<name>` (`--no-stack-entry` keeps it out of `mdk.yaml`), and its
 [template manifest][worker-template-manifest] is the base either way: it carries the `@tetherto/mdk-worker`
-dependency, the `debug` client dependency and the `brittle` test runner at the versions this release builds against.
+dependency, the `debug` dependency its mock logs with, and the `brittle` test runner at the versions this release builds against.
 As an external Worker provider you publish under your own domain, so the npm scope is yours, not `@tetherto`.
+
+> Run every later command from the package folder: your repository root, or `workers/<name>` when `mdk create worker`
+> scaffolded it. `npm install` puts the MDK packages there, and nothing goes into an MDK checkout.
 
 The production-oriented package this guide builds adds a lint and test setup on top of that manifest:
 
@@ -118,7 +122,8 @@ Handler files are loaded with `require()`, so set `"type": "commonjs"` or use `.
 (`"type": "module"` with `.js` handlers) is not a supported handler-loading path today. `brittle` and
 `@bitfinex/lint-js` are the backend packages' test and lint tools; substitute your own tooling if you prefer.
 
-A package written by hand declares `@tetherto/mdk-worker` itself: the contract-level tests in Step 7 (`loadContract`,
+A package scaffolded by `mdk create worker` already declares `@tetherto/mdk-worker`, so skip this. A package written by hand
+declares it itself: the contract-level tests in Step 7 (`loadContract`,
 `createInstance`) and any `@tetherto/mdk-worker/sweep-memo` import resolve against the installed package. Install it
 from npm, the same way [Test a Worker with MDK][test-a-worker]'s [Install MDK step][test-a-worker-install] does:
 
@@ -128,7 +133,7 @@ npm install @tetherto/mdk-worker
 
 > [!TIP]
 > This installs the newest published release. To [pin an exact version][versioning-before-1], pass it with `--save-exact`,
-> for example `npm install --save-exact @tetherto/mdk-worker@0.14.0`. Without `--save-exact`, npm saves a `^` range.
+> for example `npm install --save-exact @tetherto/mdk-worker@0.15.0`. Without `--save-exact`, npm saves a `^` range.
 
 The host process that constructs `WorkerRuntimeV2` and brings its transport dependencies (`@hyperswarm/rpc`,
 `hyperswarm`, `hyperdht`) is a separate package, not this one.
@@ -160,7 +165,7 @@ the runtime.
 > instance alone. `WorkerRuntimeV2`, the Gateway, and the MCP server each build one per plugin. `WorkerRuntime` v1 has
 > no notion of per-device isolation and does not use it, which is why a v1 plugin needs an explicit `connect()`.
 
-`src/client.js`, a trimmed version of the template's own `client.js`:
+`src/client.js`, adapted from the template's own `client.js` with a request timeout added:
 
 ```js
 'use strict'
@@ -189,7 +194,10 @@ const call = async (path, callOpts = {}) => {
     return body
   } catch (err) {
     if (err.name === 'TimeoutError') { throw new Error(`ERR_DEVICE_TIMEOUT: ${path}`) }
-    throw err
+    if (err.message.startsWith('ERR_')) { throw err }
+    // An unreachable device or a non-JSON reply: surface it as this plugin's
+    // own error code, not fetch's bare "fetch failed"
+    throw new Error(`ERR_DEVICE_CALL_FAILED: ${(err.cause && err.cause.code) || err.message}`)
   }
 }
 
@@ -312,15 +320,16 @@ A few fields worth calling out because they aren't just documentation:
 
 - `contractVersion: "1"` holds the contract to the v1 requirements as errors: every numeric telemetry entry declares a
   `unit` from the schema's closed vocabulary (`TH/s`, `W`, `kW`, `J/TH`, `°C`, `%`, `rpm`, `V`, `A`, `Hz`, `s`,
-  `count`), and every `number` param declares `min` and `max`. Without the stamp the same gaps are warnings only.
+  `count`, `H/s`, `BTC`, `var`, `ratio`), and every `number` param declares `min` and `max`. Without the stamp the same gaps are warnings only.
 - `description` is read by AI agents as the semantic boundary for that field — put the actual constraint in it (e.g.
   _"Above 85C requires intervention"_), not just a label
 - `WorkerRuntimeV2` normalizes positional parameters, then checks each declared `params` entry's `required`, `type`,
-  `enum` and `min`/`max` before the handler runs, failing with `ERR_PARAM_*`. `constraints` is published metadata
+  `enum`, and `min`/`max` before the handler runs, failing with `ERR_PARAM_*`. `constraints` is published metadata
   only: nothing enforces it. Validate in the handler as well, with your own stable `ERR_*` codes, because
   `createInstance` (Step 7) and any other direct caller skip the runtime's check, and enforce every declared cooldown
   there.
-- `verify` (optional, per command) tells Kernel how to confirm the physical result, e.g.
+- `verify` (optional, per command) tells Kernel how to confirm the physical result, e.g. for a contract with a `power_mode`
+  telemetry entry (this page's contract has none):
   `"verify": { "telemetry": "power_mode", "param": "mode", "withinMs": 60000 }`. After the command settles `SUCCESS` (or `TIMEOUT`),
   Kernel reads that telemetry entry back through your Worker until it equals the request's `mode` or `withinMs` (default 60000) passes, and
   reports `verification` `VERIFIED` or `UNVERIFIED` in `command.status`. Declare it only when a telemetry entry reports the exact value the
@@ -329,11 +338,12 @@ A few fields worth calling out because they aren't just documentation:
 - `telemetryPollIntervalMs` (optional, root level) turns on the runtime's telemetry collector: every device is swept on
   that interval and the results are stored, so fleet reads (`mdkClient.pullSnapshot()`, `mdkClient.pullAggregate()`)
   cost no device call. Set the interval your device tolerates; an operator overrides it per instance in `mdk.yaml`
-  under `spec.workers[].config` (`null` turns it off). `aggregateCacheTtlMs`, `telemetryRetention` and
+  under `spec.workers[].config` (`null` turns it off). `aggregateCacheTtlMs`, `telemetryRetention`, and
   `telemetryArchive` tune the [collector][worker-collector] the same way. An operator labels a device
-  for aggregate reads under `config.devices[].info` (`info: { container: c1 }`), which the plugin never sees
+  with [`config.devices[].metadata`][kernel-device-metadata], declared in `config.metadata`; aggregate reads group by it,
+  and the plugin never receives it
 - `path` (optional, per telemetry entry) lets one handler serve several metrics: the handler returns the device's
-  whole response and each entry names the dotted keypath (`minerData.hashrate`, `boards.0.temp`) that holds its
+  whole response and each entry names the dotted key path (`minerData.hashrate`, `boards.0.temp`) that holds its
   value. The runtime calls each distinct handler once per sweep, for live reads and for the collector
   alike. When several handlers need the same device response but `path` cannot merge them into one contract
   entry, wrap the read in
@@ -344,7 +354,7 @@ A few fields worth calling out because they aren't just documentation:
   operators and agents can look them up
 - `health.alerts` is optional because a plugin without an alerting layer must not invent alerts. `metadata`,
   `capabilities.telemetry`, `capabilities.commands`, `capabilities.health.supportedStates`, and
-  `capabilities.errors` are publication/catalogue requirements. At runtime, the current loader's minimum is looser:
+  `capabilities.errors` are publication/catalog requirements. At runtime, the current loader's minimum is looser:
   it requires `metadata` and `capabilities` objects plus valid handler entries. Treat the schema as the partner
   publication contract and the loader checks as fail-fast runtime validation, not two alternative formats.
 
@@ -603,7 +613,7 @@ Ship a standalone mock of your vendor's native API so anyone (including your own
 Worker without real hardware. It should know nothing about MDK; it's the same surface a real device on the LAN would
 present.
 
-`mock/server.js`, a trimmed version of the template's own `mock/server.js`:
+`mock/server.js`, adapted from the template's own `mock/server.js`:
 
 ```js
 'use strict'
@@ -758,9 +768,8 @@ test('a telemetry handler rejects when the device is unreachable', async (t) => 
   // Step 5), the instance itself builds fine; the failure moves to call time.
   const instance = buildInstance({ port: 9099, deviceId: 'vendor-offline' })
 
-  // fetch's connection-refused rejection is a TypeError, which plain
-  // t.exception treats as an uncaught bug rather than an expected rejection.
-  await t.exception.all(instance.telemetry.get('hashrate_rt')())
+  // The client wraps fetch's connection-refused TypeError as an ERR_* code.
+  await t.exception(() => instance.telemetry.get('hashrate_rt')(), /ERR_DEVICE_CALL_FAILED/)
 })
 
 test('reboot enforces concurrency and cooldown after every attempt', async (t) => {
@@ -801,8 +810,10 @@ Expected output ends with `# ok` once every test and assertion passes:
 # ok
 ```
 
-`mdk validate worker --smoke` runs the handlers against the mock too, and [needs a device spec][test-a-worker-smoke]: a
-`smoke.config.js` at the package root, or one passed with `--smoke-config`.
+`mdk validate worker --path . --smoke` runs the handlers against the mock too, and [needs a device spec][test-a-worker-smoke]:
+a `smoke.config.js` at the package root, or one passed with `--smoke-config`. It then stops the mock and expects every
+handler to fail with an `ERR_*` code, which is why the client wraps fetch's own errors. Give `smoke.config.js` a `teardown`
+that stops the mock. A config without one passes the check but leaves the command running forever.
 
 </Step>
 
@@ -812,9 +823,9 @@ Expected output ends with `# ok` once every test and assertion passes:
 
 Document, for your own package's users: what hardware/firmware it targets, how to run the bundled mock, and a link to
 your `mdk-contract.json` as the field reference. You don't need to follow this monorepo's internal `USAGE.md` +
-`examples/` documentation-catalogue convention
+`examples/` documentation-catalog convention
 ([described here][agent-ready-sdk]) — that exists to feed this repo's own
-generated hardware catalogue and docs-sync tooling, and doesn't apply to a package living outside it.
+generated hardware catalog and docs-sync tooling, and doesn't apply to a package living outside it.
 
 </Step>
 
@@ -824,7 +835,7 @@ generated hardware catalogue and docs-sync tooling, and doesn't apply to a packa
 
 Before calling your Worker done:
 
-- [ ] The package passes the [checks a catalogue listing requires][listing-criteria]
+- [ ] The package passes the [checks a catalog listing requires][listing-criteria]
 - [ ] `mdk-contract.json` validates against
       [`mdk-contract.schema.json`][contract-schema]; every telemetry/command entry has
       a unique name and a CommonJS handler path that resolves to a function
@@ -874,15 +885,15 @@ check for one device at a time in tests:
 | Error                                                                     | Diagnostic and remediation                                       |
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | `ERR_INSTANCE_HANDLER_NOT_FOUND: <device>: <section>.<name>: <handler path>` | The path that resolved fine at contract-load time no longer resolves inside this device's module context; check for a typo |
-| `ERR_INSTANCE_HANDLER_LOAD_FAILED: <device>: <section>.<name>: <message>` | The handler file exists but throws while loading; the nested error names the real failure (a missing import, a syntax error) |
-| `ERR_INSTANCE_HANDLER_NOT_FUNCTION: <device>: <section>.<name>`           | The module must assign a function to `module.exports`             |
+| `ERR_INSTANCE_HANDLER_LOAD_FAILED: <device>: <section>.<name>: <handler path>: <message>` | The handler file exists but throws while loading; the nested error names the real failure (a missing import, a syntax error) |
+| `ERR_INSTANCE_HANDLER_NOT_FUNCTION: <device>: <section>.<name>: <handler path>` | The module must assign a function to `module.exports`             |
 
 For errors from a live Kernel registration or requests once your Worker is actually hosted, see
 [Troubleshooting][test-a-worker] in Test a Worker with MDK.
 
 ## Next steps
 
-- List your Worker in the catalogue once it meets the [listing criteria][listing-criteria], either:
+- List your Worker in the catalog once it meets the [listing criteria][listing-criteria], either:
   - [Raise an issue](https://github.com/tetherto/mdk/issues) and share the link to your Worker contract
   - Add a row to [`external-workers.json`][external-workers]
 - Test your new [Worker's integration with MDK][test-a-worker]
@@ -891,8 +902,14 @@ For errors from a live Kernel registration or requests once your Worker is actua
 
 ## Links
 
-[npm-version]: ../../reference/environment.md#why-npm-stays-below-12
-<!-- docs@tether.io: npm-version → reference/environment -->
+[node]: https://nodejs.org/
+<!-- docs@tether.io: external link — preserve URL -->
+
+[node-version]: ../../reference/setup/environment.md#nodejs-support
+<!-- docs@tether.io: node-version → reference/setup/environment#nodejs-support -->
+
+[npm-version]: ../../reference/setup/environment.md#why-npm-stays-below-12
+<!-- docs@tether.io: npm-version → reference/setup/environment -->
 
 
 
@@ -900,41 +917,47 @@ For errors from a live Kernel registration or requests once your Worker is actua
 <!-- docs@tether.io: architecture → concepts/architecture -->
 
 [install-pattern]: ../../../backend/workers/docs/install-pattern.md
-<!-- docs@tether.io: install-pattern → https://github.com/tetherto/mdk/blob/main/backend/workers/docs/install-pattern.md -->
+<!-- docs@tether.io: install-pattern → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/install-pattern.md -->
 
 [workers-concept]: ../../../backend/workers/README.md
-<!-- docs@tether.io: workers-concept → https://github.com/tetherto/mdk/blob/main/backend/workers/README.md -->
+<!-- docs@tether.io: workers-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/README.md -->
 
 
 
 [worker-template]: ../../../packages/cli/templates/worker/README.md
-<!-- docs@tether.io: worker-template → https://github.com/tetherto/mdk/blob/main/packages/cli/templates/worker/README.md -->
+<!-- docs@tether.io: worker-template → https://github.com/tetherto/mdk/blob/v0.15.0/packages/cli/templates/worker/README.md -->
 
 [worker-template-manifest]: ../../../packages/cli/templates/worker/package.json
-<!-- docs@tether.io: worker-template-manifest → https://github.com/tetherto/mdk/blob/main/packages/cli/templates/worker/package.json -->
+<!-- docs@tether.io: worker-template-manifest → https://github.com/tetherto/mdk/blob/v0.15.0/packages/cli/templates/worker/package.json -->
 
 [contract-schema]: ../../../backend/core/mdk-worker/mdk-contract.schema.json
-<!-- docs@tether.io: contract-schema → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/mdk-contract.schema.json -->
+<!-- docs@tether.io: contract-schema → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/mdk-contract.schema.json -->
 
 
 
 [mdk-worker-index]: ../../../backend/core/mdk-worker/index.js
-<!-- docs@tether.io: mdk-worker-index → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/index.js -->
+<!-- docs@tether.io: mdk-worker-index → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/index.js -->
 
 [worker-runtime-v2]: ../../../backend/core/mdk-worker/lib/worker-runtime-v2.js
-<!-- docs@tether.io: worker-runtime-v2 → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/lib/worker-runtime-v2.js -->
+<!-- docs@tether.io: worker-runtime-v2 → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/lib/worker-runtime-v2.js -->
+
+[mdk-worker-kit]: ../../../backend/core/mdk-worker/README.md#device-kit-tethertomdk-workerkit
+<!-- docs@tether.io: mdk-worker-kit → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#device-kit-tethertomdk-workerkit -->
 
 [create-module-context]: ../../../backend/core/mdk-worker/lib/module-context.js
-<!-- docs@tether.io: create-module-context → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/lib/module-context.js -->
-
-[worker-collector]: ../../../backend/core/mdk-worker/README.md#telemetry-collector
-<!-- docs@tether.io: worker-collector → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/README.md#telemetry-collector -->
+<!-- docs@tether.io: create-module-context → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/lib/module-context.js -->
 
 [worker-exports]: ../../../backend/core/mdk-worker/README.md#what-this-package-exports
-<!-- docs@tether.io: worker-exports → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/README.md#what-this-package-exports -->
+<!-- docs@tether.io: worker-exports → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#what-this-package-exports -->
+
+[worker-collector]: ../../../backend/core/mdk-worker/README.md#telemetry-collector
+<!-- docs@tether.io: worker-collector → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#telemetry-collector -->
+
+[kernel-device-metadata]: ../../../backend/core/kernel/README.md#device-metadata
+<!-- docs@tether.io: kernel-device-metadata → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#device-metadata -->
 
 [agent-ready-sdk]: ../../reference/maintainers/agent-ready-sdk.md
-<!-- docs@tether.io: agent-ready-sdk → https://github.com/tetherto/mdk/blob/main/docs/reference/maintainers/agent-ready-sdk.md#what-this-monorepo-adds-on-top -->
+<!-- docs@tether.io: agent-ready-sdk → https://github.com/tetherto/mdk/blob/v0.15.0/docs/reference/maintainers/agent-ready-sdk.md#what-this-monorepo-adds-on-top -->
 
 [security-boundaries]: ../../concepts/security-boundaries.md
 <!-- docs@tether.io: security-boundaries → concepts/security-boundaries -->
@@ -958,4 +981,4 @@ For errors from a live Kernel registration or requests once your Worker is actua
 <!-- docs@tether.io: listing-criteria → support/community/contributing#listing-criteria -->
 
 [external-workers]: ../../../backend/workers/external-workers.json
-<!-- docs@tether.io: external-workers → https://github.com/tetherto/mdk/blob/main/backend/workers/external-workers.json -->
+<!-- docs@tether.io: external-workers → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/external-workers.json -->

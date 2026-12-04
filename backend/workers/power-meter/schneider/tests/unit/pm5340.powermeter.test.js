@@ -1,7 +1,7 @@
 'use strict'
 
 const test = require('brittle')
-const PM5340PowerMeter = require('../../lib/models/pm5340.powemeter')
+const PM5340PowerMeter = require('../../lib/models/pm5340.powermeter')
 
 function stubClient () {
   return {

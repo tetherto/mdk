@@ -80,6 +80,8 @@ function checkContract(ui: unknown): void {
     errors.push(`ui/index.js declares id "${String(ui.id)}", but mdk-app.yaml says "${expectedId}" — the dashboard refuses a mismatch`);
   }
   if (typeof ui.displayName !== 'string' || !ui.displayName) errors.push('ui/index.js must export a non-empty `displayName`');
+  if (ui.icon !== undefined && !isComponent(ui.icon)) errors.push('ui/index.js has an `icon` that is not a React component');
+  if (ui.header !== undefined && !isComponent(ui.header)) errors.push('ui/index.js has a `header` that is not a React component');
 
   if (!Array.isArray(ui.routes)) errors.push('ui/index.js must export `routes` as an array');
   else {

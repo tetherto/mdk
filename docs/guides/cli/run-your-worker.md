@@ -2,17 +2,15 @@
 title: Run your Worker with the CLI
 description: "[⏱️ ~10 min] From a tested Worker package to a running stack with a dashboard and an agent, with no app code"
 docs@tether_slug: guides/cli/run-your-worker
-lastReviewedAt: "0.13.1"
+lastReviewedAt: "0.15.0"
 ---
 
 ## TL;DR
 
-- Declare your Worker package:
-  - In `mdk.yaml`, by path for a checkout on disk, or
-  - With `mdk add worker` for npm and GitHub
-- `mdk rbac init` once, then `mdk run` boots the Kernel, your Worker, its mock devices, every app and the Gateway; the first
-  operator is created in a second terminal
-- `mdk create app` gives the stack a summary over your Worker, `mdk run dashboard` shows it, `mdk run mcp` hands it to an agent
+- Declare your Worker package with `mdk add worker`: `--path <dir>` for a checkout on disk, or a package name for npm
+  and GitHub. Either way it seeds the device options from the package's own `smoke.config.js`.
+- `mdk run` boots the Kernel, your Worker, its mock devices, every app, and the Gateway on the policy `mdk onboard` wrote; the
+  first operator is created in a second terminal
 
 ## Overview
 
@@ -33,7 +31,8 @@ is not needed here.
 - The [`mdk` CLI installed][cli-install]
 - A Worker package: one you built that passes `mdk validate worker --path <dir> --smoke` with its bundled mock, or a
   published one from npm or GitHub
-- [Outbound UDP to the HyperDHT bootstrap nodes][network-requirements], unless the project runs a [private DHT][private-dht]
+- Outbound UDP only for the public DHT: a project from `mdk onboard` runs a [private DHT][private-dht] on loopback, and
+  a stack whose `spec.network` is removed needs [outbound UDP to its bootstrap nodes][network-requirements]
 
 <Steps>
 
@@ -41,8 +40,9 @@ is not needed here.
 
 ### Create the project
 
-Run onboarding from an empty directory. It asks a few questions with defaults, then writes `mdk.yaml`, `package.json`,
-`.gitignore` and a project `README.md`:
+Run onboarding from an empty directory beside your Worker checkout, so [a checkout on disk](#a-from-a-checkout-on-disk)
+resolves as `../my-miner-worker`. Onboarding asks a few questions with defaults, then writes `mdk.yaml`, `package.json`,
+`.gitignore`, and a project `README.md`:
 
 ```bash
 mkdir my-site && cd my-site
@@ -50,6 +50,9 @@ mdk onboard
 ```
 
 Answer yes to the UI dashboard prompt so the shell lands in `apps/dashboard`. The next step declares your Worker by hand.
+
+> Run every later command from `my-site`. Runtime: `mdk run`. Stack state goes to `my-site/.mdk`, with the Kernel key in
+> `.mdk/kernel.key`, and a package from npm or GitHub installs into `my-site` (`node_modules`, recorded in `package.json`).
 
 </Step>
 
@@ -61,8 +64,15 @@ You have two options.
 
 #### A. From a checkout on disk
 
-Reference the package by path under `spec.workers` and describe its seed devices. `mdk add worker` refuses a path, so
-this is the one place a local package is wired in:
+Point `mdk add worker` at the directory. It validates the package, references it by path under `spec.workers` — npm is
+not involved and nothing is added to `package.json` — and seeds the device options from the package's own
+`smoke.config.js`:
+
+```bash
+mdk add worker --path ../my-miner-worker
+```
+
+It writes an entry like this one:
 
 ```yaml
 spec:
@@ -72,17 +82,44 @@ spec:
       config:
         mock: true                       # start <package>/mock/server.js per device
         devices:
-          - id: miner-0
-            opts: { host: 127.0.0.1, port: 18080 }
-            info: { rack: rack-1 }               # optional labels for aggregate reads
+          - id: my-miner-0               # <worker name>-0
+            opts: { host: 127.0.0.1, port: 18080 }   # keys from the package's smoke.config.js
 ```
 
-`config.devices[].opts` is whatever your plugin reads per device, so copy the shape your `smoke.config.js` returns as
-`config`. `config.devices[].info` is an optional object of labels, such as `rack` or `container`, that
-[aggregate reads group and filter on][worker-telemetry-collector] as `info.<key>`; your plugin never sees it. With `mock: true` the CLI starts one simulator per device from the package's `mock/server.js` and the Worker
-talks to it instead of hardware. A package that ships its simulator under another name sets `mock` to that module's
-path inside the package, for example `mock: mock/cgi-server.js`. `mdk run` refuses a mock module that is missing, is not a
-file, sits outside the package, or does not export `createServer`.
+The rest of this section is what each part means and what to change. To write the entry by hand instead, to add devices
+beyond the seed one, or to place devices, add the optional keys:
+
+```yaml
+spec:
+  workers:
+    - name: my-miner
+      package: ../my-miner-worker
+      config:
+        mock: true
+        telemetryPollIntervalMs: 60000   # only when the contract declares no interval; null turns polling off
+        metadata:                        # the label fields devices may carry
+          rack: { type: string }
+        devices:
+          - id: my-miner-0
+            opts: { host: 127.0.0.1, port: 18080 }
+            metadata: { rack: rack-1 }   # aggregate reads group by metadata.rack
+```
+
+`config.devices[].opts` is whatever your plugin reads per device, and it is the shape your `smoke.config.js` returns as
+`config` — which is exactly why `mdk add worker` can seed it for you, and why it is worth keeping that file honest.
+To place devices (a container, a PDU socket, a rack), declare the fields in `config.metadata` and set them on each
+device's `metadata`; the Kernel keeps them by device id for apps to query, as its
+[device metadata][kernel-device-metadata] section shows. With `mock: true` the CLI starts one simulator per device from
+the package's `mock/server.js` and the Worker talks to it instead of hardware. A package that ships its simulator under another name sets
+`mock` to that module's path inside the package, for example `mock: mock/cgi-server.js`. `mdk run` refuses a mock module that is missing,
+is not a file, sits outside the package, or does not export `createServer`.
+
+`telemetryPollIntervalMs` is what turns the Worker's [telemetry collector][worker-collector] on: every device is swept on
+that interval and the points are stored, which is what `snapshot` and `aggregate` reads — `mdkClient.pullSnapshot()` and
+`mdkClient.pullAggregate()` — answer from. The interval comes from the package's `mdk-contract.json` when it declares one,
+and this key overrides it per instance; `null` turns polling off. If neither is set, the Worker opens no store. Those reads
+then fail with `ERR_TELEMETRY_STORE_DISABLED`, so set it here for a package whose contract is silent. `aggregateCacheTtlMs`,
+`telemetryRetention` and `telemetryArchive` tune the same collector.
 
 #### B. From npm or GitHub
 
@@ -93,12 +130,25 @@ mdk add worker @your-org/mdk-worker-my-miner
 mdk add worker github:your-org/my-miner-worker#v0.1.0 --name my-miner
 ```
 
-`mdk add worker` runs `npm install --save-exact`, checks the package with the same rules as `mdk validate`, and only
-then adds it under `spec.workers` in `mdk.yaml`. A GitHub source is recorded in `package.json` at the commit it resolved
-to, `github:<owner>/<repo>#<sha>`, rather than at `#v0.1.0`. The entry's `name` is the package name with its
-`mdk-worker-` prefix stripped, so the npm form lands as `my-miner` by itself and the GitHub form gets `--name` to match.
+`mdk add worker` runs `npm install --ignore-scripts --save-exact`, so no install script of the package runs, checks the
+package with the same rules as `mdk validate`, and only then adds it under `spec.workers` in `mdk.yaml`. A GitHub source is
+recorded in `package.json` at the commit it resolved to, `github:<owner>/<repo>#<sha>`, rather than at `#v0.1.0`. The
+entry's `name` is the package name with its `mdk-worker-` prefix stripped, so the npm form lands as `my-miner` by itself
+and the GitHub form gets `--name` to match.
 A package without a bundled mock is added without `mock: true`, so fill in `config.devices[].opts` with the address of
 your hardware.
+
+Either form seeds `config.devices[].opts` from the package's own `smoke.config.js`, so a plugin that needs more than a
+host and port — a password, a unit id, an API version — is declared with those keys rather than silently missing them.
+A package with a bundled mock gets the example's values and runs against that mock as written; one without gets the same
+keys with `null` values, since the example's point at its mock and yours points at hardware. Reading it runs that one
+file of the package in a separate process, so for a third-party npm or GitHub package it happens only with `--seed-opts`;
+[the CLI reference][cli-add] has the details and the `--no-seed-opts` opt-out.
+
+With either form, a package whose contract declares no `telemetryPollIntervalMs` is added with `config.telemetryPollIntervalMs: 60000`
+seeded, so the Worker polls and stores a series rather than answering `ERR_TELEMETRY_STORE_DISABLED`; the command says
+so when it writes one. Tune it to the interval the device tolerates, or set it to `null` to turn polling off. A contract
+that sets its own interval is left alone — the entry carries no key and the contract's value governs.
 
 Either way, check the declared entry resolves and passes the package rules:
 
@@ -126,23 +176,27 @@ mdk create app site
 
 ### Start the stack
 
-A fresh stack needs an initial policy before the Kernel boots, so initialize it once, then run everything together:
+`mdk onboard` wrote the stack's initial policy to `spec.rbac`, and `mdk create app` granted the app its access, so run
+everything together:
 
 ```bash
-mdk rbac init
 mdk run
 ```
 
 `mdk run` keeps the terminal in the foreground. In a second terminal, confirm the Worker is `READY` with its device
-count:
+count. Right after boot the health can read `UNKNOWN` until the first report; `--wait` waits for it:
 
 ```bash
-mdk status
+mdk status --wait
 ```
 
 > [!TIP]
 > `mdk run worker my-miner` starts only the Worker and its mocks, which suits iterating on the plugin while the rest
 > of the stack stays up in other terminals.
+
+> [!TIP]
+> To keep the stack up without a terminal, [run it in the background][cli-run] with `mdk run --detach`, which needs `pm2`
+> on the `PATH`. `mdk status --wait` then waits for it to come up, and [`mdk stop`][cli-stop] or `mdk restart` manages it.
 
 </Step>
 
@@ -201,13 +255,37 @@ stay hidden unless you pass `--allow-write`. The [operator agent guides][agent-g
 
 ### Kernel refuses to start because the policy binds nobody
 
-Run `mdk rbac init` before the first `mdk run`. Without a policy binding, the Kernel would boot with nobody able to
-administer it, so the CLI refuses to start it.
+`mdk onboard` writes a policy that binds the CLI to `admin`, so this comes from an `mdk.yaml` written another way, or one
+whose `spec.rbac` lost that binding. Run `mdk rbac init` to bind the CLI, then `mdk run`. Without such a binding, the
+Kernel would boot with nobody able to administer it, so the CLI [refuses to start it][cli-run].
 
 ### Worker is present but never `READY`
 
 The same checks as in [the testing guide][test-a-worker-troubleshooting] apply. `mdk status` shows each Worker's state,
 health and device count, and `mdk run worker <name>` isolates its boot log.
+
+### `snapshot` or `aggregate` reads return nothing
+
+A Worker only holds a series when it polls. With no `telemetryPollIntervalMs` in its contract and none under its
+`spec.workers[].config`, the runtime opens no telemetry store and those reads fail with
+`ERR_TELEMETRY_STORE_DISABLED`; live per-device reads keep working. Set the key on the Worker's entry in `mdk.yaml` and
+restart it. `mdk add worker` seeds it for a package whose contract is silent, so an entry written by hand, or one
+carried over from an older project, is the usual cause.
+
+You should not have to wait for a failed read to find out: `mdk run` warns as each such Worker starts, and
+`mdk validate worker <name>` reports it against the entry in `mdk.yaml`. Both stay quiet when the config sets
+`telemetryPollIntervalMs: null`, which says polling is off on purpose.
+
+### Worker is `READY` and `HEALTHY` but every reading fails
+
+Those two say the Worker *process* answers the Kernel; they say nothing about its devices, as the
+[device health channel][worker-device-health] explains. A plugin missing one device option — a password, say — throws on
+every telemetry channel while the Worker still registers, reports healthy and counts its configured devices, so the first
+sign is usually an `ERR_*` inside a `snapshot` payload rather than anything in `mdk status`.
+
+Check `config.devices[].opts` against the keys the package's own `smoke.config.js` sets. `mdk run` names the missing
+ones for you as the Worker starts, and `mdk add worker` seeds them for a newly added Worker, so the usual cause is an
+entry written by hand or carried over from an older project.
 
 ### Dashboard shows no panel for the app
 
@@ -235,11 +313,19 @@ that failed to build at scaffold time is rebuilt with `npm run build:ui` inside 
 [test-a-worker-troubleshooting]: ../workers/test-a-worker.md#startup-and-discovery
 <!-- docs@tether.io: test-a-worker-troubleshooting → guides/workers/test-a-worker -->
 
-[worker-telemetry-collector]: ../../../backend/core/mdk-worker/README.md#telemetry-collector
-<!-- docs@tether.io: worker-telemetry-collector → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/README.md#telemetry-collector -->
+[network-requirements]: ../../reference/setup/environment.md#requirements
+<!-- docs@tether.io: network-requirements → reference/setup/environment#requirements -->
 
-[network-requirements]: ../../reference/environment.md#requirements
-<!-- docs@tether.io: network-requirements → reference/environment#requirements -->
+[worker-collector]: ../../../backend/core/mdk-worker/README.md#telemetry-collector
+<!-- docs@tether.io: worker-collector → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#telemetry-collector -->
+[kernel-device-metadata]: ../../../backend/core/kernel/README.md#device-metadata
+<!-- docs@tether.io: kernel-device-metadata → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#device-metadata -->
+
+[worker-device-health]: ../../../backend/core/mdk-worker/README.md#device-health-channel
+<!-- docs@tether.io: worker-device-health → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#device-health-channel -->
+
+[cli-add]: ../../reference/command-line/cli.md#mdk-add-app-source-and-mdk-add-worker-source
+<!-- docs@tether.io: cli-add → reference/command-line/cli#mdk-add-app-source-and-mdk-add-worker-source -->
 
 [private-dht]: ../deployment/private-dht.md
 <!-- docs@tether.io: private-dht → guides/deployment/private-dht -->
@@ -247,8 +333,14 @@ that failed to build at scaffold time is rebuilt with `npm run build:ui` inside 
 [first-operator]: ../security/create-the-first-operator.md
 <!-- docs@tether.io: first-operator → guides/security/create-the-first-operator -->
 
-[cli-users]: ../../reference/tooling/cli.md#auth
-<!-- docs@tether.io: cli-users → reference/tooling/cli#auth -->
+[cli-users]: ../../reference/command-line/cli.md#auth
+<!-- docs@tether.io: cli-users → reference/command-line/cli#auth -->
+
+[cli-run]: ../../reference/command-line/cli.md#mdk-run-target-name
+<!-- docs@tether.io: cli-run → reference/command-line/cli#mdk-run-target-name -->
+
+[cli-stop]: ../../reference/command-line/cli.md#mdk-stop
+<!-- docs@tether.io: cli-stop → reference/command-line/cli#mdk-stop -->
 
 [agent-guides]: ../agent/index.md
 <!-- docs@tether.io: agent-guides → guides/agent -->
@@ -257,4 +349,4 @@ that failed to build at scaffold time is rebuilt with `npm run build:ui` inside 
 <!-- docs@tether.io: minimal-dashboard → tutorials/build-a-dashboard -->
 
 [mvp-site]: ../../../examples/mvp-site/README.md
-<!-- docs@tether.io: mvp-site → https://github.com/tetherto/mdk/blob/main/examples/mvp-site/README.md -->
+<!-- docs@tether.io: mvp-site → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/README.md -->

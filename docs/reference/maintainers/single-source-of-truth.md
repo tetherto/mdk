@@ -72,7 +72,7 @@ Monorepo source file (local relative path for IDE navigation, GitHub URL on port
 Engineer-facing code link with no upstream parity:
 
 ```markdown
-[envelope-impl]: ../../backend/core/kernel/lib/protocol/envelope.js
+[envelope-impl]: ../../backend/core/protocol/envelope.js
 <!-- docs@tether.io: no parity link -->
 ```
 
@@ -149,7 +149,7 @@ This gate runs in root CI as the **🤖 Agent-readiness contract (UI)** job in [
 
 ### Socket firewall note
 
-If an `sfw`-routed `npm run build` or `npm run build:registry` hangs, Socket Firewall is blocking the toolchain's hosts. Source the repo allowlist; setup and the full host list live with the other lint tooling in [`linters.md § Nightly and PR diff link verification — linkinator`](linters.md#nightly-and-pr-diff-link-verification--linkinator).
+If an `sfw`-routed `npm run build` or `npm run build:registry` hangs, Socket Firewall is blocking the hosts the toolchain reaches. Source the repo allowlist; setup and the full host list live with the other lint tooling in [`linters.md § Nightly and PR diff link verification — linkinator`](linters.md#nightly-and-pr-diff-link-verification--linkinator).
 
 ## Generation scripts
 
@@ -157,7 +157,7 @@ Generated docs are a **checked projection of the facts that ship**, not a second
 
 | Canonical source | Generated projection |
 |---|---|
-| Worker contracts | Supported Workers catalogue |
+| Worker contracts | Supported Workers catalog |
 | Package metadata | Package reference |
 | UI types and JSDoc | Component registry |
 | Component registry | Skill component reference, `## Props` sections in devkit `USAGE.md` files, docs-site props tables |
@@ -183,7 +183,7 @@ When one thing has changed, run that generator on its own. Each has its own comm
 
 | Generated target | Command | Run from |
 |---|---|---|
-| Supported Workers | `npm run generate:catalogue` | repo root |
+| Supported Workers | `npm run generate:catalog` | repo root |
 | Package reference | `npm run generate:package-catalog` | repo root |
 | Gateway and app HTTP API references, route-table field reference | `npm run generate:api-reference` | repo root |
 | Component reference in the skill | `npm run generate:ui-registry` | repo root |
@@ -224,7 +224,7 @@ npm run regenerate-docs -- --check --allow-skip
 
 That reports the skip, carries on, and exits `0` on what it could check. The `dist/` manifests above sit outside `--check` either way: nothing commits them, so there is nothing to compare them against.
 
-### Supported Workers catalogue
+### Supported Workers catalog
 
 Generates the Supported Workers tables from Worker contract files, split by maintainer, with "Partner-maintained Workers" listed first:
 
@@ -233,9 +233,9 @@ Generates the Supported Workers tables from Worker contract files, split by main
 
 **Source:** `backend/workers/**/mdk-contract.json` for in-repo Workers, plus every entry in [`backend/workers/external-workers.json`](../../../backend/workers/external-workers.json) for partner-maintained ones.
 
-**Output:** [`backend/workers/docs/supported-workers.md`](../../../backend/workers/docs/supported-workers.md) and its machine-readable twin [`backend/workers/docs/catalogue.json`](../../../backend/workers/docs/catalogue.json).
+**Output:** [`backend/workers/docs/supported-workers.md`](../../../backend/workers/docs/supported-workers.md) and its machine-readable twin [`backend/workers/docs/catalog.json`](../../../backend/workers/docs/catalog.json).
 
-**Generator:** [`backend/workers/scripts/generate-catalogue.js`](../../../backend/workers/scripts/generate-catalogue.js), runnable on its own with `npm run generate:catalogue` from the repo root. It lives beside the contracts it reads rather than under `docs/scripts/`, and it calls engineering's schema validator — but it is maintained with the other generators that feed docs pages.
+**Generator:** [`backend/workers/scripts/generate-catalog.js`](../../../backend/workers/scripts/generate-catalog.js), runnable on its own with `npm run generate:catalog` from the repo root. It lives beside the contracts it reads rather than under `docs/scripts/`, and it calls engineering's schema validator — but it is maintained with the other generators that feed docs pages.
 
 Fetching a partner's contract:
 
@@ -257,13 +257,13 @@ Failure handling is per-entry and warn-only: an unreachable repository, a missin
 > [!IMPORTANT]
 > A partner contract that can't be confirmed this run (for example, no network) still gets a row in the output table,
 > flagged "not confirmed this run" using only the manifest's own declared fields; it does not silently disappear.
-> `npm run generate:catalogue` needs network access to fetch external contracts, so an offline maintainer can see that a row
+> `npm run generate:catalog` needs network access to fetch external contracts, so an offline maintainer can see that a row
 > wasn't actually re-verified, rather than shipping a page that looks like the partner quietly stopped being supported.
 
 Reported gaps land in:
 
 - stderr on a manual run
-- `catalogue.json`'s `conformanceGaps` array, each entry tagged `source: "external"` or `source: "in-repo"`
+- `catalog.json`'s `conformanceGaps` array, each entry tagged `source: "external"` or `source: "in-repo"`
 - a "Contract conformance" section at the bottom of the generated Markdown, naming exactly what to check: network connectivity, or the `repoUrl`/`ref`/`contractPath` fields in `external-workers.json`
 
 The generator runs only from a pull request that touches a file in this repo, so a partner-side change never triggers it. The nightly `External contract check` workflow (`.github/workflows/external-contract-check.yml`) closes that gap: it re-fetches every pinned contract via `npm run check:external-contracts` ([`docs/scripts/check-external-contracts.mjs`](../../scripts/check-external-contracts.mjs)) and refreshes its `external-contract` [tracking issue](linters.md#tracking-issues) on breakage (unreachable, private, GC'd SHA, schema violation). A reachable-but-stale pin, behind the partner's latest change, is a tracked follow-up, not a failure.
@@ -271,7 +271,7 @@ The same nightly also checks that each `repoUrl` itself still resolves, since th
 the registry covers every Worker `examples/mvp-site` pins, at the same commit, is checked on every pull request by
 `test/external-workers-registry.test.mjs`.
 
-The [contract validation and catalogue generation process](ia.md#checkintegrations-fresh) covers what the generator checks before it writes.
+The [contract validation and catalog generation process](ia.md#checkintegrations-fresh) covers what the generator checks before it writes.
 
 #### Known issues with partner contract pins
 
@@ -287,7 +287,7 @@ Lists every package in the monorepo on one page, so a reader can see what exists
 
 **Source:** each `package.json` under `backend/core`, `backend/workers`, `ui/packages`, and `packages`, plus each integration's `mdk-contract.json`
 
-**Output:** [`docs/reference/packages.md`](../packages.md)
+**Output:** [`docs/reference/setup/packages.md`](../setup/packages.md)
 
 **Generator:** [`docs/scripts/generate-package-catalog.mjs`](../../scripts/generate-package-catalog.mjs), runnable on its own with `npm run generate:package-catalog` from the repo root
 
@@ -298,11 +298,14 @@ Every column is inferred, so no `package.json` carries metadata for this page:
   `modelsSupported`, and its purpose is the first sentence of `overview`
 - Purpose for every other package: its `package.json` `description`
 - Availability: `workspace` when the package is `"private": true`, otherwise `publishable`
+- Export subpaths: the keys of the package's `exports` map, as written, minus any subpath the map closes with `null`. A map that opens
+  nothing shows `None`. A package with no `exports` map (the field missing or `null`) is left out of that table, since its deep imports stay
+  open. A package README links to the table for the full list and keeps only what a subpath is for
 - Link: the package's `README.md`, or its `package.json` when there is no README
 - Link ref: the ref the link already has on the page, or `main` for a package the page does not list yet.
   [`release:bump` pins it](linters.md#public-urls-into-this-repo), so a package added after a release is never linked at a tag that lacks it
 
-The generator writes nothing and exits non-zero when a listed package has no description, shares its name with another, or has a contract that cannot be parsed. Schema conformance is not checked here; the [Supported Workers catalogue](#supported-workers-catalogue) already validates every contract.
+The generator writes nothing and exits non-zero when a listed package has no description, shares its name with another, or has a contract that cannot be parsed. Schema conformance is not checked here; the [Supported Workers catalog](#supported-workers-catalog) already validates every contract.
 
 ### HTTP API references
 
@@ -312,7 +315,7 @@ route tables.
 
 **Source:** the route objects `createAuthRoutes` returns in
 [`backend/core/gateway/workers/lib/auth-routes.js`](../../../backend/core/gateway/workers/lib/auth-routes.js), each app's
-`mdk-plugin.json` listed in [`docs/api-reference.config.json`](../../api-reference.config.json) under the name and mount a stack gives
+`mdk-plugin.json` listed in [`docs/scripts/api-reference.config.json`](../../scripts/api-reference.config.json) under the name and mount a stack gives
 it, and [`backend/core/app-runtime/mdk-plugin.schema.json`](../../../backend/core/app-runtime/mdk-plugin.schema.json)
 
 **Output:** `http-api.md` and `openapi.json` (OpenAPI 3.1) for the [Gateway](../../../backend/core/gateway/docs/http-api.md) and for
@@ -323,7 +326,7 @@ each configured app, such as the [mvp-site example](../../../examples/mvp-site/b
 `npm run generate:api-reference` from the repo root. The conversion and rendering are exports of `@tetherto/mdk-app-runtime`, which an
 app in its own repository calls the same way
 
-Nothing on these pages is inferred. Purpose is the declared `description` (a Gateway route's `schema.description`), Responses and
+Nothing on these pages is inferred. Purpose is the declared description, read as [`renderReference`](../../../backend/core/app-runtime/README.md#route-table) describes, Responses and
 Errors are the declared responses (a Gateway route's `schema.responses`, OpenAPI's field, which Fastify ignores), Access is the
 `spec.rbac` requirement `routeAccess` resolves for the route the loader normalizes, and anything a declaration does not state shows as
 "Not declared" and is listed under the page's declaration gaps. Fix a gap in the declaration, then regenerate. The generator copies a
@@ -394,7 +397,7 @@ to find a flag.
 **Source:** the Commander definitions in `packages/cli/src/commands/*.ts` and `packages/cli/src/program.ts` (`.command`,
 `.argument`, `.option`, `.description`, `.summary`), plus the `spec.mcp` keys `packages/cli/src/lib/spec.ts` accepts.
 
-**Output:** [`docs/reference/tooling/cli.md`](../tooling/cli.md)
+**Output:** [`docs/reference/command-line/cli.md`](../command-line/cli.md)
 
 **Generator:** none yet. The page is a hand-maintained projection, and its frontmatter `notes:` says so and points here.
 Until a generator exists, a change to a command's help string and the matching row on the page travel in the same pull

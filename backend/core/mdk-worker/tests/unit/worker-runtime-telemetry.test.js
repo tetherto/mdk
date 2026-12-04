@@ -8,10 +8,10 @@ const { WorkerRuntime } = require('../..')
 const { rollup } = require('../../lib/telemetry')
 const simPlugin = require('../fixtures/sim-plugin')
 const polling = require('../fixtures/sim-plugin-polling')
-const { ACTIONS, MESSAGE_TYPES, PROTOCOL_VERSION } = require('../../../kernel/lib/protocol/actions')
+const { ACTIONS, MESSAGE_TYPES, PROTOCOL_VERSION } = require('@tetherto/mdk-protocol/actions')
 
 const DEVICES = [
-  { deviceId: 'SIM-001', config: { hashrate: 100, power: 3000, password: 'hunter2' }, info: { rack: 'r1' } },
+  { deviceId: 'SIM-001', config: { hashrate: 100, power: 3000, password: 'hunter2' } },
   { deviceId: 'SIM-002', config: { hashrate: 140, power: 3200, status: 'sleeping', password: 'hunter2' } }
 ]
 
@@ -202,10 +202,41 @@ test('aggregate runs a typed op spec over the latest points and caches the answe
   const one = (await runtime.handleRequest(req({ type: 'aggregate', ops: { total: { op: 'sum', src: 'metrics.power' } } }, 'SIM-001'))).payload
   t.alike(one.ops, { total: 100 }, 'a device-scoped spec is its own cache key')
   t.absent(one.partial, 'the pre-tally pack is for Worker-scoped reads only')
-  const grouped = (await runtime.handleRequest(req({ type: 'aggregate', ops: { by_rack: { op: 'group_cnt', group: 'info.rack' } } }))).payload
-  t.alike(grouped.ops.by_rack, { r1: 1 }, 'info.* reads the label block; a device without the label is left out')
   const leak = (await runtime.handleRequest(req({ type: 'aggregate', ops: { by_pw: { op: 'group_cnt', group: 'device.password' } } }))).payload
   t.ok(leak.error.startsWith('ERR_AGGREGATE_GROUP_INVALID'), 'the config block (connection details, credentials) is never a source')
+})
+
+test('aggregate groups on declared metadata, and still on the deprecated info block', async (t) => {
+  const warnings = []
+  const warn = console.warn
+  console.warn = (line) => warnings.push(line)
+  t.teardown(() => { console.warn = warn })
+
+  const runtime = await createPolling(t, {
+    metadataSchema: { rack: { type: 'string' }, slot: { type: 'number' } },
+    devices: [
+      { ...DEVICES[0], metadata: { rack: 'r1', slot: 2 }, info: { row: 'a' } },
+      { ...DEVICES[1], metadata: { rack: 'r1', slot: 3 } }
+    ]
+  })
+  t.is(warnings.filter((line) => line.includes('DEPRECATED') && line.includes('`info`')).length, 1, 'one warning for the worker')
+  await untilStored(runtime, 'SIM-001')
+  await untilStored(runtime, 'SIM-002')
+
+  const res = (await runtime.handleRequest(req({
+    type: 'aggregate',
+    ops: {
+      by_rack: { op: 'group_sum', src: 'metrics.power', group: 'metadata.rack' },
+      slots: { op: 'sum', src: 'metadata.slot' },
+      by_row: { op: 'group_cnt', group: 'info.row' }
+    }
+  }))).payload
+  t.alike(res.ops.by_rack, { r1: 6200 })
+  t.is(res.ops.slots, 5, 'a number field sums')
+  t.alike(res.ops.by_row, { a: 1 }, 'info.* reads the label block; a device without the label is left out')
+
+  const undeclared = (await runtime.handleRequest(req({ type: 'aggregate', ops: { x: { op: 'group_cnt', group: 'metadata.row' } } }))).payload
+  t.ok(undeclared.error.startsWith('ERR_AGGREGATE_GROUP_INVALID'), 'a field the schema does not declare is no source')
 })
 
 test('aggregate answers expire with the cache TTL', async (t) => {

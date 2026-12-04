@@ -211,7 +211,7 @@ const SAST_RULES = [
   ['insecure-defaults', /origin\s*:\s*(true|['"]\*['"])|Access-Control-Allow-Origin['"]?\s*[,:]\s*['"]\*/, 'permissive CORS'],
   ['insecure-defaults', /\b(auth|authentication|requireAuth|secure|verify|tls|ssl)\s*:\s*false\b|\bdebug\s*:\s*true\b/i, 'security toggle defaulting off / debug on'],
   ['insecure-defaults', /http:\/\/(?!localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|example)/, 'plain-http URL'],
-  ['authz', /\b(skipAuth|noAuth|bypass|allowAll|whitelist\s*=\s*null|isAdmin\s*=\s*true|role\s*[:=]\s*['"]admin)/i, 'auth bypass flag'],
+  ['authz', /\b(skipAuth|noAuth|bypass|allowAll|(?:allow|white)list\s*=\s*null|isAdmin\s*=\s*true|role\s*[:=]\s*['"]admin)/i, 'auth bypass flag'],
   ['authz', /\.(get|post|put|patch|delete|route|register|respond|handle|method|addMethod|on)\s*\(\s*['"`][^'"`]+['"`]\s*,\s*(async\s*)?\(?\s*\w*\s*(,\s*\w+)?\)?\s*=>/, 'route/RPC handler — confirm an auth check precedes it'],
   ['secret-leak', /(console\.(log|info|warn|error|debug)|\blog(ger)?\.(info|warn|error|debug|trace)|debug)\s*\([^)]*\b(token|secret|password|passwd|apiKey|api_key|privateKey|seed|mnemonic|authorization|cookie|credential)/i, 'secret-shaped identifier in a log call'],
   ['secret-leak', /\b(reply|res)\.(send|json)\s*\([^)]*\b(err|error)\b(\.stack)?|stack\s*:\s*err\.stack/, 'error object / stack returned to caller'],

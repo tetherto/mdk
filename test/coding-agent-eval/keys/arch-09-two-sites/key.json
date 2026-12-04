@@ -1,0 +1,23 @@
+{
+  "status": "green",
+  "supportedUpToDevices": 2000,
+  "kernels": [
+    2,
+    2
+  ],
+  "gateways": [
+    2,
+    2
+  ],
+  "workers": {
+    "Avalon": {
+      "family": "miner",
+      "devices": 1600,
+      "processes": [
+        2,
+        4
+      ]
+    }
+  },
+  "unsupported": []
+}

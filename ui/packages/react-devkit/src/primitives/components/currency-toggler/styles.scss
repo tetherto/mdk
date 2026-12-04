@@ -16,6 +16,30 @@
     flex: 1;
   }
 
+  // On more lines when the options don't fit: one line keeps the control's height, and each
+  // line of several is as tall as a single line's buttons, so a wrapped row is as easy to tap
+  &--wrap {
+    flex-wrap: wrap;
+    max-width: 100%;
+    height: auto;
+    min-height: var(--mdk-control-height);
+  }
+
+  &--wrap &__button {
+    // A wrapped line's options share its width, as on one line
+    flex: 1 1 auto;
+    // The control's height less its 4px padding and 1px border, top and bottom: a taller row
+    // (a medium control, 34px) would make even a single line taller than the control
+    min-height: calc(var(--mdk-control-height) - 10px);
+    white-space: nowrap;
+  }
+
+  // With fullWidth the tabs stay even: they grow from zero, as fullWidth's do, and a label
+  // too wide for its share still wraps its tab onto the next line (nowrap sets its minimum)
+  &--full-width#{&}--wrap &__button {
+    flex: 1;
+  }
+
   &__button {
     border: none;
     box-shadow: none;

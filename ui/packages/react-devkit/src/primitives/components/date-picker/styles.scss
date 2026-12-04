@@ -11,8 +11,29 @@
  * react-day-picker v9 class names
  */
 
+/* One type scale for the whole picker: section labels 12px uppercase, everything else the
+   global body size (14px) in mono */
+$date-picker-text-size: var(--mdk-font-size);
+$date-picker-label-size: 12px;
+
+@mixin date-picker-section-label {
+  font-size: $date-picker-label-size;
+  font-weight: 500;
+  line-height: 14px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--mdk-color-text-disabled);
+}
+
 .mdk-date-picker__modal {
   border-radius: 0px !important;
+  /* The summary and buttons would otherwise take the page's font, and buttons the browser's 13.33px */
+  font-family: var(--font-mono);
+
+  .mdk-button {
+    font-family: inherit;
+    font-size: $date-picker-text-size;
+  }
 }
 
 /* ===== Trigger Button ===== */
@@ -308,6 +329,11 @@
     padding-bottom: 16px;
     border-bottom-color: var(--mdk-button-secondary-border);
   }
+
+  .mdk-dialog__title {
+    font-weight: 400;
+    letter-spacing: 0;
+  }
 }
 
 /* Blurs the page behind the picker; other dialogs keep a plain overlay */
@@ -330,34 +356,43 @@
 }
 
 /* ===== Meta Section (Summary + Presets) ===== */
+/* Summary and presets share the row half and half, at the same height, like the two months
+   above; the presets keep the right half while no range is picked yet */
 .mdk-date-picker__meta {
-  @include flex_align;
-
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
   gap: 16px;
-  min-width: 0;
+  /* The months set the modal's width (it is max-content): a long preset label wraps inside
+     its column instead of widening the modal */
+  contain: inline-size;
+}
+
+.mdk-date-picker__meta > .mdk-date-picker__presets {
+  grid-column: 2;
+}
+
+/* Without presets the summary has the row to itself */
+.mdk-date-picker__meta > .mdk-date-picker__summary:only-child {
+  grid-column: 1 / -1;
 }
 
 .mdk-date-picker__summary {
   @include flex_column;
 
-  flex: 1;
-  min-width: 0;
   overflow: hidden;
-  gap: 2px;
-  padding: 8px 12px;
+  gap: 6px;
+  padding: 12px;
   background-color: var(--mdk-color-obsidian);
   border: 1px solid var(--mdk-button-secondary-border);
-  font-size: 14px;
+  font-size: $date-picker-text-size;
+  line-height: 18px;
   color: var(--mdk-color-text-disabled);
-  height: 100%;
   justify-content: center;
 }
 
 .mdk-date-picker__summary-title {
-  font-size: 12px;
-  font-weight: 400;
-  letter-spacing: 0.6px;
-  text-transform: uppercase;
+  font-size: $date-picker-text-size;
 }
 
 .mdk-date-picker__summary-dates {
@@ -373,23 +408,29 @@
 }
 
 .mdk-date-picker__summary-count {
-  font-size: 14px;
+  font-size: $date-picker-text-size;
 }
 
 .mdk-date-picker__presets {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  flex: 1;
-  min-width: 0;
-  gap: 4px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: center;
+  gap: 6px;
   padding: 12px;
-  white-space: nowrap;
   background-color: var(--mdk-color-obsidian);
   border: 1px solid var(--mdk-button-secondary-border);
 
-  button {
-    padding: 2px 8px;
-    height: auto;
+  /* Compact, and filling the column instead of sizing to the label; a label too long for it
+     wraps onto a second line instead of running into the next button */
+  .mdk-button {
+    width: 100%;
+    min-width: 0;
+    min-height: 26px;
+    padding: 2px 4px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: center;
+    line-height: 18px;
   }
 }
 
@@ -398,9 +439,6 @@
   display: flex;
   flex-direction: row-reverse;
   gap: 16px;
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--mdk-button-secondary-border);
 
   button {
     flex: 1;
@@ -435,19 +473,62 @@
   /* Each month of the range picker has one arrow at its outer edge: centre the caption between them */
   .rdp-month_caption {
     justify-content: center;
+    min-height: 32px;
     padding-right: 0;
+    margin-bottom: 12px;
+  }
+
+  .rdp-caption_label {
+    font-weight: 600;
+  }
+
+  .rdp-button_previous,
+  .rdp-button_next {
+    width: 32px;
+    height: 32px;
+  }
+
+  /* Every day is a cell: the month's own days on the month's background; days of the months
+     around it dimmed but still pickable (react-day-picker never disables them, and with two
+     months shown Dec 1 sits in both grids); days that can't be picked in a grey cell.
+     Neither applies to a selected day, so a range across the month edge stays highlighted
+     in both grids. */
+  .rdp-day {
+    height: 28px;
+    margin-right: 0;
+  }
+
+  .rdp-day_button {
+    width: 100%;
+    min-width: 32px;
+    font-size: $date-picker-text-size;
+  }
+
+  .rdp-outside:not(.rdp-selected) .rdp-day_button {
+    opacity: 1;
+    color: var(--mdk-color-white-alpha-04d);
+  }
+
+  .rdp-disabled:not(.rdp-selected) .rdp-day_button {
+    opacity: 1;
+    background-color: var(--mdk-color-white-8);
+    color: var(--mdk-color-white-alpha-04d);
+
+    &:hover {
+      background-color: var(--mdk-color-white-8);
+    }
+  }
+
+  .rdp-range_middle .rdp-day_button {
+    background-color: color-mix(in srgb, var(--mdk-color-primary) 35%, transparent);
   }
 
   .rdp-month::before {
+    @include date-picker-section-label;
+
     position: absolute;
     left: 0px;
     top: -20px;
-    font-size: 12px;
-    font-weight: 800;
-    line-height: 14px;
-    letter-spacing: 1.32px;
-    text-transform: uppercase;
-    color: var(--mdk-color-text-disabled);
   }
 
   .rdp-month:not(:last-child)::before {
@@ -465,5 +546,61 @@
     &::before {
       display: none;
     }
+  }
+}
+
+/* On a phone the two months don't fit side by side (about 570px): they stack, and the summary
+   and presets take a row each. The title and the Apply / Clear buttons stay in view, and only the
+   calendars scroll between them. The modal follows the window, since it opens outside the page.
+   640px is dialog/styles.scss's breakpoint for its header and footer (`min-width: 640px`): these
+   rules rely on those desktop rules not applying, so change both together. */
+@media (max-width: 640px) {
+  .mdk-dialog__content.mdk-date-picker__modal {
+    @include flex_column;
+
+    width: calc(100vw - 2rem);
+    padding: var(--mdk-spacing-md);
+    overflow: hidden;
+  }
+
+  .mdk-date-picker__modal .mdk-dialog__header,
+  .mdk-date-picker__modal-footer {
+    flex-shrink: 0;
+  }
+
+  /* Both buttons on one line, as wide as they can share */
+  .mdk-date-picker__modal-footer {
+    gap: var(--mdk-spacing-md);
+
+    button {
+      min-width: 0;
+      white-space: nowrap;
+    }
+  }
+
+  .mdk-date-picker__modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .mdk-date-picker__calendar .rdp-months {
+    @include flex_wrap;
+
+    gap: var(--mdk-spacing-2xl);
+  }
+
+  .mdk-date-picker__calendar .rdp-month {
+    flex: 1 1 100%;
+    width: auto;
+  }
+
+  .mdk-date-picker__meta {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mdk-date-picker__meta > .mdk-date-picker__presets {
+    grid-column: auto;
   }
 }

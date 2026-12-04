@@ -157,7 +157,7 @@ test('createAuthHook - fails closed', async (t) => {
 
 // ==================== end to end over Fastify ====================
 
-// Mirrors what http.node.wrk.js hands svc-facs-httpd: helmet and rate-limit as
+// Mirrors what http.node.wrk.js hands lib/http-server.js: helmet and rate-limit as
 // plugins, the Host check as a root onRequest hook, app routes, the error filter.
 // The routes are mounted as app "p" at "/", with a runtime client that answers
 // from the plugin's own handlers.
@@ -242,7 +242,9 @@ test('gateway http - with an authority, 403 runs before body validation; the bod
   })
   const authority = {
     verify: async (token) => ({ kind: 'user', sub: token }),
-    evaluate: (identity, request) => rbac.evaluate(identity, request)
+    evaluate: (identity, request) => rbac.evaluate(identity, request),
+    // A user is forwarded as their token delegated to the app.
+    delegate: async (token, to) => ({ accessToken: `${token}@${to}`, expiresIn: 60 })
   }
   const app = await buildServer([{
     id: 'cmd',
@@ -329,22 +331,42 @@ test('gateway http - with an authority, missing and bad tokens count against the
   t.is(verified, 1, 'the token is not verified once the caller is throttled')
 })
 
-test('WrkServerHttp - httpd facility gets the hardened options', (t) => {
+test('WrkServerHttp - the HTTP server gets the hardened options', (t) => {
   const WrkServerHttp = require('../../../workers/http.node.wrk')
   const base = Object.getPrototypeOf(WrkServerHttp.prototype)
   const realInit = base.init
   base.init = function () {}
   t.teardown(() => { base.init = realInit })
 
-  let facs
-  const fake = { conf: {}, ctx: { port: 3000, bodyLimit: 4096 }, setInitFacs (f) { facs = f } }
+  const facs = []
+  const fake = { conf: {}, ctx: { port: 3000, bodyLimit: 4096 }, setInitFacs (f) { facs.push(...f) } }
   WrkServerHttp.prototype.init.call(fake)
-  const httpdOpts = facs.find(f => f[1] === '@tetherto/svc-facs-httpd')[4]
+  const httpdOpts = fake.httpServer.opts
 
-  t.is(httpdOpts.addDefaultRoutes, false, 'no GET /echo')
+  t.absent(facs.some(f => /httpd/.test(f[1])), 'no httpd facility')
+  t.is(httpdOpts.port, 3000)
+  t.is(httpdOpts.host, undefined, 'Fastify\'s default bind unless configured')
   t.is(httpdOpts.trustProxy, false, 'trustProxy off by default')
   t.is(httpdOpts.bodyLimit, 4096, 'bodyLimit passed through')
   t.is(httpdOpts.staticRootPath, undefined, 'no static serving unless configured')
+  t.is(httpdOpts.staticOn404File, 'index.html', 'an SPA fallback once static serving is on')
+})
+
+test('WrkServerHttp - bind host from ctx, then common.json', (t) => {
+  const WrkServerHttp = require('../../../workers/http.node.wrk')
+  const base = Object.getPrototypeOf(WrkServerHttp.prototype)
+  const realInit = base.init
+  base.init = function () {}
+  t.teardown(() => { base.init = realInit })
+
+  const fromConf = { conf: { host: '0.0.0.0', staticRootPath: '/srv/ui' }, ctx: { port: 3000 }, setInitFacs () {} }
+  WrkServerHttp.prototype.init.call(fromConf)
+  t.is(fromConf.httpServer.opts.host, '0.0.0.0')
+  t.is(fromConf.httpServer.opts.staticRootPath, '/srv/ui')
+
+  const fromCtx = { conf: { host: '0.0.0.0' }, ctx: { port: 3000, host: '127.0.0.1' }, setInitFacs () {} }
+  WrkServerHttp.prototype.init.call(fromCtx)
+  t.is(fromCtx.httpServer.opts.host, '127.0.0.1', 'ctx wins')
 })
 
 test('WrkServerHttp - a malformed appTimeoutMs fails the boot', (t) => {

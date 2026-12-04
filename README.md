@@ -1,13 +1,13 @@
 # MDK
 
-[![Release](https://img.shields.io/github/v/release/tetherto/mdk?display_name=tag&style=flat-square)](https://github.com/tetherto/mdk/releases/tag/v0.14.0)
+[![Release](https://img.shields.io/github/v/release/tetherto/mdk?display_name=tag&style=flat-square)](https://github.com/tetherto/mdk/releases/tag/v0.15.0)
 [![CI](https://img.shields.io/github/actions/workflow/status/tetherto/mdk/ci.yml?branch=main&label=CI&style=flat-square&logo=github)](https://github.com/tetherto/mdk/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/tetherto/mdk/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/tetherto/mdk/actions/workflows/github-code-scanning/codeql)
 [![Documentation](https://img.shields.io/badge/docs-mdk.tether.io-2ea44f?style=flat-square)](https://docs.mdk.tether.io)
 
 ## Overview
 
-> MDK is in **Active development:** public APIs are not yet stable.
+> 🚀 One more release until MDK's V1 and public APIs can be considered stable 🚀.
 
 The Mining Development Kit is an open-source, modular, and extensible foundation for building Bitcoin mining operations tools.
 
@@ -20,26 +20,41 @@ Connect hardware through Workers, build apps for your site, and give operators a
 
 ## Quickstart
 
-Start with the [`mdk` CLI](docs/guides/cli/install.md) to create and run a site.
-Browse the [package catalogue](docs/reference/packages.md) to find the libraries and integrations for your app.
+Start with the [first-app tutorial](docs/tutorials/build-your-first-app.md): it installs the `mdk` CLI, then creates and runs a site.
 
 ## Get started
 
-To go from a mock miner, to an app with its own HTTP route and a working dashboard, start with the [first-app tutorial](docs/tutorials/build-your-first-app.md).
+MDK runs as a set of processes. Pick how to start them:
 
+| How it starts       | Pick it when                                        | Start here            |
+|---------------------|-----------------------------------------------------|-----------------------|
+| The `mdk` CLI: `mdk onboard` or a hand-written `mdk.yaml` → `mdk run` | You're new, or building a Worker, app, or dashboard  | [First-app tutorial](docs/tutorials/build-your-first-app.md) |
+| PM2, from a clone of the MDK repo | For a production layout with each service as a supervised process | [Run the demo](docs/tutorials/run-a-site.md) |
+| A host script (advanced) | You boot an existing CLI project from your own Node.js code or supervisor | [Start apps from code](docs/guides/gateway/apps.md#start-apps-from-code) |
 
 | You want to …                 | Start here                                                        |
 | ----------------------------- | ----------------------------------------------------------------- |
 | Install and use `mdk`         | [CLI setup](docs/guides/cli/install.md), or [run it with npx](docs/guides/cli/run-with-npx.md) |
 | Build with an agent           | [Install MDK skills](docs/guides/ui/agent-skills.md)              |
-| Discover integrations         | [Supported Workers](docs/reference/supported-workers.md) to connect miners, pools, and more |
-| Build or install an app       | [App development](docs/guides/gateway/apps.md) and [available apps](docs/reference/supported-apps.md) |
-| Explore a complete mock site  | [Run the demo](docs/tutorials/run-a-site.md)                      |
+| Discover integrations         | [Supported Workers](docs/reference/workers/supported-workers.md) for miners, pools, and more; the [package catalog](docs/reference/setup/packages.md) for libraries |
+| Build or install an app       | [App development](docs/guides/gateway/apps.md) and [available apps](docs/reference/apps/supported-apps.md) |
 | Build an operator dashboard   | [Dashboard tutorial](docs/tutorials/build-a-dashboard.md)         |
 | Integrate with MDK            | [Build a Worker](docs/guides/workers/build-a-worker.md): connect hardware and software |
 | Join the marketplace          | [Release your Worker or app](CONTRIBUTING.md#release-a-worker-or-app) |
 
-## Stack
+## The MDK stack
+
+MDK is fully composable, requiring only the Kernel, the Workers for your devices, and one way in (the Node.js client, the Gateway, or the MCP server); [add the rest as you need them](docs/concepts/architecture.md#how-mdk-works).
+
+|Part          | Needed                | Add it when                                                        |
+| ------------ | --------------------- | ------------------------------------------------------------------ |
+| Kernel       | Always                | It coordinates every Worker and runs unchanged in every deployment |
+| Workers      | To connect anything   | You connect a device family, pool, or other system |
+| Node.js client | A way in            | Scripts, CI, or lightweight tools talk to the Kernel directly |
+| Gateway      | A way in; needed for apps' HTTP routes | You want HTTP routes, caching, or apps |
+| Apps         | Optional, served over HTTP by the Gateway or to agents by the MCP server | You add business logic behind routes |
+| Dashboard and UI toolkit             | Optional, over the Gateway's HTTP | Operators need a browser UI |
+| MCP server   | A way in, standalone  | AI agents need fleet access |
 
 [Workers adapt devices](backend/workers/README.md#how-workers-fit-into-mdk) to the Kernel. The Kernel coordinates capabilities
 declared by any Worker. Apps use the [Node.js client to query the Kernel](docs/concepts/control-plane.md#read-requests) and
@@ -48,21 +63,21 @@ the Gateway [exposes their HTTP routes](docs/guides/gateway/apps.md#declare-and-
 [Dashboards use HTTP](docs/concepts/control-plane.md#connection-direction), and agents can connect through the
 [standalone MCP server](backend/core/mcp/README.md#ai-agents-and-the-mcp-server).
 
-> In a CLI-configured stack, the Kernel issues access tokens; the Gateway, MCP server, and Kernel enforce your site's access policy.
+> In a [CLI-configured stack](docs/reference/command-line/cli.md#auth), the Kernel issues access tokens; the Gateway, MCP server, and Kernel enforce your site's access policy.
 > You define the [identities, roles, and trusted connections](docs/guides/security/index.md).
 
 MDK emerged to control bitcoin mining hardware and simplify pool access, but what you integrate is in your hands.
 From robotics to greenhouse environmental controls, you could build apps for a range of purposes. If you implement a Worker and declare
 its capabilities, then the Kernel can coordinate it.
 
-MDK remains agnostic. This is why the table lists compatible formats you can adopt, not required standards.
+MDK is deliberately agnostic; the following table includes the stack's compatible formats that you can adopt, not required standards.
 
 | Surface      | Owning reference                               | Compatible standard or surface                        |
 | ------------ | ---------------------------------------------- | ----------------------------------------------------- |
-| CLI          | [Commands and options](docs/reference/tooling/cli.md) | [`mdk --help`](docs/reference/tooling/cli.md#global-flags) |
-| Apps         | [App routes and packaging](docs/guides/gateway/apps.md) | [JSON Schema](backend/core/app-runtime/mdk-plugin.schema.json) for the route table; each app may generate its own [OpenAPI 3.1](docs/reference/gateway-http-routes.md#example-apps) document from it |
-| Gateway      | [HTTP entry point and authentication](backend/core/gateway/README.md) | [OpenAPI 3.1](docs/reference/gateway-http-routes.md) for built-in HTTP, generated |
-| Kernel and Workers | [Message envelope](docs/reference/protocol/messages.md) | AsyncAPI or JSON (compatible/not shipped) |
+| CLI          | [Commands and options](docs/reference/command-line/cli.md) | [`mdk --help`](docs/reference/command-line/cli.md#global-flags) |
+| Apps         | [App routes and packaging](docs/guides/gateway/apps.md) | [JSON Schema](backend/core/app-runtime/mdk-plugin.schema.json) for the route table; each app may generate its own [OpenAPI 3.1](docs/reference/api/gateway-http.md#example-apps) document from it |
+| Gateway      | [HTTP entry point and authentication](backend/core/gateway/README.md) | [OpenAPI 3.1](docs/reference/api/gateway-http.md) for built-in HTTP, generated |
+| Kernel and Workers | [Message envelope](docs/reference/api/protocol-messages.md) | AsyncAPI or JSON (compatible/not shipped) |
 | Worker capabilities | [Device contracts](backend/workers/README.md) | [JSON Schema](backend/core/mdk-worker/mdk-contract.schema.json) |
 | Node.js SDK  | [Client API](backend/core/client/README.md)     | TypeDoc or API Extractor (compatible/not shipped) |
 | MCP          | [Agent tools](backend/core/mcp/README.md)       | [`tools/list`](backend/core/mcp/README.md#tool-exposure)|

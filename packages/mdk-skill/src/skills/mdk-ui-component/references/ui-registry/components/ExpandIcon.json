@@ -1,0 +1,1 @@
+{"name":"ExpandIcon","path":"src/primitives/components/icons/expand-icon.tsx","description":"Expand glyph: four corners pointing out. Pairs with `CollapseIcon` on a button that toggles a panel's size","tier":"advanced","public":true,"category":"misc","domainContext":"generic","props":[]}

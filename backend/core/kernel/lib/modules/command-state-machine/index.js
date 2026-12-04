@@ -107,6 +107,7 @@ class CommandStateMachine extends EventEmitter {
       command: opts.command,
       params: opts.params || {},
       requesterId: opts.requesterId,
+      ...(opts.verifiedRequester ? { verifiedRequester: opts.verifiedRequester } : {}),
       ...(opts.via ? { via: opts.via } : {}),
       verify: opts.verify || null,
       createdAt: Date.now(),
@@ -162,6 +163,9 @@ class CommandStateMachine extends EventEmitter {
       }
       if (entry.workerId) payload.workerId = entry.workerId
       if (entry.targets) payload.targets = entry.targets
+      // The caller the transport authenticated, for Worker built-ins that
+      // record who acted (a comment's author). Absent for in-process dispatch.
+      if (entry.verifiedRequester) payload.requesterId = entry.verifiedRequester
 
       const envelope = buildEnvelope({
         action: ACTIONS.COMMAND_REQUEST,

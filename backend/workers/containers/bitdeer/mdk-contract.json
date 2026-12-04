@@ -1,0 +1,165 @@
+{
+  "$schema": "https://raw.githubusercontent.com/tetherto/mdk/v0.15.0/backend/core/mdk-worker/mdk-contract.schema.json",
+  "contractVersion": "1",
+  "telemetryPollIntervalMs": 60000,
+  "metadata": {
+    "provider": "bitdeer",
+    "deviceFamily": "container",
+    "brand": "Bitdeer",
+    "modelsSupported": [
+      "D40-A1346",
+      "D40-M30",
+      "D40-M56",
+      "D40-S19XP"
+    ],
+    "overview": "Controls Bitdeer D40 immersion containers. The worker serves the MQTT broker the containers dial into (one per listen address, shared by every device on it); reads are served from each container's last publish."
+  },
+  "capabilities": {
+    "telemetry": [
+      {
+        "name": "container_power",
+        "unit": "W",
+        "type": "number",
+        "handler": "src/telemetry/container-power.js",
+        "description": "Container power draw."
+      },
+      {
+        "name": "temperature",
+        "unit": "°C",
+        "type": "number",
+        "handler": "src/telemetry/temperature.js",
+        "description": "Container temperature."
+      },
+      {
+        "name": "tank_status",
+        "type": "string",
+        "handler": "src/telemetry/tank-status.js",
+        "description": "Tank status."
+      },
+      {
+        "name": "exhaust_status",
+        "type": "string",
+        "handler": "src/telemetry/exhaust-status.js",
+        "description": "Exhaust fan status."
+      },
+      {
+        "name": "snap",
+        "type": "object",
+        "handler": "src/telemetry/snap.js",
+        "description": "Full structured snapshot (stats + config), same shape the legacy metrics pull returned."
+      }
+    ],
+    "commands": [
+      {
+        "name": "switchContainer",
+        "description": "Turn the whole container on or off.",
+        "handler": "src/commands/switch-container.js",
+        "params": [
+          {
+            "name": "enabled",
+            "type": "boolean"
+          }
+        ]
+      },
+      {
+        "name": "switchSocket",
+        "description": "Switch PDU sockets: array of [pduIndex, socketIndex, enabled] tuples (indices as strings).",
+        "handler": "src/commands/switch-socket.js",
+        "params": [
+          {
+            "name": "args",
+            "type": "object"
+          }
+        ]
+      },
+      {
+        "name": "switchCoolingSystem",
+        "description": "Turn the cooling system on or off.",
+        "handler": "src/commands/switch-cooling-system.js",
+        "params": [
+          {
+            "name": "enabled",
+            "type": "boolean"
+          }
+        ]
+      },
+      {
+        "name": "setTankEnabled",
+        "description": "Enable or disable a tank.",
+        "handler": "src/commands/set-tank-enabled.js",
+        "params": [
+          {
+            "name": "tankIndex",
+            "type": "number",
+            "min": 1,
+            "max": 2
+          },
+          {
+            "name": "status",
+            "type": "boolean"
+          }
+        ]
+      },
+      {
+        "name": "setAirExhaustEnabled",
+        "description": "Enable or disable the air exhaust.",
+        "handler": "src/commands/set-air-exhaust-enabled.js",
+        "params": [
+          {
+            "name": "status",
+            "type": "boolean"
+          }
+        ]
+      },
+      {
+        "name": "resetAlarm",
+        "description": "Reset the container alarm.",
+        "handler": "src/commands/reset-alarm.js",
+        "params": []
+      },
+      {
+        "name": "setTemperatureSettings",
+        "description": "Set temperature thresholds ({ coldOil, hotOil, coldWater, hotWater, coldOilSet, exhaustFan, pressureAlarm }).",
+        "constraints": "Required two approvals on WorkerRuntime v1; WorkerRuntimeV2 has no approval count, so gate it in RBAC.",
+        "handler": "src/commands/set-temperature-settings.js",
+        "params": [
+          {
+            "name": "settings",
+            "type": "object"
+          }
+        ]
+      }
+    ],
+    "config": {
+      "schema": "bitdeer_config_v1"
+    },
+    "health": {
+      "supportedStates": [
+        "OK",
+        "DEGRADED",
+        "OFFLINE"
+      ],
+      "alerts": [],
+      "troubleshooting": [
+        "Reads come from the container's MQTT publishes — a fresh worker reports ERR_OFFLINE until the container connects and publishes state.",
+        "If status stays offline, verify the container can reach the worker's broker port (opts.port, default 10883) and, with mqttCredentials set, that it logs in with its own credentials."
+      ]
+    },
+    "errors": {
+      "ERR_DEVICE_CONFIG_INVALID": "Device opts are missing containerId.",
+      "ERR_MODEL_INVALID": "Device opts name a model this worker does not support (a1346, m30, m56, s19xp).",
+      "ERR_MQTT_CREDENTIALS_INVALID": "mqttCredentials are malformed or reuse a username.",
+      "ERR_MQTT_BIND_FAILED": "The worker could not start the MQTT broker on its listen address (port in use, bad host, TLS options).",
+      "ERR_OFFLINE": "No recent MQTT state from the container, or its client disconnected.",
+      "ERR_CONTAINER_CALL_FAILED": "The container read or command failed for a reason other than being offline."
+    }
+  },
+  "boot": {
+    "models": {
+      "D40_A1346": "a1346",
+      "D40_M30": "m30",
+      "D40_M56": "m56",
+      "D40_S19XP": "s19xp"
+    }
+  }
+}

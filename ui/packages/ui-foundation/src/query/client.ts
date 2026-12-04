@@ -1,6 +1,7 @@
 import { MutationCache, QueryCache, QueryClient } from '@tanstack/query-core'
 
 import { type AuthProvider, bearerTokenAuth, isSessionExpiredError } from '../auth/provider.js'
+import { setActiveAuthStore } from '../store/active-auth-store.js'
 import { createBearerFetcher } from './mdk-fetch.js'
 import { DEFAULT_API_BASE_URL, type Fetcher } from './runtime.js'
 
@@ -170,9 +171,17 @@ export const createMdkQueryClient = (options: CreateMdkQueryClientOptions = {}):
   const baseUrl = resolveApiBaseUrl(options.apiBaseUrl)
   const auth = options.auth ?? bearerTokenAuth()
 
-  /* Built per client rather than reusing the `mdkFetch` singleton, which is
-   * hardwired to the `authStore` singleton — two clients with different
-   * providers would otherwise send the same token. */
+  /* Choosing a provider is what settles which session `mdkFetch` belongs to.
+   * Construction alone cannot: a provider built and never used — this
+   * function's own fallback, or a module-scope default somewhere else — would
+   * otherwise be the last to register and quietly take the session from the
+   * one the app is actually running on. Registering here means the app's
+   * choice wins however the imports happened to order themselves. */
+  if (auth.store) setActiveAuthStore(auth.store)
+
+  /* Built per client rather than reusing the `mdkFetch` singleton, whose token
+   * source is a module-level default — two clients with different providers
+   * would otherwise send the same token. */
   const fetcher = options.fetcher ?? createBearerFetcher({ getToken: auth.getToken })
 
   const runtimeMeta = { apiBaseUrl: baseUrl, fetcher }

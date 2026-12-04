@@ -12,7 +12,7 @@ const RBAC = {
     { name: 'app-sentinel', rules: [{ resources: ['devices'], verbs: ['read'], resourceNames: ['miner/antminer/antminer-a/*'] }] }
   ],
   bindings: [
-    { role: 'admin', subjects: [{ kind: 'User', name: 'ankit@example.com' }] },
+    { role: 'admin', subjects: [{ kind: 'User', name: 'qa-user@example.com' }] },
     { role: 'app-sentinel', subjects: [{ kind: 'ServiceAccount', name: 'app:sentinel' }] }
   ]
 }

@@ -1,16 +1,17 @@
-import { spawn, type ChildProcess } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, posix, relative, resolve, sep } from 'node:path';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { copyFileSync, cpSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname, join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { parse as parseYaml } from 'yaml';
 import { fetchTemplate } from './fetch-template.js';
-import { installDeps, npmBin, type InstallResult } from './npm.js';
+import { installDeps, npmCommand, type InstallResult } from './npm.js';
 import { DIRS, fileSpec } from './project.js';
 import { isInside, NAME_RE } from './names.js';
 import { checkoutRoot, UI_PACKAGES_BUILD, unbuiltPackages } from './checkout.js';
 import { pkg as cliPkg } from './pkg.js';
 import { DASHBOARD_APPS_ENV, type DashboardApp } from './dashboard-apps.js';
+import { installShutdown } from './shutdown.js';
 import { theme } from './theme.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -53,6 +54,12 @@ function mainHint(ref: string | undefined): string {
   if (ref !== undefined && ref !== defaultTemplateRef()) return '';
   return ` If ${defaultTemplateRef()} is not published yet, retry with --ref ${FALLBACK_TEMPLATE_REF}.`;
 }
+
+/**
+ * Standalone only: a local `mdk-ui-shell-template` copied in place of the GitHub
+ * fetch. CI sets it to test a packed CLI whose `v<version>` tag is not published yet.
+ */
+export const TEMPLATE_DIR_ENV = 'MDK_DASHBOARD_TEMPLATE_DIR';
 
 /** Branch, tag or SHA — the characters a git ref in a URL path can safely use. */
 const REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
@@ -101,8 +108,8 @@ export interface DashboardResult {
   message: string;
   detail?: string;
   appPath?: string;
-  /** Where the template came from: the local monorepo checkout or GitHub. */
-  source?: 'monorepo' | 'github';
+  /** Where the template came from: the local monorepo checkout, GitHub, or `TEMPLATE_DIR_ENV`. */
+  source?: 'monorepo' | 'github' | 'dir';
   /** Warning surfaced when `npm install` could not complete (scaffold still ok). */
   installWarning?: string;
   /** The first `npm install` failed and was retried with `--legacy-peer-deps`. */
@@ -127,10 +134,11 @@ export const LEGACY_PEER_DEPS_RETRY_NOTICE = `npm install failed, so it was retr
  * (oxlint -> vite-plus -> vitest 5, against the template's vitest 4); npm 11.6
  * fixed it. The retry skips that peer resolution, and the template declares the
  * MDK packages' peers itself, so the tree still builds. A missing `npm` is not
- * retried: it would fail the same way.
+ * retried: it would fail the same way. The first attempt's npm errors are held
+ * back, so an install the retry recovers shows none.
  */
 function installDashboardDeps(dir: string, run: boolean): InstallResult & { retried?: boolean } {
-  const first = installDeps(dir, run);
+  const first = installDeps(dir, run, [], true);
   if (first.ok || first.exitCode === undefined) return first;
 
   const retry = installDeps(dir, run, [LEGACY_PEER_DEPS_FLAG]);
@@ -190,6 +198,32 @@ function isCopyExcluded(src: string): boolean {
   return COPY_EXCLUDES.has(base) || base.endsWith('.log') || base.endsWith('.tsbuildinfo');
 }
 
+// finalizeShell needs the template's package.json.
+function copyTemplate(templateDir: string, appPath: string): void {
+  if (!statSync(templateDir, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error(`template directory not found: ${templateDir}`);
+  }
+  if (!existsSync(join(templateDir, 'package.json'))) {
+    throw new Error(`template directory has no package.json: ${templateDir}`);
+  }
+  cpSync(templateDir, appPath, { recursive: true, filter: (src) => !isCopyExcluded(src) });
+}
+
+// Builds the dashboard with any existing one (--force) moved aside, and puts that back
+// if the copy or finalizing fails, so a bad template never costs the user their dashboard.
+function replaceDashboard(appPath: string, build: () => void): void {
+  const backup = existsSync(appPath) ? `${appPath}.mdk-replaced-${process.pid}` : undefined;
+  if (backup) renameSync(appPath, backup);
+  try {
+    build();
+  } catch (error) {
+    rmSync(appPath, { recursive: true, force: true });
+    if (backup) renameSync(backup, appPath);
+    throw error;
+  }
+  if (backup) rmSync(backup, { recursive: true, force: true });
+}
+
 /**
  * Scaffolds the MDK UI shell (dashboard) into a project directory.
  *
@@ -219,16 +253,20 @@ export async function createDashboard(opts: DashboardOptions): Promise<Dashboard
   }
 
   const local = findLocalTemplate();
+  const templateDir = local ? undefined : process.env[TEMPLATE_DIR_ENV] || undefined;
   const gatewayUrl = opts.gatewayUrl ?? readGatewayUrl(opts.parentDir);
 
   try {
     if (local) {
-      rmSync(appPath, { recursive: true, force: true });
-      cpSync(local.templateDir, appPath, {
-        recursive: true,
-        filter: (src) => !isCopyExcluded(src),
+      replaceDashboard(appPath, () => {
+        copyTemplate(local.templateDir, appPath);
+        finalizeShell(appPath, opts.name, { templateDir: local.templateDir, isMonorepo: true, gatewayUrl, ref: opts.ref });
       });
-      finalizeShell(appPath, opts.name, { templateDir: local.templateDir, isMonorepo: true, gatewayUrl, ref: opts.ref });
+    } else if (templateDir) {
+      replaceDashboard(appPath, () => {
+        copyTemplate(resolve(templateDir), appPath);
+        finalizeShell(appPath, opts.name, { templateDir: appPath, isMonorepo: false, gatewayUrl, ref: opts.ref });
+      });
     } else {
       await fetchTemplate(shellTemplateUrl(opts.ref), appPath, opts.force ?? false);
       finalizeShell(appPath, opts.name, { templateDir: appPath, isMonorepo: false, gatewayUrl, ref: opts.ref });
@@ -243,7 +281,7 @@ export async function createDashboard(opts: DashboardOptions): Promise<Dashboard
       ok: true,
       message: '',
       appPath,
-      source: local ? 'monorepo' : 'github',
+      source: local ? 'monorepo' : templateDir ? 'dir' : 'github',
       installWarning: install.ok ? undefined : install.message,
       installRetried: install.retried,
       ...(uiPackagesHint ? { uiPackagesHint } : {}),
@@ -253,7 +291,9 @@ export async function createDashboard(opts: DashboardOptions): Promise<Dashboard
       ok: false,
       message: local
         ? 'Could not scaffold the UI shell from the local monorepo template.'
-        : `Could not fetch the UI shell (check your network connection and the ref).${mainHint(opts.ref)}`,
+        : templateDir
+          ? `Could not scaffold the UI shell from ${TEMPLATE_DIR_ENV} (${templateDir}).`
+          : `Could not fetch the UI shell (check your network connection and the ref).${mainHint(opts.ref)}`,
       detail: error instanceof Error ? error.message : String(error),
     };
   }
@@ -505,6 +545,47 @@ export function findDashboardDir(projectDir: string, name?: string): string | nu
 /** The line Vite prints once its dev server listens: `  ➜  Local:   http://localhost:3030/`. */
 const DEV_SERVER_LISTENING = /\bLocal:\s+https?:\/\//;
 const DASHBOARD_UP_TIMEOUT_MS = 30_000;
+/** How long `stop()` waits after SIGTERM before SIGKILL; under the shutdown's own grace period, so the kill lands first. */
+const DASHBOARD_STOP_GRACE_MS = 3000;
+
+/** The CLI's pid, read by dashboard-guard.ts (not imported here: importing it would run it). */
+const GUARD_PARENT_PID_ENV = 'MDK_DASHBOARD_PARENT_PID';
+
+/**
+ * Windows only: `NODE_OPTIONS` that preload dashboard-guard into each Node
+ * process of the dev server chain, so it exits once this CLI is gone (see that
+ * file). The guard sits next to this module, `.js` in `dist/` and `.ts` when
+ * run from source. A file URL is used because NODE_OPTIONS reads a backslash in
+ * a quoted Windows path as an escape, and a URL has neither backslashes nor spaces.
+ */
+function guardNodeOptions(): string {
+  const guard = new URL(`./dashboard-guard${extname(fileURLToPath(import.meta.url))}`, import.meta.url);
+  return [process.env.NODE_OPTIONS, `--import=${guard.href}`].filter(Boolean).join(' ');
+}
+
+/**
+ * A scaffolded dashboard keeps the template's package.json `version`: the MDK
+ * release it came from. One older than this CLI can import packages or entry
+ * points a later release removed, which shows only as a blank page with the
+ * error in the browser console, so say so before starting it.
+ */
+export function staleDashboardWarning(projectDir: string, dir: string): string | undefined {
+  let version: unknown;
+  try {
+    version = (JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { version?: unknown }).version;
+  } catch {
+    return undefined;
+  }
+  if (typeof version !== 'string' || version.localeCompare(cliPkg.version, 'en', { numeric: true }) >= 0) {
+    return undefined;
+  }
+  const name = dir === resolve(projectDir, DIRS.dashboard) ? '' : ` ${basename(dir)}`;
+  return (
+    `${relative(projectDir, dir) || dir} was scaffolded from the MDK ${version} template and this CLI is ${cliPkg.version}. ` +
+    `If it shows a blank page or misses newer features, recreate it with \`mdk create dashboard${name} --force\` ` +
+    '(this replaces the folder, so copy your own pages out first).'
+  );
+}
 
 /** A running dashboard dev server and how to stop it. */
 export interface DashboardHandle {
@@ -532,19 +613,61 @@ export interface DashboardHandle {
 export function runDashboard(dir: string, apps: DashboardApp[] = []): Promise<DashboardHandle> {
   return new Promise((resolveHandle, reject) => {
     // Fixed argv only: win32 needs a shell to run `npm.cmd` (see npm.ts).
-    const child = spawn(npmBin(), ['run', 'dev'], {
+    // `npm run dev` is a chain (npm → sh → vite), and SIGTERM to npm alone can
+    // leave Vite holding its port. `detached` makes the chain its own process
+    // group, so stop() signals all of it; the CLI owns Ctrl+C and stops it.
+    // stdin is ignored then: a background group that reads the terminal is
+    // suspended (SIGTTIN), so Vite's keyboard shortcuts are given up to keep it
+    // running. Windows has no process groups: there the guard ends the chain if
+    // the CLI is killed, and stop() kills the process tree.
+    const win32 = process.platform === 'win32';
+    const ownGroup = !win32;
+    const child = spawn(...npmCommand(['run', 'dev']), {
       cwd: dir,
       // stdout is piped to see the URL the dev server prints once it listens.
-      stdio: ['inherit', 'pipe', 'inherit'],
+      stdio: [ownGroup ? 'ignore' : 'inherit', 'pipe', 'inherit'],
+      detached: ownGroup,
       // The installed apps travel to the dev server, which serves their UIs.
       env: {
         ...process.env,
         // Piping stdout hides the terminal from the dev server, which would then drop its colours.
         ...(process.stdout.isTTY ? { FORCE_COLOR: '1' } : {}),
         [DASHBOARD_APPS_ENV]: JSON.stringify(apps),
+        ...(win32 ? { [GUARD_PARENT_PID_ENV]: String(process.pid), NODE_OPTIONS: guardNodeOptions() } : {}),
       },
-      shell: process.platform === 'win32',
+      shell: win32,
     });
+
+    const signal = (sig: NodeJS.Signals): void => {
+      // child.kill() would end only the cmd.exe the shell adds, leaving npm and
+      // Vite running. A console process cannot be asked to stop from outside, so
+      // the whole tree is killed whichever signal was meant.
+      if (win32 && child.pid !== undefined) {
+        const res = spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+        if (res.status === 0) return;
+      }
+      if (ownGroup && child.pid !== undefined) {
+        try {
+          process.kill(-child.pid, sig);
+          return;
+        } catch {
+          /* group already gone: fall back to the child itself */
+        }
+      }
+      child.kill(sig);
+    };
+
+    // Signal 0 only probes: it succeeds while any process is left in the group.
+    const groupAlive = (): boolean => {
+      if (!ownGroup || child.pid === undefined) return false;
+      try {
+        process.kill(-child.pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const gone = (): boolean => (child.exitCode !== null || child.signalCode !== null) && !groupAlive();
 
     let stopping = false;
     let crash: (how: string) => void = () => {};
@@ -554,20 +677,44 @@ export function runDashboard(dir: string, apps: DashboardApp[] = []): Promise<Da
       stop: () =>
         new Promise((resolveStop) => {
           stopping = true;
-          if (child.exitCode !== null || child.signalCode !== null) {
+          if (gone()) {
             resolveStop();
             return;
           }
-          child.once('exit', () => resolveStop());
-          child.kill('SIGTERM');
+          // npm exiting is not proof Vite has: wait for the whole group, and kill a
+          // group that outlives the grace period, so the CLI never exits with Vite
+          // still on its port.
+          const deadline = Date.now() + DASHBOARD_STOP_GRACE_MS;
+          let killed = false;
+          const poll = setInterval(() => {
+            if (!killed && Date.now() >= deadline) {
+              killed = true;
+              signal('SIGKILL');
+            }
+            // Nothing outlives SIGKILL for long; don't hang the CLI on one that does.
+            if (gone() || (killed && Date.now() >= deadline + DASHBOARD_STOP_GRACE_MS)) {
+              clearInterval(poll);
+              resolveStop();
+            }
+          }, 100);
+          signal('SIGTERM');
         }),
     };
 
+    // The CLI installs its shutdown only once this resolves, and the detached
+    // group never sees the terminal's Ctrl+C or hangup — so until then the same
+    // shutdown stops the group from here, or the CLI would exit and leave Vite
+    // holding its port.
+    const release = ownGroup ? installShutdown([{ label: 'dashboard', stop: handle.stop }]) : () => {};
+    const settle = (): void => {
+      clearTimeout(timer);
+      release();
+    };
 
     let up = false;
     const started = (): void => {
       up = true;
-      clearTimeout(timer);
+      settle();
       resolveHandle(handle);
     };
     // A dev server that never prints the line (a silent logLevel, its own dev script) still counts as up.
@@ -579,10 +726,10 @@ export function runDashboard(dir: string, apps: DashboardApp[] = []): Promise<Da
     }, DASHBOARD_UP_TIMEOUT_MS);
 
     child.once('error', (error: NodeJS.ErrnoException) => {
-      clearTimeout(timer);
+      settle();
       reject(
         error.code === 'ENOENT'
-          ? new Error('npm was not found on PATH — cannot start the dashboard dev server.')
+          ? new Error(`${error.path ?? 'npm'} was not found on PATH — cannot start the dashboard dev server.`)
           : new Error(`Failed to start the dashboard dev server: ${error.message}`),
       );
     });
@@ -598,7 +745,7 @@ export function runDashboard(dir: string, apps: DashboardApp[] = []): Promise<Da
     });
 
     child.once('exit', (code, signal) => {
-      clearTimeout(timer);
+      settle();
       if (stopping) return;
       const how = signal ? `signal ${signal}` : `code ${code}`;
       reject(new Error(`The dashboard dev server exited with ${how} before it started.`));

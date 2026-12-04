@@ -14,6 +14,27 @@ export function unwrapToolText (text) {
   return m ? m[1].replaceAll('<\\/untrusted-tool-output', '</untrusted-tool-output') : text
 }
 
+// The SDK puts the HTTP status in `code` and the response body in the message, and @tetherto/mdk-mcp
+// answers 401 and 403 with no body, which left "Error POSTing to endpoint: " and no reason at all.
+function connectError (url, err, auth = null) {
+  const status = err?.code
+  if (status === 401) {
+    // An `mdk run mcp` server checks agents, so a 401 here means either no
+    // token was sent or the one sent was refused.
+    const fix = auth
+      ? 'its token was refused; check the service account is registered and the Gateway is the one the MCP server trusts'
+      : "that MCP server requires an access token on every call (an `mdk run mcp` server does), and the agent sends none; set mcp.credential to the agent's service account"
+    return new Error(`connectMcp: ${url} answered 401: ${fix}`, { cause: err })
+  }
+  if (status === 403) {
+    return new Error(`connectMcp: ${url} answered 403: the MCP server refused the request's Host or Origin; reach it at 127.0.0.1 or localhost on its own port`, { cause: err })
+  }
+  if (typeof status === 'number' && status >= 400) {
+    return new Error(`connectMcp: ${url} answered HTTP ${status}`, { cause: err })
+  }
+  return err
+}
+
 function isHttpUrl (value) {
   try {
     return ['http:', 'https:'].includes(new URL(value).protocol)
@@ -124,10 +145,7 @@ export async function connectMcp (url, auth = null) {
   try {
     await client.connect(transport)
   } catch (err) {
-    // The SDK's own message for a 401 is "Error POSTing to endpoint:" and nothing after it.
-    if (err?.code !== 401) throw err
-    const fix = auth ? 'its token was refused; check the service account is registered and the Gateway is the one the MCP server trusts' : 'set mcp.credential to the agent\'s service account'
-    throw new Error(`the MCP server at ${url} answered 401: ${fix}`, { cause: err })
+    throw connectError(url, err, auth)
   }
 
   return {

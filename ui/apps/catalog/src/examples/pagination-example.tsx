@@ -76,7 +76,7 @@ export const PaginationExample = (): React.ReactElement => {
         ))}
       </div>
 
-      <Pagination {...pagination} onChange={handleChange} />
+      <Pagination {...pagination} showTotal onChange={handleChange} />
     </section>
   )
 }

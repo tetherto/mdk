@@ -366,5 +366,5 @@ Five GitHub Actions jobs: `security` → parallel (`quality`, `test`,
   thresholds: 80% per package).
 - **build**: full `turbo build`, including the CSS layer-wrap plugin.
 
-Root `npm run fullcheck` runs build, lint, typecheck, format,
+Root `npm run fullcheck` runs build, lint, typecheck, format, `check:packaging`, `check:html-sinks`,
 `check:agent-ready` on the devkit, `check:api-surface`, and coverage before push.

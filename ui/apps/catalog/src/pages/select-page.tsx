@@ -11,6 +11,8 @@ import {
 
 import type { JSX } from 'react'
 
+import { DemoBlock } from '../components/demo-block'
+
 import { SelectVariants } from './select-variants'
 
 export const SelectPage = (): JSX.Element => {
@@ -37,6 +39,33 @@ export const SelectPage = (): JSX.Element => {
             </SelectContent>
           </Select>
         </section>
+
+        <section>
+          <h3>Options longer than the trigger</h3>
+          <Select defaultValue="all">
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All miner types</SelectItem>
+              <SelectItem value="s21">Antminer S21 Hydro (immersion, container rack A)</SelectItem>
+              <SelectItem value="m60">Whatsminer M60S</SelectItem>
+            </SelectContent>
+          </Select>
+        </section>
+
+        <DemoBlock title="A long value in a fixed width">
+          <Select defaultValue="s21">
+            <SelectTrigger className="demo-section__select--fixed">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All</SelectItem>
+              <SelectItem value="s21">Antminer S21 Hydro (immersion, container rack A)</SelectItem>
+              <SelectItem value="m60">Whatsminer M60S</SelectItem>
+            </SelectContent>
+          </Select>
+        </DemoBlock>
 
         <section>
           <h3>With placeholder</h3>

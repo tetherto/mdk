@@ -12,7 +12,7 @@ const VALID_UI = [
   "import { useState } from 'react'",
   "import { defineMdkApp, useMdkApp } from '@tetherto/mdk-react-adapter'",
   'const Page = () => { const [n] = useState(0); return jsx("p", { children: useMdkApp().name + n }) }',
-  "export default defineMdkApp({ id: 'io.tether.demo', displayName: 'Demo', routes: [{ path: '', section: 'Ops', component: Page }], panels: [{ id: 'p', slot: 'home', component: Page }], sections: [{ label: 'Ops', icon: Page }] })",
+  "export default defineMdkApp({ id: 'io.tether.demo', displayName: 'Demo', routes: [{ path: '', section: 'Ops', component: Page }], panels: [{ id: 'p', slot: 'home', component: Page }], sections: [{ label: 'Ops', icon: Page }], icon: Page, header: Page })",
 ].join('\n');
 
 const appWithUi = (source: string, file = 'index.js'): string => {
@@ -71,7 +71,7 @@ describe('checkAppUi', () => {
   it('rejects a missing default export and a malformed contract', () => {
     expect(check(appWithUi('export const x = 1\n')).errors).toEqual([expect.stringMatching(/must default-export the app UI object/)]);
     const { errors } = check(
-      appWithUi("export default { id: 'io.tether.demo', displayName: '', routes: [{ path: 1 }, { path: 'x', section: 2, component: () => null }], panels: [{ id: 'a', slot: 'home' }, { id: 'a', slot: 'home', component: () => null }], sections: [{ label: 'Ops' }, { label: 'Ops', icon: 'svg' }] }\n"),
+      appWithUi("export default { id: 'io.tether.demo', displayName: '', routes: [{ path: 1 }, { path: 'x', section: 2, component: () => null }], panels: [{ id: 'a', slot: 'home' }, { id: 'a', slot: 'home', component: () => null }], sections: [{ label: 'Ops' }, { label: 'Ops', icon: 'svg' }], icon: '/app-ui/demo/icon.svg', header: 'stats' }\n"),
     );
     expect(errors).toEqual(
       expect.arrayContaining([
@@ -82,6 +82,8 @@ describe('checkAppUi', () => {
         expect.stringMatching(/two panels with id "a"/),
         expect.stringMatching(/two sections labelled "Ops"/),
         expect.stringMatching(/section "Ops" has an `icon` that is not a React component/),
+        expect.stringMatching(/ui\/index\.js has an `icon` that is not a React component/),
+        expect.stringMatching(/ui\/index\.js has a `header` that is not a React component/),
       ]),
     );
   });

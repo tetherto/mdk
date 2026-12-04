@@ -6,9 +6,11 @@ import { dirname, join, resolve, sep } from 'node:path';
 import {
   DEFAULT_DHT_HOST,
   DEFAULT_DHT_PORT,
+  HYPERDHT_DEFAULT_PORT,
   isLocalPackagePath,
   loadStackDht,
   loadStackSpec,
+  stackStateDir,
   unresolvedEnvRef,
   type AppInstance,
   type StackSpec,
@@ -17,6 +19,8 @@ import {
 import { DEFAULT_HOST, findFreePort, isPortFree } from './ports.js';
 import { APP_MANIFEST } from './app-package.js';
 import { WORKER_CONTRACT } from './worker-package.js';
+import { contractPollInterval, noTelemetryStoreWarning, pollingTurnedOff, storesTelemetry } from './worker-telemetry.js';
+import { missingDeviceOptKeysAsync, missingDeviceOptsWarning } from './worker-example-config.js';
 import { findCatalogApp, findCatalogWorker } from './catalog.js';
 import { mdkRbac } from './rbac.js';
 import { theme, tick, arrow } from './theme.js';
@@ -233,9 +237,9 @@ function mdkAppRuntime(): MdkAppRuntime {
 // `keys/` (written by workers, watched by the kernel). This leaves room for
 // `logs/` and `run/` when `mdk logs` and `mdk status` land.
 
-/** Absolute runtime-state root for a project — `<project>/.mdk`. */
+/** Absolute runtime-state root for a project — `<project>/.mdk`, or `.mdk/stacks/<name>` under `--file`. */
 export function mdkDir(projectDir: string): string {
-  return resolve(projectDir, '.mdk');
+  return stackStateDir(projectDir);
 }
 
 /** A path under `.mdk`, e.g. `componentDir(dir, 'workers', name)`. */
@@ -251,6 +255,11 @@ export function kernelKeyFile(projectDir: string): string {
 /** Where the Gateway publishes its public key; app runtimes accept calls from it and the MCP server's. */
 export function gatewayKeyFile(projectDir: string): string {
   return componentDir(projectDir, 'gateway.key');
+}
+
+/** Where the Gateway writes (0600) the token `mdk status` sends to keep its probe out of the request log. */
+export function gatewayProbeTokenFile(projectDir: string): string {
+  return componentDir(projectDir, 'gateway', 'status-probe.token');
 }
 
 /** Where the MCP server publishes the key it calls app runtimes with. */
@@ -325,7 +334,7 @@ export const DEFAULT_MCP_PORT_OFFSET = 100;
  * Subpaths exist for packages that ship several plugins as subdirectories of a
  * single package, with no `package.json` of their own.
  */
-function splitPackageSubpath(pkgName: string): { pkg: string; subpath: string } {
+export function splitPackageSubpath(pkgName: string): { pkg: string; subpath: string } {
   const parts = pkgName.split('/');
   const nameLength = pkgName.startsWith('@') ? 2 : 1;
   return { pkg: parts.slice(0, nameLength).join('/'), subpath: parts.slice(nameLength).join('/') };
@@ -417,8 +426,8 @@ export function policyRefusal(spec: StackSpec): string | undefined {
   if (bindings.some((b) => b.subjects.length > 0 && writesPolicy(b.role))) return undefined;
   const who = bindings.some((b) => b.subjects.length > 0) ? 'binds no user, and lets nobody write the policy' : 'binds nobody';
   return (
-    `spec.rbac ${who}, so the Kernel would boot with nobody able to administer it: \`mdk rbac init\` would be refused. ` +
-    'Run `mdk rbac init` first, then `mdk run`.'
+    `spec.rbac ${who}, so the Kernel would boot with nobody able to administer it. ` +
+    'Run `mdk rbac init` first to bind the CLI to an admin role in mdk.yaml, then `mdk run`.'
   );
 }
 
@@ -485,7 +494,11 @@ export async function runKernel(
       throw new Error(
         `Could not start the private DHT bootstrap on ${host}:${dhtSpec.port}: ` +
           `${error instanceof Error ? error.message : String(error)}\n` +
-          'Another stack may be using that port — change `spec.network.dht.port` in mdk.yaml.',
+          'Another stack may be using that port — change `spec.network.dht.port` in mdk.yaml.' +
+          ((error as NodeJS.ErrnoException)?.code === 'EADDRINUSE' && dhtSpec.port === HYPERDHT_DEFAULT_PORT
+            ? `\n${HYPERDHT_DEFAULT_PORT} is also HyperDHT's own default port, which QVAC and other HyperDHT apps take first; ` +
+              `the MDK default is ${DEFAULT_DHT_PORT}.`
+            : ''),
       );
     }
     process.stderr.write(`${tick} ${theme.label('dht')} private bootstrap ${theme.value(dhtBootstrap.bootstrap.join(','))}\n`);
@@ -730,6 +743,7 @@ export async function runGateway(
   const keyFile = kernelKeyFile(projectDir);
   const root = componentDir(projectDir, 'gateway');
   const ownKeyFile = gatewayKeyFile(projectDir);
+  const probeTokenFile = gatewayProbeTokenFile(projectDir);
   const trustDir = trustedKeysDir(projectDir);
   const apps = forwardedApps(projectDir, spec.spec.apps);
   // spec.rbac is enforced on every app route: by the in-process Kernel's issuer
@@ -765,6 +779,7 @@ export async function runGateway(
     ...(kernel ? { kernel } : { keyFile }),
     apps,
     gatewayKeyFile: ownKeyFile,
+    statusProbeTokenFile: probeTokenFile,
     // Admits the gateway's client key on the Kernel and on workers in other processes.
     trustedKeysDir: trustDir,
     ...(Object.keys(spec.spec.gateway.config ?? {}).length ? { common: spec.spec.gateway.config } : {}),
@@ -883,13 +898,17 @@ export async function runMcp(
 
 /**
  * A seed device from a worker's `config.devices` — `opts` is plugin-defined;
- * `info` is the operator's label block (container, rack, …) that aggregate
- * reads group and filter on as `info.<key>`.
+ * `metadata` holds the device's labels (container, rack, …) for the worker's
+ * `config.metadata` schema: the Kernel stores them by device id and answers
+ * `device.query` over them, and aggregate reads group and filter on them as
+ * `metadata.<field>`. `info` is the deprecated, unchecked label block that
+ * metadata replaces; aggregate reads still accept it as `info.<key>`.
  */
 interface SeedDevice {
   id: string;
   opts?: Record<string, unknown>;
   info?: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
 }
 
 /** A bound (or binding) listener: `net.Server` and `http.Server` both look like this. */
@@ -1100,6 +1119,8 @@ export async function runWorker(
 
   const config = worker.config as {
     devices?: SeedDevice[];
+    /** The fields `config.devices[].metadata` may carry: `{ container: { type: string } }`. */
+    metadata?: Record<string, unknown>;
     mock?: boolean;
   };
   const seeds = Array.isArray(config.devices) ? config.devices : [];
@@ -1174,8 +1195,14 @@ export async function runWorker(
 
   // Device set: `config.devices[].opts` is the plugin's own per-device config;
   // dbPath is threaded through for the sample plugin's SQLite persistence.
-  // `info` never reaches the plugin: it is what aggregate reads label a device by.
-  const devices = seeds.map((d, i) => ({ deviceId: d.id, config: { ...deviceOpts[i], dbPath }, info: d.info ?? {} }));
+  // `metadata` and the deprecated `info` never reach the plugin: they are the
+  // device's labels, for aggregate reads and the Kernel's device.query.
+  const devices = seeds.map((d, i) => ({
+    deviceId: d.id,
+    config: { ...deviceOpts[i], dbPath },
+    info: d.info ?? {},
+    ...(d.metadata !== undefined ? { metadata: d.metadata } : {}),
+  }));
 
   // Worker RPC is fail-closed and admits the Kernel's client key only (in
   // process, or kernel.pub in the trusted-keys dir), so every device call goes
@@ -1201,17 +1228,32 @@ export async function runWorker(
   // `config` is the opaque per-worker block from mdk.yaml: the plugin reads it
   // as device.config, and the runtime reads its own keys from it
   // (telemetryPollIntervalMs and friends) ahead of the contract's defaults.
-  const runtime = new WorkerRuntimeV2(dir, {
-    workerId: worker.name,
-    devices,
-    env: worker.env ?? {},
-    config: worker.config,
-    storeDir: identityDir,
-    telemetryStoreDir,
-    telemetryArchiveDir,
-    allowedKeys,
-    ...projectDht(projectDir, opts.spec),
-  });
+  let runtime: WorkerRuntimeV2Instance;
+  try {
+    runtime = new WorkerRuntimeV2(dir, {
+      workerId: worker.name,
+      devices,
+      metadataSchema: config.metadata,
+      env: worker.env ?? {},
+      config: worker.config,
+      storeDir: identityDir,
+      telemetryStoreDir,
+      telemetryArchiveDir,
+      allowedKeys,
+      ...projectDht(projectDir, opts.spec),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    // A metadata error is the operator's mdk.yaml, not the plugin: say where.
+    if (/^ERR_(DEVICE_)?METADATA/.test(message)) {
+      throw new Error(
+        `Worker "${worker.name}": ${message}.
+` +
+          'Check `config.metadata` and each `config.devices[].metadata` in mdk.yaml.',
+      );
+    }
+    throw error;
+  }
   const trust = kernel ? discovery.trustKernel(runtime, kernel) : discovery.trustKeysFromDir(runtime, trustDir);
   try {
     await runtime.start();
@@ -1247,6 +1289,34 @@ export async function runWorker(
   );
   // Once per run: every Worker fails the same way when the DHT is the problem.
   if (refused) printHintOnce(workerUnreachableHint(refused, projectDht(projectDir, opts.spec)));
+
+  // A Worker that polls nothing registers and reports healthy, and only the first
+  // `snapshot` or `aggregate` read says otherwise. `mdk add worker` seeds the key for
+  // a silent contract, so this catches entries written by hand or carried over.
+  if (!storesTelemetry(contractPollInterval(dir), worker.config) && !pollingTurnedOff(worker.config)) {
+    process.stderr.write(`${theme.warn('warning')}: ${noTelemetryStoreWarning(worker.name)}\n`);
+  }
+
+  // Likewise for the device options themselves: a plugin missing a credential
+  // fails every read while the Worker stays READY and HEALTHY, so nothing in a
+  // running stack says so until someone looks at a snapshot.
+  //
+  // Off the event loop, and not awaited. Reading the example config runs the
+  // package's `setup()` in a child process, and this Worker is already
+  // registered: the Kernel's `health.ping` allows three seconds and a single
+  // miss marks it SICK, which drops it out of `isRoutable`. A warning that can
+  // take a serving Worker out of rotation would be worse than the gap it
+  // reports, so it arrives late or not at all instead.
+  void missingDeviceOptKeysAsync(dir, worker.config)
+    .then((missingOpts) => {
+      if (missingOpts.length) {
+        process.stderr.write(`${theme.warn('warning')}: ${missingDeviceOptsWarning(worker.name, missingOpts)}\n`);
+      }
+    })
+    .catch(() => {
+      // Advisory only: a package whose example config cannot be read is the
+      // same as one that ships none.
+    });
 
   // Signals are owned by the `run` command (see lib/shutdown.ts), which stops
   // every component in reverse boot order and exits even if one of them wedges.

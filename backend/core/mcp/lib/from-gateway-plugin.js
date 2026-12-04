@@ -1,8 +1,7 @@
 'use strict'
 
-const { loadPlugin } = require('@tetherto/mdk-gateway/workers/lib/plugin-loader')
-const { runtimeKey } = require('@tetherto/mdk-gateway/workers/lib/plugin-adapter')
-const { resolvePluginDir } = require('@tetherto/mdk-app-runtime')
+const { loadPlugin } = require('@tetherto/mdk-app-runtime/lib/plugin-loader')
+const { resolvePluginDir, runtimeKey, actorToken } = require('@tetherto/mdk-app-runtime')
 const { generateToolsFromGatewayPlugin } = require('./from-http-plugin')
 
 /**
@@ -15,7 +14,7 @@ const { generateToolsFromGatewayPlugin } = require('./from-http-plugin')
  * @param {object} client - A `createRuntimeClient()` from `@tetherto/mdk-app-runtime`.
  * @param {object} [opts]
  * @param {object} [opts.authority] - Checks every call against spec.rbac as the Gateway
- *   does (see @tetherto/mdk-gateway workers/lib/authority.js); the caller's identity then
+ *   does (see @tetherto/mdk-app-runtime lib/authority.js); the caller's identity then
  *   arrives per call.
  * @param {Function} [opts.onDecision] - Receives each authorization decision.
  * @param {object} [opts.identity] - Without an authority: sent with every call as the caller's
@@ -26,8 +25,13 @@ const { generateToolsFromGatewayPlugin } = require('./from-http-plugin')
 function loadAppTools (app, client, opts = {}) {
   if (!app?.appDir || !app?.keyFile) throw new Error(`ERR_INVALID_MCP_APP: ${JSON.stringify(app)}`)
   const plugin = loadPlugin(resolvePluginDir(app.appDir), undefined, { handlers: false })
-  const call = async (routeId, req, identity, actor) =>
-    client.invoke(await runtimeKey(app), routeId, req, { identity, ...(actor ? { actor } : {}), timeoutMs: opts.timeoutMs })
+  // A signed-in user's token never goes to the app runtime: what goes is that
+  // token delegated to the app's service account (actorToken), as the Gateway does.
+  const call = async (routeId, req, identity, actor) => {
+    const key = await runtimeKey(app)
+    const delegated = actor ? await actorToken(opts.authority, actor, app.name) : null
+    return client.invoke(key, routeId, req, { identity, ...(delegated ? { actor: delegated } : {}), timeoutMs: opts.timeoutMs })
+  }
   return generateToolsFromGatewayPlugin(plugin, {
     identity: opts.identity,
     authority: opts.authority,

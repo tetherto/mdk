@@ -118,17 +118,8 @@ To use a different monospace face instead, leave the `@font-face` out and set th
 
 ## Subpath exports
 
-| Subpath | Resolves to | Purpose |
-| --- | --- | --- |
-| `.` | `dist/index.{js,d.ts}` | Top-level barrel (`primitives` + `domain`) |
-| `./primitives` | `dist/primitives/index.{js,d.ts}` | Generic UI primitives |
-| `./domain` | `dist/domain/index.{js,d.ts}` | Mining-domain layer: components, presentation hooks, constants, types |
-| `./registry.json` | [`dist/registry.json`](./dist/registry.json) | Machine-readable component + hook registry |
-| `./styles.css` | [`dist/styles.css`](./dist/styles.css) | Design tokens + core primitives (~18 KB gz) |
-| `./styles-domain.css` | [`dist/styles-domain.css`](./dist/styles-domain.css) | Mining-domain component styles (~70 KB gz); import after `styles.css` |
-| `./styles` | [`src/primitives/styles/_mixins.scss`](./src/primitives/styles/_mixins.scss) | SCSS mixins (`@use`) |
-| [`./tokens.scss`](./src/primitives/components/dropdown-menu/tokens.scss) | [`src/primitives/styles/_colors.scss`](./src/primitives/styles/_colors.scss) | Design-token CSS variables (`@use`) |
-| `./src/styles/index.scss` | [`src/domain/styles/index.scss`](./src/domain/styles/index.scss) | Domain SCSS entry (advanced) |
+The package reference lists [every subpath this package exports](../../../docs/reference/setup/packages.md#export-subpaths),
+generated from the `exports` map in [`package.json`](./package.json).
 
 For reading `registry.json`, `USAGE.md` files, and examples, see
 [`AGENTS.md`](../../AGENTS.md). Adapter hook and store manifests:
@@ -154,10 +145,11 @@ strings and leave the component to place them.
 | Need | Use |
 | --- | --- |
 | A value in the unit it reads best in | `scaleToUnit(value, POWER_W_SCALES)`, which returns `{ value, unit }` |
-| One unit for a whole series, from its largest value | `pickUnitScale(HASHRATE_TH_S_SCALES, max)`, then divide by its `factor` |
+| One unit for a whole series, from its largest value | `scaleSeriesToUnit(values, POWER_W_SCALES)`, which returns `{ unit, factor, values }` with gaps kept as `null` |
+| The unit alone, for a series you divide yourself | `pickUnitScale(HASHRATE_TH_S_SCALES, max)`, then divide by its `factor` |
 | A bitcoin amount, in BTC or whole sats | `formatBitcoin(btc)` or `formatBitcoin(btc, 'sats')` |
 
-`HASHRATE_TH_S_SCALES` and `POWER_W_SCALES` are the scale lists the package ships. Both helpers take a
+`HASHRATE_TH_S_SCALES` and `POWER_W_SCALES` are the scale lists the package ships. Each scaling helper takes a
 `UnitScale[]`, so a measure with its own units supplies its own list. Source:
 [`src/primitives/utils/format.ts`](./src/primitives/utils/format.ts).
 

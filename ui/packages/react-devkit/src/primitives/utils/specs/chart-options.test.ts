@@ -15,6 +15,13 @@ import {
   resolveLineSeriesColor,
   standardBarChartScalesXY,
 } from '../chart-options'
+import { buildChartTooltip } from '../chart-tooltip'
+
+// The real tooltip builder, wrapped so a test can read the config it was handed
+vi.mock('../chart-tooltip', async (importActual) => {
+  const actual = await importActual<typeof import('../chart-tooltip')>()
+  return { ...actual, buildChartTooltip: vi.fn(actual.buildChartTooltip) }
+})
 
 describe('standardBarChartScalesXY', () => {
   it('enables both axes with expected layout flags', () => {
@@ -322,6 +329,116 @@ describe('buildBarChartData', () => {
   })
 })
 
+describe('buildBarChartData – gaps, fills, dashes and the right axis', () => {
+  it('keeps null values as gaps, in an array or keyed by label', () => {
+    const { datasets } = buildBarChartData({
+      labels: ['a', 'b', 'c'],
+      series: [{ label: 'S', values: [1, null, 3] }],
+      lines: [{ label: 'L', values: { a: 2, c: null } }],
+    })
+
+    expect(datasets[0]?.data).toEqual([1, null, 3])
+    expect(datasets[1]?.data).toEqual([2, null, null])
+  })
+
+  it('fills a solid series with its colour as given, edge-free, and marks it for BarChart', () => {
+    const { datasets } = buildBarChartData({
+      labels: ['a'],
+      series: [
+        { label: 'Solid', values: [1], color: '#ff000080', fill: 'solid' },
+        { label: 'Gradient', values: [1], color: '#00ff00' },
+      ],
+    })
+
+    expect(datasets[0]).toMatchObject({
+      backgroundColor: '#ff000080',
+      borderWidth: 0,
+      _fill: 'solid',
+    })
+    expect(typeof datasets[1]?.backgroundColor).toBe('function')
+    expect(datasets[1]).not.toHaveProperty('_fill')
+  })
+
+  it('dashes a dashed line and leaves others solid', () => {
+    const { datasets } = buildBarChartData({
+      labels: ['a'],
+      series: [],
+      lines: [
+        { label: 'Nominal', values: [1], dashed: true },
+        { label: 'Actual', values: [1] },
+      ],
+    })
+
+    expect(datasets[0]?.borderDash).toEqual([6, 6])
+    expect(datasets[1]).not.toHaveProperty('borderDash')
+  })
+
+  it('joins a line across a null unless it sets spanGaps: false', () => {
+    const { datasets } = buildBarChartData({
+      labels: ['a', 'b', 'c'],
+      series: [],
+      lines: [
+        { label: 'Joined', values: [1, null, 3] },
+        { label: 'Broken', values: [1, null, 3], spanGaps: false },
+      ],
+    })
+
+    expect(datasets[0]?.spanGaps).toBe(true)
+    expect(datasets[1]?.spanGaps).toBe(false)
+    expect(datasets[1]?.data).toEqual([1, null, 3])
+  })
+
+  it('puts bars on the right axis when asked', () => {
+    const { datasets } = buildBarChartData({
+      labels: ['a'],
+      series: [
+        { label: 'Right', values: [1], yAxisID: 'y1' },
+        { label: 'Left', values: [1] },
+      ],
+    })
+
+    expect(datasets[0]?.yAxisID).toBe('y1')
+    expect(datasets[1]).not.toHaveProperty('yAxisID')
+  })
+})
+
+describe('buildBarChartOptions – yUnitPlacement', () => {
+  it('titles the axes with their units by default', () => {
+    const options = buildBarChartOptions({
+      yUnit: 'PH/s',
+      yRightUnit: '%',
+      yRightTicksFormatter: String,
+    })
+
+    expect((options.scales?.y as any).title).toMatchObject({ display: true, text: 'PH/s' })
+    expect((options.scales?.y1 as any).title).toMatchObject({ display: true, text: '%' })
+    expect(options.plugins).not.toHaveProperty('axisUnits')
+  })
+
+  it("writes the units above the plot instead with 'top'", () => {
+    const options = buildBarChartOptions({
+      yUnit: 'PH/s',
+      yRightUnit: '%',
+      yRightTicksFormatter: String,
+      yUnitPlacement: 'top',
+    })
+
+    expect((options.scales?.y as any).title).toBeUndefined()
+    expect((options.scales?.y1 as any).title).toBeUndefined()
+    expect((options.plugins as any).axisUnits).toEqual({ left: 'PH/s', right: '%' })
+  })
+
+  it('leaves the right unit out when there is no right axis, and the row out with no units', () => {
+    expect(
+      (
+        buildBarChartOptions({ yUnit: 'MWh', yRightUnit: '%', yUnitPlacement: 'top' })
+          .plugins as any
+      ).axisUnits,
+    ).toEqual({ left: 'MWh', right: undefined })
+    expect(buildBarChartOptions({ yUnitPlacement: 'top' }).plugins).not.toHaveProperty('axisUnits')
+  })
+})
+
 describe('buildBarChartOptions', () => {
   it('writes each axis unit once, as its title', () => {
     const result = buildBarChartOptions({
@@ -424,7 +541,7 @@ describe('buildBarChartOptions', () => {
     expect(tooltipCallbacks.label(mockCtx)).toBe('Test: $100')
   })
 
-  it('returns empty label string when tooltip parsed value is null', () => {
+  it('writes the fallback for a gap in the tooltip', () => {
     const options = buildBarChartOptions()
 
     const tooltipCallbacks = (options.plugins as any).tooltip.callbacks
@@ -433,7 +550,7 @@ describe('buildBarChartOptions', () => {
       parsed: { y: null, x: null },
     }
 
-    expect(tooltipCallbacks.label(mockCtx)).toBe('Empty: ')
+    expect(tooltipCallbacks.label(mockCtx)).toBe('Empty: -')
   })
 
   it('points the tooltip at the index axis in both orientations', () => {
@@ -471,7 +588,7 @@ describe('buildBarChartOptions', () => {
     expect(tooltipCallbacks.label(mockCtx)).toBe('Miners: 3400 W')
   })
 
-  it('returns empty label string when a horizontal tooltip value is null', () => {
+  it('writes the fallback for a gap in a horizontal tooltip', () => {
     const options = buildBarChartOptions({ isHorizontal: true })
 
     const tooltipCallbacks = (options.plugins as any).tooltip.callbacks
@@ -480,7 +597,7 @@ describe('buildBarChartOptions', () => {
       parsed: { y: 2, x: null },
     }
 
-    expect(tooltipCallbacks.label(mockCtx)).toBe('Empty: ')
+    expect(tooltipCallbacks.label(mockCtx)).toBe('Empty: -')
   })
 
   it('uses right axis formatter for y1 datasets in tooltip', () => {
@@ -498,6 +615,80 @@ describe('buildBarChartOptions', () => {
     }
 
     expect(tooltipCallbacks.label(mockCtx)).toBe('Right: 50%')
+  })
+
+  describe('tooltipUnits', () => {
+    const options = () =>
+      buildBarChartOptions({
+        yTicksFormatter: (v) => v.toFixed(2),
+        yRightTicksFormatter: (v) => String(Math.round(v)),
+        tooltipUnits: { y: 'PH/s', y1: '%' },
+      })
+
+    it("writes each value in its axis's format, then its axis's unit", () => {
+      const { label } = (options().plugins as any).tooltip.callbacks
+
+      expect(label({ dataset: { label: 'Hashrate' }, parsed: { y: 1.234, x: 0 } })).toBe(
+        'Hashrate: 1.23 PH/s',
+      )
+      expect(
+        label({ dataset: { label: 'Uptime', yAxisID: 'y1' }, parsed: { y: 97.6, x: 0 } }),
+      ).toBe('Uptime: 98 %')
+    })
+
+    it('leaves the unit off an axis it names none for', () => {
+      const { label } = (buildBarChartOptions({ tooltipUnits: { y1: '%' } }).plugins as any).tooltip
+        .callbacks
+
+      expect(label({ dataset: { label: 'Count' }, parsed: { y: 4, x: 0 } })).toBe('Count: 4')
+    })
+
+    it('gives a custom tooltip config the same formatter', () => {
+      vi.mocked(buildChartTooltip).mockClear()
+      buildBarChartOptions({
+        yTicksFormatter: (v) => v.toFixed(2),
+        yRightTicksFormatter: (v) => String(Math.round(v)),
+        tooltipUnits: { y: 'PH/s', y1: '%' },
+        tooltip: { showTitle: true },
+      })
+
+      const config = vi.mocked(buildChartTooltip).mock.calls[0]?.[0]
+      const format = config?.valueFormatter
+      expect(config?.showTitle).toBe(true)
+      const point = (y: number | null, dataset = {}) =>
+        ({ raw: y, parsed: { x: 0, y }, dataset }) as any
+      expect(format?.(1.234, point(1.234))).toBe('1.23 PH/s')
+      expect(format?.(97.6, point(97.6, { yAxisID: 'y1' }))).toBe('98 %')
+      // A gap in the series is not a zero
+      expect(format?.(0, point(null))).toBe('-')
+    })
+
+    it('reads a point given as { x, y }, and its value on a horizontal chart', () => {
+      vi.mocked(buildChartTooltip).mockClear()
+      buildBarChartOptions({ tooltipUnits: { y: 'PH/s' }, tooltip: {} })
+      const vertical = vi.mocked(buildChartTooltip).mock.calls[0]?.[0]?.valueFormatter
+      expect(
+        vertical?.(12, { raw: { x: 'Jan', y: 12 }, parsed: { x: 0, y: 12 }, dataset: {} } as any),
+      ).toBe('12 PH/s')
+
+      vi.mocked(buildChartTooltip).mockClear()
+      buildBarChartOptions({ isHorizontal: true, tooltipUnits: { y: 'W' }, tooltip: {} })
+      const horizontal = vi.mocked(buildChartTooltip).mock.calls[0]?.[0]?.valueFormatter
+      expect(
+        horizontal?.(3400, { raw: 3400, parsed: { x: 3400, y: 2 }, dataset: {} } as any),
+      ).toBe('3400 W')
+      expect(horizontal?.(2, { raw: null, parsed: { x: null, y: 2 }, dataset: {} } as any)).toBe(
+        '-',
+      )
+    })
+
+    it("keeps a custom tooltip's own valueFormatter", () => {
+      vi.mocked(buildChartTooltip).mockClear()
+      const valueFormatter = (v: number) => `${v}!`
+      buildBarChartOptions({ tooltipUnits: { y: 'PH/s' }, tooltip: { valueFormatter } })
+
+      expect(vi.mocked(buildChartTooltip).mock.calls[0]?.[0]?.valueFormatter).toBe(valueFormatter)
+    })
   })
 })
 
@@ -567,6 +758,42 @@ describe('defaultChartOptions – buildLegendLabels', () => {
     const labels = generateLabels(mockChart as any)
 
     expect(labels[0]?.strokeStyle).toContain('#888')
+  })
+
+  it('draws every box with a 1px border, dotted for a dashed line and solid otherwise', () => {
+    const mockChart = {
+      data: {
+        datasets: [
+          { label: 'Bars', backgroundColor: '#FF0000', borderWidth: 0 },
+          { label: 'Dashed bars', backgroundColor: '#FF0000', borderDash: [6, 6] },
+          { type: 'line', label: 'Uptime', borderColor: '#00FF00', borderWidth: 2 },
+          {
+            type: 'line',
+            label: 'Nominal',
+            borderColor: '#0000FF',
+            borderDash: [6, 6],
+            borderDashOffset: 3,
+          },
+        ],
+      },
+      getDatasetMeta: vi.fn().mockReturnValue({ hidden: false }),
+    }
+
+    const [bars, dashedBars, uptime, nominal] = generateLabels(mockChart as any)
+    expect(bars).toMatchObject({ lineWidth: 1, lineDash: [], lineDashOffset: 0 })
+    expect(dashedBars).toMatchObject({ lineWidth: 1, lineDash: [], lineDashOffset: 0 })
+    expect(uptime).toMatchObject({ lineWidth: 1, lineDash: [], lineDashOffset: 0 })
+    expect(nominal).toMatchObject({ lineWidth: 1, lineDash: [2, 2], lineDashOffset: 0 })
+  })
+
+  it('dots the box of a dashed dataset in a line chart that gives no type of its own', () => {
+    const mockChart = {
+      config: { type: 'line' },
+      data: { datasets: [{ label: 'Target', borderColor: '#0000FF', borderDash: [4, 4] }] },
+      getDatasetMeta: vi.fn().mockReturnValue({ hidden: false }),
+    }
+
+    expect(generateLabels(mockChart as any)[0]).toMatchObject({ lineWidth: 1, lineDash: [2, 2] })
   })
 
   it('handles empty datasets array', () => {

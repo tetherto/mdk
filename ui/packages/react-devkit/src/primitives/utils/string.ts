@@ -9,22 +9,24 @@
 // ============================================================================
 
 /**
- * Parse an auth token string to extract role names
+ * Parse an auth token string to extract role names.
+ *
+ * Re-exported from `@tetherto/mdk-ui-foundation` rather than reimplemented: the
+ * devkit used to carry its own copy, and the two drifted — this one matched
+ * `roles:` as a substring anywhere in the token, so `user_roles:admin` parsed
+ * as `['admin']`. Token parsing belongs to the headless layer, and there should
+ * be exactly one of it.
+ *
+ * The roles are a hint for what the UI offers, never an authorization
+ * decision — see the source for why.
  *
  * @example
  * ```ts
- * getRolesFromAuthToken('...roles:admin:viewer:...')
+ * getRolesFromAuthToken('session:abc:roles:admin:viewer')
  * // ['admin', 'viewer']
  * ```
  */
-export const getRolesFromAuthToken = (authToken?: string): string[] => {
-  if (!authToken) return []
-
-  const rolesMatch = authToken.match(/roles:([a-z_*:]*)/)
-  if (!rolesMatch?.[1]) return []
-
-  return rolesMatch[1].split(':').filter(Boolean)
-}
+export { getRolesFromAuthToken } from '@tetherto/mdk-ui-foundation'
 
 // ============================================================================
 // Location String Parsing

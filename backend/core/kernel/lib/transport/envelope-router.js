@@ -4,6 +4,16 @@ const { validateFull: validateEnvelope } = require('../protocol/envelope')
 const { ACTIONS } = require('../protocol/actions')
 const { WORKER_QUERY_TYPES } = require('../modules/telemetry-collector')
 
+// The error a caller gets for an exception a handler threw. MDK errors carry
+// an `ERR_` code and are meant for the caller. Anything else (a TypeError, a
+// store or dependency failure) can name internals, so it is reported as a
+// bare code and its message stays in the debug log. Shared with the HRPC
+// listener, so the two cannot drift.
+function publicErrorMessage (err) {
+  const message = err && typeof err.message === 'string' ? err.message : ''
+  return /^ERR_[A-Z0-9_]+/.test(message) ? message : 'ERR_KERNEL_INTERNAL'
+}
+
 // Approval identity. An app acting for an operator (a verified `actor` token)
 // votes as that operator. Otherwise a caller granted `actions: delegate` (an app
 // voting for the user it authenticated) names the voter in the payload; any
@@ -38,6 +48,7 @@ function _withVoter (payload, auth) {
  * @param {import('../modules/command-dispatcher')} deps.dispatcher
  * @param {import('../modules/telemetry-collector')} deps.telemetryCollector
  * @param {import('../modules/worker-registry')} deps.registry
+ * @param {import('../modules/device-metadata/store').DeviceMetadataStore} [deps.deviceMetadata]
  * @param {import('../modules/action-manager')} deps.actionManager
  * @param {import('@tetherto/mdk-rbac').PolicyStore} [deps.rbac]
  * @param {import('@tetherto/mdk-identity').TokenIssuer} [deps.identity]
@@ -62,15 +73,25 @@ async function routeEnvelope (envelope, deps, caller) {
     if (!decision.allowed) {
       // Every command.request attempt is logged, refused ones included.
       if (envelope.action === ACTIONS.COMMAND_REQUEST) await deps.dispatcher.recordAttempt(envelope, requester, { error: decision.error })
+      if (envelope.action === ACTIONS.COMMAND_REQUEST_BATCH) {
+        for (const one of deps.dispatcher.splitBatch(envelope)) await deps.dispatcher.recordAttempt(one, requester, { error: decision.error })
+      }
       return { error: decision.error }
     }
     if (decision.identity) auth = { identity: decision.identity, actor: decision.actor || null, authorizer: deps.authorizer }
   }
 
-  const { dispatcher, telemetryCollector, registry, actionManager, rbac } = deps
+  const { dispatcher, telemetryCollector, registry, deviceMetadata, actionManager, rbac } = deps
   // The devices an action push resolves to are only known once workers answer:
-  // check each then, and again for each vote on the stored action.
-  const pushOpts = auth ? { canWrite: (deviceId) => auth.authorizer.canWriteDevice(auth.identity, deviceId, auth.actor) } : undefined
+  // check each then, and again for each vote on the stored action. The
+  // principal is kept with the action so it is checked once more, against the
+  // policy then in force, when the approved action executes.
+  const pushOpts = auth
+    ? {
+        canWrite: (deviceId) => auth.authorizer.canWriteDevice(auth.identity, deviceId, auth.actor),
+        principal: { identity: auth.identity, actor: auth.actor || null }
+      }
+    : undefined
 
   if (envelope.action.startsWith('auth.') || envelope.action.startsWith('identity.')) {
     return _routeIdentity(envelope, deps.identity, caller)
@@ -79,8 +100,12 @@ async function routeEnvelope (envelope, deps, caller) {
   switch (envelope.action) {
     case ACTIONS.COMMAND_REQUEST:
       return dispatcher.dispatch(envelope, requester)
+    case ACTIONS.COMMAND_REQUEST_BATCH:
+      return dispatcher.dispatchBatch(envelope, requester)
     case ACTIONS.COMMAND_STATUS:
       return dispatcher.getStatus(envelope.payload && envelope.payload.commandId)
+    case ACTIONS.COMMAND_STATUS_BATCH:
+      return dispatcher.getStatusBatch(envelope.payload && envelope.payload.commandIds)
     case ACTIONS.COMMAND_CANCEL:
       return dispatcher.cancel(envelope.payload && envelope.payload.commandId)
     case ACTIONS.COMMAND_LOG:
@@ -94,16 +119,30 @@ async function routeEnvelope (envelope, deps, caller) {
     case ACTIONS.STATE_PULL:
       return telemetryCollector.pullState(envelope.deviceId)
     case ACTIONS.WORKER_LIST: {
-      const workers = registry.listWorkers()
+      const workers = registry.listWorkers().map((w) => {
+        const metadataSchema = deviceMetadata && deviceMetadata.schemaOf(w.workerId)
+        return metadataSchema ? { ...w, metadataSchema } : w
+      })
       if (!caller) return { workers }
       return { workers: workers.map(({ rpcKey, ...w }) => auth && auth.authorizer.canReadWorker(auth.identity, w.workerId, auth.actor) ? { ...w, rpcKey } : w) }
     }
     case ACTIONS.DEVICE_CAPABILITIES:
       return { capabilities: registry.getCapabilities(envelope.deviceId) }
+    case ACTIONS.DEVICE_QUERY: {
+      if (!deviceMetadata) return { error: 'ERR_DEVICE_METADATA_UNAVAILABLE' }
+      // Devices the caller may not read are dropped before the query runs.
+      const canRead = auth ? (deviceId) => auth.authorizer.canReadDevice(auth.identity, deviceId, auth.actor) : null
+      try {
+        return { devices: deviceMetadata.query(envelope.payload || {}, canRead) }
+      } catch (err) {
+        return { error: err.message }
+      }
+    }
     case ACTIONS.WORKER_TERMINATE: {
       const { workerId } = envelope.payload || {}
       if (!workerId) return { error: 'ERR_WORKER_ID_REQUIRED' }
       await registry.terminate(workerId)
+      if (deviceMetadata) await deviceMetadata.delete(workerId)
       return { status: 'TERMINATED', workerId }
     }
     case ACTIONS.ACTION_PUSH:
@@ -164,6 +203,10 @@ async function _routeIdentity (envelope, identity, caller) {
         return await identity.logout({ refreshToken: p.refreshToken })
       case ACTIONS.AUTH_JWKS:
         return identity.jwks()
+      case ACTIONS.AUTH_DELEGATE:
+        // Possession of the operator's token is the authority: what comes back
+        // is narrower (one app, as actor only, short-lived), so no caller token.
+        return await identity.delegate({ token: p.token, to: p.to })
       case ACTIONS.IDENTITY_USER_LIST:
         return { users: await identity.listUsers() }
       case ACTIONS.IDENTITY_USER_UPSERT:
@@ -182,8 +225,10 @@ async function _routeIdentity (envelope, identity, caller) {
         return { error: `ERR_UNKNOWN_ACTION: ${envelope.action}` }
     }
   } catch (err) {
-    return { error: err.message }
+    // The issuer's ERR_ codes are for the caller; anything else (a store or
+    // dependency failure) could name internals, so it goes out as a bare code.
+    return { error: publicErrorMessage(err) }
   }
 }
 
-module.exports = { routeEnvelope }
+module.exports = { routeEnvelope, publicErrorMessage }

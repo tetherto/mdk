@@ -24,6 +24,33 @@ type DataLabelContext = {
   dataIndex: number
 }
 
+/**
+ * The most value labels `showDataLabels="auto"` prints: a year of monthly bars, which for a
+ * rolling year is the 13 months it touches. More run together.
+ */
+const MAX_AUTO_DATA_LABELS = 13
+
+/** Room kept above the plot, in px, so a value label over the tallest bar is not clipped */
+const DATA_LABEL_ROOM = 20
+
+type BarChartDataset = { type?: string; stack?: string }
+
+/**
+ * Whether every bar on the chart has room for a value label: the buckets times the bars side
+ * by side in each (one per stack when stacked, else one per bar dataset; lines carry none) is
+ * at most {@link MAX_AUTO_DATA_LABELS}. Asked at draw time, so a series that starts `hidden` or
+ * that the legend switches off does not count.
+ */
+const fitsDataLabels = (chart: ChartJS, isStacked: boolean): boolean => {
+  const datasets = (chart.data.datasets ?? []) as BarChartDataset[]
+  const bars = datasets.filter((ds, i) => ds.type !== 'line' && chart.isDatasetVisible(i))
+  const perBucket = isStacked ? new Set(bars.map((ds) => ds.stack ?? '')).size : bars.length
+  return (chart.data.labels?.length ?? 0) * perBucket <= MAX_AUTO_DATA_LABELS
+}
+
+// A label that reads as zero ("0", "0.00", "$0") says nothing the axis doesn't
+const readsAsZero = (text: string): boolean => !/[1-9]/.test(text)
+
 type BarGradientContext = {
   chart: ChartJS
   dataIndex: number
@@ -63,10 +90,13 @@ export type BarChartProps = {
    */
   legendAlign?: FlexAlign
   /**
-   * Show values above each bar
+   * Show values above each bar. `auto` shows them only where every bar has room for one
+   * (at most 13 bars shown, counting a stack as one; a `hidden` series or one switched off in
+   * the legend does not count) and leaves out any that reads as zero; the tooltip still has
+   * every value
    * @default false
    */
-  showDataLabels?: boolean
+  showDataLabels?: boolean | 'auto'
   /** Format data label values (default: round to nearest integer) */
   formatDataLabel?: (value: number) => string
   /** Custom HTML tooltip configuration. When provided, replaces the default Chart.js tooltip. */
@@ -106,6 +136,12 @@ export const BarChart = forwardRef<HTMLDivElement, BarChartProps>(
     },
     ref,
   ) => {
+    const isAutoLabels = showDataLabels === 'auto'
+    // In `auto` mode the labels are wired up whatever the bar count, and the display callback
+    // counts the bars shown at draw time, so labels come and go as the legend hides or shows a
+    // series. Room above the plot is kept for them throughout, so one that appears is not clipped.
+    const labelsWired = isAutoLabels || showDataLabels === true
+
     const mergedOptions = useMemo(() => {
       const base = {
         ...defaultChartOptions,
@@ -131,11 +167,18 @@ export const BarChart = forwardRef<HTMLDivElement, BarChartProps>(
           position: legendPosition,
           align: legendAlign,
         },
-        datalabels: showDataLabels
+        datalabels: labelsWired
           ? {
               display: (context: DataLabelContext): boolean => {
                 const { chart, dataset, datasetIndex, dataIndex } = context
                 if (dataset.type === 'line') return false
+                if (isAutoLabels) {
+                  if (!fitsDataLabels(chart, isStacked)) return false
+                  const v = Array.isArray(dataset.data) ? dataset.data[dataIndex] : null
+                  if (typeof v !== 'number') return false
+                  const text = formatDataLabel ? formatDataLabel(v) : String(Math.round(v))
+                  if (readsAsZero(text)) return false
+                }
                 if (!isStacked) return true
                 const stackKey = dataset.stack || '__default__'
                 const dsets = chart.data.datasets ?? []
@@ -165,11 +208,27 @@ export const BarChart = forwardRef<HTMLDivElement, BarChartProps>(
           : { display: false },
       }
 
-      if (showDataLabels) {
+      if (labelsWired) {
         const baseAny = base as Record<string, unknown>
-        const existingLayout =
+        const existingLayout = (
           typeof baseAny.layout === 'object' && baseAny.layout ? baseAny.layout : {}
-        baseAny.layout = { ...(existingLayout as Record<string, unknown>), padding: { top: 20 } }
+        ) as { padding?: unknown }
+        const padding = existingLayout.padding
+        // A number pads all four sides; spread it out so only the top grows. A scriptable
+        // (function) padding is the caller's call, so it is left as given.
+        if (typeof padding !== 'function') {
+          const sides: Record<string, unknown> =
+            typeof padding === 'number'
+              ? { top: padding, right: padding, bottom: padding, left: padding }
+              : typeof padding === 'object' && padding
+                ? (padding as Record<string, unknown>)
+                : {}
+          const top = typeof sides.top === 'number' ? sides.top : 0
+          baseAny.layout = {
+            ...existingLayout,
+            padding: { ...sides, top: Math.max(top, DATA_LABEL_ROOM) },
+          }
+        }
       }
 
       const scales = { ...base.scales } as Record<string, Record<string, unknown>>
@@ -203,7 +262,8 @@ export const BarChart = forwardRef<HTMLDivElement, BarChartProps>(
       showLegend,
       legendPosition,
       legendAlign,
-      showDataLabels,
+      labelsWired,
+      isAutoLabels,
       formatDataLabel,
       tooltipConfig,
     ])
@@ -224,6 +284,9 @@ export const BarChart = forwardRef<HTMLDivElement, BarChartProps>(
             backgroundColor: ds.backgroundColor ?? solidColor,
           }
         }
+
+        // `buildBarChartData`'s `fill: 'solid'`: the colour as given, no gradient
+        if (ds._fill === 'solid') return ds
 
         const bgIsFunction = typeof ds.backgroundColor === 'function'
         const bgIsArray = Array.isArray(ds.backgroundColor)
@@ -266,7 +329,7 @@ export const BarChart = forwardRef<HTMLDivElement, BarChartProps>(
         style={{ height }}
       >
         <Suspense fallback={null}>
-          <BarCanvas data={chartData} options={mergedOptions} showDataLabels={showDataLabels} />
+          <BarCanvas data={chartData} options={mergedOptions} showDataLabels={labelsWired} />
         </Suspense>
       </div>
     )

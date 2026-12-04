@@ -1,7 +1,7 @@
 # @tetherto/mdk-ui-agent
 
 The operator agent chat, as a drop-in for any MDK UI shell. Talks to the agent
-app ([`@tetherto/mdk-app-agent`](https://github.com/tetherto/mdk-app-agent)) through the Gateway over SSE and renders its six-event
+app ([`@tetherto/mdk-app-agent`](https://github.com/tetherto/mdk-app-agent)) through the Gateway over SSE and renders its event
 contract as a conversation.
 
 ## Install
@@ -51,7 +51,7 @@ Port `3101` is the [`mvp-site` example](../../../examples/mvp-site/README.md)'s 
 
 > [!IMPORTANT]
 > The chat has no backend until [`@tetherto/mdk-app-agent`](https://github.com/tetherto/mdk-app-agent) is installed in the
-> stack. The [supported apps reference](../../../docs/reference/supported-apps.md#availability) covers where each app
+> stack. The [supported apps reference](../../../docs/reference/apps/supported-apps.md#availability) covers where each app
 > ships from. The panel renders without it: it opens and reports that the agent is not configured, and the
 > [catalog demo](#demo) drives every state of a conversation against a stand-in gateway.
 
@@ -95,6 +95,20 @@ History is per browser, in `localStorage` — the Gateway keeps no transcripts. 
 tabs on the same app share that key, and each merges the other's writes rather
 than overwriting them, since a lost transcript exists nowhere else.
 
+It belongs to one session, though. A transcript holds fleet names and the head of
+every tool result, so it is dropped whenever the `authStore` token appears or
+disappears — a sign-out or a sign-in empties it in every tab, and a browser shared
+between operators hands nothing over. A token merely rotating, which is what a
+silent refresh does every few minutes, is not a change of operator and keeps the
+history, and a live turn is dropped and its stream aborted along with the
+transcript. Supply `session` to `createConversationStore` for a host whose
+sessions live somewhere other than `authStore`, or call
+`conversationStore.getState().reset()` from your own sign-out — which a custom
+`AuthProvider` must do if it writes one operator's token straight over another's,
+since presence is the only signal a rotating token gives. A store built per page
+rather than the singleton holds listeners on the session and on `storage`: call
+`destroy()` on it when its owner unmounts.
+
 ### Tool labels
 
 Tools come from whichever MCP server the agent is pointed at, so no tool name is
@@ -124,14 +138,14 @@ against it. These are handled here, and each is pinned by a test:
   a half-closed proxy looks exactly like a turn still thinking, and the panel
   would stay busy until a reload. Silence past `STREAM_IDLE_TIMEOUT_MS` (30s) ends
   the turn. How much silence is normal is not constant across a turn, so that
-  deadline applies *between* events only, and two phases get their own:
+  deadline applies *between* events only, and some phases get their own:
   `APPROVAL_IDLE_TIMEOUT_MS` (5min) while an approval is outstanding, where
   waiting on a human is the expected state, and `FIRST_EVENT_IDLE_TIMEOUT_MS`
   (120s) before the first event, where the model is still routing and has emitted
   nothing yet — a local thinking model measured 61s to its first event, so the
   between-events limit would have abandoned a healthy turn. 120s is the
   producer's own per-model-call budget, so the server always gives up first and
-  says why. Override all three per host with `idleTimeoutMs` /
+  says why. Override each per host with `idleTimeoutMs` /
   `approvalIdleTimeoutMs` / `firstEventIdleTimeoutMs`.
 - **Stop.** A turn going visibly wrong is interrupted from the composer, and what
   streamed is kept — marked as stopped early, so half an answer never reads back
@@ -141,7 +155,7 @@ against it. These are handled here, and each is pinned by a test:
   as `interrupted`: the outcome is unknown, which is neither the tick nor the
   error state, and a step left `running` would persist as a spinner that never
   resolves.
-- **Two error body shapes.** The streaming route answers `{ statusCode, message }`
+- **Inconsistent error body shapes.** The streaming route answers `{ statusCode, message }`
   with no `error` key, unlike every other route.
 - **Stale sessions.** Sessions live in the Gateway's memory per process. A stored
   id 404s after a restart; the transcript still reads back and the next message
@@ -154,8 +168,8 @@ against it. These are handled here, and each is pinned by a test:
 
 ## Errors
 
-Five codes come from the Gateway route; three are synthesized locally by [`@tetherto/mdk-ui-agent/core`](./src/core/index.ts) when the
-transport itself misbehaves.
+[`@tetherto/mdk-ui-agent/core`](./src/core/index.ts) synthesizes the `ERR_AGENT_STREAM_*` codes itself when the transport
+misbehaves; the Gateway route returns the rest.
 
 | Code                          | Fires when                           | Fix                               |
 | ----------------------------- | ------------------------------------ | --------------------------------- |
@@ -175,13 +189,22 @@ text while it streams — a half-written fence breaks the parser and re-parsing 
 every token is wasted work. Raw HTML is deliberately not enabled, so untrusted
 model output cannot inject markup. Do not add `rehype-raw`.
 
-Everything `remark-gfm` can emit is styled — headings, quotes, rules, images,
+Everything `remark-gfm` can emit is styled — headings, quotes, rules, tables,
 task lists, footnotes — because nothing constrains what the model answers with. A
 link out of the document opens in a new tab rather than navigating the host app
 away mid-conversation; an in-document fragment link (a footnote) stays in the
 panel. An answer wrapped entirely in a ```markdown fence, a common model quirk, is
 unwrapped rather than rendered as one code block. An answer long enough to bury
 the transcript collapses behind a toggle once the turn settles.
+
+**Images are never fetched.** `![](https://somewhere/x)` is a GET the browser
+issues on its own, before the operator has read a word, and everything in the
+model's context is attacker-reachable — a renamed miner, a pool response, a log
+line. Text injected into any of them can end an answer with an image whose URL
+carries whatever the model was just looking at, out of the operator's
+authenticated session to a server of someone else's choosing. The panel renders a
+placeholder naming the destination host instead, so the attempt is visible and
+following it is a deliberate click in a new tab.
 
 Fenced code is highlighted for `json`, `bash` and `yaml`, coloured from the same
 `--mdk-agent-*` tokens as the rest of the panel rather than from a highlight.js
@@ -221,12 +244,12 @@ Components do not import their own `.scss` — every partial is reached from
 
 ## Demo
 
-[`ui/apps/catalog`](../../apps/catalog/README.md) → **Guides → Agent Co-pilot** drives all five states against a
+[`ui/apps/catalog`](../../apps/catalog/README.md) → **Guides → Agent Co-pilot** drives every state of a conversation against a
 stand-in gateway, so it runs with no backend.
 
 ## Running it all locally
 
-Four processes, in order. See the [operator agent guides](../../../docs/guides/agent/index.md) for the topology diagram and
+Start these processes in order. See the [operator agent guides](../../../docs/guides/agent/index.md) for the topology diagram and
 why order matters here: the agent connects to MCP once, when a session is created, so a panel opened before the tool
 server is up gets `503 ERR_AGENT_UNAVAILABLE` instead of a session. The app tries the connection again on the next request,
 so start the tool server and retry.
@@ -338,5 +361,3 @@ curl -N -X POST localhost:3847/agent/sessions/$SESSION/messages \
   `approvalTimeoutMs` (120s by default). The stream then resumes on its own.
 - **No CORS, ever.** The stream route hijacks the reply, so the dev proxy in
   step 4 is not optional if the UI is on another port.
-
-Walked end to end on 2026-08-14; the four steps above are what it took.

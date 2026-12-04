@@ -400,16 +400,16 @@ process and invalidates the profile.
 <!-- docs@tether.io: scalability → concepts/scalability -->
 
 [worker-health]: ../../../backend/core/mdk-worker/README.md#device-health-channel
-<!-- docs@tether.io: worker-health → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/README.md#device-health-channel -->
+<!-- docs@tether.io: worker-health → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#device-health-channel -->
 
 [kernel-recovery]: ../../../backend/core/kernel/README.md#commandstatemachine
-<!-- docs@tether.io: kernel-recovery → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md#commandstatemachine -->
+<!-- docs@tether.io: kernel-recovery → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#commandstatemachine -->
 
 [kernel-health-monitor]: ../../../backend/core/kernel/README.md#healthmonitor
-<!-- docs@tether.io: kernel-health-monitor → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md#healthmonitor -->
+<!-- docs@tether.io: kernel-health-monitor → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#healthmonitor -->
 
 [published-reports]: ../../../backend/tests/benchmark/published/2026-10-27-m3max/README.md
-<!-- docs@tether.io: published-reports → https://github.com/tetherto/mdk/blob/main/backend/tests/benchmark/published/2026-10-27-m3max/README.md -->
+<!-- docs@tether.io: published-reports → https://github.com/tetherto/mdk/blob/v0.15.0/backend/tests/benchmark/published/2026-10-27-m3max/README.md -->
 
 [deployment-topologies]: ../../concepts/deployment-topologies.md
-<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/main/docs/concepts/deployment-topologies.md -->
+<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/deployment-topologies.md -->

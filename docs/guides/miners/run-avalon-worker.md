@@ -2,7 +2,18 @@
 title: Run an Avalon Worker
 description: Start an MDK Worker for a Canaan Avalon A1346 against a mock or a real device.
 docs@tether_slug: guides/miners/run-avalon-worker
+lastReviewedAt: "0.15.0"
 ---
+
+## TL;DR
+
+> Run `mdk run` from your project folder (holding `mdk.yaml`). Runtime: `mdk run`, which writes the Kernel key to
+> `.mdk/kernel.key`, or a host script, which writes it to `~/.mdk/.kernel-key` wherever you run it.
+
+- Under `mdk run`, `mock: true` starts the Worker's own mock; a host script needs `npm run mock a1346 4028`, run from the
+  repository root
+- [Check the device reports telemetry](#check-the-device-reports-telemetry) with `curl` through the Gateway: `READY` proves the
+  Worker registered, not that its device answers
 
 ## Overview
 
@@ -16,7 +27,7 @@ Review [common deployment prerequisites][miner-guide-assumptions] before you sta
 
 Deployment-specific requirements:
 
-- An MDK project with `mdk.yaml` (`mdk create`), or a Node.js service or script in your deployment that hosts the Worker.
+- An MDK project with `mdk.yaml` (`mdk onboard`), or a Node.js service or script in your deployment that hosts the Worker.
   `@tetherto/mdk-worker-avalon` is not published to npm, so the package resolves only through the workspace of an MDK
   repository clone after `npm install` at its root: keep the project or script inside that clone
 - A supported Avalon device reachable from the machine or container running the Worker
@@ -33,8 +44,9 @@ Deployment-specific requirements:
 <details>
 <summary>Run against a mock</summary>
 
-The Avalon Worker ships a mock A1346 that answers the CGMiner API with canned data. Declare the Worker in `mdk.yaml`
-with `mock: true` and `mdk run` starts one mock per device, on the port each device names:
+The Avalon Worker ships a mock A1346 that answers the CGMiner API with canned data. Declare the Worker under `spec.workers`
+in the `mdk.yaml` `mdk onboard` wrote, replacing any entry onboarding seeded
+for it, with `mock: true`, and `mdk run` starts one mock per device, on the port each device names:
 
 ```yaml
 spec:
@@ -52,14 +64,36 @@ spec:
 mdk run
 ```
 
-Expected output includes a line for the Worker:
+Expected output includes a line for the Worker, with your own key:
 
 ```text
-✔ worker avalon ready 3538566ecb38…
+✔ worker avalon ready 98edeb00a6142891
 ```
 
-To host the Worker yourself instead of with `mdk run`, run the mock in one terminal and a host script in a second,
-both from the repository root:
+> [!IMPORTANT]
+> A `warning` that the Worker may be missing device options can print with it: [Worker troubleshooting][miner-warnings] covers
+> what it checks.
+
+Check the stack from a second terminal in the project directory:
+
+```bash
+mdk status
+```
+
+Expected output ends with:
+
+```text
+  WORKER  REGISTERED  STATE  HEALTH   DEVICES
+  avalon  yes         READY  HEALTHY  1
+
+✔ Health: healthy
+```
+
+> [!IMPORTANT]
+> `READY` and `HEALTHY` prove the Worker registered, not that its device answers: [what a healthy run shows][miner-expected-output]
+> covers the difference. To see a reading, [check the device reports telemetry](#check-the-device-reports-telemetry).
+
+To host the Worker yourself instead of with `mdk run`, run the mock in one terminal and a host script in a second, both from the repository root:
 
 1. Start the mock on the CGMiner port:
 
@@ -88,9 +122,11 @@ both from the repository root:
        devices: [{ deviceId: 'AV-DEV-001', config: { address: '127.0.0.1', port: 4028, password: 'admin' } }]
      })
      await runtime.start()
-     await kernel.registerWorker(runtime.getPublicKey())
+     const registration = await kernel.registerWorker(runtime.getPublicKey())
+     if (!registration.registered) throw new Error(`Worker not registered: ${registration.error}`)
      kernel._cleanup.push(() => runtime.stop()) // Ctrl+C stops the Worker before the Kernel
 
+     console.log('Worker registered:', registration.workerId)
      console.log('Kernel HRPC key:', kernel.getPublicKey().toString('hex'))
      console.log('Ctrl+C to stop.')
    }
@@ -107,15 +143,44 @@ both from the repository root:
 Expected output, with your own key:
 
 ```text
+Worker registered: avalon-dev
 Kernel HRPC key: a4303ca6404442264fda55e37a35db3400eeab1a4b4b68f9e1413fff99f9521e
 Ctrl+C to stop.
 ```
 
-Ctrl+C stops the Worker, then the Kernel: the script opts into signal handling and chains the Worker's `stop`, so a
-second run starts without a lock error. [Stop the services cleanly][teardown] covers the contract.
+> [!IMPORTANT]
+> A Kernel that refuses the Worker stops the script with `Error: Worker not registered: <error>` and a stack trace instead:
+> [Worker troubleshooting][miner-registration-check] covers each error.
 
-Either way, the Kernel then pulls live telemetry (hashrate, power, temperature) from the mock through the Worker. The
-mock's options are in [USAGE.md][avalon-usage].
+Ctrl+C stops the Worker, then the Kernel; [stop the services cleanly][teardown] covers the contract. Stop the mock with Ctrl+C
+in its own terminal when you are done; nothing else stops it.
+
+Either way, the Worker serves live telemetry (hashrate, power, temperature) from the mock. In the host
+script, [the telemetry check](#check-the-device-reports-telemetry) reads it. The mock's options are in [USAGE.md][avalon-usage].
+
+</details>
+
+> [!TIP]
+> The Kernel keeps its state in `~/.mdk`, wherever you run a host script: its store, its trusted keys, and its key in `~/.mdk/.kernel-key`.
+> To run more than one Kernel on a machine, keep each one's state next to its Worker's.
+
+<details>
+<summary>Keep the Kernel's state next to the Worker's</summary>
+
+Pass the Kernel a root and key file under the same temp folder as the Worker's store:
+
+```js
+const kernelRoot = path.join(os.tmpdir(), 'mdk-dev', 'avalon-kernel')
+const kernel = await getKernel({
+  handleSignals: true,
+  root: kernelRoot,
+  keyFile: path.join(kernelRoot, '.kernel-key')
+})
+```
+
+A Gateway in another process needs this `keyFile` and `trustedKeysDir: path.join(kernelRoot, '.trusted-keys')`; one started in
+the same process with `kernel` needs neither. The telemetry check in [Worker troubleshooting][telemetry-check] spreads its own
+`root` and `keyFile: false` into `getKernel()`, so use it or this change, not both.
 
 </details>
 
@@ -148,11 +213,24 @@ spec:
       config:
         devices:
           - id: AV-001
-            opts: { address: 192.168.1.30, port: 4028, password: admin }
+            opts: { address: 192.168.1.30, port: 4028, password: "${AVALON_PASSWORD}" }
 ```
 
+The password is a `${AVALON_PASSWORD}` placeholder, so it stays out of `mdk.yaml`. Add it to the project's `.env`, quoted as
+[writing a value in `.env`][env-file] describes:
+
+```text
+AVALON_PASSWORD='<your-miner-password>'
+```
+
+Keep `.env` out of version control and readable by you alone (`chmod 600 .env`).
+The CLI [resolves the placeholder][env-vars] when it loads `mdk.yaml`, and stops with an error naming the variable when it
+is unset.
+
 Without `mdk run`, add this to the Node.js service or script that hosts the Worker. The snippet seeds one Avalon
-device; replace the example IP address and password with your miner's values:
+device; replace the example IP address with your miner's. The snippet reads the password from `AVALON_PASSWORD`, and `node`
+doesn't read `.env` on its own, so start the script with `node --env-file=.env <script>` or export the variable first. With
+it unset, the Worker fails to start with an error that includes [`ERR_DEVICE_CONFIG_INVALID`][avalon-errors]:
 
 ```js
 const path = require('path')
@@ -166,10 +244,11 @@ const main = async () => {
     workerId: 'avalon-rack-1',
     storeDir: './store/avalon-rack-1',
     allowedKeys: [kernel.getClientPublicKey()],
-    devices: [{ deviceId: 'AV-001', config: { address: '192.168.1.30', port: 4028, password: 'admin' } }]
+    devices: [{ deviceId: 'AV-001', config: { address: '192.168.1.30', port: 4028, password: process.env.AVALON_PASSWORD } }]
   })
   await runtime.start()
-  await kernel.registerWorker(runtime.getPublicKey())
+  const registration = await kernel.registerWorker(runtime.getPublicKey())
+  if (!registration.registered) throw new Error(`Worker not registered: ${registration.error}`)
 }
 
 main().catch((err) => { console.error(err); process.exit(1) })
@@ -190,13 +269,69 @@ and the shared [install pattern][install-pattern].
 
 </Step>
 
+<Step>
+
+### Check the device reports telemetry
+
+Under `mdk run`, add the [telemetry route][telemetry-read] to an app once, sign in, then read the device from a second
+terminal:
+
+```bash
+curl -sS -H "Authorization: Bearer $TOKEN" http://localhost:3847/apps/fleet/api/fleet/devices/AV-DEV-001/telemetry
+```
+
+Expected output against the mock, with your own values, shortened:
+
+```text
+{"deviceId":"AV-DEV-001","metrics":{"hashrate_avg":299.93,"power":3100,"temperature":36,"fan_speed":0,"status":"mining","uptime":11,"efficiency":10.34,"power_mode":"normal",...
+```
+
+For a real miner, put its device ID, `AV-001`, in the path.
+
+In a script that boots your Kernel, add the [telemetry check][telemetry-check] instead. In `avalon-dev.js`, call it after the
+line that prints the Kernel key:
+
+```js
+const { checkKernelOpts, checkTelemetry } = require('./check-telemetry')
+
+const kernel = await getKernel({ handleSignals: true, ...checkKernelOpts })
+// ...
+console.log('Kernel HRPC key:', kernel.getPublicKey().toString('hex'))
+await checkTelemetry(kernel, 'AV-DEV-001')
+console.log('Ctrl+C to stop.')
+```
+
+For a real miner, make the same change to the script from Connect a miner and pass its device ID, `AV-001`.
+
+Expected output against the mock, with your own key and values:
+
+```text
+Worker registered: avalon-dev
+Kernel HRPC key: 10a8ff609ec4954cabb359fa04e09cc7041558aa269a33970e5e416ac583ed82
+Telemetry from AV-DEV-001:
+  hashrate_avg: 294.48
+  power: 3100
+  temperature: 36
+  fan_speed: 0
+  status: mining
+  uptime: 12
+  efficiency: 10.53
+  power_mode: normal
+Ctrl+C to stop.
+```
+
+> [!IMPORTANT]
+> An error instead of a value? [Read a failed check][read-failed-check].
+
+</Step>
+
 </Steps>
 
 ## Troubleshooting
 
 An unreachable miner doesn't fail at load time: the Worker reports the device online and the failure surfaces as
 `ERR_MINER_UNREACHABLE` inside the telemetry channel or command response that touched the network. If the Worker
-doesn't come up, or a mock port is already in use, follow [miner troubleshooting][miner-troubleshooting].
+doesn't come up, or a mock port is already in use, follow [Worker troubleshooting][miner-troubleshooting].
 
 ## Next steps
 
@@ -212,19 +347,46 @@ doesn't come up, or a mock port is already in use, follow [miner troubleshooting
 <!-- docs@tether.io: miner-guide-assumptions → guides/miners#prerequisites -->
 
 [avalon-usage]: ../../../backend/workers/miners/avalon/USAGE.md
-<!-- docs@tether.io: avalon-usage → https://github.com/tetherto/mdk/blob/main/backend/workers/miners/avalon/USAGE.md -->
+<!-- docs@tether.io: avalon-usage → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/miners/avalon/USAGE.md -->
 
 [install-pattern]: ../../../backend/workers/docs/install-pattern.md
-<!-- docs@tether.io: install-pattern → https://github.com/tetherto/mdk/blob/main/backend/workers/docs/install-pattern.md -->
+<!-- docs@tether.io: install-pattern → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/install-pattern.md -->
 
 [deployment-topologies]: ../../concepts/deployment-topologies.md
-<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/main/docs/concepts/deployment-topologies.md -->
+<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/deployment-topologies.md -->
 
 [avalon-contract]: ../../../backend/workers/miners/avalon/mdk-contract.json
-<!-- docs@tether.io: avalon-contract → https://github.com/tetherto/mdk/blob/main/backend/workers/miners/avalon/mdk-contract.json -->
+<!-- docs@tether.io: avalon-contract → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/miners/avalon/mdk-contract.json -->
 
 [worker-runtime-v2]: ../../../backend/core/mdk-worker/lib/worker-runtime-v2.js
-<!-- docs@tether.io: worker-runtime-v2 → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/lib/worker-runtime-v2.js -->
+<!-- docs@tether.io: worker-runtime-v2 → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/lib/worker-runtime-v2.js -->
 
 [miner-troubleshooting]: troubleshooting.md
 <!-- docs@tether.io: miner-troubleshooting → guides/miners/troubleshooting -->
+
+[miner-expected-output]: troubleshooting.md#expected-output
+<!-- docs@tether.io: miner-expected-output → guides/miners/troubleshooting#expected-output -->
+
+[miner-registration-check]: troubleshooting.md#worker-is-not-registered-with-the-kernel
+<!-- docs@tether.io: miner-registration-check → guides/miners/troubleshooting#worker-is-not-registered-with-the-kernel -->
+
+[miner-warnings]: troubleshooting.md#mdk-run-warns-that-a-worker-may-be-missing-device-options
+<!-- docs@tether.io: miner-warnings → guides/miners/troubleshooting#mdk-run-warns-that-a-worker-may-be-missing-device-options -->
+
+[telemetry-read]: troubleshooting.md#under-mdk-run
+<!-- docs@tether.io: telemetry-read → guides/miners/troubleshooting#under-mdk-run -->
+
+[telemetry-check]: troubleshooting.md#in-a-script-that-boots-its-own-kernel
+<!-- docs@tether.io: telemetry-check → guides/miners/troubleshooting#in-a-script-that-boots-its-own-kernel -->
+
+[read-failed-check]: troubleshooting.md#read-a-failed-check
+<!-- docs@tether.io: read-failed-check → guides/miners/troubleshooting#read-a-failed-check -->
+
+[env-vars]: ../../reference/setup/environment.md#variables-in-mdkyaml
+<!-- docs@tether.io: env-vars → reference/setup/environment#variables-in-mdkyaml -->
+
+[env-file]: ../../reference/setup/environment.md#write-a-value-in-env
+<!-- docs@tether.io: env-file → reference/setup/environment#write-a-value-in-env -->
+
+[avalon-errors]: ../../../backend/workers/miners/avalon/README.md#errors
+<!-- docs@tether.io: avalon-errors → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/miners/avalon/README.md#errors -->

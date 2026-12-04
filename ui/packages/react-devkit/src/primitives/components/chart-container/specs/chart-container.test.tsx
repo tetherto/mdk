@@ -264,6 +264,24 @@ describe('ChartContainer', () => {
   })
 
   describe('highlighted value', () => {
+    it('names the value above it when a label is given', () => {
+      const { container } = render(
+        <ChartContainer {...defaultProps} highlightedValue={{ label: 'Average', value: '3.59' }} />,
+      )
+
+      const label = container.querySelector('.mdk-chart-container__highlighted-value__label')
+      expect(label).toHaveTextContent('Average')
+      expect(label?.nextElementSibling).toHaveTextContent('3.59')
+    })
+
+    it('renders no label element without a label', () => {
+      const { container } = render(
+        <ChartContainer {...defaultProps} highlightedValue={{ value: '3.59' }} />,
+      )
+
+      expect(container.querySelector('.mdk-chart-container__highlighted-value__label')).toBeNull()
+    })
+
     it('renders the value', () => {
       render(<ChartContainer {...defaultProps} highlightedValue={{ value: '3.59' }} />)
 
@@ -492,6 +510,43 @@ describe('ChartContainer', () => {
 
       expect(container.querySelector('.mdk-chart-container__footer-area')).not.toBeInTheDocument()
       expect(screen.queryByTestId('footer')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('error state', () => {
+    it('hides the chart and shows a string error in an ErrorCard', () => {
+      render(<ChartContainer {...defaultProps} error="Nothing serves /apps/ops/status" />)
+
+      expect(screen.queryByTestId('chart-content')).not.toBeInTheDocument()
+      expect(screen.getByText('Could not load')).toBeInTheDocument()
+      expect(screen.getByText('Nothing serves /apps/ops/status')).toBeInTheDocument()
+    })
+
+    it('renders an element error as it is', () => {
+      render(<ChartContainer {...defaultProps} error={<p>Pool not wired</p>} />)
+
+      expect(screen.getByText('Pool not wired')).toBeInTheDocument()
+      expect(screen.queryByText('Could not load')).not.toBeInTheDocument()
+    })
+
+    it('wins over empty, and loading wins over it', () => {
+      const { rerender } = render(
+        <ChartContainer {...defaultProps} error="Down" empty emptyMessage="No data" />,
+      )
+      expect(screen.getByText('Down')).toBeInTheDocument()
+      expect(screen.queryByText('No data')).not.toBeInTheDocument()
+
+      rerender(<ChartContainer {...defaultProps} error="Down" loading />)
+      expect(screen.getByTestId('loader')).toBeInTheDocument()
+      expect(screen.queryByText('Down')).not.toBeInTheDocument()
+    })
+
+    it('shows the chart when error is null or false', () => {
+      const { rerender } = render(<ChartContainer {...defaultProps} error={null} />)
+      expect(screen.getByTestId('chart-content')).toBeInTheDocument()
+
+      rerender(<ChartContainer {...defaultProps} error={false} />)
+      expect(screen.getByTestId('chart-content')).toBeInTheDocument()
     })
   })
 

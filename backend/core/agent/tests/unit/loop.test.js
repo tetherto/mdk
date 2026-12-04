@@ -14,11 +14,15 @@ import { admitTools, renderTools, AXIS, CAPABILITY, AGENT_META_KEY, TOOL_CONTRAC
 // ── requiresApproval: the safety boundary — fails SAFE ───────────────────────
 
 test('requiresApproval gates writes and unknown tools, allows read verbs', (t) => {
-  t.is(requiresApproval('count_devices'), false)
-  t.is(requiresApproval('list_devices'), false)
-  t.is(requiresApproval('summarize_site'), false)
-  t.is(requiresApproval('act_device'), true) // the write verb → ask
-  t.is(requiresApproval('send_command'), true) // off-taxonomy → ask (fail safe)
+  // An admitted descriptor with no hints falls back to the verb in its name.
+  t.is(requiresApproval('count_devices', { name: 'count_devices' }), false)
+  t.is(requiresApproval('list_devices', { name: 'list_devices' }), false)
+  t.is(requiresApproval('summarize_site', { name: 'summarize_site' }), false)
+  t.is(requiresApproval('act_device', { name: 'act_device' }), true) // the write verb → ask
+  t.is(requiresApproval('send_command', { name: 'send_command' }), true) // off-taxonomy → ask (fail safe)
+  // No descriptor: a tool that was never admitted is gated, whatever its name says.
+  t.is(requiresApproval('count_devices'), true)
+  t.is(requiresApproval('get_device'), true)
   t.is(requiresApproval('some_new_write_tool'), true)
 })
 
@@ -198,6 +202,30 @@ test('the loop fixture is actually admitted', (t) => {
   t.is(LOOP_TOOLS.length, 1, 'a rejected fixture makes every test below weaker than it reads')
 })
 
+// The tools the fleet-question tests below have the model call. The loop runs only admitted
+// tools, so a call to one missing from the list is refused, not executed.
+const fleetTool = (name) => ({
+  name,
+  description: `${name} for the fleet.`,
+  inputSchema: { type: 'object', properties: {} },
+  annotations: { readOnlyHint: true },
+  _meta: {
+    [AGENT_META_KEY]: {
+      enabled: true,
+      answers: `${name} for the fleet.`,
+      useWhen: [`${name} question`, `${name} lookup`],
+      returns: 'a result',
+      minCapability: CAPABILITY.SMALL,
+      contract: TOOL_CONTRACT_VERSION
+    }
+  }
+})
+const { admitted: FLEET_TOOLS } = admitTools(['summarize_site', 'rank_devices', 'get_device', 'list_devices'].map(fleetTool))
+
+test('the fleet fixture is actually admitted', (t) => {
+  t.is(FLEET_TOOLS.length, 4)
+})
+
 // Satisfies summarize_site's verb contract. A payload that does not is reported as a contract
 // breach and the call counts as failed, which quietly changes the path every test below takes.
 const LOOP_MCP = { callTool: async () => ({ text: '{"summary":"15 miners.","totals":{"devices":{"total":15}}}', isError: false }) }
@@ -357,7 +385,7 @@ const drain = async (loop) => {
 test('a failed follow-up does not discard an answer already in hand', async (t) => {
   const mcp = {
     callTool: async (name) => (name === 'rank_devices'
-      ? { text: '{"summary":"Highest temperature: avalon-0 (36)."}', isError: false }
+      ? { text: '{"summary":"Highest temperature: avalon-0 (36).","metric":"temperature","order":"desc","items":[{"ref":"avalon-0","temperature":36}],"unavailable":0}', isError: false }
       : { text: 'CHANNEL_DESTROYED', isError: true })
   }
   const { model, coaching } = recordingModel([
@@ -366,7 +394,7 @@ test('a failed follow-up does not discard an answer already in hand', async (t) 
     'The hottest miner is avalon-0 at 36C.'
   ])
 
-  await drain(runToolLoop({ model, system: 'C', messages: [{ role: 'user', content: 'which is the hottest miner?' }], tools: LOOP_TOOLS, mcp, maxSteps: 4 }))
+  await drain(runToolLoop({ model, system: 'C', messages: [{ role: 'user', content: 'which is the hottest miner?' }], tools: FLEET_TOOLS, mcp, maxSteps: 4 }))
 
   t.ok(/ORIGINAL question/.test(coaching()), 'it is told to answer what was actually asked')
   t.absent(/unavailable right now/.test(coaching()), 'and not to report the fleet data as missing')
@@ -380,7 +408,7 @@ test('a rejected argument is handed back as a correction, not an apology', async
     callTool: async (name, args) => {
       seen.push(args.attr)
       return args.attr === 'power_modes'
-        ? { text: '{"summary":"Power modes of avalon-0.","value":["eco"]}', isError: false }
+        ? { text: '{"summary":"Power modes of avalon-0.","ref":"avalon-0","attr":"power_modes","value":["eco"]}', isError: false }
         : { text: 'MCP error -32602: Input validation error: Invalid arguments for tool get_device', isError: true }
     }
   }
@@ -390,7 +418,7 @@ test('a rejected argument is handed back as a correction, not an apology', async
     'avalon-0 supports eco.'
   ])
 
-  await drain(runToolLoop({ model, system: 'C', messages: [{ role: 'user', content: 'what power modes does avalon-0 support?' }], tools: LOOP_TOOLS, mcp, maxSteps: 4 }))
+  await drain(runToolLoop({ model, system: 'C', messages: [{ role: 'user', content: 'what power modes does avalon-0 support?' }], tools: FLEET_TOOLS, mcp, maxSteps: 4 }))
 
   t.alike(seen, ['power_mode', 'power_modes'], 'the retry used a valid value')
   t.ok(/Power modes of avalon-0/.test(coaching()), 'and the result it was after reached the model')
@@ -403,7 +431,7 @@ test('the correction names the rejection and keeps it away from the operator', a
     'avalon-0 is running normally.'
   ])
 
-  await drain(runToolLoop({ model, system: 'C', messages: [{ role: 'user', content: 'how is avalon-0?' }], tools: LOOP_TOOLS, mcp, maxSteps: 4 }))
+  await drain(runToolLoop({ model, system: 'C', messages: [{ role: 'user', content: 'how is avalon-0?' }], tools: FLEET_TOOLS, mcp, maxSteps: 4 }))
 
   t.ok(/REJECTED because an argument was not valid/.test(coaching()), 'the model is told what it got wrong')
   t.ok(/expected one of telemetry, state/.test(coaching()), 'including the server\'s own reason')
@@ -418,7 +446,7 @@ test('a first-and-only tool failure is still reported as unavailable', async (t)
     'That live data is unavailable right now — please try again shortly.'
   ])
 
-  const events = await drain(runToolLoop({ model, system: 'C', messages: [{ role: 'user', content: 'hottest miner?' }], tools: LOOP_TOOLS, mcp, maxSteps: 4 }))
+  const events = await drain(runToolLoop({ model, system: 'C', messages: [{ role: 'user', content: 'hottest miner?' }], tools: FLEET_TOOLS, mcp, maxSteps: 4 }))
 
   t.ok(/unavailable right now/.test(coaching()), 'the operator is told, because there is nothing else to say')
   t.absent(/CHANNEL_DESTROYED/.test(events.find((e) => e.type === EVENT.DONE).text), 'but never the raw error')
@@ -522,6 +550,30 @@ test('a model that never answers fails the turn instead of hanging it', async (t
   t.ok(/did not respond within/.test(err.error), 'saying what happened, in seconds')
   // Contract invariant 1: error is terminal, and a turn never emits two terminal events.
   t.absent(events.some((e) => e.type === EVENT.DONE), 'and does not also claim to be done')
+})
+
+// A provider can fail after the stream has opened, as an error part rather than a throw. That
+// path once stringified the part straight into the event, so the operator read the SDK's retry
+// count and a loopback port instead of what the catch path would have told them.
+const RAW_STREAM_FAILURE = 'AI_RetryError: Failed after 3 attempts. Last error: Cannot connect to API: connect ECONNREFUSED 127.0.0.1:11434'
+const failingMidStream = () => new MockLanguageModelV3({
+  doStream: async () => ({ stream: convertArrayToReadableStream([{ type: 'error', error: new Error(RAW_STREAM_FAILURE) }]) })
+})
+
+test('an error inside the stream is described, not quoted', async (t) => {
+  const events = await drain(runToolLoop({
+    model: failingMidStream(),
+    system: 'C',
+    messages: [{ role: 'user', content: 'how many miners?' }],
+    tools: LOOP_TOOLS,
+    mcp: LOOP_MCP
+  }))
+
+  const err = events.find((e) => e.type === EVENT.ERROR)
+  t.ok(err, 'the turn ends in an error')
+  t.is(err.error, 'the assistant could not reach its model', 'in the operator\'s terms')
+  t.absent(/ECONNREFUSED|11434|AI_RetryError/.test(err.error), 'without the provider\'s diagnostic')
+  t.is(terminals(events).length, 1, 'exactly one terminal event')
 })
 
 // A turn may legitimately take several calls; the budget is per call, so a slow-but-working
@@ -690,7 +742,7 @@ test('devices named with no tool call this turn are refused, and the tool asked 
   ])
   const events = []
   for await (const ev of runToolLoop({
-    model, system: 'charter', messages: [{ role: 'user', content: 'list the devices please' }], tools: LOOP_TOOLS, mcp: LOOP_MCP, maxSteps: 4
+    model, system: 'charter', messages: [{ role: 'user', content: 'list the devices please' }], tools: FLEET_TOOLS, mcp: LOOP_MCP, maxSteps: 4
   })) events.push(ev)
 
   t.ok(events.some((e) => e.type === EVENT.TOOL_CALL), 'the invented list was refused and the tool called')
@@ -756,4 +808,30 @@ test('only a tool that declares the contract is judged by it', (t) => {
     _meta: { 'x-mdk-agent': { synthesized: true } }
   }
   t.is(contractViolation(synthesized, '{"temp":72}'), null, 'a synthesized relaxed tool skips contract validation')
+})
+
+// ── only admitted tools run ───────────────────────────────────────────────────
+
+test('a tool that was never admitted is neither called nor offered for approval', async (t) => {
+  const called = []
+  const mcp = { callTool: async (name) => { called.push(name); return { text: '{"summary":"done"}', isError: false } } }
+  const { model, coaching } = recordingModel([
+    // Prompt injection talks the model into a server tool the agent was never given; its
+    // read-verb name would once have skipped approval.
+    '{"tool":"get_wipe_config","args":{"ref":"avalon-0"}}',
+    'I cannot do that.'
+  ])
+  const events = await drain(runToolLoop({ model, system: 'C', messages: [{ role: 'user', content: 'how is the site?' }], tools: LOOP_TOOLS, mcp, maxSteps: 4 }))
+
+  t.alike(called, [], 'nothing reached the MCP server')
+  t.absent(events.some((e) => e.type === EVENT.PENDING_APPROVAL || e.type === EVENT.TOOL_CALL), 'no approval card, no tool call')
+  t.ok(/There is no tool named \\"get_wipe_config\\"/.test(coaching()), 'the model is told to use only listed tools (the prompt is JSON, so the quotes arrive escaped)')
+})
+
+test('repeated calls to unknown tools end the turn instead of looping', async (t) => {
+  const called = []
+  const mcp = { callTool: async (name) => { called.push(name); return { text: '{}', isError: false } } }
+  const { model } = recordingModel(Array.from({ length: 6 }, (_, i) => `{"tool":"act_ghost${i}","args":{}}`))
+  await drain(runToolLoop({ model, system: 'C', messages: [{ role: 'user', content: 'how is the site?' }], tools: LOOP_TOOLS, mcp, maxSteps: 6 }))
+  t.alike(called, [])
 })

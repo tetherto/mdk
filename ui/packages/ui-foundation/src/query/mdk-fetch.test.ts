@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authStore } from '../store/auth-store'
-import { MdkFetchError } from '../types/api-mining.types'
-import { createBearerFetcher } from './mdk-fetch'
+import { bearerTokenAuth, noAuth } from '../auth/provider'
+import { getActiveAuthStore, setActiveAuthStore } from '../store/active-auth-store'
+import { authStore, createAuthStore } from '../store/auth-store'
+import { MdkFetchError, MdkParseError } from '../types/api-mining.types'
+import { createMdkQueryClient } from './client'
+import { createBearerFetcher, mdkFetchParsed } from './mdk-fetch'
+import type { Fetcher } from './runtime'
 
 const okJson = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -151,5 +155,214 @@ describe('createBearerFetcher', () => {
     const err = new MdkFetchError(500, 'kaboom')
     expect(err.status).toBe(500)
     expect(err.name).toBe('MdkFetchError')
+  })
+})
+
+describe('mdkFetchParsed', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    authStore.getState().reset()
+  })
+
+  const parseCount = (body: unknown): { count: number } => {
+    const count = (body as { count?: unknown } | null)?.count
+    if (typeof count !== 'number') throw new TypeError('count must be a number')
+    return { count }
+  }
+
+  it('returns the parsed body, passing init through', async () => {
+    const fetchImpl = vi.fn(async () => okJson({ count: 3, extra: true }))
+    vi.stubGlobal('fetch', fetchImpl)
+
+    await expect(mdkFetchParsed('/apps/ops/count', parseCount, { method: 'PUT' })).resolves.toEqual(
+      {
+        count: 3,
+      },
+    )
+    expect(fetchImpl).toHaveBeenCalledWith(
+      '/apps/ops/count',
+      expect.objectContaining({ method: 'PUT' }),
+    )
+  })
+
+  it('throws MdkParseError, with the parse error as its cause, for a body that does not match', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => okJson({ count: 'three' })),
+    )
+
+    const error = await mdkFetchParsed('/apps/ops/count', parseCount).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(MdkParseError)
+    expect(error).toMatchObject({
+      url: '/apps/ops/count',
+      message: '/apps/ops/count answered with a body that does not match the contract.',
+    })
+    expect((error as MdkParseError).cause).toBeInstanceOf(TypeError)
+  })
+
+  it('leaves a failed request as MdkFetchError', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => errResponse(404)),
+    )
+
+    await expect(mdkFetchParsed('/apps/ops/count', parseCount)).rejects.toBeInstanceOf(
+      MdkFetchError,
+    )
+  })
+  it('reads through the given fetcher', async () => {
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+    const fetcher = vi.fn(async () => ({ count: 7 })) as unknown as Fetcher
+
+    await expect(
+      mdkFetchParsed('/apps/ops/count', parseCount, { method: 'PUT' }, fetcher),
+    ).resolves.toEqual({ count: 7 })
+    expect(fetcher).toHaveBeenCalledWith('/apps/ops/count', { method: 'PUT' })
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * `mdkFetch` is built once at import, so it cannot be handed a provider the
+ * way `createMdkQueryClient` can — it reads whichever store the app's provider
+ * registered. That matters because an installed app bundle imports `mdkFetch`
+ * directly: before this, a host keeping its session anywhere but the singleton
+ * sent those requests with no token at all.
+ */
+describe('mdkFetch follows the active provider', () => {
+  const capture = () => {
+    const seen: (string | null)[] = []
+    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+      seen.push(new Headers(init?.headers).get('Authorization'))
+      return okJson({ ok: true })
+    })
+    return { seen, fetchImpl: fetchImpl as unknown as typeof fetch }
+  }
+
+  beforeEach(() => {
+    authStore.getState().reset()
+    // Providers register at construction, so a spec that builds one leaks into
+    // the next. Put the singleton back and assert it took.
+    setActiveAuthStore(authStore)
+    expect(getActiveAuthStore()).toBe(authStore)
+  })
+
+  afterEach(() => {
+    authStore.getState().reset()
+    setActiveAuthStore(authStore)
+  })
+
+  it('sends the token of a store the provider was built with', async () => {
+    const store = createAuthStore()
+    store.getState().setToken('provider-token')
+    bearerTokenAuth({ store })
+    const { seen, fetchImpl } = capture()
+
+    await createBearerFetcher({ fetchImpl })('/apps/ops/x')
+
+    expect(seen).toEqual(['Bearer provider-token'])
+    expect(authStore.getState().token, 'the singleton stayed empty').toBeNull()
+  })
+
+  it('does not send the singleton token once such a provider exists', async () => {
+    // The inverse, so the test above cannot pass by both stores agreeing.
+    authStore.getState().setToken('singleton-token')
+    bearerTokenAuth({ store: createAuthStore() })
+    const { seen, fetchImpl } = capture()
+
+    await createBearerFetcher({ fetchImpl })('/apps/ops/x')
+
+    expect(seen).toEqual([null])
+  })
+
+  it('follows the last provider built, as the singleton always has', async () => {
+    const first = createAuthStore()
+    first.getState().setToken('first')
+    bearerTokenAuth({ store: first })
+    const second = createAuthStore()
+    second.getState().setToken('second')
+    bearerTokenAuth({ store: second })
+    const { seen, fetchImpl } = capture()
+
+    await createBearerFetcher({ fetchImpl })('/apps/ops/x')
+
+    expect(seen).toEqual(['Bearer second'])
+  })
+
+  it('still reads the singleton when no provider has been built', async () => {
+    authStore.getState().setToken('singleton-token')
+    const { seen, fetchImpl } = capture()
+
+    await createBearerFetcher({ fetchImpl })('/apps/ops/x')
+
+    expect(seen).toEqual(['Bearer singleton-token'])
+  })
+
+  it('leaves the active store alone for noAuth(), which has none', async () => {
+    const store = createAuthStore()
+    store.getState().setToken('provider-token')
+    bearerTokenAuth({ store })
+
+    noAuth()
+
+    expect(getActiveAuthStore()).toBe(store)
+  })
+})
+
+/**
+ * Constructing a provider is not the same as choosing one, and only the
+ * choice should decide which session `mdkFetch` belongs to.
+ *
+ * `@tetherto/mdk-react-adapter` builds a `bearerTokenAuth()` fallback for
+ * `<MdkProvider>` with no `auth` prop. While that was built at module scope,
+ * merely importing the adapter after the app's own `passwordAuth()` re-pointed
+ * the active store at the singleton — the hooks kept showing a signed-in user
+ * while every `mdkFetch` request went out with no token, 401'd, and signed
+ * them out. Which way it fell depended on import order.
+ */
+describe('mdkFetch — construction does not outrank selection', () => {
+  beforeEach(() => {
+    authStore.getState().reset()
+    setActiveAuthStore(authStore)
+  })
+
+  afterEach(() => {
+    authStore.getState().reset()
+    setActiveAuthStore(authStore)
+  })
+
+  it('keeps the live session when an unused fallback is built afterwards', async () => {
+    const live = createAuthStore()
+    live.getState().setToken('live-token')
+    bearerTokenAuth({ store: live })
+
+    // What importing a module whose scope builds a default provider does.
+    bearerTokenAuth()
+
+    const { seen, fetchImpl } = (() => {
+      const seen: (string | null)[] = []
+      const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+        seen.push(new Headers(init?.headers).get('Authorization'))
+        return okJson({ ok: true })
+      })
+      return { seen, fetchImpl: fetchImpl as unknown as typeof fetch }
+    })()
+
+    await createBearerFetcher({ fetchImpl })('/apps/ops/x')
+
+    expect(seen).toEqual(['Bearer live-token'])
+  })
+
+  it('lets the provider handed to createMdkQueryClient win, whatever ran last', async () => {
+    const live = createAuthStore()
+    live.getState().setToken('live-token')
+    const auth = bearerTokenAuth({ store: live })
+
+    bearerTokenAuth() // a stray default, registered after the real one
+
+    createMdkQueryClient({ auth })
+
+    expect(getActiveAuthStore()).toBe(live)
   })
 })

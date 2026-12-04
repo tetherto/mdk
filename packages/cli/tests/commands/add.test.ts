@@ -54,6 +54,127 @@ describe('mdk add', () => {
     expect(stdout.mock.calls.join('')).toContain('yourself');
   });
 
+  it('names the sweep interval it seeded, and stays quiet when it seeded none', async () => {
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const result = { ok: true, packageName: 'w', reference: 'w', instanceName: 'w', stackFile: 'added' };
+    addPackageMock.mockReturnValue({ ...result, seededPollIntervalMs: 60000 });
+    await run('worker', 'w');
+    const out = stdout.mock.calls.join('');
+    expect(out).toContain('telemetryPollIntervalMs');
+    expect(out).toContain('60000');
+
+    stdout.mockClear();
+    addPackageMock.mockReturnValue(result);
+    await run('worker', 'w');
+    expect(stdout.mock.calls.join('')).not.toContain('telemetryPollIntervalMs');
+  });
+
+  it('names the device options it seeded from the example config', async () => {
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const result = { ok: true, packageName: 'w', reference: 'w', instanceName: 'w', stackFile: 'added' };
+    addPackageMock.mockReturnValue({ ...result, exampleDeviceOpts: { keys: ['address', 'password'], blanked: false } });
+    await run('worker', 'w');
+    const out = stdout.mock.calls.join('');
+    expect(out).toContain('smoke.config.js');
+    expect(out).toContain('address, password');
+    expect(out).toContain('replace them before pointing this worker at hardware');
+
+    stdout.mockClear();
+    addPackageMock.mockReturnValue(result);
+    await run('worker', 'w');
+    expect(stdout.mock.calls.join('')).not.toContain('smoke.config.js');
+  });
+
+  it('folds the blanked keys into the no-mock note rather than adding a second one', async () => {
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    addPackageMock.mockReturnValue({
+      ok: true,
+      packageName: 'w',
+      reference: 'w',
+      instanceName: 'w',
+      stackFile: 'added',
+      needsDeviceOpts: true,
+      exampleDeviceOpts: { keys: ['address', 'password'], blanked: true },
+    });
+    await run('worker', 'w');
+    const out = stdout.mock.calls.join('');
+    expect(out).toContain('names address, password');
+    expect(out).toContain('for you to set');
+    expect(out).not.toContain('replace them before pointing');
+  });
+
+  it('explains blanked options for a package that has a mock but no port to redirect', async () => {
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    // The F2Pool shape: `needsDeviceOpts` is false because a mock exists, but
+    // the opts were still blanked — without its own note this printed nothing.
+    addPackageMock.mockReturnValue({
+      ok: true,
+      packageName: 'w',
+      reference: 'w',
+      instanceName: 'w',
+      stackFile: 'added',
+      needsDeviceOpts: false,
+      exampleDeviceOpts: { keys: ['accounts', 'apiUrl'], blanked: true },
+    });
+    await run('worker', 'w');
+    const out = stdout.mock.calls.join('');
+    expect(out).toContain('accounts, apiUrl');
+    expect(out).toContain('sets no port');
+    expect(out).toContain('Fill them in');
+  });
+
+  it('says so when the example config could not be read', async () => {
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    addPackageMock.mockReturnValue({
+      ok: true,
+      packageName: 'w',
+      reference: 'w',
+      instanceName: 'w',
+      stackFile: 'added',
+      exampleDeviceOpts: { error: 'no device' },
+    });
+    await run('worker', 'w');
+    const out = stdout.mock.calls.join('');
+    expect(out).toContain('could not read');
+    expect(out).toContain('no device');
+    expect(out).toContain('left as a placeholder');
+  });
+
+  it('takes --path instead of a source, and refuses both or neither', async () => {
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    addPackageMock.mockReturnValue({
+      ok: true,
+      packageName: 'w',
+      reference: '../w',
+      instanceName: 'w',
+      stackFile: 'added',
+      installed: false,
+      declaredByPath: true,
+    });
+    await run('worker', '--path', '../w');
+    expect(addPackageMock).toHaveBeenCalledWith(expect.objectContaining({ kind: 'worker', path: '../w' }));
+    expect(stdout.mock.calls.join('')).toContain('referenced by path, not installed');
+
+    addPackageMock.mockClear();
+    await run('worker');
+    expect(addPackageMock).not.toHaveBeenCalled();
+    expect(stderr.mock.calls.join('')).toContain('--path <dir>');
+
+    stderr.mockClear();
+    addPackageMock.mockClear();
+    await run('worker', 'w', '--path', '../w');
+    expect(addPackageMock).not.toHaveBeenCalled();
+    expect(stderr.mock.calls.join('')).toContain('not both');
+  });
+
+  it('passes --no-seed-opts through, so the package is not run', async () => {
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    addPackageMock.mockReturnValue({ ok: true, packageName: 'w', reference: 'w', instanceName: 'w', stackFile: 'added' });
+    await run('worker', 'w', '--no-seed-opts');
+    expect(addPackageMock).toHaveBeenCalledWith(expect.objectContaining({ seedDeviceOpts: false }));
+  });
+
   it('fails when another package already holds the name, and leaves mdk.yaml alone', async () => {
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);

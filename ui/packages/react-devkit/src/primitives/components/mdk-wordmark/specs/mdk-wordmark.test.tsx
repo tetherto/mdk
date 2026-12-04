@@ -64,6 +64,34 @@ describe('MdkWordmark', () => {
     })
   })
 
+  describe('lockup variant', () => {
+    it('draws the boxed mark as a path instead of the MDK text', () => {
+      const { container } = render(<MdkWordmark variant="lockup" />)
+
+      const svg = container.querySelector('svg')
+      expect(svg).toHaveClass('mdk-wordmark', 'mdk-wordmark--lockup', 'mdk-wordmark--md')
+      expect(svg).toHaveAttribute('viewBox', '0 0 77.5385 28')
+      expect(container.querySelector('text')).toBeNull()
+      expect(container.querySelector('path')).toHaveAttribute('fill', 'currentColor')
+    })
+
+    it.each([
+      ['sm', '20'],
+      ['md', '28'],
+      ['lg', '56'],
+    ] as const)('uses the lockup height for size %s', (size, height) => {
+      const { container } = render(<MdkWordmark variant="lockup" size={size} />)
+
+      expect(container.querySelector('svg')).toHaveAttribute('height', height)
+    })
+
+    it('keeps the accessible label', () => {
+      render(<MdkWordmark variant="lockup" title="MDK" />)
+
+      expect(screen.getByRole('img', { name: 'MDK' })).toBeInTheDocument()
+    })
+  })
+
   describe('className', () => {
     it('merges a custom className with the base class', () => {
       const { container } = render(<MdkWordmark className="extra" />)

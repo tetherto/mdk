@@ -1,7 +1,7 @@
 'use strict'
 
-const ContainerMock = require('../../../mock/container.mock')
-const HttpTransport = require('../../../mock/transports/http.transport')
+const ContainerMock = require('@tetherto/mdk-worker-mock').ContainerMock
+const HttpTransport = require('@tetherto/mdk-worker-mock').HttpTransport
 
 class AntspaceMock extends ContainerMock {
   static dir = __dirname

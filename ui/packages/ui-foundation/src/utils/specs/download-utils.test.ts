@@ -1,7 +1,15 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { downloadCsv, downloadJson, downloadText, toCsv } from '../download-utils'
+import type { CsvColumn } from '../download-utils'
+import {
+  csvNumber,
+  downloadCsv,
+  downloadJson,
+  downloadText,
+  toCsv,
+  toCsvColumns,
+} from '../download-utils'
 
 describe('toCsv', () => {
   it('writes a header from the first row, then one line per row', () => {
@@ -69,5 +77,54 @@ describe('downloadCsv / downloadJson', () => {
     downloadJson({ a: 1 })
     expect(blobs[0]?.type).toBe('application/json')
     expect(await blobs[0]?.text()).toBe('{\n  "a": 1\n}')
+  })
+})
+
+describe('csvCell, through toCsv', () => {
+  it('defuses a value a spreadsheet would run as a formula', () => {
+    // Exported rows carry device-reported values. Without this, opening an
+    // export would execute whatever a device put in its serial.
+    for (const dangerous of ['=1+1', '+1', '-1', '@SUM(A1)']) {
+      expect(toCsv([{ serial: dangerous }])).toContain(`'${dangerous}`)
+    }
+  })
+
+  it('leaves numbers alone, so they stay summable', () => {
+    expect(toCsv([{ v: -1 }])).toContain('-1')
+  })
+
+  it('still quotes a field holding a comma, a quote or a line break', () => {
+    expect(toCsv([{ v: 'a,b' }])).toContain('"a,b"')
+    expect(toCsv([{ v: 'a"b' }])).toContain('"a""b"')
+  })
+})
+
+describe('toCsvColumns', () => {
+  type Row = { name: string; value?: number }
+  const columns: CsvColumn<Row>[] = [
+    { header: 'Name', value: (row) => row.name },
+    { header: 'Value (kW)', value: (row) => row.value },
+  ]
+
+  it('names the unit in the header and writes a plain number', () => {
+    expect(toCsvColumns(columns, [{ name: 'a', value: 3.25 }])).toBe('Name,Value (kW)\r\na,3.25')
+  })
+
+  it('leaves an undefined field empty, which is not a zero', () => {
+    expect(toCsvColumns(columns, [{ name: 'a' }])).toBe('Name,Value (kW)\r\na,')
+  })
+
+  it('defuses a formula the same way the row form does', () => {
+    expect(toCsvColumns(columns, [{ name: '=1+1' }])).toContain("'=1+1")
+  })
+})
+
+describe('csvNumber', () => {
+  it('rounds to the decimals asked for', () => {
+    expect(csvNumber(3.249_9, 2)).toBe(3.25)
+  })
+
+  it('stays undefined rather than becoming zero', () => {
+    expect(csvNumber(undefined, 2)).toBe(undefined)
   })
 })

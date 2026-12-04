@@ -1,0 +1,1 @@
+{"mdk": [["create", "app", "thermal"]], "overlayTo": "apps/thermal", "after": [["@remove-role", "app-thermal"], ["rbac", "init"], ["@npm", "apps/thermal", "build:ui"]]}

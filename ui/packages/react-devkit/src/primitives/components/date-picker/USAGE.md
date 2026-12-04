@@ -13,8 +13,8 @@ Closing it with ✕, Escape or the overlay discards the draft.
 |------|--------|----------------|---------|-------------|
 | `calendarClassName` | Optional | `string` | - | Custom className for the calendar |
 | `dateFormat` | Optional | `string` | `"MM/dd/yyyy"` | Date format for display |
-| `disabled` | Optional | `(boolean & (Matcher \| Matcher[]))` | `false` | Whether the picker is disabled |
-| `onSelect` | Optional | `((date: Date \| undefined) => void)` | - | Callback when date changes |
+| `disabled` | Optional | `boolean & (Matcher \| Matcher[])` | `false` | Whether the picker is disabled |
+| `onSelect` | Optional | `(date: Date \| undefined) => void` | - | Callback when date changes |
 | `placeholder` | Optional | `string` | `"Pick a date"` | Placeholder text when no date is selected |
 | `selected` | Optional | `Date` | - | Currently selected date |
 | `triggerClassName` | Optional | `string` | - | Custom className for the trigger button |
@@ -26,9 +26,9 @@ Closing it with ✕, Escape or the overlay discards the draft.
 | `allowFutureDates` | Optional | `boolean` | `false` | Whether to allow future dates |
 | `calendarClassName` | Optional | `string` | - | Custom className for the calendar |
 | `dateFormat` | Optional | `string` | `"MM/dd/yyyy"` | Date format for display |
-| `disabled` | Optional | `(boolean & (Matcher \| Matcher[]))` | `false` | Whether the picker is disabled |
+| `disabled` | Optional | `boolean & (Matcher \| Matcher[])` | `false` | Whether the picker is disabled |
 | `modalClassName` | Optional | `string` | - | Custom className for the modal |
-| `onSelect` | Optional | `((range: DateRange \| undefined) => void)` | - | Callback when date range changes |
+| `onSelect` | Optional | `(range: DateRange \| undefined) => void` | - | Callback when date range changes |
 | `placeholder` | Optional | `string` | `"Pick a date range"` | Placeholder text when no range is selected |
 | `presets` | Optional | `PresetItem[]` | - | Custom preset items |
 | `selected` | Optional | `DateRange` | - | Selected date range |
@@ -39,7 +39,7 @@ Closing it with ✕, Escape or the overlay discards the draft.
 
 | Field | Status | Type / Options | Default | Description |
 |------|--------|----------------|---------|-------------|
-| `from` | Required | `Date` | - | Range start; `undefined` means nothing is selected and the placeholder shows |
+| `from` | Required | `Date \| undefined` | - | Range start; `undefined` means nothing is selected and the placeholder shows |
 | `to` | Optional | `Date` | - | Range end; while unset the trigger shows `from` alone and Apply stays disabled |
 
 ### `PresetItem`
@@ -71,6 +71,10 @@ type PresetItem = { label: string; value: DateRange };
 - `DatePicker` opens on the month of `selected`
 - The default presets (`showPresets` without `presets`) are whole days ending today: "Last 7 Days" is today and the six
   days before it
+- Both pickers caption a month as "Nov 2026", in their `locale`; pass `formatters` to change it
+- `DateRangePicker` shows the days of the months around each month dimmed (`showOutsideDays`; pass `false` to hide
+  them). They stay pickable; days that can't be picked sit in a grey cell. Its summary counts calendar days with both
+  ends included: 20 to 26 Nov is 7 days, a single day reads "1 day selected".
 - `DateRangePicker` opens on the months of `selected.from`, and moves to a preset's months when the preset is clicked.
   Pass `defaultMonth` to open somewhere else, or `month` / `onMonthChange` to control the month yourself.
 - `modalClassName` styles the dialog panel. The overlay behind it carries `mdk-date-picker__overlay`, which adds the

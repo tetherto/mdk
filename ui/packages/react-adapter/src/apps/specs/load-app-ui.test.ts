@@ -65,6 +65,17 @@ describe('checkAppUiModule', () => {
     expect(ui.sections).toEqual([{ label: 'Operations', icon: Page }])
   })
 
+  it("keeps the app's own icon", () => {
+    const Icon = memo(Page)
+    expect(checkAppUiModule(sentinel, moduleFor(sentinel, { icon: Icon })).icon).toBe(Icon)
+  })
+
+  it("keeps the app's header content, and leaves it undefined when omitted", () => {
+    const Header = memo(Page)
+    expect(checkAppUiModule(sentinel, moduleFor(sentinel, { header: Header })).header).toBe(Header)
+    expect(checkAppUiModule(sentinel, moduleFor(sentinel)).header).toBeUndefined()
+  })
+
   it.each([
     ['no default export', {}, /must default-export/],
     [
@@ -104,6 +115,16 @@ describe('checkAppUiModule', () => {
       'a section icon that is not a component',
       moduleFor(sentinel, { sections: [{ label: 'Ops', icon: 'svg' }] }),
       /section "Ops" has an `icon` that is not a React component/,
+    ],
+    [
+      'an app icon that is not a component',
+      moduleFor(sentinel, { icon: '/app-ui/sentinel/icon.svg' }),
+      /has an `icon` that is not a React component/,
+    ],
+    [
+      'a header that is not a component',
+      moduleFor(sentinel, { header: '<div>stats</div>' }),
+      /has a `header` that is not a React component/,
     ],
     ['panels not a list', moduleFor(sentinel, { panels: null }), /`panels` as an array/],
     [

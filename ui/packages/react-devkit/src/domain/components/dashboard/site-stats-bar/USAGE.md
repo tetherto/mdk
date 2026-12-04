@@ -12,6 +12,7 @@ count, container count) into one horizontal card.
 | `title` | Required | `string` | - | Site label rendered in the header row |
 | `className` | Optional | `string` | - | Optional class hook |
 | `containerCount` | Optional | `number` | - | Total container count across the site |
+| `containerLabel` | Optional | `string` | `"Containers"` | What the site calls those units, pluralised. A deployment that groups its miners into pods or sheds should not be told it has containers |
 | `hashrateUnit` | Optional | `string` | `"TH/s"` | Hashrate display unit — defaults to `TH/s` |
 | `isLoading` | Optional | `boolean` | `false` | Render a skeleton bar while data is loading |
 | `minerCount` | Optional | `number` | - | Total miner count across the site |

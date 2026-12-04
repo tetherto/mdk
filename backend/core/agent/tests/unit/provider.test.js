@@ -254,13 +254,13 @@ test('trailing slashes are normalised out of the base url', async (t) => {
   await clean.close()
 })
 
-// The turn stringifies whatever the SDK threw straight into an error event, which the gateway
-// forwards over SSE. Redacting only where waitReady composes a message covers startup and leaves
-// a key revoked or rotated mid-session leaking through that path instead.
+// The turn shows the operator only describeCallError's reason, but writes the SDK's own message to
+// stderr, which the gateway log captures. Redacting only where waitReady composes a message covers
+// startup and leaves a key revoked or rotated mid-session leaking into that log instead.
 test('a 401 body echoing the key is scrubbed before the SDK builds its error', async (t) => {
   const p = await resolveProvider(hosted({ apiKey: TEST_KEY, fetch: echoes }))
 
-  // Exactly what loop.js does with a failed part: String(part.error).
+  // The cause describeCallError logs for a failed part: String(part.error).
   let surfaced = ''
   const r = streamText({ model: p.model(), prompt: 'hi', maxOutputTokens: 8, maxRetries: 0, onError: () => {} })
   for await (const part of r.stream) {
@@ -433,4 +433,14 @@ test('an unparseable body delay falls back to the backoff, not to no wait', asyn
   t.is(naps.length, 1)
   t.ok(Number.isFinite(naps[0]), 'the delay is a real number')
   t.is(naps[0], 1000, 'and it is the exponential backoff, since the body said nothing usable')
+})
+
+test('a huge Retry-After is capped, so one 429 cannot park the agent', async (t) => {
+  const { MAX_RETRY_WAIT_MS } = await import('../../src/provider.js')
+  const naps = []
+  let n = 0
+  const impl = async () => (++n === 1 ? reply(429, { 'retry-after': String(7 * 24 * 3600) }) : reply(200))
+  await pacedFetch({ fetchImpl: impl, sleep: async (ms) => { naps.push(ms) } })('u', {})
+  t.alike(naps, [MAX_RETRY_WAIT_MS], 'a week becomes the cap')
+  t.is(MAX_RETRY_WAIT_MS, 60_000)
 })

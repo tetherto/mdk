@@ -95,7 +95,7 @@ mvp-site example: [`examples/mvp-site/deploy/run-process.js`](../../../../../../
 runs one PM2-supervised process per role (mocks, Kernel, each Worker, Gateway) — add a role that boots your Worker
 and list it under `pm2.roles` in `config/site.deploy.json` (the `worker-antminer` role and
 [`examples/mvp-site/backend/antminer-adapter.js`](../../../../../../examples/mvp-site/backend/antminer-adapter.js) show the
-third-party-plugin shape, no worker-infra plumbing).
+third-party-plugin shape, no store-services plumbing).
 Confirm the Kernel registers it, telemetry flows, and commands round-trip.
 
 ## Unit tests (accompany every step)

@@ -1,7 +1,7 @@
 'use strict'
 
-const { templates } = require('@tetherto/mdk-core')
-const { groupBy } = require('@tetherto/mdk-core').libStats
+const { templates } = require('@tetherto/mdk-worker/kit')
+const { groupBy } = require('@tetherto/mdk-worker/kit').libStats
 
 const { conf, specs: baseSpecs } = templates.stats
 

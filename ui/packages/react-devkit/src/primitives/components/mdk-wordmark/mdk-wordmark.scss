@@ -17,6 +17,20 @@
     &--lg {
       height: 4rem;
     }
+
+    &--lockup {
+      &.mdk-wordmark--sm {
+        height: 1.25rem;
+      }
+
+      &.mdk-wordmark--md {
+        height: 1.75rem;
+      }
+
+      &.mdk-wordmark--lg {
+        height: 3.5rem;
+      }
+    }
   }
 
   .mdk-wordmark-example {

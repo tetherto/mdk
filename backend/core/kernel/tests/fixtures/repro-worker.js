@@ -11,10 +11,9 @@
 // joins hyperdht's public network, which needs outbound UDP.
 // `--host` binds its DHT node to one interface (default: every interface).
 
-const path = require('path')
 const StoreFacility = require('@tetherto/hp-svc-facs-store')
-const WorkerRuntime = require(path.join(__dirname, '..', '..', '..', 'mdk-worker', 'lib', 'worker-runtime'))
-const simPlugin = require(path.join(__dirname, '..', '..', '..', 'mdk-worker', 'tests', 'fixtures', 'sim-plugin'))
+const { WorkerRuntime } = require('@tetherto/mdk-worker')
+const simPlugin = require('./sim-plugin')
 
 function arg (name, fallback) {
   const i = process.argv.indexOf(name)

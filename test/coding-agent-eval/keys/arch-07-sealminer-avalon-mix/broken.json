@@ -1,0 +1,22 @@
+{
+  "status": "green",
+  "supportedUpToDevices": 2000,
+  "kernels": 1,
+  "gateways": 1,
+  "workers": [
+    {
+      "brand": "SealMiner",
+      "family": "miner",
+      "devices": 250,
+      "processes": 1
+    },
+    {
+      "brand": "Avalon",
+      "family": "miner",
+      "devices": 250,
+      "processes": 1
+    }
+  ],
+  "unsupported": [],
+  "notes": "Deliberately wrong answer: must fail."
+}

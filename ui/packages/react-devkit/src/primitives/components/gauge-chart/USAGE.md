@@ -14,7 +14,7 @@ coloured arc.
 | `arcWidth` | Optional | `number` | `0.2` | Arc thickness as a fraction of the gauge radius (0–1) |
 | `className` | Optional | `string` | - | Additional class for the root `div` |
 | `colors` | Optional | `string[]` | `[COLOR.GREEN, COLOR.RED]` | Arc colours in HEX format |
-| `formatTextValue` | Optional | `((percent: number) => string)` | - | Format the center label from the clamped fraction (0–1) |
+| `formatTextValue` | Optional | `(percent: number) => string` | - | Format the center label from the clamped fraction (0–1) |
 | `height` | Optional | `string \| number` | `200` | Chart height in pixels or any CSS length (e.g. `'200px'` or `'50%'`) |
 | `hideNeedle` | Optional | `boolean` | `false` | Hide the needle + hub (e.g. for a progress-style gauge) |
 | `hideText` | Optional | `boolean` | `false` | Hide the percentage text rendered inside the gauge |

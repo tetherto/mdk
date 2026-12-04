@@ -186,7 +186,7 @@ export const Pagination = forwardRef<HTMLDivElement, PaginationProps>(
 
       return (
         <div className="mdk-pagination__total">
-          {rangeStart}-{rangeEnd} of {total}
+          Showing {rangeStart}-{rangeEnd} of {total}
         </div>
       )
     }

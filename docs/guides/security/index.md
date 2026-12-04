@@ -40,7 +40,7 @@ Build around these. They are current `0.y.z` behavior.
 | Layer   | What MDK does                                                                          | What you own       |
 | ------- | -------------------------------------------------------------------------------------- | ------------------ |
 | Policy  | `spec.rbac` in `mdk.yaml` is the only place policy is written. Default deny, no superadmin (`admin` is an ordinary role holding wildcards), an invalid policy refused at load | The roles and bindings, reviewed like code |
-| UI      | `passwordAuth()` signs in through the Gateway, keeps the access token in memory and the refresh token in an `HttpOnly` cookie | HTTPS, a real `apiBaseUrl`, hiding write controls the user cannot use |
+| UI      | `passwordAuth()` signs in through the Gateway, keeps the access token in memory (never in `localStorage`) and the refresh token in an `HttpOnly` cookie | HTTPS, a real `apiBaseUrl`, calling `restore()` before the first render, hiding write controls the user cannot use |
 | Gateway | Serves `/auth/*` from the Kernel's token issuer. Checks a bearer token and a `spec.rbac` rule on every app route; no route is open. Host allowlist (loopback), rate limit, Helmet headers, body limit on by default. The Host allowlist blocks DNS rebinding in browsers; it is not a network boundary. The Gateway's own HRPC listener (`r0`) admits no peers by default | TLS in front, `allowedHosts`, `trustProxy` set to the address of a proxy you control, a firewall on the bound port, keeping `r0.allow` empty |
 | App runtime | Runs one app's controllers in its own process and admits only the Gateway's and MCP server's keys. Calls Kernel as service account `app:<name>`, holding only the grant its `mdk-app.yaml` `permissions` requested, and acting for the signed-in user through `req.mdk` so Kernel checks the user too | Reviewing an app's code and requested grant before installing it, narrowing the grant |
 | Kernel  | Admits a key to connect (allowlist or trusted-keys dir), which grants nothing. Checks the access token on every request but sign-in against `spec.rbac`, per action and per device. Records every `command.request` attempt | Admitting the right keys, the policy, guarding the Kernel store |
@@ -73,7 +73,7 @@ Suggested default: [microservices][deployment-topologies] (one process or contai
 networks you define:
 
 - Operator: UI origin and Gateway HTTP, behind TLS and a reverse proxy you control
-- Backend: Kernel, app runtimes, MCP server and Workers, no inbound path from browsers or agents
+- Backend: Kernel, app runtimes, MCP server, and Workers, no inbound path from browsers or agents
 - Devices: miner, container, meter, and pool APIs, reachable only from the Workers that own them
 
 Pass the Kernel public key to a remote Gateway as `kernelKey`. Treat the DHT discovery topic as deployment configuration, not a
@@ -89,10 +89,8 @@ Gateway is the only operator path.
 
 ### Step 2: Admit the Gateway to Kernel
 
-[Admission][kernel-admission] decides which keys may connect to Kernel. It is fail-closed (an empty allowlist admits nobody) and it
-grants nothing: what an admitted caller may do comes from its access token and `spec.rbac`. There are no allowlist roles. An entry
-written as `{ key, roles }` is refused at start with `ERR_KERNEL_CALLER_ROLES_UNSUPPORTED`, and `allowAll` on the Kernel with
-`ERR_KERNEL_ALLOW_ALL_REMOVED`.
+[Admission][kernel-admission] decides which keys may connect to Kernel. It admits nobody by default and grants nothing: what an
+admitted caller may do comes from its access token and `spec.rbac`.
 
 #### Options
 
@@ -100,34 +98,30 @@ written as `{ key, roles }` is refused at start with `ERR_KERNEL_CALLER_ROLES_UN
 | --------------- | ---------------------- | ------------------------------------------------------------------------------------------------ |
 | In process (`startGateway({ kernel })`) | Single process, or `mdk run` | The Gateway key is admitted for you. Nothing to distribute |
 | [Trusted-keys dir][trust-and-admission] | Separate processes on one machine | The Kernel admits every `<name>.pub` in the dir. Anyone who can write the dir is admitted, so keep it `0700` and owned by the service user |
-| Allowlist each key (`hrpc.whitelist`, `kernel.allowKey()`) | Every multi-host site | You distribute the Gateway, MCP server and app runtime keys yourself, and update the list when a key rotates |
+| Allowlist each key (`hrpc.allowlist`, `kernel.allowKey()`) | Every multi-host site | You distribute the Gateway, MCP server and app runtime keys yourself, and update the list when a key rotates |
 
 Suggested default across hosts: one persistent key per caller, each hex public key on the Kernel's allowlist:
 
 ```js
 const kernel = await getKernel({
-  hrpc: { whitelist: ['<gateway-key-hex>', '<mcp-key-hex>', '<app-runtime-key-hex>'] }
+  hrpc: { allowlist: ['<gateway-key-hex>', '<mcp-key-hex>', '<app-runtime-key-hex>'] }
 })
 ```
 
-The Gateway derives its caller key from a seed persisted in its store, so the key survives restarts: read it from
-`status.rpcClientKey` in the Gateway status file. The standalone MCP server (`mdk run mcp`) and each app runtime have their own
-persistent keys too; `mdk run` publishes them to the trusted-keys dir (`mcp.pub`, `app-<name>.pub`). Treat each of those stores with
-the same care as a TLS key, since a copy of it presents that caller's transport identity.
+A [standalone allowlist example][auth-allowlist-example] runs a Kernel and a Gateway with this allowlist, then calls the Kernel as
+the Gateway and as an unlisted key to show which one gets in.
+
+[Trust and admission][trust-and-admission] lists each caller's key and where to read it. Every caller's key is persisted in its
+store, so treat each store with the same care as a TLS key: a copy of it presents that caller's transport identity.
 
 Admission alone gets a caller nowhere. A Gateway or MCP server in its own process also signs in as its service account
 (`mdk-gateway`, `mdk-mcp`) to read the policy it enforces, which needs `policy: read`; `mdk rbac init` binds both to a `gateway`
 role holding exactly that. Each app runtime signs in as `app:<name>`. A service account's token is bound to the transport key that
 signed in, so a copied token is refused from any other key.
 
-Kernel admits Workers from the DHT topic the same way: only RPC keys on `discovery.workerKeys` (or added with
-`kernel.allowWorkerKey()`) register, and an empty list admits nobody. `discovery.allowAnyWorker: true` admits every peer that knows
-the topic; it is for throwaway local experiments only and logs a warning. Without it, a peer with the topic could register as a
-Worker and receive the commands, including credentials, for its device family.
-
-Workers are fail-closed too. Give each Worker the Kernel's client key (`kernel.getClientPublicKey()`, not the listener key) as its
-only `allowedKeys` entry, so every command goes through Kernel's checks and [write-command log][write-command-log]. Do not add the
-Gateway's key: an app reaches devices through Kernel, never by dialing a Worker.
+Kernel [admits Workers from the DHT topic][kernel-worker] the same way, by `discovery.workerKeys`. Leave
+`discovery.allowAnyWorker` off outside throwaway experiments: with it, any peer that knows the topic can register as a Worker and
+receive the commands, including credentials, for its device family.
 
 On separate hosts, pass Kernel's public key to the Gateway as `kernelKey`. Do not rely on the well-known key file
 (`~/.mdk/.kernel-key`) across machines. Where that file still exists on the Kernel host, it holds the public key, written
@@ -139,9 +133,11 @@ world-readable (`0644`) inside a directory you own; it is not deleted on shutdow
 
 ### Step 3: Isolate Workers and devices
 
-[`WorkerRuntime`][worker-runtime] answers only the keys in its `allowedKeys`, and `mdk run` and the `@tetherto/mdk-core` helpers
-admit the Kernel's client key and no other. A Worker therefore takes device calls only through Kernel, where `spec.rbac` and the
-write-command log apply. The device network is still yours to isolate: a Worker's key protects the Worker, not the miner behind it.
+[`WorkerRuntime`][worker-runtime] answers only the keys in its `allowedKeys`. Give each Worker the
+[Kernel's client key][trust-and-admission] (`kernel.getClientPublicKey()`, not its listener key) as its only entry, and leave out the
+Gateway's key; `mdk run` and the `@tetherto/mdk-core` helpers do this for you. Every device call then goes through Kernel, where
+`spec.rbac` and the write-command log apply. The device network is still yours to isolate: a Worker's key protects the Worker, not
+the miner behind it.
 [Security boundaries][security-boundaries] give the trust-boundary rationale behind the controls below.
 
 #### Options
@@ -159,7 +155,7 @@ Worker public keys are not secret: Kernel returns a Worker's key to any caller w
 Worker's `allowedKeys` holding only the Kernel client key is what keeps other callers out. Keeping Worker keys out of git is still
 worth doing as defence in depth: a known key names a target, and under an `allowAll` misconfiguration it is all a peer needs to
 reach devices. Inject device passwords and pool API keys from a secret manager or protected environment. Never put secrets in
-`mdk-contract.json`, git, or a committed seed file.
+`mdk.yaml`, `mdk-contract.json`, git, or a committed seed file: `mdk.yaml` takes a [`${VAR}` placeholder][env-vars] instead.
 
 Validate command payloads again in the handler (types, ranges, allowed targets). Kernel checks the command name and params against
 the contract; it does not know your hardware's unsafe parameter combinations. Redact credentials and vendor responses in handler errors
@@ -181,7 +177,7 @@ including `devices` (named `family/brand/worker/device`), `actions`, `commands`,
 A package never decides who may call it. An app only requests its own Kernel access in `mdk-app.yaml` (`permissions`, required);
 `mdk add app`, `mdk create app`, `mdk onboard` and `mdk rbac init` write that request as role `app-<name>` bound to service account
 `app:<name>`, and the role is yours to narrow from then on. `mdk validate app <name>` fails when the grant is missing, differs from
-the request or binds nobody. Who may call the app's routes is set by your own roles.
+the request, or binds nobody. Who may call the app's routes is set by your own roles.
 
 The Gateway is the user identity seam. It serves the [sign-in routes under `/auth`][gateway-http-api] from the Kernel's token
 issuer. A client that keeps no cookies, such as a script, sends
@@ -189,7 +185,7 @@ issuer. A client that keeps no cookies, such as a script, sends
 reference][gateway-http-api] covers it. `mdk login` signs in to the Kernel directly, not through `/auth`.
 
 On every app route it checks a bearer access token and a `spec.rbac` rule for the route's resource and verb
-(`401 ERR_AUTH_UNAUTHORIZED`, `403 ERR_AUTH_FORBIDDEN`) before body validation, the cache or the app. The Gateway reference lists
+(`401 ERR_AUTH_UNAUTHORIZED`, `403 ERR_AUTH_FORBIDDEN`) before body validation, the cache, or the app. The Gateway reference lists
 [every error an app route can answer][app-route-errors], in the order the checks run. A route that declares
 `resourceName` (from a param, query or body field) is checked for that instance. The app receives the verified identity,
 `{ kind, sub, email?, groups? }`, as `req._info`, never the token. The [Gateway apps guide][app-auth] covers the route fields.
@@ -231,6 +227,10 @@ spec:
         rules:
           - resources: ["*"]
             verbs: [get, list]
+          # `*` with Gateway verbs covers app routes only: a Kernel resource whose
+          # verbs collide with them (workers: list, delete) must be named
+          - resources: [workers]
+            verbs: [list]
       - name: rack3-tech
         rules:
           - resources: [ops-center/miners/command]
@@ -320,18 +320,58 @@ to a role holding `actions: vote` and `devices: write` on the affected devices. 
 
 [`passwordAuth()`][ui-sessions] from `@tetherto/mdk-ui-foundation` signs a user in through the Gateway's `/auth/login`. The access
 token stays in memory, and the refresh token in a cookie page scripts cannot read ([how the Gateway sets it][gateway-http-api]).
+"In memory" is literal: with no `store` option the provider keeps the session in a store of its own and writes no token to
+`localStorage`, because a token on disk is readable by any injected script and outlives the tab — which would give back exactly
+what the `HttpOnly` cookie was chosen to protect. Passing `store: authStore` opts into persistence; prefer `restore()`.
 The provider renews the token on a timer and on a `401`, and tabs refresh one at a time under a Web Locks lock. A refresh token
 works once, and presenting a used one revokes the whole session, with a short grace for two clients refreshing at once: the
 [identity package's session rules][identity-sessions] give the details.
+
+`restore()` presents the refresh cookie on every call and keeps no local record of whether a session exists. It cannot: the
+cookie is httpOnly, and a session can begin where the page never sees it — the Gateway's OAuth callback sets the cookie and
+redirects back, so the page runs no sign-in at all. A remembered answer goes stale and silently buries that session, which is
+why the `mdk:auth:session` flag 0.15 used for this is gone. The cost is one refresh call, answered `401`, on a first visit.
+[When `restore()` asks][ui-sessions] is in the package reference.
 
 #### Options
 
 | Option                                  | When to pick it | Trade-off                             |
 | --------------------------------------- | --------------- | ------------------------------------- |
-| `passwordAuth({ baseUrl })` | Every dashboard on an MDK stack | Needs TLS on a network, or the browser keeps no refresh cookie. You own the sign-in page |
-| `bearerTokenAuth()` | A client that already holds an access token (a script, a kiosk handed a token) | No refresh; the session ends on `401` |
+| `passwordAuth({ baseUrl })` | Every dashboard on an MDK stack | Needs TLS on a network, or the browser keeps no refresh cookie. Nothing is persisted, so a reload needs `restore()`. You own the sign-in page |
+| `bearerTokenAuth()` | A client that already holds an access token (a script, a kiosk handed a token) | No refresh; the session ends on `401`. Persists the token to `localStorage['mdk:auth']` — it has no cookie to rebuild from — so pass `store: createAuthStore()` where that is not wanted |
+| `gatewayRedirectAuth({ oauthBaseUrl })` | An identity app of your own that signs in by OAuth redirect | You must echo the `state` nonce back — see below. Opt-in: `MdkProvider` does not apply it by default |
 | `noAuth()` | Fixture-backed demos | No token. Every app route on a real stack answers `401` |
 | Custom `AuthProvider` | A session model the presets do not cover | You implement `getToken`, refresh, and sign-out |
+
+Pass whichever you pick to `<MdkProvider auth={...}>`. With no `auth` prop you get `bearerTokenAuth()`: a token read from the
+store, and nothing that adopts a session from the page URL.
+
+#### The OAuth redirect contract
+
+`gatewayRedirectAuth` completes a sign-in your identity app starts — MDK ships no OAuth implementation. The round trip is bound
+to a one-time nonce, and **your identity app has to carry it**:
+
+1. Sign-in leaves the browser at `${oauthBaseUrl}/oauth/google?state=<nonce>`. MDK generates the nonce and keeps it in
+   `sessionStorage` under `mdk:auth:oauth-state`, scoped to that tab.
+2. Your identity app authenticates the user and redirects back with **both** parameters: `/?authToken=<token>&state=<nonce>`,
+   the `state` value unchanged.
+
+   This is more than forwarding a query parameter. The nonce has to survive the detour to the identity provider, and the
+   `state` you send *to* that provider is already spoken for — it is your own CSRF defence for the provider leg, and it
+   must stay yours. Park MDK's nonce somewhere that outlives the hop (a short-lived cookie on your callback path, or
+   packed alongside your own state) and attach it when you finally redirect to the UI. A handler that simply drops
+   unrecognised query parameters at the start of the flow — which is the common shape — will not round-trip it.
+3. MDK compares the two, spends the nonce, adopts the session, and scrubs both parameters from the address bar.
+
+A token arriving without a matching nonce is refused and a warning is logged. That is what stops **login CSRF**: without the
+check, anyone who can get an operator to open `https://your-app/?authToken=<their token>` silently puts that operator inside the
+sender's session, where everything they read and every action they take belongs to the attacker.
+
+Start the flow with `<SignInGoogleButton>` or the provider's own `signIn()`. Assigning `window.location.href` yourself skips the
+nonce, and the token you come back with will be rejected; if you need a custom trigger, call `beginGatewayRedirect()`.
+
+`gatewayRedirectAuth({ requireState: false })` turns the check off. It exists only to keep an existing deployment working while
+its identity app learns to echo `state`, and it restores the vulnerability in full for as long as it is set.
 
 Suggested default for a production dashboard:
 
@@ -378,8 +418,8 @@ sensitive infrastructure: prompts can include site topology and, if you are care
 | Option               | When to pick it | Trade-off                                                |
 | -------------------- | --------------- | -------------------------------------------------------- |
 | Secret manager (Vault, cloud SM, Kubernetes secrets) into the host process | Production | Extra moving part. This is the suggested default. |
-| Protected environment on a locked-down host | Small single-host sites | Rotation and audit are your scripts |
-| Values in git, `mdk-contract.json`, example `site.deploy.json`, or the UI bundle | Never | Credentials leak with the repo or the browser |
+| Protected environment, or the project's [`.env`][env-file], on a locked-down host | Small single-host sites | Rotation and audit are your scripts |
+| Values in git, `mdk.yaml`, `mdk-contract.json`, example `site.deploy.json`, or the UI bundle | Never | Credentials leak with the repo or the browser |
 
 #### Options for process lifecycle
 
@@ -391,8 +431,8 @@ sensitive infrastructure: prompts can include site topology and, if you are care
 Suggested default:
 
 - Mode `0700` (or equivalent) on the Kernel db directory, `.mdk/`, the trusted-keys dir and Worker `storeDir`, and `0600` on seed,
-  key and credential files. The Kernel store holds users, password hashes and the token signing key; `.mdk/credentials/` holds every
-  app's and agent's private key. Encrypt at rest if the host requires it
+  key and credential files, the project's `.env` included. The Kernel store holds users, password hashes and the token
+  signing key; `.mdk/credentials/` holds every app's and agent's private key. Encrypt at rest if the host requires it
 - Back up those directories as operational data, with the same access control as the live files
 - When staff leave, `mdk user disable` or `mdk user remove` them: their access tokens stop at the Kernel at once, and their bindings stay
   until you remove them from `spec.rbac`
@@ -400,7 +440,7 @@ Suggested default:
   allowlist in the same change
 - Practice recovery from a wiped data directory before an incident
 - Watch Gateway-to-Kernel errors and the Gateway's policy version, not only the HTTP port
-- Run Node.js >=24. Pin lockfiles. Prefer non-root containers with a read-only root filesystem
+- Run [Node.js][node] [>=24][node-version]. Pin lockfiles. Prefer non-root containers with a read-only root filesystem
 - Stay on the latest `main` or latest tag you have reviewed. `0.y.z` is initial development; older tags may not receive security
   fixes. Report product issues through the [security policy][security-policy], not public GitHub issues
 
@@ -423,8 +463,12 @@ These hold by design. Plan the site around them.
 | App routes are a confused-deputy boundary | The Gateway checks the user against the route's rule and forwards their token. A controller calling Kernel through `req.mdk` acts for that user: Kernel checks both `app:<name>` and the user. A controller calling through `config.mdkClient` acts as the app alone, and Kernel does not re-check the user | Use `req.mdk` for work done for a request, keep each app's grant narrow (`resourceNames`), and review app controller code like any privileged service |
 | Policy at a remote Gateway | A Gateway or MCP server in its own process polls the policy. A failed poll keeps the last good policy, so a Kernel blip does not lock the site, but only for a bounded time, after which it allows nothing until a poll succeeds ([intervals][gateway-security]). Kernel switches at once | Watch for failing polls; run the Gateway in the Kernel's process where an instant switch matters |
 | Revoked access tokens at the edge | A change that revokes a subject's tokens takes effect at once wherever the issuer verifies; a Gateway or MCP server in another process sees it at its next policy poll ([when access tokens stop working][identity-access]). Kernel refuses the token at once | Treat the edge window as one poll interval. Kernel-backed calls stop immediately |
-| Login lockout is in memory | Failed sign-ins lock a user name for a doubling interval ([`throttle`][identity-tokens]), counted in the Kernel's memory; a Kernel restart clears it | Rate-limit `/auth/login` at the proxy too, and alert on repeated failures in the `authz` log |
+| Login lockout is in memory | Failed sign-ins lock a user name for a doubling interval ([`throttle`][identity-tokens]), counted in the Kernel's memory; a Kernel restart clears it | Rate-limit `/auth/login` at the proxy too, and alert on repeated failures in the `authz` log (a refused sign-in carries `subDigest`, a digest of the submitted name) |
 | Service-account assertions | An assertion is short-lived ([`assertionMaxTtlSec`][identity-tokens]) and single use, remembered in the store across restarts | Keep agent and app private keys on the host that owns them |
+| Fleet-supplied names are rendered in an operator's session | Device, container, PDU and pool names come back from the fleet, and whoever can rename a device — or a spoofed device, or a third-party Worker plugin — chooses the string. The dashboard renders it inside a session that can command the fleet, so an HTML sink there is privilege escalation, not a display bug | Render fleet data as text. React escapes by default; outside JSX use `textContent` and `replaceChildren`, never `innerHTML` or `dangerouslySetInnerHTML`. In the UI workspace `npm run check:html-sinks` fails on one; it runs in `npm run fullcheck` and in CI, so a change that adds a sink does not merge. Treat your own app's components as in scope — MDK only covers what it ships |
+| Exported fleet data opens in a spreadsheet | A CSV export carries device-reported text, a serial or a name, and a spreadsheet runs a cell that starts with `=` as a formula. `toCsv`, `toCsvColumns`, and `downloadCsv` in `@tetherto/mdk-ui-foundation` write a string starting with `=`, `+`, `-`, `@`, a tab, or a carriage return with a leading `'`, so it opens as text; numbers are left as they are | Build exports with those helpers rather than joining strings by hand. A CSV an app writes some other way needs the same guard |
+| An agent answer is attacker-reachable text | Device, container and pool names, log lines and tool results all reach the model's context, and anyone who can rename a device can write into it. `@tetherto/mdk-ui-agent` renders answers as markdown with raw HTML off, and never fetches an image: `![](https://…)` would otherwise be a GET the browser issues unprompted, carrying whatever the model put in the URL out of the operator's authenticated session. It is shown as a placeholder naming the host instead | Treat a link or an image in an answer as something an attacker may have chosen. Keep the agent's service account read-only and its writes approval-gated, which is what stops an injected instruction becoming a device command |
+| Chat history lives in the browser | The Gateway keeps no transcripts, so `@tetherto/mdk-ui-agent` persists them to `localStorage` — fleet names, pool identifiers and the head of each tool result. It is dropped when the session token appears or disappears, so a sign-out leaves nothing for the next user of a shared workstation. A token merely rotating keeps it | Sign out rather than closing the tab; a session left standing is readable by whoever sits down next, transcript and all. On a kiosk, pass `passwordAuth({ store: createAuthStore() })` so nothing survives the reload either |
 
 ## Decision cheat sheet
 
@@ -460,10 +504,10 @@ These hold by design. Plan the site around them.
 <!-- docs@tether.io: security-boundaries → concepts/security-boundaries -->
 
 [control-plane]: ../../concepts/control-plane.md
-<!-- docs@tether.io: control-plane → https://github.com/tetherto/mdk/blob/main/docs/concepts/control-plane.md -->
+<!-- docs@tether.io: control-plane → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/control-plane.md -->
 
 [deployment-topologies]: ../../concepts/deployment-topologies.md
-<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/main/docs/concepts/deployment-topologies.md -->
+<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/deployment-topologies.md -->
 
 [hosted-site]: ../deployment/hosted-site.md
 <!-- docs@tether.io: hosted-site → guides/deployment/hosted-site -->
@@ -475,76 +519,82 @@ These hold by design. Plan the site around them.
 <!-- docs@tether.io: apps-read-contract → guides/gateway/apps#read-hardware-data -->
 
 [worker-store-services]: ../../../backend/core/mdk-worker/README.md#store-services
-<!-- docs@tether.io: worker-store-services → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/README.md#store-services -->
+<!-- docs@tether.io: worker-store-services → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#store-services -->
 
 [write-actions]: ../gateway/write-actions.md
 <!-- docs@tether.io: write-actions → guides/gateway/write-actions -->
 
 [security-policy]: ../../../SECURITY.md
-<!-- docs@tether.io: security-policy → https://github.com/tetherto/mdk/blob/main/SECURITY.md -->
+<!-- docs@tether.io: security-policy → https://github.com/tetherto/mdk/blob/v0.15.0/SECURITY.md -->
 
 [worker-runtime]: ../../../backend/core/mdk-worker/README.md#caller-allowlist
-<!-- docs@tether.io: worker-runtime → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/README.md#caller-allowlist -->
+<!-- docs@tether.io: worker-runtime → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#caller-allowlist -->
 
 [kernel-command-dispatcher]: ../../../backend/core/kernel/README.md#commanddispatcher
-<!-- docs@tether.io: kernel-command-dispatcher → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md#commanddispatcher -->
+<!-- docs@tether.io: kernel-command-dispatcher → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#commanddispatcher -->
 
 [kernel-action-manager]: ../../../backend/core/kernel/README.md#actionmanager
-<!-- docs@tether.io: kernel-action-manager → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md#actionmanager -->
+<!-- docs@tether.io: kernel-action-manager → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#actionmanager -->
 
 [kernel-admission]: ../../../backend/core/kernel/README.md#caller-admission-and-authorization
-<!-- docs@tether.io: kernel-admission → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md#caller-admission-and-authorization -->
+<!-- docs@tether.io: kernel-admission → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#caller-admission-and-authorization -->
 
 [write-command-log]: ../../../backend/core/kernel/README.md#write-command-log
-<!-- docs@tether.io: write-command-log → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md#write-command-log -->
+<!-- docs@tether.io: write-command-log → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#write-command-log -->
+
+[kernel-worker]: ../../../backend/core/kernel/README.md#kernel--worker
+<!-- docs@tether.io: kernel-worker → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#kernel--worker -->
 
 [trust-and-admission]: ../../../backend/core/mdk/README.md#trust-and-admission
-<!-- docs@tether.io: trust-and-admission → https://github.com/tetherto/mdk/blob/main/backend/core/mdk/README.md#trust-and-admission -->
+<!-- docs@tether.io: trust-and-admission → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md#trust-and-admission -->
 
 [rbac]: ../../../backend/core/rbac/README.md
-<!-- docs@tether.io: rbac → https://github.com/tetherto/mdk/blob/main/backend/core/rbac/README.md -->
+<!-- docs@tether.io: rbac → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/rbac/README.md -->
 
 [rbac-vocabulary]: ../../../backend/core/rbac/README.md#vocabulary
-<!-- docs@tether.io: rbac-vocabulary → https://github.com/tetherto/mdk/blob/main/backend/core/rbac/README.md#vocabulary -->
+<!-- docs@tether.io: rbac-vocabulary → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/rbac/README.md#vocabulary -->
 
 [identity]: ../../../backend/core/identity/README.md
-<!-- docs@tether.io: identity → https://github.com/tetherto/mdk/blob/main/backend/core/identity/README.md -->
+<!-- docs@tether.io: identity → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/identity/README.md -->
 
-[cli-access-policy]: ../../reference/tooling/cli.md#mdk-rbac
-<!-- docs@tether.io: cli-access-policy → reference/tooling/cli#mdk-rbac -->
+[cli-access-policy]: ../../reference/command-line/cli.md#mdk-rbac
+<!-- docs@tether.io: cli-access-policy → reference/command-line/cli#mdk-rbac -->
 
-[cli-users]: ../../reference/tooling/cli.md#auth
-<!-- docs@tether.io: cli-users → reference/tooling/cli#auth -->
+[cli-users]: ../../reference/command-line/cli.md#auth
+<!-- docs@tether.io: cli-users → reference/command-line/cli#auth -->
 
 [first-operator]: create-the-first-operator.md
 <!-- docs@tether.io: first-operator → guides/security/create-the-first-operator -->
 
 [mcp-agents]: ../../../backend/core/mcp/README.md#ai-agents-and-the-mcp-server
-<!-- docs@tether.io: mcp-agents → https://github.com/tetherto/mdk/blob/main/backend/core/mcp/README.md#ai-agents-and-the-mcp-server -->
+<!-- docs@tether.io: mcp-agents → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mcp/README.md#ai-agents-and-the-mcp-server -->
 
 [ui-sessions]: ../../../ui/packages/ui-foundation/README.md#sessions
-<!-- docs@tether.io: ui-sessions → https://github.com/tetherto/mdk/blob/main/ui/packages/ui-foundation/README.md#sessions -->
+<!-- docs@tether.io: ui-sessions → https://github.com/tetherto/mdk/blob/v0.15.0/ui/packages/ui-foundation/README.md#sessions -->
+
+[auth-allowlist-example]: ../../../examples/mvp-site/backend/auth-allowlist.example.js
+<!-- docs@tether.io: auth-allowlist-example → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/backend/auth-allowlist.example.js -->
 
 [gateway-security]: ../../../backend/core/gateway/README.md#security-model
-<!-- docs@tether.io: gateway-security → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/README.md#security-model -->
+<!-- docs@tether.io: gateway-security → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md#security-model -->
 
 [app-route-errors]: ../../../backend/core/gateway/docs/http-api.md#errors-on-every-app-route
-<!-- docs@tether.io: app-route-errors → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/docs/http-api.md#errors-on-every-app-route -->
+<!-- docs@tether.io: app-route-errors → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/docs/http-api.md#errors-on-every-app-route -->
 
 [gateway-http-api]: ../../../backend/core/gateway/docs/http-api.md
-<!-- docs@tether.io: gateway-http-api → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/docs/http-api.md -->
+<!-- docs@tether.io: gateway-http-api → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/docs/http-api.md -->
 
 [gateway-config]: ../../../backend/core/gateway/README.md#configuration
-<!-- docs@tether.io: gateway-config → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/README.md#configuration -->
+<!-- docs@tether.io: gateway-config → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md#configuration -->
 
 [identity-sessions]: ../../../backend/core/identity/README.md#sessions-end-when
-<!-- docs@tether.io: identity-sessions → https://github.com/tetherto/mdk/blob/main/backend/core/identity/README.md#sessions-end-when -->
+<!-- docs@tether.io: identity-sessions → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/identity/README.md#sessions-end-when -->
 
 [identity-access]: ../../../backend/core/identity/README.md#access-tokens-stop-working-when
-<!-- docs@tether.io: identity-access → https://github.com/tetherto/mdk/blob/main/backend/core/identity/README.md#access-tokens-stop-working-when -->
+<!-- docs@tether.io: identity-access → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/identity/README.md#access-tokens-stop-working-when -->
 
 [identity-tokens]: ../../../backend/core/identity/README.md#tokens
-<!-- docs@tether.io: identity-tokens → https://github.com/tetherto/mdk/blob/main/backend/core/identity/README.md#tokens -->
+<!-- docs@tether.io: identity-tokens → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/identity/README.md#tokens -->
 
 [run-avalon]: ../miners/run-avalon-worker.md
 <!-- docs@tether.io: run-avalon → guides/miners/run-avalon-worker -->
@@ -562,7 +612,19 @@ These hold by design. Plan the site around them.
 <!-- docs@tether.io: run-antminer → guides/miners/run-antminer-worker -->
 
 [mvp-site-example]: ../../../examples/mvp-site/README.md
-<!-- docs@tether.io: mvp-site-example → https://github.com/tetherto/mdk/blob/main/examples/mvp-site/README.md -->
+<!-- docs@tether.io: mvp-site-example → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/README.md -->
 
 [mdk-client]: ../../../backend/core/client/README.md
-<!-- docs@tether.io: mdk-client → https://github.com/tetherto/mdk/blob/main/backend/core/client/README.md -->
+<!-- docs@tether.io: mdk-client → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md -->
+
+[node]: https://nodejs.org/
+<!-- docs@tether.io: external link — preserve URL -->
+
+[node-version]: ../../reference/setup/environment.md#nodejs-support
+<!-- docs@tether.io: node-version → reference/setup/environment#nodejs-support -->
+
+[env-vars]: ../../reference/setup/environment.md#variables-in-mdkyaml
+<!-- docs@tether.io: env-vars → reference/setup/environment#variables-in-mdkyaml -->
+
+[env-file]: ../../reference/setup/environment.md#write-a-value-in-env
+<!-- docs@tether.io: env-file → reference/setup/environment#write-a-value-in-env -->

@@ -1,6 +1,6 @@
 # `SingleStatCard`
 
-Prominent stat tile for displaying a single key metric. Supports flash animations and four visual variants.
+Prominent stat tile for displaying a single key metric. Supports flash animations and a choice of visual `variant`s.
 
 <!-- BEGIN GENERATED: props — do not edit; npm run generate:usage-proptables (source: component JSDoc/types via registry.json) -->
 ## Props
@@ -19,7 +19,7 @@ Prominent stat tile for displaying a single key metric. Supports flash animation
 | `tag` | Optional | `React.ReactNode` | - | Badge after the value, e.g. "estimated" or a change |
 | `unit` | Optional | `string` | `""` | Unit of measurement |
 | `value` | Optional | `string \| number \| null` | `null` | Stat value |
-| `variant` | Optional | `"primary" \| "secondary" \| "tertiary" \| "highlighted" \| "compact"` | `"primary"` | Card variant. `compact` is a centred name-over-value tile in muted text, for dense grids of secondary metrics |
+| `variant` | Optional | `"flat" \| "primary" \| "secondary" \| "tertiary" \| "highlighted" \| "compact"` | `"primary"` | Card variant. `compact` is a centred name-over-value tile in muted text, for dense grids of secondary metrics. `flat` is a raised tile with no border: the name over its caption, a larger value with a quiet tag, and the detail lines under it, for a row of KPIs |
 <!-- END GENERATED: props -->
 
 ## Minimal example
@@ -29,3 +29,8 @@ import { SingleStatCard } from "@tetherto/mdk-react-devkit";
 
 <SingleStatCard name="Hashrate" value={95.5} unit="TH/s" variant="primary" />
 ```
+
+## Notes
+
+- `variant="flat"` is a raised tile with no border, for a row of KPIs: the caption on its own line under the name, an
+  18px value with a quiet tag, and the detail lines stacked under it.

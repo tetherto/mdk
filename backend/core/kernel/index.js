@@ -21,7 +21,7 @@ const KernelManager = require('./lib/kernel.manager')
  * @param {object}  [opts.listeners]
  * @param {object|boolean} [opts.listeners.hrpc] - HRPC config or false to disable
  * @param {object}  [opts.auth]
- * @param {Array<string|{key: string}>} [opts.auth.whitelist] - HRPC caller allowlist: the keys that may
+ * @param {Array<string|{key: string}>} [opts.auth.allowlist] - HRPC caller allowlist: the keys that may
  *                                                connect. Empty (default) admits nobody; add callers at
  *                                                runtime with kernel.allowKey(). What a caller may do is
  *                                                set by its access token and spec.rbac.
@@ -56,13 +56,16 @@ function createKernel (opts = {}) {
     }
   }
 
-  const hrpcDisabled = conf.kernel.hrpc === false
-  if (!hrpcDisabled && opts.auth && opts.auth.whitelist) {
-    if (!conf.kernel.hrpc) conf.kernel.hrpc = {}
-    conf.kernel.hrpc.whitelist = opts.auth.whitelist
+  if (opts.auth && opts.auth.whitelist !== undefined) {
+    throw new Error('ERR_KERNEL_WHITELIST_RENAMED: auth.whitelist is now auth.allowlist')
   }
   if (opts.auth && opts.auth.allowAll !== undefined) {
-    throw new Error('ERR_KERNEL_ALLOW_ALL_REMOVED: admit callers by key (auth.whitelist, kernel.allowKey)')
+    throw new Error('ERR_KERNEL_ALLOW_ALL_REMOVED: admit callers by key (auth.allowlist, kernel.allowKey)')
+  }
+  const hrpcDisabled = conf.kernel.hrpc === false
+  if (!hrpcDisabled && opts.auth && opts.auth.allowlist) {
+    if (!conf.kernel.hrpc) conf.kernel.hrpc = {}
+    conf.kernel.hrpc.allowlist = opts.auth.allowlist
   }
 
   if (opts.discovery) conf.kernel.discovery = opts.discovery

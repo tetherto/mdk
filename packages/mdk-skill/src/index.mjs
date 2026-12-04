@@ -73,7 +73,13 @@ const REQUIRED = [
   'mdk-worker-security/scripts/scan-worker.mjs',
   'mdk-app-security/SKILL.md',
   'mdk-app-security/references/app-review.md',
-  'mdk-app-security/scripts/scan-app.mjs'
+  'mdk-app-security/scripts/scan-app.mjs',
+  'mdk-validation-suite/SKILL.md',
+  'mdk-validation-suite/references/checks.md',
+  'mdk-validation-suite/references/blueprint-review.md',
+  'mdk-validation-suite/references/security-suites.json',
+  'mdk-validation-suite/scripts/run-checks.mjs',
+  'mdk-validation-suite/scripts/render-report.mjs'
 ]
 
 function copyEntry (entry, sources) {
@@ -120,10 +126,12 @@ function isExternal (target) {
 
 /**
  * Rewrite every relative link in `body` (a file assembled at `distFile` from
- * `srcFile`) whose target does not ship in dist/skills to a GitHub URL at `ref`.
- * Exported for tests.
+ * `srcFile`) whose target does not ship to a GitHub URL at `ref`. What ships is
+ * dist/skills here (`distRoot`); `ships(absPath)` lets another package's pack step supply its own
+ * (docs/scripts/pack-links.mjs). `distRoot` is read only by the default `ships`, so it is ignored
+ * when `ships` is given.
  */
-export function rewriteRepoLinks (body, { distFile, srcFile, ref, distRoot = DIST, repoRoot = REPO_ROOT }) {
+export function rewriteRepoLinks (body, { distFile, srcFile, ref, distRoot = DIST, repoRoot = REPO_ROOT, ships = (p) => p.startsWith(distRoot + path.sep) && fs.existsSync(p) }) {
   let fenced = false
   return body.split('\n').map((line) => {
     if (/^\s*(```|~~~)/.test(line)) fenced = !fenced
@@ -131,7 +139,7 @@ export function rewriteRepoLinks (body, { distFile, srcFile, ref, distRoot = DIS
     return line.replace(LINK_RE, (match, lead, target, hash = '') => {
       if (isExternal(target)) return match
       const inDist = path.resolve(path.dirname(distFile), target)
-      if (inDist.startsWith(distRoot + path.sep) && fs.existsSync(inDist)) return match
+      if (ships(inDist)) return match
       const inRepo = path.resolve(path.dirname(srcFile), target)
       const rel = path.relative(repoRoot, inRepo)
       if (rel.startsWith('..') || path.isAbsolute(rel) || !fs.existsSync(inRepo)) return match

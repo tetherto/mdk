@@ -13,6 +13,7 @@ plugin/mdk-plugin.json      # route manifest: id, handler, http.method + http.pa
 plugin/lib/client.js        # the app runtime's Kernel client, from @tetherto/mdk-gateway/plugin
 plugin/controllers/*.js     # one module per route: async (req) => result
 plugin/types.d.ts           # response types, shared by the controllers and the UI
+test/*.js                   # controller tests, run by `npm test`
 ```
 
 Controllers are CommonJS: the app runtime loads `.js` and `.cjs` from `plugin/`. To type them, keep each route's
@@ -55,6 +56,16 @@ and the route's purpose in an HTTP reference if you generate one; `mdk validate 
 No route is open: a caller needs an access token (`401` without one) and a
 `spec.rbac` rule for the route (`403` without one). So a route needs a rule in the
 stack's `mdk.yaml` as well as a handler here.
+
+## Test it
+
+`npm test` runs `test/` with Node's test runner: [`test/summary.js`](./test/summary.js) stands a fake Kernel
+client in for the one the app runtime provides, so a controller runs without a stack. `npm run lint` lints `plugin/`,
+`test/` and `ui-src/` with oxlint, and `npm run typecheck` checks the route types on both sides. `mdk validate app --path .`
+checks the manifest, the route table and the built UI's exports, and warns while [`mdk-app.yaml`](./mdk-app.yaml) still
+has the `com.example` placeholder id.
+
+The UI has no hot reload: `npm run dev:ui` rebuilds `ui/` on save, and a browser reload in `mdk run dashboard` shows it.
 
 ## Run it
 

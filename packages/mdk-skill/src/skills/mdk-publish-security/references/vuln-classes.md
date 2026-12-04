@@ -11,7 +11,7 @@ finding needs a concrete attacker, a reachable path and an impact.
 | --- | --- | --- | --- |
 | Gateway HTTP (Fastify routes, plugin routes, cached routes, static files, OAuth callback) | `mdk-gateway`, `mdk-core` (`startGateway`) | Any network peer that reaches the bind address; authenticated operators | Every route needs auth + schema validation + body/rate limits |
 | MCP tools (stdio / HTTP via `hono`) | `mdk-mcp` | The LLM driving the tools — and therefore anything that reaches its context (device names, logs, pool data) | Treat tool arguments as untrusted; write/command tools need explicit authorisation and must honour manifest `safety` flags |
-| HRPC / `@hyperswarm/rpc` over the DHT (Kernel ↔ Worker, client ↔ Kernel) | `mdk-kernel`, `mdk-client`, `mdk-worker`, `mdk-core`, all workers | Any DHT peer that knows/derives the public key, unless the whitelist rejects it | Check: public-key whitelist enforced *before* the handler runs, envelope validated, unknown actions rejected, payload size bounded |
+| HRPC / `@hyperswarm/rpc` over the DHT (Kernel ↔ Worker, client ↔ Kernel) | `mdk-kernel`, `mdk-client`, `mdk-worker`, `mdk-core`, all workers | Any DHT peer that knows/derives the public key, unless the allowlist rejects it | Check: public-key allowlist enforced *before* the handler runs, envelope validated, unknown actions rejected, payload size bounded |
 | Device / vendor responses (miner CGMiner API, Modbus/TCP registers, container HTTP APIs, pool REST APIs) | all `mdk-worker-*` (private today; review if one becomes publishable) | A compromised or spoofed device, a MITM on plain-http LAN traffic, the pool/vendor | Responses flow into telemetry, alerts, UI and MCP tool output — validate types and sizes, never `eval`/interpolate them |
 | Config files and env (`config/*.json`, `mdk.yaml`, env vars) | all | Local operator (trusted) but often copied from examples | Insecure *defaults* matter here: what happens when a field is missing |
 | CLI arguments and scaffold names | `mdk-cli` | The local user, or a script/agent invoking `mdk` | Names reach paths, `package.json`, shell hints |
@@ -28,7 +28,7 @@ For each, the MDK-specific questions to answer. Record **pass**, **issue** (with
 
 1. **Authentication/authorization bypass** — Can a route or RPC handler be reached
    with no token, an expired token, or a token for another role? Does the DHT
-   whitelist accept an empty list as "allow all"? Are there `skipAuth`/dev flags
+   allowlist accept an empty list as "allow all"? Are there `skipAuth`/dev flags
    that survive into production?
 2. **Missing authorization on API/RPC methods** — Enumerate every registered
    route, RPC `respond()` / action handler and MCP tool. Mark which check gates it.

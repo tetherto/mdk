@@ -1,4 +1,10 @@
-import { type AuthProvider, authStore, MdkFetchError, noAuth } from '@tetherto/mdk-ui-foundation'
+import {
+  type AuthProvider,
+  authStore,
+  gatewayRedirectAuth,
+  MdkFetchError,
+  noAuth,
+} from '@tetherto/mdk-ui-foundation'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
@@ -6,9 +12,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MdkProvider } from '@/provider/mdk-provider'
 import { useTokenPolling } from '../use-token-polling'
 
+/* The Gateway provider explicitly: it is the one that owns a `refresh`, and
+ * `MdkProvider` no longer hands it out by default — a bare provider captures
+ * no token from the URL and refreshes nothing. */
 const wrapperWithClient = (client: QueryClient) => {
+  const auth = gatewayRedirectAuth()
   const Wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    <QueryClientProvider client={client}>
+      <MdkProvider auth={auth} queryClient={client}>
+        {children}
+      </MdkProvider>
+    </QueryClientProvider>
   )
   return Wrapper
 }

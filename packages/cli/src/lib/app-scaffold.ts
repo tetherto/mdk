@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { checkoutRoot, UI_PACKAGES_BUILD, unbuiltPackages } from './checkout.js';
-import { installDeps, installScaffold, npmBin, npmNeedsShell } from './npm.js';
+import { installDeps, installScaffold, npmCommand, npmNeedsShell } from './npm.js';
 import { pkg as cliPkg } from './pkg.js';
 import { DIRS, fileSpec } from './project.js';
 import { NAME_RE, parseOrg } from './names.js';
@@ -19,6 +19,7 @@ import {
 import { toAppName } from './spec.js';
 import { findCatalogApp } from './catalog.js';
 import { grantApp, type GrantSummary } from './rbac.js';
+import { ID_PATTERN } from './app-package.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -26,10 +27,10 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const NAME_TOKEN = '__PLUGIN_NAME__';
 /** The `spec.apps[].name` (see `toAppName`). */
 const APP_TOKEN = '__PLUGIN_APP__';
-/** The `mdk-app.yaml` id (see `appManifestId`). */
-const ID_TOKEN = '__MANIFEST_ID__';
 /** The package name, scoped under `--org` when given. */
 const PACKAGE_TOKEN = '__PACKAGE_NAME__';
+/** The `mdk-app.yaml` id (see `appManifestId`). */
+const ID_TOKEN = '__APP_ID__';
 
 /**
  * Absolute path to the bundled app template (`templates/app`).
@@ -75,6 +76,7 @@ function uiDevDependencies(uiSrc: string): Record<string, string> {
     '@tanstack/react-query': '^5.59.0',
     '@types/react': '^19.2.14',
     '@vitejs/plugin-react': '^5.1.4',
+    oxlint: '^1.89.0',
     react: '^19.2.0',
     'react-dom': '^19.2.0',
     'react-router': '^8.3.0',
@@ -182,6 +184,7 @@ function writeStarterUi(appPath: string, name: string): void {
       dev: 'vite build --watch',
       typecheck: 'tsc --noEmit',
       'typecheck:plugin': 'tsc -p tsconfig.plugin.json',
+      lint: 'cd .. && oxlint plugin test ui-src',
     },
     devDependencies: uiDevDependencies(uiSrc),
   });
@@ -196,6 +199,8 @@ function writeStarterUi(appPath: string, name: string): void {
       'typecheck:plugin': 'npm --prefix ui-src run typecheck:plugin',
       // Both halves, so a route's shape change fails here whichever side drifts.
       typecheck: 'npm run typecheck:plugin && npm run typecheck:ui',
+      lint: 'npm --prefix ui-src run lint',
+      test: 'node --test',
     },
   });
 
@@ -215,7 +220,7 @@ function buildStarterUi(appPath: string): string | undefined {
   if (unbuilt) return unbuilt;
   const install = installDeps(join(appPath, 'ui-src'));
   if (!install.ok) return install.message;
-  const res = spawnSync(npmBin(), ['run', 'build:ui'], {
+  const res = spawnSync(...npmCommand(['run', 'build:ui']), {
     cwd: appPath,
     encoding: 'utf8',
     env: process.env,
@@ -242,6 +247,8 @@ export interface AppScaffoldOptions {
   flat?: boolean;
   /** npm scope/org for the generated package name (e.g. `demo` -> `@demo/<name>`). */
   org?: string;
+  /** Reverse-DNS `mdk-app.yaml` id (default: the `com.example.<name>` placeholder). */
+  id?: string;
   /** Overwrite the target if it already exists (default: false). */
   force?: boolean;
   /** Run `npm install` after scaffolding (default: true). */
@@ -334,6 +341,9 @@ export function createApp(opts: AppScaffoldOptions): AppScaffoldResult {
 
   const org = parseOrg(opts.org);
   if (!org.ok) return { ok: false, message: org.message };
+  if (opts.id !== undefined && !ID_PATTERN.test(opts.id)) {
+    return { ok: false, message: `Invalid app id "${opts.id}". Use a reverse-DNS id, e.g. io.tether.demo.` };
+  }
 
   const src = templateDir();
   if (!existsSync(src)) {
@@ -374,7 +384,7 @@ export function createApp(opts: AppScaffoldOptions): AppScaffoldResult {
       [NAME_TOKEN]: name,
       [APP_TOKEN]: appName,
       [PACKAGE_TOKEN]: packageName,
-      [ID_TOKEN]: appManifestId(appName, org.org),
+      [ID_TOKEN]: opts.id ?? appManifestId(appName, org.org),
     });
     updateJson(join(appPath, 'package.json'), { name: packageName, version: '0.1.0' });
     linkCheckoutBackend(join(appPath, 'package.json'));

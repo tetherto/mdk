@@ -17,8 +17,8 @@ is owned by `@tetherto/mdk-rbac` (`backend/core/rbac/lib/vocabulary.js`); this p
 
 A rule with `resourceNames` never matches an action that has no instance (`list`, `commands`, `actions`, `policy`,
 `identities`), so scope only `devices` and `workers`. Patterns are glob-like over the `/`-separated name: `*` matches
-everything, `miner/*` every miner, `miner/antminer/*` every Antminer, `powermeter/*` every power meter (the family
-identifier is `powermeter`).
+everything, `miner/*` every miner, `miner/antminer/*` every Antminer, `power-meter/*` every power meter (the family
+segment is the contract's `metadata.deviceFamily`, `power-meter`).
 
 ## Client method to rule
 
@@ -31,11 +31,14 @@ action, and the Kernel evaluates that action as one resource and verb for each i
 | `listWorkers()`          | `worker.list`           | `workers: list`, plus `workers: read` for a row's `rpcKey` | the worker, for `rpcKey` only |
 | `terminateWorker(id)`    | `worker.terminate`      | `workers: delete`    | the worker                             |
 | `getCapabilities(id)`    | `device.capabilities`   | `devices: read`      | the device                             |
+| `queryDevices(req)`      | `device.query`          | `devices: read`      | each device; a caller with no `devices: read` rule is refused, and a device it may not read is left out of the result |
 | `pullTelemetry(id, q)`   | `telemetry.pull`        | `devices: read`      | the device                             |
 | `pullSnapshot({ workers })`, `pullAggregate({ workers, ops })`, `pullWorkerQuery({ workers, type })` | `telemetry.pull` | `devices: read` | every device of each listed Worker |
 | `pullState(id)`          | `state.pull`            | `devices: read`      | the device                             |
 | `getCommandStatus(cid)`  | `command.status`        | `devices: read`      | the command's target device(s)         |
+| `getCommandStatusBatch(cids)` | `command.status-batch` | `devices: read` | every listed command's target device(s) |
 | `sendCommand(id, c, p)`  | `command.request`       | `devices: write`     | the device, or every device of a worker-scoped command |
+| `sendCommandBatch(ids, c, p)` | `command.request-batch` | `devices: write` | every listed device; one refused device refuses the batch |
 | `getCommandLog(q)`       | `command.log`           | `commands: read`     | none                                   |
 | `getAction`, `getActionsBatch`, `queryActions` | `action.get`, `action.get-batch`, `action.query` | `actions: read` | none |
 | `pushAction`, `pushActionsBatch`, `cancelActionsBatch` | `action.push`, `action.push-batch`, `action.cancel-batch` | `actions: write`, plus `devices: write` on every device the push resolves to | none for the push itself; the device check is per resolved device |
@@ -70,13 +73,13 @@ matches a request that names none. An app that registers devices needs an unscop
 which grants write access to every device the policy covers, so request it only where registration is genuinely part
 of the app. This is a current limitation: the Kernel knows the target Worker at push time, so a rule scoped to a
 Worker (`family/brand/worker`) can follow later; a rule scoped to a device id never can, because the id does not exist
-until the Worker has registered the device. Only a Worker on the `WorkerRuntime` store services serves `registerThing`;
-a `WorkerRuntimeV2` device list is fixed when it starts.
+until the Worker has registered the device. Only a Worker whose host injects its own `provisioning` store service serves
+`registerThing`: the device kit ships none, and no shipped Worker serves it, since each has a device list fixed when it starts.
 
-`scripts/derive-permissions.mjs` does not yet model this: it maps `pushAction` to `actions: write` alone, and advises
-scoping every derived `devices` rule with `resourceNames`. For a provisioning app, add the `devices: write` rule by
-hand, unscoped, and ignore that scoping advice for it. Under `--check --strict` the script reports the added rule as
-unused; that report is the limitation, not a finding.
+`scripts/derive-permissions.mjs` derives `devices: write` for every `pushAction` and `pushActionsBatch`. When the
+plugin also names `registerThing` (in the call, in a constant, or in a batch entry), it says to keep that rule
+unscoped instead of advising `resourceNames`. It cannot see an action the route reads from the request, so an app
+that pushes whatever action its caller names keeps `devices: write` unscoped by hand.
 
 A push that succeeds means the configuration is persisted. The device becomes operational on the next restart of its
 Worker, so an app must not treat a successful push as a live device.

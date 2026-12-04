@@ -119,6 +119,29 @@ export const TabsPage = (): JSX.Element => {
         </Tabs>
       </div>
 
+      {/* Tabs wider than their list scroll sideways */}
+      <div className="demo-section__tabs demo-section__mt-2xl">
+        <h3 className="demo-section__subtitle">More tabs than fit (scroll sideways)</h3>
+        <Tabs defaultValue="revenue">
+          <TabsList>
+            {[
+              'Revenue Summary',
+              'Hash Balance',
+              'Cost Summary',
+              'Energy Balance',
+              'Subsidy and Fees',
+              'Site Efficiency',
+              'Miner Snapshot',
+              'Cost Input',
+            ].map((label) => (
+              <TabsTrigger key={label} value={label === 'Revenue Summary' ? 'revenue' : label}>
+                {label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+      </div>
+
       {/* Example 3: Tabs with LazyTabWrapper */}
       <div className="demo-section__tabs demo-section__mt-2xl">
         <h3 className="demo-section__subtitle">Tabs with Lazy Loading</h3>

@@ -41,6 +41,19 @@ export const hexToRgba = (hex: string, opacity: number = 1): string => {
 export type RgbColor = { r: number; g: number; b: number }
 
 /**
+ * Whether {@link hexToRgb} can read a colour's channels: `#RGB` or `#RRGGBB`,
+ * with or without the `#`, and nothing else.
+ *
+ * It lives here, beside the parser, because it only has value while the two
+ * agree. Anywhere that decides "can I interpolate this palette?" must ask this
+ * rather than re-deriving the rule — a looser guess (`startsWith('#')`, say)
+ * waves through `#RRGGBBAA` and `#RGBA`, which are valid CSS and come back from
+ * `hexToRgb` as black.
+ */
+export const isParsableHex = (color: string): boolean =>
+  /^#?(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(color.trim())
+
+/**
  * Parse a hex color (`#RGB` / `#RRGGBB`, with or without `#`) into RGB
  * channels. Returns black for malformed input rather than throwing, so it is
  * safe to feed user-supplied palette values.
@@ -94,7 +107,11 @@ export const HEATMAP_FALLBACK_COLOR = '#000000'
  * @param value   the sample to colour
  * @param min     range floor (maps to `stops[0]`)
  * @param max     range ceiling (maps to the last stop)
- * @param stops   gradient colours low→high (defaults to {@link HEATMAP_GRADIENT})
+ * @param stops   gradient colours low→high as plain `#RRGGBB` (defaults to
+ *                {@link HEATMAP_GRADIENT}). Stops are parsed for their channels,
+ *                so anything else — `rgb(var(--token))`, `hsl(…)`, a named
+ *                colour — yields {@link HEATMAP_FALLBACK_COLOR} for every value
+ *                between the ends. Resolve a themed palette to hex first.
  */
 export const getHeatmapColor = (
   value: number,

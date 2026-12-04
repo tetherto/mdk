@@ -1,5 +1,7 @@
+import { COLOR } from '@primitives'
+import { MinerStatuses } from '@tetherto/mdk-ui-foundation'
 import { describe, expect, it } from 'vitest'
-import { CHART_EMPTY_DESCRIPTION, CHART_TITLES } from '../charts'
+import { CHART_EMPTY_DESCRIPTION, CHART_TITLES, MINER_STATUS_CHART_COLORS } from '../charts'
 
 describe('chart constants', () => {
   it('should have chart titles', () => {
@@ -18,5 +20,30 @@ describe('chart constants', () => {
 
   it('should have empty state description', () => {
     expect(CHART_EMPTY_DESCRIPTION).toBe('No data available at the moment')
+  })
+})
+
+describe('MINER_STATUS_CHART_COLORS', () => {
+  it("colours each status as the operations dashboard's charts do", () => {
+    expect(MINER_STATUS_CHART_COLORS).toEqual({
+      [MinerStatuses.MINING]: COLOR.STRONG_GREEN,
+      [MinerStatuses.ERROR]: COLOR.RED,
+      [MinerStatuses.OFFLINE]: COLOR.WHITE,
+      [MinerStatuses.SLEEPING]: COLOR.SLEEP_BLUE,
+      [MinerStatuses.MAINTENANCE]: COLOR.ORANGE_WARNING,
+      [MinerStatuses.NOT_MINING]: COLOR.GREY_IDLE,
+      [MinerStatuses.ALERT]: COLOR.YELLOW,
+    })
+  })
+
+  it('colours every status', () => {
+    expect(Object.keys(MINER_STATUS_CHART_COLORS).sort()).toEqual(
+      Object.values(MinerStatuses).sort(),
+    )
+  })
+
+  it('gives every status its own colour', () => {
+    const colors = Object.values(MINER_STATUS_CHART_COLORS)
+    expect(new Set(colors).size).toBe(colors.length)
   })
 })

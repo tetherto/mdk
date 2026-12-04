@@ -56,6 +56,7 @@ apps/fleet/
 │   ├── lib/client.js          # re-exports the app runtime's Kernel client
 │   ├── types.d.ts             # response types, shared with the UI
 │   └── controllers/summary.js # one module per route
+├── test/summary.js            # controller test, run by `npm test`, not published
 ├── ui-src/                    # UI source with its own package.json and Vite build, not published
 └── ui/index.js                # the built UI module, committed; a placeholder until `npm run build:ui`
 ```
@@ -67,8 +68,9 @@ apps/fleet/
 | `ui/`           | An ES module default-exporting `defineMdkApp({ id, displayName, routes, panels })`, built from `ui-src/` and committed | The dashboard shell, which mounts its pages and panels |
 | `package.json`  | The npm identity, and the `files` list that decides what ships in the tarball | npm, and `mdk add app` |
 
-[`mdk-app-demo`][demo-app] is a [shipped app][supported-apps] you can read end to end: its manifest, its route table, and
-one controller per route. It serves routes only, so the `ui/` half is the one part it does not show; `mdk create app`
+[`mdk-app-demo`][demo-app] is a small example app you can read end to end: its manifest, its route table, and
+one controller per route. It is not one of the [supported apps][supported-apps] `mdk onboard` offers, but
+`mdk add app github:tetherto/mdk-app-demo` still installs it. It serves routes only, so the `ui/` half is the one part it does not show; `mdk create app`
 scaffolds that.
 
 ## What's yours versus what's reused
@@ -92,7 +94,7 @@ A Worker Plugin is a separate thing you may also own: it integrates one device f
 - Understand [the integration model][integration-model]: what a Worker Plugin and an app each get to do
 - Understand [architecture][architecture]: how the pieces of a stack talk to each other
 - Understand the [MDK App Toolkit][app-toolkit]: the layers a UI or headless consumer builds on
-- [Build, publish, and install an app][app-guide] from an empty directory
+- [Build, publish, and install an app][build-an-app] from an empty repository
 - Look up [the terms in this page][glossary]
 
 ## Links
@@ -106,17 +108,20 @@ A Worker Plugin is a separate thing you may also own: it integrates one device f
 [app-guide]: ../guides/gateway/apps.md
 <!-- docs@tether.io: app-guide → guides/gateway/apps -->
 
+[build-an-app]: ../guides/apps/build-an-app.md
+<!-- docs@tether.io: build-an-app → guides/apps/build-an-app -->
+
 [glossary]: ../reference/glossary.md
 <!-- docs@tether.io: glossary → reference/glossary -->
 
-[supported-apps]: ../reference/supported-apps.md#availability
-<!-- docs@tether.io: supported-apps → reference/supported-apps#availability -->
+[supported-apps]: ../reference/apps/supported-apps.md#availability
+<!-- docs@tether.io: supported-apps → reference/apps/supported-apps#availability -->
 
 [demo-app]: https://github.com/tetherto/mdk-app-demo
 <!-- docs@tether.io: demo-app → https://github.com/tetherto/mdk-app-demo -->
 
 [mdk-client]: ../../backend/core/client/README.md
-<!-- docs@tether.io: mdk-client → https://github.com/tetherto/mdk/blob/main/backend/core/client/README.md -->
+<!-- docs@tether.io: mdk-client → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md -->
 
 [app-toolkit]: app-toolkit.md
-<!-- docs@tether.io: app-toolkit → https://github.com/tetherto/mdk/blob/main/docs/concepts/app-toolkit.md -->
+<!-- docs@tether.io: app-toolkit → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/app-toolkit.md -->

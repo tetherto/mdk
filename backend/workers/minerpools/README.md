@@ -1,6 +1,8 @@
 # Workers/minerpools
 
-Mining pool API Workers. These Workers connect to mining pool REST APIs and expose pool-level telemetry (hashrate, active workers, balance, earnings) through the MDK Protocol. This allows the fleet operator to correlate on-site device performance with pool-reported stats.
+Mining pool API Workers. These Workers connect to mining pool REST APIs and expose pool-level telemetry (hashrate,
+miners known to the pool, balance, and earnings) through the MDK Protocol. This allows the fleet operator to correlate
+on-site device performance with pool-reported stats.
 
 ## Packages
 
@@ -14,14 +16,16 @@ contract plugin, listed in [`external-workers.json`](../external-workers.json) a
 
 ## Common telemetry
 
-All pool Workers report:
+All pool Workers report these fields. Units follow the F2Pool Worker's
+[`mdk-contract.json`](./f2pool/mdk-contract.json). The Ocean Worker's `workers_online` declares no unit and counts only
+workers with non-zero recent hashrate, and its `estimated_earnings` is the estimate for the pool's next block, not a day.
 
-| Field                | Unit | Description                            |
-| -------------------- | ---- | -------------------------------------- |
-| `hashrate`           | TH/s | Pool-reported hashrate for the account |
-| `workers_online`     | —    | Number of active worker connections    |
-| `balance`            | BTC  | Current unpaid balance                 |
-| `estimated_earnings` | BTC  | Estimated daily earnings               |
+| Field                | Unit  | Description                            |
+| -------------------- | ----- | -------------------------------------- |
+| `hashrate`           | H/s   | Pool-reported hashrate for the account |
+| `workers_online`     | count | Miners currently known to the pool     |
+| `balance`            | BTC   | Current unpaid balance                 |
+| `estimated_earnings` | BTC   | Estimated daily earnings               |
 
 ## Notes on pool Workers
 

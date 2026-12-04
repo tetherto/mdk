@@ -16,7 +16,7 @@ By contributing, you agree that:
 - Contributions are provided **"AS IS"**, without warranty
 
 This document outlines the contribution workflow for the MDK repository, from setting up your development environment to
-submitting pull requests and participating in releases.
+submitting pull requests, and participating in releases.
 
 ## Table of contents
 
@@ -25,6 +25,7 @@ submitting pull requests and participating in releases.
 - [Monorepo structure](#monorepo-structure)
 - [Get started](#get-started)
 - [Development environment setup](#development-environment-setup)
+- [Dependencies and supply chain](#dependencies-and-supply-chain)
 - [Pull request workflow](#pull-request-workflow)
 - [PR review](#pr-review)
 - [Code standards](#code-standards)
@@ -40,12 +41,12 @@ Please follow the private disclosure instructions in [SECURITY.md][security].
 ## Release a Worker or app
 
 Ship your Worker or app from your own package or repository so other operators can add it to their sites.
-Publishing makes an integration available to install; catalogue listings are maintained separately.
+Publishing makes an integration available to install; catalog listings are maintained separately.
 
 ### Release your package
 
-| Integration | Prepare and verify | Distribution |
-| ----------- | ------------------ | ------------ |
+| Integration | Prepare and verify                        | Distribution                            |
+| ----------- | ----------------------------------------- | --------------------------------------- |
 | Worker | Follow [Worker development][integration-build-worker] and [integration testing][integration-test-worker] | Share your package or repository and its device configuration requirements |
 | App | Follow [app packaging and publishing][integration-publish-app] | Ship the manifests, controllers, and built UI described by the app guide |
 
@@ -56,9 +57,9 @@ The [CLI installation reference][integration-add-package] explains how operators
 
 Maintainers review a listing request against checks you can run yourself, in your own CI.
 
-| Integration    | Criterion                                                  | What it covers                                                     |
-| -------------- | ---------------------------------------------------------- | ------------------------------------------------------------------ |
-| Worker         | `mdk validate worker --path <dir> --smoke` exits `0`       | [Contract and mock-device checks][integration-worker-checks]       |
+| Integration    | Criterion                            | What it covers                            |
+| -------------- | ------------------------------------ | ----------------------------------------- |
+| Worker         | `mdk validate worker --path <dir> --smoke` exits `0` | [Contract and mock-device checks][integration-worker-checks]       |
 | App            | `mdk validate app --path <dir> --smoke --strict` exits `0` | [Manifest, permission, and route checks][integration-add-package]  |
 
 The criteria cover conformance only. A listing is not a security review of the package: an operator reviews a third-party Worker or
@@ -66,14 +67,14 @@ app before installing it, and the [`mdk-worker-security` and `mdk-app-security` 
 
 ### List a Worker
 
-Request a listing in the [supported Workers catalogue][integration-workers] by [opening an issue][integration-issues] with a link to your Worker contract,
-or propose an entry in the [external Worker registry][integration-worker-registry] via your own PR. The [catalogue maintenance process][integration-catalogue-process] defines the source fields and verification used for that listing.
+Request a listing in the [supported Workers catalog][integration-workers] by [opening an issue][integration-issues] with a link to your Worker contract,
+or propose an entry in the [external Worker registry][integration-worker-registry] via your own PR. The [catalog maintenance process][integration-catalog-process] defines the source fields and verification used for that listing.
 
 ### List an app
 
 Request a listing in the [supported apps reference][integration-apps] by [opening an issue][integration-issues],
 or propose an entry in that reference via your own PR. Include the app's package or repository, purpose, installation instructions,
-and requested permissions in either case. Maintainers review the proposed addition; publishing alone does not add a catalogue entry.
+and requested permissions in either case. Maintainers review the proposed addition; publishing alone does not add a catalog entry.
 
 ## Monorepo structure
 
@@ -104,7 +105,7 @@ with the dependency and needs no config file. Do not add a root-level lint/tscon
 
 Before contributing, ensure you have the following installed:
 
-- **Node.js** (version >=24)
+- **[Node.js][node]** [>=24][node-version]
 - **Git** (latest stable version)
 - **npm 11 [(< 12)][npm-version]**
 
@@ -160,6 +161,7 @@ Before submitting changes, run the checks relevant to your work from the reposit
 npm run test        # run tests
 npm run lint        # run linters
 npm run typecheck   # check types
+npm run check:deps  # check backend dependency pins, after a dependency change
 ```
 
 > [!IMPORTANT]
@@ -187,6 +189,127 @@ npm run dev
 ```
 
 The [UI contribution guide][ui-contributing] covers package-specific workflows.
+
+## Dependencies and supply chain
+
+Every third-party dependency is code that runs on an operator's site. A pull request that adds, removes, or updates one follows
+the rules in this section. Maintainers review dependency changes against them, and CI checks some of them.
+
+MDK's own workspace packages are outside these rules: the [release process][releasing] sets their versions.
+
+### Pin what you add
+
+| Dependency                 | Rule                                                                 |
+| -------------------------- | -------------------------------------------------------------------- |
+| Registry package: runtime `dependencies` of a `backend/` package | Give an exact version, such as `1.4.2`. `npm run check:deps` rejects a range here, and CI runs it on every pull request |
+| Registry package: anywhere else                                  | Give a bounded version or range, such as `1.4.2` or `^1.4.2`. Never use `latest`, `*`, or an open-ended range such as `>=1.0.0` |
+| Git or URL                 | Pin a full commit SHA. A branch or tag is not a pin |
+| Third-party GitHub Action  | Pin a full commit SHA and name the version in a trailing comment |
+
+These cases are exempt:
+
+- **`overrides` entries.** An override sets the version of a transitive dependency, so a floor such as `>=8.12.2` is deliberate
+  there: it keeps the fix while letting later releases through. Add one only when no direct dependency change can do the job,
+  and record why in [Root overrides](#root-overrides).
+- **Workflows and actions from this repository's own GitHub organization.** A shared workflow, such as the Vale prose lint, can
+  track a branch. The SHA rule covers code the organization does not control.
+
+Inside this repository and in CI, a version range in `package.json` is not the pin. The lockfile is: it records the exact
+version and integrity hash of every package, transitive ones included.
+
+The lockfile does not reach operators. npm leaves it out of a published package, so installing a published MDK package resolves
+dependencies from that package's `package.json`. That is why the runtime `dependencies` of a `backend/` package must be exact.
+
+### Root overrides
+
+`package.json` cannot carry comments, so the reason for each entry in the root `overrides` block is kept here. A pull request
+that adds, changes or removes an override updates this table in the same change.
+
+| Override           | Why                                | Drop when                               |
+| ------------------ | ---------------------------------- | --------------------------------------- |
+| `crypto-js`        | Stands in a local package, `examples/mvp-site/lib/mdk-crypto-lib`, for the registry one | |
+| `serialport`       | Stands in an empty package (`npm:noop`) for the registry one | |
+| `katex`            | Sets the version of a transitive dependency. `micromark-extension-math` asks for `^0.16.0`, and every 0.16 release is affected by GHSA-238p-pmpm-9mq7 | `micromark-extension-math` accepts a fixed `katex` |
+| `run-con` > `ini`  | Holds `ini` at `^6.0.0`. Its code matches 7.0.0, but its `engines` accept any Node 24, so a root install on Node below 24.15 does not warn | The root `engines.node` floor reaches `>=24.15` |
+
+### Commit the lockfile with the change
+
+Regenerate the lockfile in the same pull request, from the directory that owns it: the repository root for backend packages and
+tools, [`ui/`][ui-readme] for the UI workspace. A standalone example, such as `examples/mvp-site/ui/` or
+`examples/mdk-ui-shell-template/`, owns its own lockfile: regenerate it from that example's directory. To find the owner, walk up
+from the changed `package.json` to the nearest `package-lock.json`.
+
+```bash
+npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+```
+
+Keep the lockfile diff limited to the packages the pull request changes. Unrelated version changes hide the lines a reviewer
+needs to read, so revert them before you push.
+
+### Make the case for a new dependency
+
+A pull request that adds a dependency states the following in its description:
+
+- What the package does, and why existing code, an existing dependency, or the platform cannot do it
+- Its license
+- Who publishes it and how actively it is maintained
+- Whether it relies on an install script. Most CI jobs skip install scripts with `--ignore-scripts`, but the CLI package test and
+  end-to-end jobs run a plain `npm ci`, and `npm run setup` runs a plain `npm install` on a contributor's machine. An install
+  script therefore runs in CI and on developer machines.
+
+MDK is licensed under Apache-2.0, so a new dependency needs a license compatible with it. A permissive license, such as MIT, BSD,
+ISC, or Apache-2.0, is acceptable. A copyleft license, such as GPL, LGPL, or AGPL, or a package with no stated license, needs
+maintainer sign-off before the pull request merges. CI does not fail on a license, so the reviewer makes this call from the
+description.
+
+### Wait before adopting a fresh release
+
+Prefer a version that has been published for at least 3 days. Compromised releases are typically detected and removed within
+hours or days, so the wait keeps them out of the lockfile. The period matches common tooling defaults, such as
+the [npm release-age preset in Renovate][renovate-release-age].
+
+<details>
+<summary>Check a version's age</summary>
+
+List the publish date of every version:
+
+```bash
+npm view <package> time
+```
+
+</details>
+
+This is a recommendation, not a blocking rule, and nothing automated checks it. When a newer release is the better choice, such
+as one that fixes a security issue, say why in the pull request.
+
+The wait protects this repository's lockfiles only. As with [pinning](#pin-what-you-add), it does not reach an operator who
+installs a published MDK package.
+
+### What CI checks
+
+| Check                | Fails when                                                                 |
+| -------------------- | -------------------------------------------------------------------------- |
+| Lockfile consistency | A lockfile is out of sync with its `package.json`, or no lockfile covers a package |
+| Dependency review    | The pull request introduces a dependency with a known vulnerability of moderate severity or higher  |
+| Security audit       | An installed package has a known vulnerability of high or critical severity that is not allowlisted |
+| Dependency pins      | A `backend/` package's third-party runtime dependency is not an exact version or differs from another package's, or a backend package requires a module it does not declare or declares one it never requires. Run `npm run check:deps` locally; CI runs it as part of the release consistency check |
+
+The [CI workflow][ci-workflow] defines these checks. Dependency review and the release consistency check run on every pull
+request. The security audit runs only on a pull request, and only for some changed paths:
+
+| A pull request that changes                                    | Security audit     |
+| -------------------------------------------------------------- | ------------------ |
+| `ui/`                                                          | The UI workspace   |
+| `backend/core/` or `backend/workers/`                          | The root workspace |
+| A workflow, action, or script under `.github/`                 | Both               |
+| Only root files, such as the root `package.json` or lockfile   | Both               |
+| Only `backend/tests/`, `examples/`, or `packages/`, or a mix of these with root files | None |
+| Only documentation                                             | None               |
+
+When your change gets no audit, run `npm audit` yourself in the directory that owns the lockfile.
+
+The other rules in this section, such as pinning outside `backend/`, the release wait and the case for a new dependency, have no
+automated check, so reviewers apply them by reading the `package.json` and lockfile diffs.
 
 ## Pull request workflow
 
@@ -257,6 +380,7 @@ Before submitting your PR, ensure that:
 - [ ] Affected code builds using the [build instructions](#install-and-build)
 - [ ] Applicable tests, linting, and type checks pass using the [check instructions](#check-your-changes)
 - [ ] New features include tests
+- [ ] Dependency changes follow the [dependency rules](#dependencies-and-supply-chain), with the regenerated lockfile in the same PR
 - [ ] Behavior, config, API, or CLI changes either include their documentation in the same PR or check the `docs-required`  
 box in the PR template to request input from the docs maintainer
 > Where documentation is included, you may request a review round from a maintainer with `docs-review`.
@@ -362,22 +486,28 @@ Happy contributing, and thanks for helping improve MDK! 🚀
 <!-- docs@tether.io: external link — preserve URL -->
 
 [security]: SECURITY.md
-<!-- docs@tether.io: security → https://github.com/tetherto/mdk/blob/main/SECURITY.md -->
+<!-- docs@tether.io: security → https://github.com/tetherto/mdk/blob/v0.15.0/SECURITY.md -->
 
 [license]: LICENSE
-<!-- docs@tether.io: license → https://github.com/tetherto/mdk/blob/main/LICENSE -->
+<!-- docs@tether.io: license → https://github.com/tetherto/mdk/blob/v0.15.0/LICENSE -->
 
-[npm-version]: docs/reference/environment.md#why-npm-stays-below-12
-<!-- docs@tether.io: npm-version → reference/environment -->
+[node]: https://nodejs.org/
+<!-- docs@tether.io: external link — preserve URL -->
+
+[node-version]: docs/reference/setup/environment.md#nodejs-support
+<!-- docs@tether.io: node-version → reference/setup/environment#nodejs-support -->
+
+[npm-version]: docs/reference/setup/environment.md#why-npm-stays-below-12
+<!-- docs@tether.io: npm-version → reference/setup/environment -->
 
 [mdk-repo-git]: https://github.com/tetherto/mdk.git
 <!-- docs@tether.io: external link — preserve URL -->
 
 [releasing]: RELEASING.md
-<!-- docs@tether.io: releasing → https://github.com/tetherto/mdk/blob/main/RELEASING.md -->
+<!-- docs@tether.io: releasing → https://github.com/tetherto/mdk/blob/v0.15.0/RELEASING.md -->
 
 [gitmessage]: .gitmessage
-<!-- docs@tether.io: gitmessage → https://github.com/tetherto/mdk/blob/main/.gitmessage -->
+<!-- docs@tether.io: gitmessage → https://github.com/tetherto/mdk/blob/v0.15.0/.gitmessage -->
 
 [integration-build-worker]: docs/guides/workers/build-a-worker.md
 <!-- docs@tether.io: integration-build-worker → guides/workers/build-a-worker -->
@@ -385,53 +515,59 @@ Happy contributing, and thanks for helping improve MDK! 🚀
 [integration-test-worker]: docs/guides/workers/test-a-worker.md
 <!-- docs@tether.io: integration-test-worker → guides/workers/test-a-worker -->
 
-[integration-publish-app]: docs/guides/gateway/apps.md#publish-and-install-an-app
-<!-- docs@tether.io: integration-publish-app → guides/gateway/apps#publish-and-install-an-app -->
+[integration-publish-app]: docs/guides/apps/build-an-app.md#publish-the-package
+<!-- docs@tether.io: integration-publish-app → guides/apps/build-an-app#publish-the-package -->
 
 [integration-add-package]: packages/cli/README.md#adding-and-validating-apps-and-workers
-<!-- docs@tether.io: integration-add-package → https://github.com/tetherto/mdk/blob/main/packages/cli/README.md#adding-and-validating-apps-and-workers -->
+<!-- docs@tether.io: integration-add-package → https://github.com/tetherto/mdk/blob/v0.15.0/packages/cli/README.md#adding-and-validating-apps-and-workers -->
 
 [integration-worker-checks]: docs/guides/workers/test-a-worker.md#check-the-package
 <!-- docs@tether.io: integration-worker-checks → guides/workers/test-a-worker#check-the-package -->
 
 [integration-skill-suite]: packages/mdk-skill/README.md
-<!-- docs@tether.io: integration-skill-suite → https://github.com/tetherto/mdk/blob/main/packages/mdk-skill/README.md -->
+<!-- docs@tether.io: integration-skill-suite → https://github.com/tetherto/mdk/blob/v0.15.0/packages/mdk-skill/README.md -->
 
 [integration-workers]: backend/workers/docs/supported-workers.md
-<!-- docs@tether.io: integration-workers → https://github.com/tetherto/mdk/blob/main/backend/workers/docs/supported-workers.md -->
+<!-- docs@tether.io: integration-workers → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/supported-workers.md -->
 
 [integration-issues]: https://github.com/tetherto/mdk/issues
 <!-- docs@tether.io: integration-issues → https://github.com/tetherto/mdk/issues -->
 
 [integration-worker-registry]: backend/workers/external-workers.json
-<!-- docs@tether.io: integration-worker-registry → https://github.com/tetherto/mdk/blob/main/backend/workers/external-workers.json -->
+<!-- docs@tether.io: integration-worker-registry → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/external-workers.json -->
 
-[integration-catalogue-process]: docs/reference/maintainers/single-source-of-truth.md#supported-workers-catalogue
-<!-- docs@tether.io: integration-catalogue-process → https://github.com/tetherto/mdk/blob/main/docs/reference/maintainers/single-source-of-truth.md#supported-workers-catalogue -->
+[integration-catalog-process]: docs/reference/maintainers/single-source-of-truth.md#supported-workers-catalog
+<!-- docs@tether.io: integration-catalog-process → https://github.com/tetherto/mdk/blob/v0.15.0/docs/reference/maintainers/single-source-of-truth.md#supported-workers-catalog -->
 
-[integration-apps]: docs/reference/supported-apps.md
-<!-- docs@tether.io: integration-apps → reference/supported-apps -->
+[integration-apps]: docs/reference/apps/supported-apps.md
+<!-- docs@tether.io: integration-apps → reference/apps/supported-apps -->
 
 [docs-checks]: docs/reference/maintainers/linters.md
-<!-- docs@tether.io: docs-checks → https://github.com/tetherto/mdk/blob/main/docs/reference/maintainers/linters.md -->
+<!-- docs@tether.io: docs-checks → https://github.com/tetherto/mdk/blob/v0.15.0/docs/reference/maintainers/linters.md -->
 
 [ui-contributing]: ui/docs/CONTRIBUTING.md
-<!-- docs@tether.io: ui-contributing → https://github.com/tetherto/mdk/blob/main/ui/docs/CONTRIBUTING.md -->
+<!-- docs@tether.io: ui-contributing → https://github.com/tetherto/mdk/blob/v0.15.0/ui/docs/CONTRIBUTING.md -->
 
 [docs-readme]: docs/README.md
-<!-- docs@tether.io: docs-readme → https://github.com/tetherto/mdk/blob/main/docs/README.md -->
+<!-- docs@tether.io: docs-readme → https://github.com/tetherto/mdk/blob/v0.15.0/docs/README.md -->
 
 [ui-readme]: ui/README.md
-<!-- docs@tether.io: ui-readme → https://github.com/tetherto/mdk/blob/main/ui/README.md -->
+<!-- docs@tether.io: ui-readme → https://github.com/tetherto/mdk/blob/v0.15.0/ui/README.md -->
 
 [ui-foundation-store]: ui/packages/ui-foundation/src/store/index.ts
-<!-- docs@tether.io: ui-foundation-store → https://github.com/tetherto/mdk/blob/main/ui/packages/ui-foundation/src/store/index.ts -->
+<!-- docs@tether.io: ui-foundation-store → https://github.com/tetherto/mdk/blob/v0.15.0/ui/packages/ui-foundation/src/store/index.ts -->
 
 [ui-gitignore]: ui/.gitignore
-<!-- docs@tether.io: ui-gitignore → https://github.com/tetherto/mdk/blob/main/ui/.gitignore -->
+<!-- docs@tether.io: ui-gitignore → https://github.com/tetherto/mdk/blob/v0.15.0/ui/.gitignore -->
 
 [ui-oxlint]: ui/.oxlintrc.json
-<!-- docs@tether.io: ui-oxlint → https://github.com/tetherto/mdk/blob/main/ui/.oxlintrc.json -->
+<!-- docs@tether.io: ui-oxlint → https://github.com/tetherto/mdk/blob/v0.15.0/ui/.oxlintrc.json -->
 
 [ui-tsconfig]: ui/tsconfig.base.json
-<!-- docs@tether.io: ui-tsconfig → https://github.com/tetherto/mdk/blob/main/ui/tsconfig.base.json -->
+<!-- docs@tether.io: ui-tsconfig → https://github.com/tetherto/mdk/blob/v0.15.0/ui/tsconfig.base.json -->
+
+[ci-workflow]: .github/workflows/ci.yml
+<!-- docs@tether.io: ci-workflow → https://github.com/tetherto/mdk/blob/v0.15.0/.github/workflows/ci.yml -->
+
+[renovate-release-age]: https://docs.renovatebot.com/presets-security/#securityminimumreleaseagenpm
+<!-- docs@tether.io: external link — preserve URL -->

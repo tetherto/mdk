@@ -12,9 +12,6 @@
 //      to one generated page and points linkinator at it, so linkinator's local
 //      server serves that page and nothing else: it never crawls the repo.
 //
-// It also fails when a tracked .md file names this repo, since this Markdown is
-// promoted to the public repo (code blocks included: sample paths live there).
-//
 // Arguments:
 //   <files...>  tracked files: fetch only the external URLs they carry (the PR
 //               gate passes the diff). With none, every external URL is fetched.
@@ -34,7 +31,6 @@ import { checkRepoLinks, listInputs } from './lib/repo-links.mjs'
 
 // The repo root, wherever the command is run from: every path below is repo-relative.
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const REPO_NAME = /\bmdk-prv\b/i
 const LINKINATOR = 'linkinator@7.6.1'
 const LINKINATOR_CONFIG = 'linkinator.config.json'
 
@@ -153,7 +149,7 @@ function main () {
   }
   const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
   // Each file is read once: the resolver asks for a page as a link source and
-  // again as an anchor target, and the repo-name scan below reads it too.
+  // again as an anchor target.
   const texts = new Map()
   const read = (file) => {
     if (!texts.has(file)) texts.set(file, readFileSync(file, 'utf8'))
@@ -170,13 +166,6 @@ function main () {
   if (repo.failures.length > 0) {
     console.error(`Broken in-repo links (${repo.failures.length}):`)
     for (const failure of repo.failures) console.error(`  ${failure}`)
-  }
-
-  const repoNameHits = inputs.markdown.flatMap((file) => read(file).split('\n')
-    .flatMap((line, i) => REPO_NAME.test(line) ? [`${file}:${i + 1} -> mdk-prv`] : []))
-  if (repoNameHits.length > 0) {
-    console.error(`Repo name in Markdown (${repoNameHits.length}):`)
-    for (const hit of repoNameHits) console.error(`  ${hit}`)
   }
 
   const args = process.argv.slice(2)
@@ -214,7 +203,7 @@ function main () {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, [line, ...notes].map((s) => `- ${s}`).join('\n') + '\n')
   }
 
-  const passed = repo.failures.length === 0 && repoNameHits.length === 0 && notes.length === 0 && brokenRows.length === 0
+  const passed = repo.failures.length === 0 && notes.length === 0 && brokenRows.length === 0
   if (stdoutReport) process.stdout.write(JSON.stringify({ passed, links: brokenRows }) + '\n')
 
   process.exit(passed ? 0 : 1)

@@ -1,5 +1,6 @@
 'use strict'
 
+const fs = require('fs')
 const path = require('path')
 const debug = require('debug')('mdk:worker:plugin-loader')
 
@@ -66,7 +67,7 @@ function _loadSection (contract, dir, section, load) {
       throw new Error(`ERR_PLUGIN_HANDLER_MISSING: ${section}.${entry.name}`)
     }
 
-    const file = path.resolve(dir, entry.handler)
+    const file = _confinedHandler(dir, entry.handler, `${section}.${entry.name}`)
     let fn
     try {
       fn = load(file, { section, name: entry.name })
@@ -81,6 +82,38 @@ function _loadSection (contract, dir, section, load) {
     debug('loaded %s handler %s from %s', section, entry.name, entry.handler)
   }
   return loaded
+}
+
+/**
+ * The absolute path of a contract `handler`, refused unless it stays inside
+ * the plugin directory: no `..` or absolute path out of it, nothing under
+ * its node_modules, and, once resolved, no symlink pointing outside it. A
+ * handler from elsewhere would be loaded outside the plugin's per-device
+ * module registry (module-context.js) and from code the contract's package
+ * does not ship.
+ */
+function _confinedHandler (dir, handler, where) {
+  const root = path.resolve(dir)
+  const file = path.resolve(root, handler)
+  const rel = path.relative(root, file)
+  if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel) || rel.split(path.sep).includes('node_modules')) {
+    throw new Error(`ERR_PLUGIN_HANDLER_OUTSIDE_PLUGIN: ${where}: ${handler}`)
+  }
+
+  // The file may not resolve yet (a missing handler is reported by the loader
+  // below); when it does, its real path must still be inside the real root.
+  let resolved
+  try {
+    resolved = fs.realpathSync(require.resolve(file))
+  } catch {
+    return file
+  }
+  const realRoot = fs.realpathSync(root)
+  const realRel = path.relative(realRoot, resolved)
+  if (!realRel || realRel.startsWith(`..${path.sep}`) || path.isAbsolute(realRel) || realRel.split(path.sep).includes('node_modules')) {
+    throw new Error(`ERR_PLUGIN_HANDLER_OUTSIDE_PLUGIN: ${where}: ${handler} resolves outside the plugin`)
+  }
+  return file
 }
 
 function _stripHandlers (contract) {

@@ -2,34 +2,13 @@
 
 const fs = require('fs')
 const path = require('path')
-const { MDK_ROOT, LIB_TYPES } = require('./constants')
+const { MDK_ROOT } = require('./constants')
 
-// The gateway worker is package code: resolved by name, never by its
-// position in a checkout.
-const gatewayPackageDir = () => path.dirname(require.resolve('@tetherto/mdk-gateway/package.json'))
-
-const thingConfigSources = (localPackages) => [
-  {
-    destDir: 'types/AvalonMinerManagerA1346/config',
-    srcDirs: [path.join(localPackages, LIB_TYPES.AVALON, 'config')]
-  },
-  {
-    destDir: 'types/BitdeerManagerD40M56/config',
-    srcDirs: [path.join(localPackages, LIB_TYPES.BITDEER, 'config')]
-  },
-  {
-    destDir: 'types/AnstspaceManagerHK3/config',
-    srcDirs: [path.join(localPackages, LIB_TYPES.ANTSPACE, 'config')]
-  },
-  {
-    destDir: 'types/B23PowerMeterManager/config',
-    srcDirs: [path.join(localPackages, LIB_TYPES.ABB, 'config')]
-  },
-  {
-    destDir: 'types/TempSenecaSensorManager/config',
-    srcDirs: [path.join(localPackages, LIB_TYPES.SENECA, 'config')]
-  }
-]
+// Kernel and gateway configs are package code: resolved by name, never by
+// their position in a checkout, so this works from an npm install too.
+const packageDir = (name) => path.dirname(require.resolve(`${name}/package.json`))
+const gatewayPackageDir = () => packageDir('@tetherto/mdk-gateway')
+const kernelPackageDir = () => packageDir('@tetherto/mdk-kernel')
 
 // Points the tmp tree's worker stub at the installed @tetherto/mdk-gateway
 // worker, relative to <root>/<MDK_ROOT>/workers (in the monorepo the
@@ -45,11 +24,6 @@ const TEMPLATE = {
   dirs: [
     'config/facs',
     'db',
-    'types/AvalonMinerManagerA1346/config',
-    'types/BitdeerManagerD40M56/config',
-    'types/AnstspaceManagerHK3/config',
-    'types/B23PowerMeterManager/config',
-    'types/TempSenecaSensorManager/config',
     'workers'
   ],
   files: {
@@ -65,84 +39,50 @@ const resolveSource = (dir, filename) => {
   return null
 }
 
-const ensureThingConfigs = (rootStoreDir, localPackages) => {
-  for (const { destDir, srcDirs } of thingConfigSources(localPackages)) {
-    const configDir = path.join(rootStoreDir, destDir)
-    fs.mkdirSync(configDir, { recursive: true })
-    const dest = path.join(configDir, 'base.thing.json')
-    if (!fs.existsSync(dest)) {
-      const src = (srcDirs || []).reduce((found, dir) => {
-        if (found) return found
-        return resolveSource(dir, 'base.thing.json')
-      }, null)
-      if (src) fs.copyFileSync(src, dest)
-    }
+// Copy every `<name>.example` in srcDir to destDir/<name> unless it exists.
+const copyExamples = (srcDir, destDir) => {
+  if (!fs.existsSync(srcDir)) return
+  for (const entry of fs.readdirSync(srcDir)) {
+    if (!entry.endsWith('.example')) continue
+    const dest = path.join(destDir, entry.slice(0, -'.example'.length))
+    if (!fs.existsSync(dest)) fs.copyFileSync(path.join(srcDir, entry), dest)
   }
 }
 
 /**
- * Seeds the `<root>/tmp` config tree from the MDK monorepo's example configs.
+ * Seeds the `<root>/tmp` config tree from the example configs shipped in the
+ * installed @tetherto/mdk-kernel and @tetherto/mdk-gateway packages. Existing
+ * files are left untouched.
  *
- * opts.sources  MDK monorepo checkout to read configs from (the dir holding
- *               `backend/core/kernel`, `backend/core/gateway`, ...). Required:
- *               it is never guessed from this package's location.
- * opts.root     where the `tmp` tree is created (default: opts.sources).
+ * opts.root     where the `tmp` tree is created. Required.
+ * opts.sources  accepted as the default for opts.root (older callers passed
+ *               the MDK checkout here).
  */
 module.exports = (opts = {}) => {
-  if (typeof opts.sources !== 'string' || !opts.sources.trim()) {
-    throw new Error(
-      'ERR_MDK_INIT_SOURCES_REQUIRED: initialize() needs opts.sources — the MDK monorepo checkout to seed config from'
-    )
+  const base = opts.root || opts.sources
+  if (typeof base !== 'string' || !base.trim()) {
+    throw new Error('ERR_MDK_INIT_ROOT_REQUIRED: initialize() needs opts.root — where the config tree is created')
   }
-  const sources = path.resolve(opts.sources)
-  const localPackages = path.join(sources, 'backend')
-  const orkConfDir = path.join(localPackages, LIB_TYPES.Kernel, 'config')
-  const gatewayConfigsDir = path.join(localPackages, LIB_TYPES.GATEWAY, 'config', 'facs')
-  if (!fs.existsSync(orkConfDir) || !fs.existsSync(gatewayConfigsDir)) {
-    throw new Error(
-      `ERR_MDK_INIT_SOURCES_NOT_FOUND: no MDK monorepo configs under ${sources} — ` +
-      'initialize() seeds from a source checkout; pass opts.sources pointing at one'
-    )
-  }
-  const rootStoreDir = path.join(path.resolve(opts.root || sources), MDK_ROOT)
+  const rootStoreDir = path.join(path.resolve(base), MDK_ROOT)
 
   for (const dir of TEMPLATE.dirs) {
     fs.mkdirSync(path.join(rootStoreDir, dir), { recursive: true })
   }
 
+  const gatewayConfigDir = path.join(gatewayPackageDir(), 'config')
   const commonDest = path.join(rootStoreDir, 'config', 'common.json')
   if (!fs.existsSync(commonDest)) {
-    const src = resolveSource(path.join(localPackages, LIB_TYPES.GATEWAY, 'config'), 'common.json')
+    const src = resolveSource(gatewayConfigDir, 'common.json')
     if (src) fs.copyFileSync(src, commonDest)
   }
 
-  for (const entry of fs.readdirSync(orkConfDir)) {
-    if (!entry.endsWith('.example')) continue
-    const filename = entry.slice(0, -'.example'.length)
-    const dest = path.join(rootStoreDir, 'config', filename)
-    if (!fs.existsSync(dest)) {
-      fs.copyFileSync(path.join(orkConfDir, entry), dest)
-    }
-  }
-
-  for (const entry of fs.readdirSync(gatewayConfigsDir)) {
-    if (!entry.endsWith('.example')) continue
-    const filename = entry.slice(0, -'.example'.length)
-    const dest = path.join(rootStoreDir, 'config', 'facs', filename)
-    if (!fs.existsSync(dest)) {
-      fs.copyFileSync(path.join(gatewayConfigsDir, entry), dest)
-    }
-  }
+  copyExamples(path.join(kernelPackageDir(), 'config'), path.join(rootStoreDir, 'config'))
+  copyExamples(path.join(gatewayConfigDir, 'facs'), path.join(rootStoreDir, 'config', 'facs'))
 
   for (const [relPath, content] of Object.entries(TEMPLATE.files)) {
     const filePath = path.join(rootStoreDir, relPath)
     if (!fs.existsSync(filePath)) {
       fs.writeFileSync(filePath, typeof content === 'function' ? content(rootStoreDir) : content, 'utf8')
-      continue
     }
-  }
-
-  if (fs.existsSync(rootStoreDir)) {
-    ensureThingConfigs(rootStoreDir, localPackages)
   }
 }

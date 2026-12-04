@@ -15,7 +15,7 @@ list of `<Toast>` elements.
 | `description` | Optional | `string` | - | Body text |
 | `duration` | Optional | `number` | - | Auto-dismiss after N ms |
 | `icon` | Optional | `React.JSX.Element` | - | Override the default variant icon |
-| `onOpenChange` | Optional | `((open: boolean) => void)` | - | Open-state change handler |
+| `onOpenChange` | Optional | `(open: boolean) => void` | - | Open-state change handler |
 | `open` | Optional | `boolean` | - | Controlled open state |
 | `variant` | Optional | `"success" \| "info" \| "warning" \| "error"` | `"info"` | Determines the icon and accent |
 

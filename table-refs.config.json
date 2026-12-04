@@ -3,50 +3,145 @@
   "skipIdentifiers": [
     {
       "file": "backend/core/app-runtime/README.md",
-      "identifier": "ERR_PLUGIN_"
-    },
-    {
-      "file": "backend/core/app-runtime/README.md",
       "identifier": "ERR_PLUGIN_MANIFEST_TYPE"
     },
     {
-      "file": "backend/core/kernel/README.md",
+      "file": "backend/core/mdk-worker/README.md",
+      "identifier": "ERR_QUERY_OFFSET_INVALID"
+    },
+    {
+      "file": "backend/core/mdk-worker/README.md",
+      "identifier": "ERR_QUERY_LIMIT_INVALID"
+    },
+    {
+      "file": "backend/core/mdk-worker/README.md",
+      "identifier": "ERR_LOG_START_INVALID"
+    },
+    {
+      "file": "backend/core/mdk-worker/README.md",
+      "identifier": "ERR_LOG_END_INVALID"
+    },
+    {
+      "file": "backend/core/mdk-worker/README.md",
+      "identifier": "ERR_CONTRACT_ENUM"
+    },
+    {
+      "file": "backend/core/mdk-worker/README.md",
+      "identifier": "ERR_CONTRACT_MINIMUM"
+    },
+    {
+      "file": "backend/core/mdk-worker/README.md",
+      "identifier": "ERR_CONTRACT_REQUIRED"
+    },
+    {
+      "file": "backend/core/mdk-worker/README.md",
+      "identifier": "ERR_CONTRACT_TYPE"
+    },
+    {
+      "file": "backend/core/mdk-worker/README.md",
+      "identifier": "ERR_CONTRACT_UNEXPECTED"
+    },
+    {
+      "file": "backend/core/protocol/README.md",
       "identifier": "ERR_PAYLOAD_BATCH_ACTIONS_TOO_MANY"
     },
     {
-      "file": "backend/core/kernel/README.md",
+      "file": "backend/core/protocol/README.md",
       "identifier": "ERR_PAYLOAD_CALLS_TOO_MANY"
     },
     {
-      "file": "backend/core/kernel/README.md",
+      "file": "backend/core/protocol/README.md",
       "identifier": "ERR_PAYLOAD_DEVICES_TOO_MANY"
     },
     {
-      "file": "backend/core/kernel/README.md",
+      "file": "backend/core/protocol/README.md",
       "identifier": "ERR_PAYLOAD_QUERIES_TOO_MANY"
     },
     {
-      "file": "backend/core/kernel/README.md",
+      "file": "backend/core/protocol/README.md",
       "identifier": "ERR_PAYLOAD_TARGETS_TOO_MANY"
     },
     {
-      "file": "backend/core/kernel/README.md",
+      "file": "backend/core/protocol/README.md",
       "identifier": "ERR_PAYLOAD_START_INVALID"
     },
     {
-      "file": "backend/core/kernel/README.md",
+      "file": "backend/core/protocol/README.md",
       "identifier": "ERR_PAYLOAD_END_INVALID"
+    },
+    {
+      "file": "backend/core/protocol/README.md",
+      "identifier": "ERR_PAYLOAD_COMMAND_IDS_TOO_MANY"
+    },
+    {
+      "file": "backend/core/protocol/README.md",
+      "identifier": "ERR_PAYLOAD_COMMAND_ID_DUPLICATE"
+    },
+    {
+      "file": "backend/core/protocol/README.md",
+      "identifier": "ERR_PAYLOAD_WORKER_IDS_TOO_MANY"
+    },
+    {
+      "file": "backend/core/protocol/README.md",
+      "identifier": "ERR_PAYLOAD_WORKER_ID_DUPLICATE"
+    },
+    {
+      "file": "backend/core/protocol/README.md",
+      "identifier": "ERR_PAYLOAD_COMMAND_ID_INVALID"
+    },
+    {
+      "file": "backend/core/protocol/README.md",
+      "identifier": "ERR_PAYLOAD_DEVICE_IDS_TOO_MANY"
+    },
+    {
+      "file": "backend/core/protocol/README.md",
+      "identifier": "ERR_PAYLOAD_DEVICE_ID_DUPLICATE"
+    },
+    {
+      "file": "backend/core/protocol/README.md",
+      "identifier": "ERR_PAYLOAD_DEVICE_ID_INVALID"
+    },
+    {
+      "file": "backend/core/protocol/README.md",
+      "identifier": "ERR_PAYLOAD_IDS_TOO_MANY"
+    },
+    {
+      "file": "backend/workers/containers/bitdeer/README.md",
+      "identifier": "ERR_SWITCH_*_INVALID"
+    },
+    {
+      "file": "backend/workers/minerpools/f2pool/README.md",
+      "identifier": "ERR_DATA_FETCH"
     }
   ],
   "_skip_notes": {
-    "backend/core/app-runtime/README.md::ERR_PLUGIN_": "The `ERR_PLUGIN_*` wildcard row in Errors at startup; each code it stands for is itemised, and checked, in Route table load errors on the same page.",
     "backend/core/app-runtime/README.md::ERR_PLUGIN_MANIFEST_TYPE": "validateRouteTable builds its finding codes from the prefix `ERR_PLUGIN_MANIFEST` plus the schema keyword (route-table-validator.js, codePrefix), so the full code never appears as a literal in source.",
-    "backend/core/kernel/README.md::ERR_PAYLOAD_BATCH_ACTIONS_TOO_MANY": "tooLong() in protocol/schemas.js builds the code from the template `ERR_PAYLOAD_${name}_TOO_MANY`, called with name 'BATCH_ACTIONS', so the full code never appears as a literal in source.",
-    "backend/core/kernel/README.md::ERR_PAYLOAD_CALLS_TOO_MANY": "tooLong() in protocol/schemas.js builds the code from the template `ERR_PAYLOAD_${name}_TOO_MANY`, called with name 'CALLS', so the full code never appears as a literal in source.",
-    "backend/core/kernel/README.md::ERR_PAYLOAD_DEVICES_TOO_MANY": "tooLong() in protocol/schemas.js builds the code from the template `ERR_PAYLOAD_${name}_TOO_MANY`, called with name 'DEVICES', so the full code never appears as a literal in source.",
-    "backend/core/kernel/README.md::ERR_PAYLOAD_QUERIES_TOO_MANY": "tooLong() in protocol/schemas.js builds the code from the template `ERR_PAYLOAD_${name}_TOO_MANY`, called with name 'QUERIES', so the full code never appears as a literal in source.",
-    "backend/core/kernel/README.md::ERR_PAYLOAD_TARGETS_TOO_MANY": "tooLong() in protocol/schemas.js builds the code from the template `ERR_PAYLOAD_${name}_TOO_MANY`, called with name 'TARGETS', so the full code never appears as a literal in source.",
-    "backend/core/kernel/README.md::ERR_PAYLOAD_START_INVALID": "validateCommandLog in protocol/schemas.js builds the code from the template `ERR_PAYLOAD_${name.toUpperCase()}_INVALID` over ['start', 'end'], so the full code never appears as a literal in source.",
-    "backend/core/kernel/README.md::ERR_PAYLOAD_END_INVALID": "validateCommandLog in protocol/schemas.js builds the code from the template `ERR_PAYLOAD_${name.toUpperCase()}_INVALID` over ['start', 'end'], so the full code never appears as a literal in source."
+    "backend/core/mdk-worker/README.md::ERR_QUERY_OFFSET_INVALID": "_toNonNegInt() in lib/kit/utils.js builds the code from the template `ERR_QUERY_${name}_INVALID`, called with name 'OFFSET', so the full code never appears as a literal in source.",
+    "backend/core/mdk-worker/README.md::ERR_QUERY_LIMIT_INVALID": "_toNonNegInt() in lib/kit/utils.js builds the code from the template `ERR_QUERY_${name}_INVALID`, called with name 'LIMIT', so the full code never appears as a literal in source.",
+    "backend/core/mdk-worker/README.md::ERR_LOG_START_INVALID": "_sanitizeRange() in lib/kit/services/log-history.service.js builds the code from the template `ERR_LOG_${k.toUpperCase()}_INVALID` over ['start', 'end'], so the full code never appears as a literal in source.",
+    "backend/core/mdk-worker/README.md::ERR_LOG_END_INVALID": "_sanitizeRange() in lib/kit/services/log-history.service.js builds the code from the template `ERR_LOG_${k.toUpperCase()}_INVALID` over ['start', 'end'], so the full code never appears as a literal in source.",
+    "backend/core/mdk-worker/README.md::ERR_CONTRACT_ENUM": "_push() in lib/schema-subset.js builds the code from the template `${out.prefix}_${code}`, with code 'ENUM'; validateSubset() sets the default prefix 'ERR_CONTRACT', which its only caller (contract-validator.js) uses, so the full code never appears as a literal in source.",
+    "backend/core/mdk-worker/README.md::ERR_CONTRACT_MINIMUM": "_push() in lib/schema-subset.js builds the code from the template `${out.prefix}_${code}`, with code 'MINIMUM'; validateSubset() sets the default prefix 'ERR_CONTRACT', which its only caller (contract-validator.js) uses, so the full code never appears as a literal in source.",
+    "backend/core/mdk-worker/README.md::ERR_CONTRACT_REQUIRED": "_push() in lib/schema-subset.js builds the code from the template `${out.prefix}_${code}`, with code 'REQUIRED'; validateSubset() sets the default prefix 'ERR_CONTRACT', which its only caller (contract-validator.js) uses, so the full code never appears as a literal in source.",
+    "backend/core/mdk-worker/README.md::ERR_CONTRACT_TYPE": "_push() in lib/schema-subset.js builds the code from the template `${out.prefix}_${code}`, with code 'TYPE'; validateSubset() sets the default prefix 'ERR_CONTRACT', which its only caller (contract-validator.js) uses, so the full code never appears as a literal in source.",
+    "backend/core/mdk-worker/README.md::ERR_CONTRACT_UNEXPECTED": "_push() in lib/schema-subset.js builds the code from the template `${out.prefix}_${code}`, with code 'UNEXPECTED'; validateSubset() sets the default prefix 'ERR_CONTRACT', which its only caller (contract-validator.js) uses, so the full code never appears as a literal in source.",
+    "backend/core/protocol/README.md::ERR_PAYLOAD_BATCH_ACTIONS_TOO_MANY": "tooLong() in protocol/schemas.js builds the code from the template `ERR_PAYLOAD_${name}_TOO_MANY`, called with name 'BATCH_ACTIONS', so the full code never appears as a literal in source.",
+    "backend/core/protocol/README.md::ERR_PAYLOAD_CALLS_TOO_MANY": "tooLong() in protocol/schemas.js builds the code from the template `ERR_PAYLOAD_${name}_TOO_MANY`, called with name 'CALLS', so the full code never appears as a literal in source.",
+    "backend/core/protocol/README.md::ERR_PAYLOAD_DEVICES_TOO_MANY": "tooLong() in protocol/schemas.js builds the code from the template `ERR_PAYLOAD_${name}_TOO_MANY`, called with name 'DEVICES', so the full code never appears as a literal in source.",
+    "backend/core/protocol/README.md::ERR_PAYLOAD_QUERIES_TOO_MANY": "tooLong() in protocol/schemas.js builds the code from the template `ERR_PAYLOAD_${name}_TOO_MANY`, called with name 'QUERIES', so the full code never appears as a literal in source.",
+    "backend/core/protocol/README.md::ERR_PAYLOAD_TARGETS_TOO_MANY": "tooLong() in protocol/schemas.js builds the code from the template `ERR_PAYLOAD_${name}_TOO_MANY`, called with name 'TARGETS', so the full code never appears as a literal in source.",
+    "backend/core/protocol/README.md::ERR_PAYLOAD_START_INVALID": "validateCommandLog in protocol/schemas.js builds the code from the template `ERR_PAYLOAD_${name.toUpperCase()}_INVALID` over ['start', 'end'], so the full code never appears as a literal in source.",
+    "backend/core/protocol/README.md::ERR_PAYLOAD_END_INVALID": "validateCommandLog in protocol/schemas.js builds the code from the template `ERR_PAYLOAD_${name.toUpperCase()}_INVALID` over ['start', 'end'], so the full code never appears as a literal in source.",
+    "backend/core/protocol/README.md::ERR_PAYLOAD_COMMAND_IDS_TOO_MANY": "distinctIds() in protocol/schemas.js, called with name 'COMMAND_ID' for commandIds, passes `${name}S` to tooLong(), which builds `ERR_PAYLOAD_${name}_TOO_MANY`, so the full code never appears as a literal in source.",
+    "backend/core/protocol/README.md::ERR_PAYLOAD_COMMAND_ID_DUPLICATE": "distinctIds() in protocol/schemas.js builds the code from the template `ERR_PAYLOAD_${name}_DUPLICATE`, called with name 'COMMAND_ID' for commandIds, so the full code never appears as a literal in source.",
+    "backend/core/protocol/README.md::ERR_PAYLOAD_WORKER_IDS_TOO_MANY": "distinctIds() in protocol/schemas.js, called with name 'WORKER_ID' for a telemetry.pull query.workers, passes `${name}S` to tooLong(), which builds `ERR_PAYLOAD_${name}_TOO_MANY`, so the full code never appears as a literal in source.",
+    "backend/core/protocol/README.md::ERR_PAYLOAD_WORKER_ID_DUPLICATE": "distinctIds() in protocol/schemas.js builds the code from the template `ERR_PAYLOAD_${name}_DUPLICATE`, called with name 'WORKER_ID' for a telemetry.pull query.workers, so the full code never appears as a literal in source.",
+    "backend/core/protocol/README.md::ERR_PAYLOAD_COMMAND_ID_INVALID": "distinctIds() in protocol/schemas.js builds the code from the template `ERR_PAYLOAD_${name}_INVALID`, called with name 'COMMAND_ID' for commandIds, so the full code never appears as a literal in source.",
+    "backend/core/protocol/README.md::ERR_PAYLOAD_DEVICE_IDS_TOO_MANY": "distinctIds() in protocol/schemas.js, called with name 'DEVICE_ID' for deviceIds, passes `${name}S` to tooLong(), which builds `ERR_PAYLOAD_${name}_TOO_MANY`, so the full code never appears as a literal in source.",
+    "backend/core/protocol/README.md::ERR_PAYLOAD_DEVICE_ID_DUPLICATE": "distinctIds() in protocol/schemas.js builds the code from the template `ERR_PAYLOAD_${name}_DUPLICATE`, called with name 'DEVICE_ID' for deviceIds, so the full code never appears as a literal in source.",
+    "backend/core/protocol/README.md::ERR_PAYLOAD_DEVICE_ID_INVALID": "distinctIds() in protocol/schemas.js builds the code from the template `ERR_PAYLOAD_${name}_INVALID`, called with name 'DEVICE_ID' for deviceIds, so the full code never appears as a literal in source.",
+    "backend/core/protocol/README.md::ERR_PAYLOAD_IDS_TOO_MANY": "tooLong() in protocol/schemas.js builds the code from the template `ERR_PAYLOAD_${name}_TOO_MANY`, called with name 'IDS', so the full code never appears as a literal in source.",
+    "backend/workers/containers/bitdeer/README.md::ERR_SWITCH_*_INVALID": "The codes this wildcard row stands for (`ERR_SWITCH_CONTAINER_ENABLED_INVALID`, `ERR_SWITCH_COOLING_SYSTEM_ENABLED_INVALID`, `ERR_SWITCH_SOCKET_*_INVALID`) are thrown by the shared container Thing in mdk-worker's lib/kit/things/container.js, outside this package.",
+    "backend/workers/minerpools/f2pool/README.md::ERR_DATA_FETCH": "Logged, not thrown, by PoolService in mdk-worker's lib/kit/services/pool.service.js, which this package's manager is based on; the row says so. The code never appears in this package's source."
   }
 }

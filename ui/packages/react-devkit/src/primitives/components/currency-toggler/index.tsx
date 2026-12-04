@@ -31,6 +31,13 @@ type CurrencyTogglerProps = {
    */
   fullWidth?: boolean
   /**
+   * Wrap the options onto more lines when they don't fit on one (a narrow card), instead of
+   * running off it. On one line it looks the same either way; pass `false` to keep a single
+   * fixed-height line
+   * @default true
+   */
+  wrap?: boolean
+  /**
    * Each button's accessible name, from its label. Defaults to
    * "Select <label> currency"; pass your own when the options are not currencies
    */
@@ -87,6 +94,7 @@ const CurrencyToggler = forwardRef<HTMLDivElement, CurrencyTogglerProps>(
       onChange,
       className,
       fullWidth = false,
+      wrap = true,
       itemAriaLabel = currencyAriaLabel,
     },
     ref,
@@ -96,6 +104,7 @@ const CurrencyToggler = forwardRef<HTMLDivElement, CurrencyTogglerProps>(
       className={cn(
         'mdk_currency_toggler',
         fullWidth && 'mdk_currency_toggler--full-width',
+        wrap && 'mdk_currency_toggler--wrap',
         className,
       )}
     >
@@ -111,6 +120,8 @@ const CurrencyToggler = forwardRef<HTMLDivElement, CurrencyTogglerProps>(
               disabled={item.disabled && !reason}
               aria-disabled={reason ? true : undefined}
               aria-label={itemAriaLabel(label)}
+              // Tells assistive tech which option is on; the active class only shows it
+              aria-pressed={value === item.value}
               className={cn(
                 'mdk_currency_toggler__button',
                 value === item.value && 'mdk_currency_toggler__button--active',

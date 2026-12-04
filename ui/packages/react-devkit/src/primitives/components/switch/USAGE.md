@@ -12,7 +12,7 @@ Toggle switch built on Radix UI. Controlled or uncontrolled.
 | `color` | Optional | `"success" \| "warning" \| "error" \| "primary" \| "default"` | `"default"` | Color variant when checked |
 | `defaultChecked` | Optional | `boolean` | - | Uncontrolled initial checked state |
 | `disabled` | Optional | `boolean` | `false` | Disable the switch |
-| `onCheckedChange` | Optional | `((checked: boolean) => void)` | - | Change handler |
+| `onCheckedChange` | Optional | `(checked: boolean) => void` | - | Change handler |
 | `radius` | Optional | `"none" \| "small" \| "medium" \| "large" \| "full"` | `"none"` | Border radius variant |
 | `size` | Optional | `"sm" \| "md" \| "lg"` | `"md"` | Size variant of the switch |
 | `thumbClassName` | Optional | `string` | - | Custom className for the thumb element |

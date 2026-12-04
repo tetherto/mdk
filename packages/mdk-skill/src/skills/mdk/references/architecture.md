@@ -5,7 +5,7 @@ request travels between a consumer and a physical device.
 
 ## Layers
 
-```
+```text
 Consumers (UI, CLI, agents)
     │  HTTP / @tetherto/mdk-client
 Gateway (backend/core/gateway, boot glue in backend/core/mdk)
@@ -24,16 +24,16 @@ Each module has one job and modules never cross-call, they interact through the 
 | Module                  | Job                                                                                                                    |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `worker-registry`       | `deviceId` → `workerId` → channel mapping; source of truth for routability; explicit state transition table                |
-| `command-dispatcher`    | Validates a command against the Worker's declared capabilities (name, param types, `min`/`max` bounds → `ERR_PARAM_RANGE`) and routes it |
+| `command-dispatcher`    | Validates a command against the Worker's declared capabilities (name, param types, `min`/`max` bounds → [`ERR_PARAM_RANGE`](../../../../../../backend/core/protocol/README.md#errors)) and routes it |
 | `command-state-machine` | Command lifecycle with explicit transition table; every mutation is WAL'd before it takes effect; emits `command:done` |
 | `telemetry-collector`   | Pull-based: sends `telemetry.pull`, returns the raw Worker payload                                                     |
 | `health-monitor`        | Ping-based (`health.ping`); updates registry health state only                                                         |
 | `scheduler`             | Drives the periodic pull/ping cadences                                                                                 |
 | `action-manager` / `action-caller` | Write-action approval lifecycle (`action.push`, `action.vote`, …) between Gateway and Kernel                |
 
-The protocol layer ([`backend/core/kernel/lib/protocol/`](../../../../../../backend/core/kernel/lib/protocol/)) owns the envelope
-([`envelope.js`](../../../../../../backend/core/kernel/lib/protocol/envelope.js)), the action set ([`actions.js`](../../../../../../backend/core/kernel/lib/protocol/actions.js)) and per-action payload
-validators ([`schemas.js`](../../../../../../backend/core/kernel/lib/protocol/schemas.js)); [`protocol.md`](./protocol.md) documents these in full.
+The protocol layer ([`backend/core/protocol/`](../../../../../../backend/core/protocol/README.md)) owns the envelope
+([`envelope.js`](../../../../../../backend/core/protocol/envelope.js)), the action set ([`actions.js`](../../../../../../backend/core/protocol/actions.js)) and per-action payload
+validators ([`schemas.js`](../../../../../../backend/core/protocol/schemas.js)); [`protocol.md`](./protocol.md) documents these in full.
 
 ## Worker side
 
@@ -51,9 +51,8 @@ per device via `connect()`, answers the `'mdk'` HRPC method by dispatching
 envelopes to handlers, and announces itself on the Kernel's DHT topic. One
 runtime hosts N same-type devices; a device whose `connect()` fails is held
 `offline` (requests return `ERR_DEVICE_UNAVAILABLE`) without affecting
-siblings. Some shipped Workers use this shape, for example Antspace
-(`backend/workers/containers/antspace`); others are directory-loaded, for
-example Avalon (`backend/workers/miners/avalon`).
+siblings. No shipped Worker uses this shape: every in-repo Worker is
+directory-loaded, for example Avalon (`backend/workers/miners/avalon`).
 
 A directory-loaded Worker package ships no module of its own: just
 `mdk-contract.json` at its root plus the handler files it declares under

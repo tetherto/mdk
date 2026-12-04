@@ -40,6 +40,8 @@ the module when it loads it and skips an app whose module breaks the contract, w
 | `routes`      | `MdkAppRoute[]`   | The app's pages                                                                        |
 | `panels`      | `MdkAppPanel[]`   | Components on pages the dashboard owns. `[]` for none                                  |
 | `sections`    | `MdkAppSection[]` | Optional. An icon for a route `section`; a section works without an entry              |
+| `icon`        | `ComponentType`   | Optional. The app's icon, rendered with no props. The MDK shell draws it on the app's sidebar row, with a generic glyph when the app ships none; the header brand stays the MDK lockup with `displayName` |
+| `header`      | `ComponentType`   | Optional. The middle of the dashboard header (e.g. a `HeaderStatsBar`), rendered with no props inside the app's `MdkAppProvider`, on the app's pages or on every page when it is the only app |
 
 ### Routes
 

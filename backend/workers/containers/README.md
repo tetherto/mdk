@@ -33,24 +33,8 @@ container-A (Antspace HK3)   ← managed by antspace Worker
 
 ## Quickstart
 
-```js
-const { getKernel } = require('@tetherto/mdk-core')
-const { startAntspaceWorker } = require('@tetherto/mdk-worker-antspace')
-
-const kernel = await getKernel()
-
-const worker = await startAntspaceWorker({
-  workerId: 'antspace-rack-1',
-  model: 'hk3',
-  storeDir: './store/antspace-rack-1',
-  allowedKeys: [kernel.getClientPublicKey()],
-  seedDevices: [{
-    info: { serialNum: 'HK3-A', container: 'container-A', location: 'site-a-01.container' },
-    opts: { address: '192.168.1.100', port: 18001 }
-  }]
-})
-await kernel.registerWorker(worker.runtime.getPublicKey())
-```
-
-`allowedKeys` lists the RPC callers the Worker accepts. The Worker refuses to start without it
-(`ERR_WORKER_ALLOWED_KEYS_REQUIRED`), so pass the Kernel's client key.
+Declare a Worker under [`spec.workers` in `mdk.yaml`](../../../docs/reference/setup/mdk-yaml.md#5-workers-the-worker-package-and-mock) and
+[`mdk run`](../../../docs/reference/command-line/cli.md#mdk-run-target-name) boots it. To host one in your own process
+instead, set up [`WorkerRuntimeV2`](../../../docs/guides/workers/test-a-worker.md#write-the-host-module) as each package
+shows: [host an Antspace Worker](./antspace/README.md#usage) or [host a Bitdeer Worker](./bitdeer/README.md#usage). The
+[Worker install pattern](../docs/install-pattern.md) covers what every Worker package shares.

@@ -11,12 +11,19 @@ import {
 
 describe('getRolesFromAuthToken', () => {
   it('extracts roles from token', () => {
-    expect(getRolesFromAuthToken('prefix_roles:admin:viewer:')).toEqual(['admin', 'viewer'])
+    expect(getRolesFromAuthToken('session:abc:roles:admin:viewer:')).toEqual(['admin', 'viewer'])
   })
 
   it('returns empty array for missing token', () => {
     expect(getRolesFromAuthToken(undefined)).toEqual([])
     expect(getRolesFromAuthToken('')).toEqual([])
+  })
+
+  /* This case used to assert `['admin', 'viewer']` — the devkit's own copy
+   * matched `roles:` inside `prefix_roles`, and the test pinned it. The
+   * re-export now shares ui-foundation's segment-anchored parse. */
+  it('does not read a roles list out of a segment merely ending in "roles"', () => {
+    expect(getRolesFromAuthToken('prefix_roles:admin:viewer:')).toEqual([])
   })
 })
 

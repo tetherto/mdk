@@ -13,6 +13,7 @@ const { createMdkClient, dhtPortOpts } = require('@tetherto/mdk-client')
 const { loadPlugin } = require('./plugin-loader')
 const { loadAppManifest, resolvePluginDir } = require('./manifest')
 const protocol = require('./protocol')
+const { deepMerge } = require('./utils')
 
 const { METHODS, STREAM_MESSAGES: MSG, ERR } = protocol
 
@@ -312,9 +313,13 @@ function _toBuffer (chunk, encoding) {
 }
 
 // `mdk`: the Kernel client for this request. With a signed-in operator it
-// sends their token beside the app's (see withActor in @tetherto/mdk-client),
-// so the Kernel authorizes, and records, the operator via the app. The token
-// itself is never on `req`.
+// sends the actor token the front end forwarded beside the app's (see
+// withActor in @tetherto/mdk-client), so the Kernel authorizes, and records,
+// the operator via the app. The token is never on `req`, but app code runs in
+// this process, so that is no boundary: what keeps it harmless is what it is —
+// the operator's token delegated to this app's service account (auth.delegate),
+// valid for a minute at most, refused by the Gateway and the MCP server, and
+// accepted by the Kernel only as the actor of a call this app makes.
 function _pluginReq (req, identity, mdk) {
   const r = req && typeof req === 'object' ? req : {}
   const out = {
@@ -344,7 +349,8 @@ function _pluginReq (req, identity, mdk) {
  * Kernel decides what the app may do from spec.rbac.
  *
  * Each request's `req.mdk` is the client for work done for that request. When
- * the Gateway forwarded a signed-in operator's token, it is
+ * the Gateway forwarded a signed-in operator (their token delegated to this
+ * app, never their own access token), it is
  * `mdkClient.withActor(token)`: the Kernel then allows a call only when
  * spec.rbac allows both the app and the operator, and records the operator as
  * the requester (and voter) via the app. Otherwise it is `mdkClient` itself,
@@ -415,12 +421,12 @@ function createAppRuntime (opts) {
   const dataDir = storeDir ? path.resolve(storeDir, 'data') : null
   if (dataDir) fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 })
 
-  // Operator config wins over the manifest's defaults. The Kernel client and the
-  // data dir are the runtime's own: neither layer of config can replace them, or
-  // slip in Kernel keys for a client of the app's own making.
+  // Operator config is deep-merged over the manifest's defaults, so overriding
+  // one nested key keeps its siblings. The Kernel client and the data dir are
+  // the runtime's own: neither layer of config can replace them, or slip in
+  // Kernel keys for a client of the app's own making.
   const config = Object.freeze({
-    ..._withoutKernelFields(manifest.config),
-    ..._withoutKernelFields(opts.config),
+    ...deepMerge(_withoutKernelFields(manifest.config), _withoutKernelFields(opts.config)),
     dataDir,
     mdkClient
   })
@@ -471,7 +477,7 @@ function createAppRuntime (opts) {
   let stopping = null
 
   // The Kernel client for one request: as the operator via the app when the
-  // Gateway sent their token, else as the app.
+  // Gateway sent their delegated token, else as the app.
   function requestClient (actor) {
     return actor ? mdkClient.withActor(actor) : mdkClient
   }
@@ -588,7 +594,7 @@ function createAppRuntime (opts) {
     if (opts.keyFile) _writeKeyFile(opts.keyFile, publicKey)
 
     // Public by nature, so world-readable but not writable: an operator copies
-    // it into the Kernel's auth.whitelist, or it lands in a trusted-keys dir,
+    // it into the Kernel's caller allowlist, or it lands in a trusted-keys dir,
     // whose reader skips group/world-writable files.
     try {
       if (opts.kernelKeyFile) _writeKeyFile(opts.kernelKeyFile, kernelKeyPair.publicKey)

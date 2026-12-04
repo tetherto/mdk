@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-worker-avalon",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "private": true,
   "description": "Miner Avalon",
   "keywords": [
@@ -22,15 +22,15 @@
   },
   "dependencies": {
     "async": "3.2.6",
-    "@tetherto/svc-facs-tcp": "^1.0.0"
+    "@tetherto/svc-facs-tcp": "1.0.1",
+    "@tetherto/mdk-worker": "^0.15.0",
+    "@bitfinex/lib-js-util-base": "2.1.0",
+    "@tetherto/mdk-worker-mock": "^0.15.0",
+    "@bitfinex/lib-js-util-promise": "1.1.0"
   },
   "devDependencies": {
-    "@bitfinex/lib-js-util-base": "^2.1.0",
-    "@bitfinex/lib-js-util-promise": "^1.1.0",
     "brittle": "3.18.0",
-    "debug": "4.4.3",
-    "@bitfinex/lint-js": "^1.0.0",
-    "yargs": "17.7.2"
+    "@bitfinex/lint-js": "^1.0.0"
   },
   "overrides": {
     "brace-expansion": "5.0.9"

@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest'
 
 import { CURRENCY, UNITS } from '../../constants/units'
 import {
+  BITCOIN_UNIT_LABELS,
+  BITCOIN_UNIT_LIST,
   BITCOIN_UNITS,
+  isBitcoinUnit,
+  scaleSeriesToUnit,
   convertKwToW,
   FALLBACK,
   formatBitcoin,
@@ -53,6 +57,11 @@ describe('formatNumber', () => {
 })
 
 describe('formatValueUnit', () => {
+  it('writes the fallback for a missing value', () => {
+    expect(formatValueUnit(null, 'BTC')).toBe(FALLBACK)
+    expect(formatValueUnit(undefined, '$', undefined, 'N/A')).toBe('N/A')
+  })
+
   it('places fiat symbols before the number', () => {
     expect(formatValueUnit(1234, '$')).toBe('$1,234')
     expect(formatValueUnit(1234, '€')).toBe('€1,234')
@@ -218,6 +227,38 @@ describe('formatChartDate', () => {
   it('returns fallback for null or invalid', () => {
     expect(formatChartDate(null)).toBe('-')
     expect(formatChartDate('x', true, undefined, 'N/A')).toBe('N/A')
+    expect(formatChartDate(null, true, undefined, 'N/A', 'Asia/Tokyo')).toBe('N/A')
+  })
+
+  describe('in a given timezone', () => {
+    // 2026-11-20 23:30 UTC: already 08:30 on the 21st in Tokyo, 18:30 on the 20th in New York
+    const ts = Date.UTC(2026, 10, 20, 23, 30)
+
+    it('writes the date in that timezone, not the runtime timezone', () => {
+      expect(formatChartDate(ts, true, undefined, '-', 'UTC')).toBe('2026-11-20')
+      expect(formatChartDate(ts, true, undefined, '-', 'Asia/Tokyo')).toBe('2026-11-21')
+      expect(formatChartDate(ts, false, undefined, '-', 'Asia/Tokyo')).toBe('11-21')
+    })
+
+    it('applies a custom template there', () => {
+      expect(formatChartDate(ts, true, 'yyyy-MM-dd HH:mm', '-', 'Asia/Tokyo')).toBe(
+        '2026-11-21 08:30',
+      )
+      expect(formatChartDate(ts, true, 'yyyy-MM-dd HH:mm', '-', 'America/New_York')).toBe(
+        '2026-11-20 18:30',
+      )
+      expect(formatChartDate(Date.UTC(2026, 10, 30, 20), true, 'yyyy-MM', '-', 'Asia/Tokyo')).toBe(
+        '2026-12',
+      )
+    })
+
+    it('reads a numeric string timestamp', () => {
+      expect(formatChartDate(String(ts), true, undefined, '-', 'Asia/Tokyo')).toBe('2026-11-21')
+    })
+
+    it('throws on an unknown timezone', () => {
+      expect(() => formatChartDate(ts, true, undefined, '-', 'Not/AZone')).toThrow(RangeError)
+    })
   })
 })
 
@@ -288,6 +329,47 @@ describe('pickUnitScale / scaleToUnit', () => {
 
   it('refuses an empty list of units', () => {
     expect(() => pickUnitScale([], 1)).toThrow(/at least one unit/)
+  })
+})
+
+describe('scaleSeriesToUnit', () => {
+  it('scales every value by the unit its largest one reads in', () => {
+    expect(scaleSeriesToUnit([800, 1_500_000], POWER_W_SCALES)).toEqual({
+      unit: UNITS.POWER_MW,
+      factor: 1e6,
+      values: [0.0008, 1.5],
+    })
+  })
+
+  it('keeps missing values as gaps and picks the unit from the largest magnitude', () => {
+    expect(scaleSeriesToUnit([null, -2_500, undefined, Number.NaN, 10], POWER_W_SCALES)).toEqual({
+      unit: UNITS.POWER_KW,
+      factor: 1e3,
+      values: [null, -2.5, null, null, 0.01],
+    })
+  })
+
+  it('uses the smallest unit for an empty or all-missing series', () => {
+    expect(scaleSeriesToUnit([], HASHRATE_TH_S_SCALES)).toEqual({
+      unit: UNITS.HASHRATE_TH_S,
+      factor: 1,
+      values: [],
+    })
+    expect(scaleSeriesToUnit([null], HASHRATE_TH_S_SCALES).values).toEqual([null])
+  })
+})
+
+describe('bitcoin unit list', () => {
+  it('lists BTC then sats, with toggle labels', () => {
+    expect(BITCOIN_UNIT_LIST).toEqual(['BTC', 'sats'])
+    expect(BITCOIN_UNIT_LABELS).toEqual({ BTC: 'BTC', sats: 'Sats' })
+  })
+
+  it('recognises a bitcoin unit', () => {
+    expect(isBitcoinUnit('sats')).toBe(true)
+    expect(isBitcoinUnit('BTC')).toBe(true)
+    expect(isBitcoinUnit('USD')).toBe(false)
+    expect(isBitcoinUnit('Sats')).toBe(false)
   })
 })
 

@@ -1,5 +1,7 @@
 'use strict'
 
+const debug = require('debug')('mdk:example:site:overview')
+const { buildContainerLayout } = require('../lib/layout')
 const { loadSite, snapStats, snapConfig, requestClient, pullPoolStats } = require('./utils')
 
 const containerId = (thg) => {
@@ -11,6 +13,24 @@ const containerId = (thg) => {
 // the per-container roll-up count the same thing, and because "online" is not
 // one of them — a consumer comparing against that string counts nothing.
 const ONLINE_STATUSES = new Set(['mining', 'sleeping'])
+
+// Where each miner sits: the container, pdu and socket metadata its Worker declared
+// (backend/miner-metadata.js), which the Kernel keeps by deviceId. Only the
+// miners this user may read come back. A Kernel that cannot answer leaves
+// every miner on its Worker's fallback container and slot.
+const loadPlacements = async (mdkClient) => {
+  let res = null
+  try {
+    res = await mdkClient.queryDevices({
+      query: { 'metadata.container': { $exists: true } },
+      fields: { metadata: 1 }
+    })
+  } catch (err) {
+    debug('device.query failed: %s', err.message)
+  }
+  const devices = (res && Array.isArray(res.devices)) ? res.devices : []
+  return new Map(devices.map((d) => [d.deviceId, d.metadata]))
+}
 
 const phase1CurrentA = (powerSpecific) => {
   if (!powerSpecific) return 0
@@ -106,7 +126,10 @@ const mapPool = async (pool, mdkClient) => {
 // `ctx` is a test-only seam — see utils.js requestClient.
 module.exports = async (req, ctx) => {
   const mdkClient = requestClient(req, ctx)
-  const { byFamily, pools, unavailable, unavailableDevices } = await loadSite(mdkClient, { status: true })
+  const [{ byFamily, pools, unavailable, unavailableDevices }, placements] = await Promise.all([
+    loadSite(mdkClient, { status: true }),
+    loadPlacements(mdkClient)
+  ])
 
   const minerThings = byFamily.miner || []
   const containerThings = byFamily.container || []
@@ -117,6 +140,7 @@ module.exports = async (req, ctx) => {
   const sensorByContainer = new Map(sensors.map((s) => [s.container, s.tempC]))
 
   const miners = minerThings.map((thg) => {
+    const at = placements.get(thg.id) || {}
     const s = snapStats(thg)
     const c = snapConfig(thg)
     const hr = s.hashrate_mhs || {}
@@ -126,8 +150,10 @@ module.exports = async (req, ctx) => {
       code: thg.code,
       type: thg.type || '',
       workerId: thg.workerId || '',
-      container: containerId(thg),
-      pos: thg.info && thg.info.pos,
+      container: at.container || containerId(thg),
+      // A miner with no declared socket keeps its Worker's slot, unlabelled by PDU.
+      pdu: at.socket ? at.pdu || null : null,
+      socket: at.socket || (thg.info && thg.info.pos) || null,
       status: s.status || 'unknown',
       powerMode: c.power_mode || null,
       hashrateMhs: hr.t_5m || hr.avg || 0,
@@ -160,8 +186,10 @@ module.exports = async (req, ctx) => {
   const derivedStatus = (roll) => (roll.onlineCount > 0 ? 'online' : 'unknown')
 
   const containerById = new Map()
+  const containerThingById = new Map()
   for (const thg of containerThings) {
     const id = containerId(thg)
+    containerThingById.set(id, thg)
     const s = snapStats(thg)
     const roll = rollupFor(id)
     containerById.set(id, {
@@ -198,11 +226,29 @@ module.exports = async (req, ctx) => {
   }
 
   const containers = [...containerById.values()]
-    .map((c) => ({
-      ...c,
-      minerCount: miners.filter((m) => m.container === c.id).length
-    }))
+    .map((c) => {
+      const inside = miners.filter((m) => m.container === c.id)
+      return {
+        ...c,
+        minerCount: inside.length,
+        layout: buildContainerLayout(containerThingById.get(c.id) || {}, inside.map((m) => ({ minerId: m.deviceId, pdu: m.pdu, socket: m.socket })))
+      }
+    })
     .sort((a, b) => a.id.localeCompare(b.id))
+
+  // Each miner's PDU and socket as its container's layout places it; null for
+  // a miner the layout could not place (see layout.unplaced for why).
+  const placed = new Map()
+  for (const c of containers) {
+    for (const p of c.layout.pdus) {
+      for (const sk of p.sockets) if (sk.minerId) placed.set(sk.minerId, { pdu: p.pdu, socket: sk.socket })
+    }
+  }
+  for (const m of miners) {
+    const at = placed.get(m.deviceId)
+    m.pdu = at ? at.pdu : null
+    m.socket = at ? at.socket : null
+  }
 
   const sitePower = aggregateSiteMeters(siteMeters)
   const powermeters = siteMeters.map(mapPowermeter).sort((a, b) => a.label.localeCompare(b.label))

@@ -1,6 +1,7 @@
 ---
 title: Deployment topologies
 description: How to run MDK as a single process, as local same-machine services, or as distributed microservices — the footprint vs. isolation trade-off
+lastReviewedAt: "0.15.0"
 ---
 
 This page explains the three supported deployment shapes and when to pick each.
@@ -98,7 +99,7 @@ flowchart LR
 
 *Solid arrow: active connection initiated by the source. Dashed arrow: how Kernel learns the Worker key. Every arrow carries HRPC once connected.*
 
-Each service runs as its own OS process or container, potentially on separate hosts, supervised by pm2 or Docker and discovered over a
+Each service runs as its own OS process or container, potentially on separate hosts, supervised by pm2 or another supervisor and discovered over a
 DHT topic. The same guide's example switches to this shape by setting its `discovery` config field to `"dht"`.
 
 ## The trade-off
@@ -146,8 +147,8 @@ transport still starts a HyperDHT node and needs outbound UDP to its bootstrap n
 
 ## Where [`worker.js`][worker-entry] fits
 
-The microservices shape is built on [`backend/core/mdk/worker.js`][worker-entry], a shared process entry compatible with pm2, Docker, or a direct `node worker.js`. It is driven by environment variables (`SERVICE`, and for a Worker `WORKER`/`TYPE`/`RACK` and `MDK_REPO_ROOT`) rather than CLI flags.
-Its Workers join the DHT topic, so the Kernel must list their RPC keys in `discovery.workerKeys`; topic admission is closed by default. One [`worker.js`][worker-entry] runs per service, and the supervisor (pm2 or Docker) owns its lifecycle and resource limits. The [standalone `worker.js` install pattern][install-pattern] defines the per-Worker mechanics.
+The microservices shape is built on [`backend/core/mdk/worker.js`][worker-entry], a shared process entry compatible with pm2, another supervisor, or a direct `node worker.js`. It is driven by environment variables (`SERVICE`, and for a Worker `WORKER`/`TYPE`/`RACK` and `MDK_REPO_ROOT`) rather than CLI flags.
+Its Workers join the DHT topic, so the Kernel must list their RPC keys in `discovery.workerKeys`; topic admission is closed by default. One [`worker.js`][worker-entry] runs per service, and the supervisor (for example pm2) owns its lifecycle and resource limits. The [standalone `worker.js` install pattern][install-pattern] defines the per-Worker mechanics.
 
 The single-process and local shapes both call the programmatic APIs directly: `getKernel()` and `startGateway()` from [`@tetherto/mdk-core`][mdk-readme],
 and each Worker's own boot function (there is no single generic `startWorker`). Local mode passes `discovery: { mode: 'local' }` to `getKernel()` and
@@ -178,19 +179,19 @@ Topology is orthogonal to scale. [Logical scaling][scaling] is about *how many* 
 <!-- docs@tether.io: worker-communication → concepts/architecture#how-kernel-communicates-with-a-worker -->
 
 [gateway-kernel-connection]: ../../backend/core/gateway/README.md#kernel-connection
-<!-- docs@tether.io: gateway-kernel-connection → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/README.md#kernel-connection -->
+<!-- docs@tether.io: gateway-kernel-connection → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md#kernel-connection -->
 
 [scaling]: scalability.md
 <!-- docs@tether.io: scaling → concepts/scalability -->
 
 [worker-entry]: ../../backend/core/mdk/worker.js
-<!-- docs@tether.io: worker-entry → https://github.com/tetherto/mdk/blob/main/backend/core/mdk/worker.js -->
+<!-- docs@tether.io: worker-entry → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/worker.js -->
 
 [mdk-readme]: ../../backend/core/mdk/README.md
-<!-- docs@tether.io: mdk-readme → https://github.com/tetherto/mdk/blob/main/backend/core/mdk/README.md -->
+<!-- docs@tether.io: mdk-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md -->
 
 [install-pattern]: ../../backend/workers/docs/install-pattern.md#standalone-via-workerjs
-<!-- docs@tether.io: install-pattern → https://github.com/tetherto/mdk/blob/main/backend/workers/docs/install-pattern.md#standalone-via-workerjs -->
+<!-- docs@tether.io: install-pattern → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/install-pattern.md#standalone-via-workerjs -->
 
 [multi-how-to]: ../guides/deployment/run-all-workers-site.md
 <!-- docs@tether.io: multi-how-to → guides/deployment/run-all-workers-site -->
@@ -202,7 +203,7 @@ Topology is orthogonal to scale. [Logical scaling][scaling] is about *how many* 
 <!-- docs@tether.io: miner-how-to → guides/miners -->
 
 [worker-discovery-local]: ../../backend/workers/docs/architecture.md#local-mode
-<!-- docs@tether.io: worker-discovery-local → https://github.com/tetherto/mdk/blob/main/backend/workers/docs/architecture.md#local-mode -->
+<!-- docs@tether.io: worker-discovery-local → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/architecture.md#local-mode -->
 
 [glossary]: ../reference/glossary.md
 <!-- docs@tether.io: glossary → reference/glossary -->
@@ -210,8 +211,8 @@ Topology is orthogonal to scale. [Logical scaling][scaling] is about *how many* 
 [hrpc-glossary]: ../reference/glossary.md#hyperswarm-rpc
 <!-- docs@tether.io: hrpc-glossary → reference/glossary#hyperswarm-rpc -->
 
-[network-checks]: ../guides/miners/troubleshooting.md#example-does-not-print-a-kernel-key
-<!-- docs@tether.io: network-checks → guides/miners/troubleshooting#example-does-not-print-a-kernel-key -->
+[network-checks]: ../guides/miners/troubleshooting.md#network-checks
+<!-- docs@tether.io: network-checks → guides/miners/troubleshooting#network-checks -->
 
 [security-blueprint]: ../guides/security/index.md
 <!-- docs@tether.io: security-blueprint → guides/security -->

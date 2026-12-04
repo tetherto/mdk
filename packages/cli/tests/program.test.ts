@@ -28,6 +28,7 @@ describe('buildProgram', () => {
         'onboard',
         'create',
         'add',
+        'remove',
         'validate',
         'run',
         'status',
@@ -84,10 +85,11 @@ describe('buildProgram', () => {
     expect(help).not.toMatch(/^Commands:/m);
   });
 
-  it('describes arguments, hides unfinished flags and omits "(default: false)"', () => {
+  it('describes arguments, lists --detach and --file, and omits "(default: false)"', () => {
     const run = helpOf('run');
     expect(run).toMatch(/Arguments:\n {2}target/);
-    expect(run).not.toContain('--detach');
+    expect(run).toContain('--detach');
+    expect(run).toContain('--file <path>');
 
     const create = helpOf('create', 'app');
     expect(create).toContain('--force');

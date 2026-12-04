@@ -57,7 +57,22 @@ const RAISE = {
   }, { requests: 2 }),
   ERR_AUTH_FORBIDDEN: () => answer(async (f) => appRoutes(f, { authority: DENY }), { headers: { authorization: 'Bearer t' } }),
   // No key file: the runtime has not started, so the forward never leaves the Gateway.
-  ERR_APP_RUNTIME_UNAVAILABLE: () => answer(async (f) => appRoutes(f))
+  ERR_APP_RUNTIME_UNAVAILABLE: () => answer(async (f) => appRoutes(f)),
+  // Raised just before the forward, once the runtime has a key: the issuer
+  // refuses to delegate the operator's token to the app.
+  ERR_GATEWAY_ACTOR_REFUSED: () => {
+    const fs = require('fs')
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mdk-gw-refused-'))
+    const keyFile = path.join(dir, 'runtime.key')
+    fs.writeFileSync(keyFile, 'ab'.repeat(32))
+    const authority = {
+      verify: async () => ({ kind: 'user', sub: 'u' }),
+      evaluate: () => ({ allowed: true, reason: 'matched', policyVersion: 'v1' }),
+      delegate: async () => { throw Object.assign(new Error('ERR_IDENTITY_DELEGATE_INVALID: revoked'), { code: 'ERR_IDENTITY_DELEGATE_INVALID' }) }
+    }
+    return answer(async (f) => appRoutes(f, { authority }, { ...APP, keyFile }), { headers: { authorization: 'Bearer t' } })
+      .finally(() => fs.rmSync(dir, { recursive: true, force: true }))
+  }
 }
 
 test('shared responses: every code a Gateway stage answers arrives with its declared status', async (t) => {
@@ -235,3 +250,50 @@ for (const [name, mode] of Object.entries(MODES)) {
     }
   })
 }
+
+// The operator's authority at the forward: never their own token, always that
+// token delegated to the app; and the two codes the Gateway answers when it
+// cannot get one, at their declared statuses.
+const fs = require('fs')
+function runningApp (t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mdk-gw-actor-'))
+  t.teardown(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const keyFile = path.join(dir, 'runtime.key')
+  fs.writeFileSync(keyFile, 'ab'.repeat(32))
+  return { ...APP, keyFile }
+}
+const ALLOW_USER = { verify: async (token) => ({ kind: 'user', sub: 'u' }), evaluate: () => ({ allowed: true, reason: 'matched', policyVersion: 'v1' }) }
+
+test('forwarding: the app runtime gets the operator token delegated to the app, never the token itself', async (t) => {
+  const app = runningApp(t)
+  const seen = []
+  const client = { invoke: async (key, routeId, req, opts) => { seen.push(opts.actor); return { ok: true } } }
+  const delegations = []
+  const authority = { ...ALLOW_USER, delegate: async (token, to) => { delegations.push([token, to]); return { accessToken: `delegated-for-${to}`, expiresIn: 60 } } }
+  const fastify = server()
+  buildFastifyRoutes(app, client, { conf: {} }, { authority }).forEach(r => fastify.route(r))
+  const res = await fastify.inject({ method: 'GET', url: URL, headers: { authorization: 'Bearer operator-session-token' } })
+  await fastify.close()
+  t.is(res.statusCode, 200)
+  t.alike(seen, ['delegated-for-app:ops'])
+  t.alike(delegations, [['operator-session-token', 'app:ops']])
+  t.absent(JSON.stringify(seen).includes('operator-session-token'), 'the raw token never reaches the runtime')
+})
+
+test('shared responses: the actor codes the Gateway answers at the forward arrive with their declared status', async (t) => {
+  const app = runningApp(t)
+  const client = { invoke: async () => { throw new Error('must not be forwarded') } }
+  const failures = {
+    ERR_GATEWAY_ACTOR_REFUSED: async () => { throw Object.assign(new Error('ERR_IDENTITY_DELEGATE_INVALID: revoked'), { code: 'ERR_IDENTITY_DELEGATE_INVALID' }) },
+    ERR_GATEWAY_ACTOR_UNAVAILABLE: async () => { throw new Error('kernel unreachable') }
+  }
+  for (const [code, delegate] of Object.entries(failures)) {
+    const fastify = server()
+    buildFastifyRoutes(app, client, { conf: {} }, { authority: { ...ALLOW_USER, delegate } }).forEach(r => fastify.route(r))
+    const res = await fastify.inject({ method: 'GET', url: URL, headers: { authorization: 'Bearer t' } })
+    await fastify.close()
+    const entry = SHARED_RESPONSES.find(s => s.errors?.some(e => e.code === code))
+    t.is(res.statusCode, entry.status, `${code}: ${entry.status}`)
+    t.ok(res.json().message.startsWith(code), `${code} message`)
+  }
+})

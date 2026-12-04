@@ -62,6 +62,8 @@ const installSkillMock = vi.hoisted(() => vi.fn());
 vi.mock('../../src/lib/skill.js', () => ({ installSkill: installSkillMock }));
 
 const installDepsMock = vi.hoisted(() => vi.fn(() => ({ ok: true })));
+// What onboard passes so catalog packages install like `mdk add`: no scripts, exact versions.
+const INSTALL_HARDENING = ['--ignore-scripts', '--save-exact'];
 const installPackagesMock = vi.hoisted(() => vi.fn(() => ({ ok: true })));
 vi.mock('../../src/lib/npm.js', () => ({ installDeps: installDepsMock, installPackages: installPackagesMock }));
 
@@ -305,6 +307,8 @@ describe('mdk onboard', () => {
     expect(installPackagesMock).toHaveBeenCalledWith(
       join(dir),
       expect.arrayContaining(['pkg-worker-unavailable', 'pkg-gateway-a']),
+      true,
+      INSTALL_HARDENING,
     );
     expect(createDashboardMock).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'full-stack-dashboard', parentDir: join(dir) }),
@@ -431,7 +435,7 @@ describe('mdk onboard', () => {
 
     await buildProgram().parseAsync(['node', 'mdk', 'onboard']);
 
-    expect(installPackagesMock).toHaveBeenCalledWith(join(dir), ['pkg-worker-seeded', 'pkg-gateway-a']);
+    expect(installPackagesMock).toHaveBeenCalledWith(join(dir), ['pkg-worker-seeded', 'pkg-gateway-a'], true, INSTALL_HARDENING);
     expect(clack.log.warn).toHaveBeenCalledWith(expect.stringContaining('network down'));
     expect(clack.log.message).toHaveBeenCalledWith(expect.stringContaining('npm install pkg-worker-seeded'));
     expect(installSkillMock).toHaveBeenCalledWith('claude', join(dir));
@@ -496,7 +500,7 @@ describe('mdk onboard', () => {
     const yaml = readFileSync(join(dir, 'mdk.yaml'), 'utf8');
     expect(yaml).toContain('port: 3847');
     expect(yaml).toContain('port: 3848');
-    expect(installPackagesMock).toHaveBeenCalledWith(join(dir), ['unknown-pkg']);
+    expect(installPackagesMock).toHaveBeenCalledWith(join(dir), ['unknown-pkg'], true, INSTALL_HARDENING);
   });
 
   it('installs a catalog app from its source and keeps its package name in mdk.yaml', async () => {
@@ -506,11 +510,29 @@ describe('mdk onboard', () => {
     clack.multiselect.mockResolvedValueOnce([]).mockResolvedValueOnce(['pkg-gateway-a']);
     findCatalogAppMock.mockReturnValue({ value: 'pkg-gateway-a', label: 'pkg-gateway-a', hint: 'h', source: 'github:org/pkg-gateway-a' });
     resolveCatalogPackageMock.mockReturnValue({ packageName: 'pkg-gateway-a', bundled: false });
+    // What npm leaves behind for a GitHub dependency: the bare spec in package.json,
+    // the resolved commit only in the lockfile.
+    const sha = 'a'.repeat(40);
+    installPackagesMock.mockImplementation(((target: string) => {
+      const pkgFile = join(target, 'package.json');
+      const pkgJson = JSON.parse(readFileSync(pkgFile, 'utf8'));
+      pkgJson.dependencies = { ...(pkgJson.dependencies ?? {}), 'pkg-gateway-a': 'github:org/pkg-gateway-a' };
+      writeFileSync(pkgFile, JSON.stringify(pkgJson, null, 2) + '\n');
+      writeFileSync(join(target, 'package-lock.json'), JSON.stringify({
+        packages: {
+          '': { dependencies: { 'pkg-gateway-a': 'github:org/pkg-gateway-a' } },
+          'node_modules/pkg-gateway-a': { resolved: `git+ssh://git@github.com/org/pkg-gateway-a.git#${sha}` },
+        },
+      }, null, 2) + '\n');
+      return { ok: true };
+    }) as never);
 
     await buildProgram().parseAsync(['node', 'mdk', 'onboard']);
 
-    expect(installPackagesMock).toHaveBeenCalledWith(join(dir), ['github:org/pkg-gateway-a']);
+    expect(installPackagesMock).toHaveBeenCalledWith(join(dir), ['github:org/pkg-gateway-a'], true, INSTALL_HARDENING);
     expect(readFileSync(join(dir, 'mdk.yaml'), 'utf8')).toContain('package: pkg-gateway-a');
+    // The catalog source is pinned to the commit it resolved to, not left following the branch.
+    expect(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).dependencies['pkg-gateway-a']).toBe(`github:org/pkg-gateway-a#${sha}`);
   });
 
   it('installs via installDeps (no registry packages) when only a bundled worker is linked, counting the CLI', async () => {
@@ -824,7 +846,7 @@ describe('mdk onboard', () => {
       await buildProgram().parseAsync(['node', 'mdk', 'onboard']);
 
       expect(clack.log.warn).toHaveBeenCalledWith(expect.stringContaining('pkg-gateway-a'));
-      expect(installPackagesMock).toHaveBeenCalledWith(join(dir), ['pkg-gateway-a']);
+      expect(installPackagesMock).toHaveBeenCalledWith(join(dir), ['pkg-gateway-a'], true, INSTALL_HARDENING);
     });
 
     it('bails when a plugin setup question is cancelled', async () => {

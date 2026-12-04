@@ -8,9 +8,10 @@ failure. Paths are relative to the monorepo root.
 
 | Package                 | Folder                                                             | What it is                                                |
 | ----------------------- | ------------------------------------------------------------------ | --------------------------------------------------------- |
-| `@tetherto/mdk-core`    | [`backend/core/mdk`](../../../../../../backend/core/mdk/README.md) | Umbrella boot glue (`getKernel`, `startGateway`, `waitForDiscovery`, default topic file helpers, `libStats`, a re-export of `@tetherto/mdk-stats`); no generic `startWorker`, each Worker package ships its own boot function |
-| `@tetherto/mdk-kernel`  | [`backend/core/kernel`](../../../../../../backend/core/kernel/README.md) | The Kernel: protocol layer + 8 orchestration modules |
-| `@tetherto/mdk-worker`  | [`backend/core/mdk-worker`](../../../../../../backend/core/mdk-worker/index.js) | Worker Runtime: `WorkerRuntime`, `loadPlugin`, contract schema |
+| `@tetherto/mdk-core`    | [`backend/core/mdk`](../../../../../../backend/core/mdk/README.md) | Lifecycle glue (`getKernel`, `startGateway`, `waitForDiscovery`, `startServices`, default topic file helpers); no generic `startWorker`, `WorkerRuntimeV2` hosts each Worker package by directory |
+| `@tetherto/mdk-kernel`  | [`backend/core/kernel`](../../../../../../backend/core/kernel/README.md) | The Kernel: 8 orchestration modules over the MDK Protocol |
+| `@tetherto/mdk-protocol` | [`backend/core/protocol`](../../../../../../backend/core/protocol/README.md) | MDK Protocol: envelope, action set, payload and parameter validators, command states, device metadata rules; no dependencies |
+| `@tetherto/mdk-worker`  | [`backend/core/mdk-worker`](../../../../../../backend/core/mdk-worker/index.js) | Worker Runtime: `WorkerRuntime`, `loadPlugin`, contract schema; `@tetherto/mdk-worker/kit` holds the device classes, store-backed services, `libStats` and `HttpClient` |
 | `@tetherto/mdk-gateway` | [`backend/core/gateway`](../../../../../../backend/core/gateway/README.md) | HTTP Gateway in front of the Kernel                |
 | `@tetherto/mdk-client`  | [`backend/core/client`](../../../../../../backend/core/client/README.md) | Consumer client library                              |
 | `@tetherto/mdk-mcp`     | [`backend/core/mcp`](../../../../../../backend/core/mcp/README.md) | MCP server: exposes MDK data/actions to AI agents as tools |
@@ -39,8 +40,8 @@ way ([`antminer-adapter.js`](../../../../../../examples/mvp-site/backend/antmine
 the same way ([`ocean-adapter.js`](../../../../../../examples/mvp-site/backend/ocean-adapter.js)).
 
 Generated Worker docs: [`backend/workers/docs/supported-workers.md`](../../../../../../backend/workers/docs/supported-workers.md) and
-[`backend/workers/docs/catalogue.json`](../../../../../../backend/workers/docs/catalogue.json) (from
-[`backend/workers/scripts/generate-catalogue.js`](../../../../../../backend/workers/scripts/generate-catalogue.js)).
+[`backend/workers/docs/catalog.json`](../../../../../../backend/workers/docs/catalog.json) (from
+[`backend/workers/scripts/generate-catalog.js`](../../../../../../backend/workers/scripts/generate-catalog.js)).
 
 ## UI ([`ui/packages/`](../../../../../../ui/packages/))
 

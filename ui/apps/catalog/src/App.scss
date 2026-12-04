@@ -140,6 +140,7 @@
       &--content {
         @include flex_column;
 
+        align-self: stretch;
         gap: 20px;
         margin-bottom: 2rem;
       }
@@ -239,7 +240,6 @@
         gap: 0;
       }
     }
-
     // Single-column grid of full-width demo cards
     &__stack-grid {
       display: grid;
@@ -473,6 +473,11 @@
           font-weight: 600;
           margin: 0;
         }
+      }
+
+      // A select narrower than its value, to show the value cut short
+      .demo-section__select--fixed {
+        width: 200px;
       }
 
       // Fixed column counts; declared after the media queries so they win.
@@ -758,6 +763,22 @@
     .is-demo-hover.mdk-button--variant-outline {
       background: hsl(var(--accent));
       color: hsl(var(--accent-foreground));
+    }
+  }
+
+  /* The full header demo's brand: the MDK lockup, then the app name. */
+  .demo-app-header-brand {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    font-size: 0.875rem;
+    font-weight: 700;
+    line-height: 1.25rem;
+    white-space: nowrap;
+    color: var(--mdk-color-white);
+
+    .mdk-wordmark {
+      color: var(--mdk-color-primary);
     }
   }
 
@@ -1156,4 +1177,11 @@
       opacity: 0.4;
     }
   }
+}
+
+// A demo that only shows itself in a strip too small for its contents — the
+// tab strip that has to scroll to reach its active tab.
+.demo-section__narrow {
+  max-width: 420px;
+  overflow: hidden;
 }

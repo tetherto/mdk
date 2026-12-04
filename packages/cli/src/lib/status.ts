@@ -1,7 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { detectEnvironment, NODE_MIN_MAJOR } from './detect.js';
-import { StackSpecError, loadStackSpec, STACK_FILE, type StackSpec } from './spec.js';
+import { npmVersion } from './npm.js';
+import { pkg as cli } from './pkg.js';
+import { StackSpecError, loadStackSpec, STACK_FILE, stackFilePath, type StackSpec } from './spec.js';
 import {
   cliKernelClient,
   isCallerRefusal,
@@ -11,8 +14,9 @@ import {
   type KernelStatus,
   type MdkClient,
 } from './kernel-client.js';
-import { kernelKeyFile, resolvePackageDir } from './runtime.js';
-import { appChildPid, isAlive, lockHolder } from './run-lock.js';
+import { gatewayProbeTokenFile, kernelKeyFile, resolvePackageDir } from './runtime.js';
+import { appChildPid, isAlive, lockHolder, runningComponents } from './run-lock.js';
+import { PM2_INSTALL, findPm2, pm2Owners, pm2Version, projectProcesses, type Pm2Process } from './pm2.js';
 
 /**
  * Read-only state collection for `mdk status`. Nothing here starts, stops or
@@ -39,6 +43,8 @@ export type ComponentState = 'up' | 'down';
 
 export interface EnvironmentReport {
   node: { version: string; ok: boolean; required: string };
+  /** Checked against the CLI's `engines.npm`; `version` is null when npm does not start. */
+  npm: { version: string | null; ok: boolean; required: string };
   packageManager: string;
   git: boolean;
   spec: {
@@ -49,6 +55,34 @@ export interface EnvironmentReport {
     stack: string | null;
   };
   dependencies: { ok: boolean; checked: number; missing: string[] };
+  /** PM2 on the PATH, which `mdk run --detach` needs. Optional: its absence never fails the report. */
+  pm2: { installed: boolean; version: string | null; hint: string | null };
+}
+
+/** One process running this project's stack, or a component of it. */
+export interface RunProcess {
+  /** `pm2` for a `mdk run --detach`, `foreground` for a `mdk run` in a terminal. */
+  mode: 'pm2' | 'foreground';
+  pid: number | null;
+  /** The PM2 process name; null in the foreground. */
+  name: string | null;
+  /** PM2's status (`online`, `stopped`, `errored`, …); null in the foreground. */
+  status: string | null;
+  uptimeMs: number | null;
+  restarts: number | null;
+  /** The run locks it holds: `kernel`, `worker-rig`, `app-ops`, … */
+  components: string[];
+}
+
+export interface RunReport {
+  /**
+   * `pm2` when any PM2 process runs the stack, else `foreground` when a process holds a lock, else `stopped`. PM2
+   * entries that are not online and hold no lock (left from a crashed or stopped run) are listed but do not count.
+   */
+  mode: 'pm2' | 'foreground' | 'stopped';
+  processes: RunProcess[];
+  /** Why PM2 could not be asked, when it could not; its processes are then known only by their run locks. */
+  error: string | null;
 }
 
 export interface WorkerReport {
@@ -75,6 +109,8 @@ export interface AppReport {
 }
 
 export interface StackReport {
+  /** How the stack runs: under PM2, in the foreground, or not at all. */
+  run: RunReport;
   kernel: {
     state: ComponentState;
     keyFile: string;
@@ -109,7 +145,41 @@ export interface StatusReport {
 
 const NODE_REQUIRED = `>=${NODE_MIN_MAJOR}`;
 const GATEWAY_TIMEOUT_MS = 1500;
+const require = createRequire(import.meta.url);
+
+/**
+ * The header that carries the token the running Gateway wrote to
+ * `gatewayProbeTokenFile`, so it leaves this probe out of the `mdk run` log.
+ * Taken from the Gateway itself so the two sides cannot drift; required only
+ * when there is a token to send, since the logger module loads pino.
+ */
+function gatewayProbeHeader(): string {
+  return (require('@tetherto/mdk-gateway/workers/lib/logger') as { STATUS_PROBE_HEADER: string }).STATUS_PROBE_HEADER;
+}
+
+/** The running Gateway's probe token, or null (not running, or a Gateway that writes none). */
+function readProbeToken(projectDir: string): string | null {
+  try {
+    return readFileSync(gatewayProbeTokenFile(projectDir), 'utf8').trim() || null;
+  } catch {
+    return null;
+  }
+}
 const KERNEL_TIMEOUT_MS = 3000;
+
+/** Whether `version` meets every comparator of an `engines` range such as `>=11 <12`. */
+// ponytail: plain comparators only; a `||`, `^` or `~` range in engines needs the semver package here.
+function satisfies(version: string, range: string): boolean {
+  const num = (v: string): number[] => [0, 1, 2].map((i) => parseInt(v.split('.')[i] ?? '', 10) || 0);
+  const have = num(version);
+  return range.split(/\s+/).filter(Boolean).every((comparator) => {
+    const [, op = '=', want = ''] = /^([<>]=?|=)?v?(.*)$/.exec(comparator)!;
+    const need = num(want);
+    const d = have.map((n, i) => n - need[i]!).find((x) => x !== 0) ?? 0;
+    const holds: Record<string, boolean> = { '>=': d >= 0, '>': d > 0, '<=': d <= 0, '<': d < 0, '=': d === 0 };
+    return holds[op] ?? false;
+  });
+}
 
 /** True when `pkg` resolves the way `mdk run` resolves it (subpaths and local paths included). */
 function isResolvable(projectDir: string, pkg: string): boolean {
@@ -126,12 +196,18 @@ function isResolvable(projectDir: string, pkg: string): boolean {
  *
  * A Gateway serves only the routes `mdk.yaml` declares and has no built-in route
  * (no `/echo`), so no one path is there on every stack. Any answer below 500
- * from `/`, a 404 included, means the Gateway is serving.
+ * from `/`, a 404 included, means the Gateway is serving. The probe token
+ * keeps that 404 out of the Gateway's log.
  */
-async function probeGateway(port: number): Promise<{ state: ComponentState; url: string; error: string | null }> {
+async function probeGateway(
+  projectDir: string,
+  port: number,
+): Promise<{ state: ComponentState; url: string; error: string | null }> {
   const url = `http://127.0.0.1:${port}`;
+  const token = readProbeToken(projectDir);
   try {
     const res = await fetch(`${url}/`, {
+      ...(token ? { headers: { [gatewayProbeHeader()]: token } } : {}),
       signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS),
     });
     if (res.status >= 500) return { state: 'down', url, error: `HTTP ${res.status}` };
@@ -278,11 +354,63 @@ function buildApps(dir: string, spec: StackSpec | null): StackReport['apps'] {
   return { declared: items.length, running: items.filter((a) => a.running).length, items };
 }
 
-/** A worker counts as serving when the Kernel has it READY and not DEAD/SICK. */
+/**
+ * How the stack runs. PM2 is asked only when its daemon is already up, so this never starts it. A PM2 process holds
+ * the same run locks a foreground run does; every other lock holder is a foreground `mdk run`.
+ */
+function buildRun(dir: string): RunReport {
+  const locks = runningComponents(dir);
+  let listed: Pm2Process[] = [];
+  let error: string | null = null;
+  try {
+    listed = projectProcesses(dir);
+  } catch (e) {
+    error = e instanceof Error ? e.message : String(e);
+  }
+  const processes: RunProcess[] = listed.map((p) => {
+    const components = p.pid !== null ? locks.get(p.pid) ?? [] : [];
+    if (p.pid !== null) locks.delete(p.pid);
+    return { mode: 'pm2', pid: p.pid, name: p.name, status: p.status, uptimeMs: p.uptimeMs, restarts: p.restarts, components };
+  });
+  // A run PM2 owns that PM2 did not list (it could not be asked, or pm2 is not on this PATH) is still a PM2 run.
+  const owners = pm2Owners(dir);
+  for (const [pid, components] of locks) {
+    const name = owners.get(pid);
+    processes.push(
+      name === undefined
+        ? { mode: 'foreground', pid, name: null, status: null, uptimeMs: null, restarts: null, components }
+        : { mode: 'pm2', pid, name, status: null, uptimeMs: null, restarts: null, components },
+    );
+  }
+  // A stopped or errored PM2 entry left from an earlier run is listed, but does not make the stack run.
+  const live = processes.filter(isLive);
+  const mode = live.some((p) => p.mode === 'pm2') ? 'pm2' : live.length ? 'foreground' : 'stopped';
+  return { mode, processes, error };
+}
+
+/** Whether a process runs the stack: it holds a run lock, or PM2 reports it online. */
+export function isLive(p: RunProcess): boolean {
+  return p.components.length > 0 || p.status === 'online';
+}
+
+/**
+ * A worker counts as serving when the Kernel has it READY and its health is not
+ * UNKNOWN/DEAD/SICK. UNKNOWN means registered but not pinged yet (the Kernel
+ * pings every few seconds), so the HEALTH column and the overall line agree.
+ */
 function workerServing(w: WorkerReport): boolean {
   if (!w.registered) return false;
   if (w.state && w.state !== 'READY') return false;
-  return !(w.health === 'DEAD' || w.health === 'SICK');
+  return !(w.health === 'UNKNOWN' || w.health === 'DEAD' || w.health === 'SICK');
+}
+
+function pm2Environment(): EnvironmentReport['pm2'] {
+  const bin = findPm2();
+  return {
+    installed: bin !== null,
+    version: pm2Version(bin),
+    hint: bin === null ? `needed for mdk run --detach: ${PM2_INSTALL}` : null,
+  };
 }
 
 /** Collects the full status report for a project directory. */
@@ -291,7 +419,7 @@ export async function collectStatus(projectDir: string): Promise<StatusReport> {
   const env = detectEnvironment(dir);
 
   // Spec ------------------------------------------------------------------
-  const specPath = resolve(dir, STACK_FILE);
+  const specPath = stackFilePath(dir);
   let spec: StackSpec | null = null;
   let specError: string | null = null;
   try {
@@ -310,9 +438,11 @@ export async function collectStatus(projectDir: string): Promise<StatusReport> {
       ]
     : [];
   const missing = packages.filter((p) => !isResolvable(dir, p));
+  const npm = npmVersion(dir);
 
   const environment: EnvironmentReport = {
     node: { version: env.nodeVersion, ok: env.nodeOk, required: NODE_REQUIRED },
+    npm: { version: npm, ok: npm !== null && satisfies(npm, cli.engines.npm), required: cli.engines.npm },
     packageManager: env.packageManager,
     git: env.git,
     spec: {
@@ -323,13 +453,14 @@ export async function collectStatus(projectDir: string): Promise<StatusReport> {
       stack: spec?.metadata.name ?? null,
     },
     dependencies: { ok: missing.length === 0, checked: packages.length, missing },
+    pm2: pm2Environment(),
   };
 
   // Stack -----------------------------------------------------------------
   const [{ kernel, status }, gateway] = await Promise.all([
     probeKernel(dir),
     spec
-      ? probeGateway(spec.spec.gateway.port)
+      ? probeGateway(dir, spec.spec.gateway.port)
       : Promise.resolve({
           state: 'down' as ComponentState,
           url: null,
@@ -339,10 +470,10 @@ export async function collectStatus(projectDir: string): Promise<StatusReport> {
 
   const workers = buildWorkers(spec, status);
   const apps = buildApps(dir, spec);
-  const stack: StackReport = { kernel, gateway, workers, apps };
+  const stack: StackReport = { run: buildRun(dir), kernel, gateway, workers, apps };
 
   // Aggregate -------------------------------------------------------------
-  const envOk = environment.node.ok && environment.spec.valid && environment.dependencies.ok;
+  const envOk = environment.node.ok && environment.npm.ok && environment.spec.valid && environment.dependencies.ok;
   let health: Health;
   if (kernel.state === 'down') {
     health = 'down';

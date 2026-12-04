@@ -41,7 +41,7 @@ module.exports = async (ctx, params) => result
 
 `ctx` is frozen per device: `{ deviceId, device, config, services }`.
 `device` is whatever `connect()` returned; `services` is `null` unless the
-caller injected worker-infra services. Handlers never see envelopes or
+caller injected store services. Handlers never see envelopes or
 transport — the runtime wraps their return value (or thrown error) into the
 response envelope.
 
@@ -49,17 +49,17 @@ response envelope.
 
 | Option | Required | Meaning |
 | --- | --- | --- |
-| `workerId` | yes | Identity string; `ERR_WORKER_ID_REQUIRED` otherwise |
+| `workerId` | yes | Identity string; [`ERR_WORKER_ID_REQUIRED`](../../../../../../backend/core/mdk-worker/README.md#errors) otherwise |
 | `devices` | yes* | `[{ deviceId, config? }]`; duplicates/missing ids throw. *`allowEmptyDevices: true` permits a device-less provisioning-first boot |
 | `kernelTopic` | no | Hex string or Buffer; when set, the runtime announces on this DHT topic |
 | `store` | no | Persistent store (Hyperbee-style) for the DHT/RPC seeds → stable public key across restarts; without it keys are random per boot |
 | `storeDir` | no | Directory for file-backed DHT/RPC seeds (same stability as `store`, for hosts that do not own a Hyperbee). Ignored when `store` is set |
 | `config` | no | The per-instance block from `mdk.yaml` `spec.workers[].config`. A directory-loaded plugin ([`WorkerRuntimeV2`](#directory-loaded-plugins-workerruntimev2)) reads it as `device.config`; a [`WorkerRuntime`](#handler-signature) plugin never sees it, since its `ctx.config` is the device's own `devices[].config`. The runtime reads its own keys from it (`telemetryPollIntervalMs`, `aggregateCacheTtlMs`, `telemetryRetention`, `telemetryArchive`) ahead of the contract's |
-| `telemetryStoreDir` | yes* | Where the telemetry collector keeps its series. *Only when the collector is on and `store` is unset; without any of `store`, `telemetryStoreDir` or `storeDir` the constructor throws `ERR_TELEMETRY_STORE_REQUIRED`. Defaults to `<storeDir>/telemetry` |
-| `telemetryArchiveDir` | no | Where `telemetryArchive` writes its NDJSON day files. Defaults to `<telemetryStoreDir>-archive` or `<storeDir>/telemetry-archive`; with none of them the constructor throws `ERR_TELEMETRY_ARCHIVE_DIR_REQUIRED` |
-| `allowedKeys` | yes* | Hex strings or Buffers naming the RPC callers the runtime accepts, normally `[kernel.getClientPublicKey()]`; `start()` throws `ERR_WORKER_ALLOWED_KEYS_REQUIRED` when empty. *Or `allowAll` |
+| `telemetryStoreDir` | yes* | Where the telemetry collector keeps its series. *Only when the collector is on and `store` is unset; without any of `store`, `telemetryStoreDir` or `storeDir` the constructor throws [`ERR_TELEMETRY_STORE_REQUIRED`](../../../../../../backend/core/mdk-worker/README.md#errors). Defaults to `<storeDir>/telemetry` |
+| `telemetryArchiveDir` | no | Where `telemetryArchive` writes its NDJSON day files. Defaults to `<telemetryStoreDir>-archive` or `<storeDir>/telemetry-archive`; with none of them the constructor throws [`ERR_TELEMETRY_ARCHIVE_DIR_REQUIRED`](../../../../../../backend/core/mdk-worker/README.md#errors) |
+| `allowedKeys` | yes* | Hex strings or Buffers naming the RPC callers the runtime accepts, normally `[kernel.getClientPublicKey()]`; `start()` throws [`ERR_WORKER_ALLOWED_KEYS_REQUIRED`](../../../../../../backend/core/mdk-worker/README.md#errors) when empty. *Or `allowAll` |
 | `allowAll` | no | `true` accepts any caller and logs a warning at `start()`; local development only |
-| `services` | no | Worker-infra services (logs, settings, stats, comments, provisioning…). Served as built-ins ahead of plugin handlers and exposed to handlers as `ctx.services` |
+| `services` | no | Store services, such as the logs, settings, stats, and comments services from [`@tetherto/mdk-worker/kit`](../../../../../../backend/core/mdk-worker/lib/kit/index.js). Served as built-ins ahead of plugin handlers and exposed to handlers as `ctx.services` |
 | `bootstrap` | no | Custom DHT bootstrap nodes: a private network's list, or `hyperdht/testnet` in hermetic tests |
 | `dhtHost` | no | Interface the DHT node binds, such as `127.0.0.1` for a same-machine private network |
 
@@ -138,11 +138,11 @@ usable directly, without a runtime, for contract-level tests — see
 | `identity.request` | `{ workerId, devices: [{ deviceId }] }` |
 | `capability.request` | `{ contract: publishedContract }` (built-in commands merged in when services are present) |
 | `telemetry.pull` | `query.type` routing — see [`../../mdk/references/protocol.md`](../../mdk/references/protocol.md). `metrics` runs every telemetry handler; a channel name runs one; `list` returns device statuses; service built-ins (`logs`, `settings`, `stats`, …) take precedence over plugin channels |
-| `command.request` | Built-ins first (provisioning/store commands work for offline devices); then device must exist and be online; unknown command → `ERR_UNKNOWN_COMMAND`; handler success → `{ commandId, status: 'SUCCESS', result }`, throw → `{ status: 'FAILED', error }` |
+| `command.request` | Built-ins first (provisioning/store commands work for offline devices); then device must exist and be online; unknown command → [`ERR_UNKNOWN_COMMAND`](../../../../../../backend/core/mdk-worker/README.md#errors); handler success → `{ commandId, status: 'SUCCESS', result }`, throw → `{ status: 'FAILED', error }` |
 | `health.ping` | `{ status: 'OK' }` |
 | `state.pull` | `{ state: { <deviceId>: { status } }, deviceCount, workerId }` |
 | `write.calls.request` | Only when `services.actions` is injected |
-| anything else | `ERR_UNKNOWN_ACTION` |
+| anything else | [`ERR_UNKNOWN_ACTION`](../../../../../../backend/core/mdk-worker/README.md#errors) |
 
 Failure isolation: a handler that throws poisons only that field
 (`metrics.<name> = { error }`) or that command — never the Worker. An offline
@@ -158,7 +158,7 @@ provided the contract declares params accurately.
 ## What the runtime does NOT do
 
 - It does not validate contracts against the JSON Schema (that's
-  [`../scripts/validate-contract.mjs`](../scripts/validate-contract.mjs) and the catalogue lint).
+  [`../scripts/validate-contract.mjs`](../scripts/validate-contract.mjs) and the catalog lint).
 - It does not enforce param types or `min`/`max` bounds — the **Kernel's**
   dispatcher does, and only for declared bounds. In-process callers of
   `handleRequest` bypass that check (the smoke harness replicates it).

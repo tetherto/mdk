@@ -1,7 +1,7 @@
 'use strict'
 
-const MinerMock = require('../../../mock/miner.mock')
-const TcpTransport = require('../../../mock/transports/tcp.transport')
+const MinerMock = require('@tetherto/mdk-worker-mock').MinerMock
+const TcpTransport = require('@tetherto/mdk-worker-mock').TcpTransport
 const { promiseSleep } = require('@bitfinex/lib-js-util-promise')
 
 class AvalonMock extends MinerMock {

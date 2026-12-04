@@ -8,10 +8,14 @@ import { failureText } from '../lib/flags.js';
 
 /**
  * Where a password comes from: stdin with --password-stdin (scripts), else an
- * interactive prompt typed twice. Never a flag value, which would land in shell
- * history and the process list.
+ * interactive prompt, typed twice when `confirm` (setting one) and once when
+ * not (signing in). Never a flag value, which would land in shell history and
+ * the process list.
  */
-export async function readPassword(fromStdin: boolean, stdin: NodeJS.ReadableStream = process.stdin, interactive = !!process.stdin.isTTY): Promise<string> {
+export async function readPassword(
+  fromStdin: boolean,
+  { confirm = true, stdin = process.stdin, interactive = !!process.stdin.isTTY }: { confirm?: boolean; stdin?: NodeJS.ReadableStream; interactive?: boolean } = {},
+): Promise<string> {
   if (fromStdin) {
     let data = '';
     for await (const chunk of stdin) data += String(chunk);
@@ -20,6 +24,7 @@ export async function readPassword(fromStdin: boolean, stdin: NodeJS.ReadableStr
   if (!interactive) throw new Error('No terminal to prompt for a password: pipe it in with --password-stdin.');
   const first = await promptPassword({ message: 'Password' });
   if (isCancel(first)) throw new Error('Cancelled.');
+  if (!confirm) return first;
   const again = await promptPassword({ message: 'Password again' });
   if (isCancel(again)) throw new Error('Cancelled.');
   if (first !== again) throw new Error('The passwords do not match.');
@@ -58,7 +63,7 @@ export function registerUser(program: Command): void {
       "Users live in the Kernel's token issuer, so these commands need the Kernel running (`mdk run`). What a user " +
         'may do is set by spec.rbac bindings in mdk.yaml; `--admin` writes the first one.',
     )
-    .addHelpText('after', examples('mdk user add ankit@example.com --admin', 'echo "$PW" | mdk user add ci-bot --password-stdin --group ops-team', 'mdk user list -o json'));
+    .addHelpText('after', examples('mdk user add qa-user@example.com --admin', 'echo "$PW" | mdk user add ci-bot --password-stdin --group ops-team', 'mdk user list -o json'));
 
   user
     .command('add')

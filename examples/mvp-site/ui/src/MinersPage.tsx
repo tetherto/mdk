@@ -25,7 +25,8 @@ const COLUMNS: DataTableColumnDef<MinerRow, unknown>[] = [
   { accessorKey: "family", header: "Brand" },
   { accessorKey: "workerId", header: "Worker", cell: ({ getValue }) => getValue<string>() || "—" },
   { accessorKey: "container", header: "Container", cell: ({ getValue }) => getValue<string>() || "—" },
-  { accessorKey: "pos", header: "Position", cell: ({ getValue }) => getValue<string>() || "—" },
+  { accessorKey: "pdu", header: "PDU", cell: ({ getValue }) => getValue<string | null>() ?? "—" },
+  { accessorKey: "socket", header: "Socket", cell: ({ getValue }) => getValue<string | null>() ?? "—" },
   {
     accessorKey: "status",
     header: "Status",
@@ -97,7 +98,7 @@ export function MinersPage({ miners }: { miners: Miner[] }) {
               <Typography variant="caption">Search</Typography>
               <Input
                 className="site-field-240"
-                placeholder="Miner, worker or container"
+                placeholder="Miner, worker, container or PDU"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 data-testid="miners-search"

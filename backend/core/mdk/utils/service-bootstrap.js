@@ -18,110 +18,148 @@ function resolveRepoRoot (env = process.env) {
   return path.resolve(root)
 }
 
+// A rack names a path segment (data/<rack>) and part of the worker id.
+const RACK_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+
+// JSON.parse's message quotes the input around the error ("{"S": supersecre"...
+// is not valid JSON"), and these inputs hold device passwords and pool keys:
+// only the position, when there is one, goes into the error.
+function _jsonError (code, err) {
+  const at = /position (\d+)/.exec(err && err.message)
+  return new Error(`${code}: not valid JSON${at ? ` (at position ${at[1]})` : ''}`)
+}
+
+function _parseJson (raw, code) {
+  try {
+    return JSON.parse(raw)
+  } catch (err) {
+    throw _jsonError(code, err)
+  }
+}
+
+// Creates `dir` owner-only, or tightens one this process owns that grants
+// group or other access: worker stores hold the worker's RPC seed.
+function _ensurePrivateDir (dir) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  if (process.platform === 'win32') return
+  const st = fs.statSync(dir)
+  if ((st.mode & 0o077) !== 0 && (typeof process.getuid !== 'function' || st.uid === process.getuid())) fs.chmodSync(dir, 0o700)
+}
+
 function gatewayPackageDir () {
   return path.dirname(require.resolve('@tetherto/mdk-gateway/package.json'))
 }
 
-function ensureConfigFromExamples (dir) {
+// Copies each `<name>.example` under `dir` to `<name>` in `destDir` (default:
+// beside it), recursing into subdirectories, unless that file exists.
+function ensureConfigFromExamples (dir, destDir = dir) {
   if (!fs.existsSync(dir)) return
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name)
     if (entry.isDirectory()) {
-      ensureConfigFromExamples(full)
+      ensureConfigFromExamples(full, path.join(destDir, entry.name))
       continue
     }
     if (!entry.name.endsWith('.example')) continue
-    const dest = path.join(dir, entry.name.slice(0, -'.example'.length))
-    if (!fs.existsSync(dest)) fs.copyFileSync(full, dest)
+    const dest = path.join(destDir, entry.name.slice(0, -'.example'.length))
+    if (fs.existsSync(dest)) continue
+    fs.mkdirSync(destDir, { recursive: true })
+    fs.copyFileSync(full, dest)
   }
 }
 
-// Every worker family boots by package name. A directory-loaded package
-// (`runtime: 'v2'`) is hosted on WorkerRuntimeV2 with the device list from
-// MDK_WORKER_DEVICES / MDK_WORKER_DEVICES_FILE; the others ship a boot factory (`factory`) on
-// WorkerRuntime v1 with a provisioning store.
-// TYPE (env) maps onto the model id; workerId is `<prefix>-<model>-<rack>`
-// so persistent stores and RPC seeds are stable per rack. Pool workers take
-// no model — one logical pool per rack.
-const WORKER_BOOTS = {
-  'miner-avalon': {
-    pkg: '@tetherto/mdk-worker-avalon',
-    runtime: 'v2',
-    prefix: 'avalon',
-    models: { A1346: 'a1346' }
-  },
-  'container-antspace': {
-    pkg: '@tetherto/mdk-worker-antspace',
-    factory: 'startAntspaceWorker',
-    prefix: 'antspace',
-    models: { HK3: 'hk3', IMMERSION: 'immersion' }
-  },
-  'container-bitdeer': {
-    pkg: '@tetherto/mdk-worker-bitdeer',
-    factory: 'startBitdeerWorker',
-    prefix: 'bitdeer',
-    models: { D40_A1346: 'a1346', D40_M30: 'm30', D40_M56: 'm56', D40_S19XP: 's19xp' }
-  },
-  'powermeter-abb': {
-    pkg: '@tetherto/mdk-worker-abb',
-    runtime: 'v2',
-    prefix: 'abb',
-    models: { B23: 'b23', B24: 'b24', M1M20: 'm1m20', M4M20: 'm4m20', REU615: 'reu615' }
-  },
-  'powermeter-satec': {
-    pkg: '@tetherto/mdk-worker-satec',
-    runtime: 'v2',
-    prefix: 'satec',
-    models: { PM180: 'pm180' }
-  },
-  'powermeter-schneider': {
-    pkg: '@tetherto/mdk-worker-schneider',
-    runtime: 'v2',
-    prefix: 'schneider',
-    models: { P3U30: 'p3u30', PM5340: 'pm5340' }
-  },
-  'sensor-seneca': {
-    pkg: '@tetherto/mdk-worker-seneca',
-    factory: 'startSenecaWorker',
-    prefix: 'seneca',
-    models: { 'Z-4RTD-2': 'z-4rtd-2' },
-    noModelOpt: true
-  },
-  'minerpool-f2pool': {
-    pkg: '@tetherto/mdk-worker-f2pool',
-    runtime: 'v2',
-    prefix: 'f2pool',
-    pool: true
+// The gateway's own root for a site: config seeded from the gateway
+// package's examples, a worker stub, and the gateway's runtime state, all
+// under the site dir (`<cwd>/mdk/gateway`, or MDK_GATEWAY_ROOT) rather than
+// inside the installed package, which may be read-only and is shared by every
+// site using that install.
+function gatewayServiceRoot (cwd = process.cwd(), env = process.env) {
+  const root = env.MDK_GATEWAY_ROOT ? path.resolve(env.MDK_GATEWAY_ROOT) : path.join(cwd, 'mdk', 'gateway')
+  const pkg = gatewayPackageDir()
+  ensureConfigFromExamples(path.join(pkg, 'config'), path.join(root, 'config'))
+  const stub = path.join(root, 'workers', 'http.node.wrk.js')
+  const body = `'use strict'\nmodule.exports = require(${JSON.stringify(path.join(pkg, 'workers', 'http.node.wrk'))})\n`
+  if (!fs.existsSync(stub) || fs.readFileSync(stub, 'utf8') !== body) {
+    fs.mkdirSync(path.dirname(stub), { recursive: true })
+    fs.writeFileSync(stub, body)
   }
+  return root
+}
+
+// WORKER names the worker package (e.g. `@tetherto/mdk-worker-avalon`), resolved
+// by name and hosted on WorkerRuntimeV2 with the device list from
+// MDK_WORKER_DEVICES. Nothing about a vendor lives here: the package's
+// mdk-contract.json says how it boots (see its `boot` block):
+//   - a `minerpool` deviceFamily runs one logical pool per rack, with no model;
+//   - otherwise TYPE (env) picks the model: a key of `boot.models`, else one of
+//     `metadata.modelsSupported` (case-insensitive, `_` and `-` alike), whose
+//     model id is that entry lowercased. A `boot.models` key replaces any
+//     modelsSupported entry it matches that way, so every spelling of a model
+//     gets the same id (and so the same store and RPC keys);
+//   - the worker id is `<prefix>-<model>-<rack>` (`<prefix>-<rack>` for a pool),
+//     so persistent stores and RPC seeds are stable per rack. The prefix is
+//     `boot.workerIdPrefix`, else the package name without its scope and its
+//     `mdk-worker-` prefix / `-mdk-worker` suffix.
+const PKG_NAME_RE = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/
+
+function _defaultPrefix (pkg) {
+  return pkg.replace(/^@[^/]+\//, '').replace(/^mdk-worker-/, '').replace(/-mdk-worker$/, '')
+}
+
+function _normModel (value) {
+  return String(value).toUpperCase().replace(/_/g, '-')
+}
+
+// The boot spec read from a worker package's mdk-contract.json.
+function workerBootSpec (pkg, pkgDir) {
+  const contractPath = path.join(pkgDir, 'mdk-contract.json')
+  if (!fs.existsSync(contractPath)) {
+    throw new Error(`ERR_MDK_WORKER_CONTRACT_MISSING: ${pkg} has no mdk-contract.json`)
+  }
+  const contract = JSON.parse(fs.readFileSync(contractPath, 'utf8'))
+  const metadata = contract.metadata || {}
+  const boot = contract.boot || {}
+  // Keyed by normalized name so `D40-M56` (modelsSupported) and `D40_M56`
+  // (boot.models) are one model, not two with different ids.
+  const byNorm = new Map()
+  for (const m of metadata.modelsSupported || []) byNorm.set(_normModel(m), [m, String(m).toLowerCase()])
+  for (const [k, id] of Object.entries(boot.models || {})) byNorm.set(_normModel(k), [k, id])
+  const models = Object.fromEntries(byNorm.values())
+  return {
+    pkg,
+    pkgDir,
+    prefix: boot.workerIdPrefix || _defaultPrefix(pkg),
+    pool: metadata.deviceFamily === 'minerpool',
+    models
+  }
+}
+
+// The model id for TYPE, or null when the package does not support it.
+function resolveWorkerModel (spec, type) {
+  const want = _normModel(type)
+  const key = Object.keys(spec.models).find((k) => _normModel(k) === want)
+  return key ? spec.models[key] : null
 }
 
 // `load` is the module loader (require by default; tests inject a fake).
 function resolveWorkerBoot (worker, load = require) {
-  const spec = Object.hasOwn(WORKER_BOOTS, worker) ? WORKER_BOOTS[worker] : null
-  if (!spec) {
-    throw new Error(`ERR_MDK_WORKER_UNKNOWN: no runtime boot for "${worker}"`)
+  if (typeof worker !== 'string' || !PKG_NAME_RE.test(worker)) {
+    throw new Error(`ERR_MDK_WORKER_UNKNOWN: "${worker}" is not a worker package name (e.g. @tetherto/mdk-worker-avalon)`)
   }
-  if (spec.runtime === 'v2') {
-    const resolve = typeof load.resolve === 'function' ? load.resolve : require.resolve
-    const pkgDir = path.dirname(resolve(`${spec.pkg}/package.json`))
-    return { spec, factory: (opts) => _bootV2(pkgDir, opts, load) }
+  const resolve = typeof load.resolve === 'function' ? load.resolve : require.resolve
+  let pkgDir
+  try {
+    pkgDir = path.dirname(resolve(`${worker}/package.json`))
+  } catch (err) {
+    throw new Error(`ERR_MDK_WORKER_UNKNOWN: cannot resolve worker package "${worker}" (${err.message})`)
   }
-  const mod = load(spec.pkg)
-  const factory = mod[spec.factory]
-  if (!factory) {
-    throw new Error(`ERR_MDK_WORKER_EXPORT: ${spec.factory} not found in ${worker}`)
-  }
-  return { spec, factory }
-}
-
-// True when `worker` is hosted on WorkerRuntimeV2, so it boots with a fixed
-// device list (startServices requires services[].devices for it).
-function isV2Worker (worker) {
-  return Object.hasOwn(WORKER_BOOTS, worker) && WORKER_BOOTS[worker].runtime === 'v2'
+  const spec = workerBootSpec(worker, pkgDir)
+  return { spec, factory: (opts) => _bootV2(pkgDir, opts, load) }
 }
 
 // The device list a standalone V2 worker boots with: MDK_WORKER_DEVICES, a
-// JSON array of { id, opts, info? } (the mdk.yaml `devices` shape;
+// JSON array of { id, opts, metadata?, info? } (the mdk.yaml `devices` shape,
+// `info` deprecated for `metadata`;
 // { deviceId, config } is accepted too), or MDK_WORKER_DEVICES_FILE naming a
 // JSON file with that array (or `{ devices: [...] }`, the shape startServices
 // writes). The list is fixed for the process.
@@ -131,18 +169,18 @@ function parseWorkerDevices (env = process.env) {
   if (!raw) {
     throw new Error('ERR_MDK_WORKER_DEVICES_REQUIRED: set MDK_WORKER_DEVICES (a JSON array of { id, opts }) or MDK_WORKER_DEVICES_FILE for this worker')
   }
-  let list
-  try {
-    list = JSON.parse(raw)
-  } catch (err) {
-    throw new Error(`ERR_MDK_WORKER_DEVICES_INVALID: ${err.message}`)
-  }
+  let list = _parseJson(raw, 'ERR_MDK_WORKER_DEVICES_INVALID')
   if (list && typeof list === 'object' && !Array.isArray(list) && Array.isArray(list.devices)) list = list.devices
   if (!Array.isArray(list) || !list.length) throw new Error('ERR_MDK_WORKER_DEVICES_INVALID: expected a non-empty JSON array')
   return list.map((d, i) => {
     const deviceId = d && (d.deviceId || d.id)
     if (typeof deviceId !== 'string' || !deviceId) throw new Error(`ERR_MDK_WORKER_DEVICES_INVALID: device ${i} has no id`)
-    return { deviceId, config: { ...(d.config || d.opts || {}) }, ...(d.info ? { info: d.info } : {}) }
+    return {
+      deviceId,
+      config: { ...(d.config || d.opts || {}) },
+      ...(d.metadata ? { metadata: d.metadata } : {}),
+      ...(d.info ? { info: d.info } : {})
+    }
   })
 }
 
@@ -158,14 +196,20 @@ function parseWorkerEnv (env = process.env) {
     fromFile = true
   }
   if (!raw) return {}
-  try {
-    let parsed = JSON.parse(raw)
-    if (fromFile && parsed && typeof parsed === 'object' && Object.hasOwn(parsed, '_generated')) parsed = parsed.env
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('expected a JSON object')
-    return parsed
-  } catch (err) {
-    throw new Error(`ERR_MDK_WORKER_ENV_INVALID: ${err.message}`)
-  }
+  let parsed = _parseJson(raw, 'ERR_MDK_WORKER_ENV_INVALID')
+  if (fromFile && parsed && typeof parsed === 'object' && Object.hasOwn(parsed, '_generated')) parsed = parsed.env
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('ERR_MDK_WORKER_ENV_INVALID: expected a JSON object')
+  return parsed
+}
+
+// The fields a standalone V2 worker's device metadata may carry (the
+// mdk.yaml `config.metadata` shape): MDK_WORKER_METADATA_SCHEMA, a JSON
+// object. The runtime checks it and each device's metadata against it.
+function parseWorkerMetadataSchema (env = process.env) {
+  if (!env.MDK_WORKER_METADATA_SCHEMA) return null
+  const parsed = _parseJson(env.MDK_WORKER_METADATA_SCHEMA, 'ERR_MDK_WORKER_METADATA_SCHEMA_INVALID')
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('ERR_MDK_WORKER_METADATA_SCHEMA_INVALID: expected a JSON object')
+  return parsed
 }
 
 async function _bootV2 (pkgDir, opts, load = require) {
@@ -180,6 +224,7 @@ async function _bootV2 (pkgDir, opts, load = require) {
     allowAll: opts.allowAll === true,
     env: opts.env || {},
     config: opts.model ? { model: opts.model } : {},
+    metadataSchema: opts.metadataSchema || null,
     devices: opts.devices
   })
   await runtime.start()
@@ -193,15 +238,42 @@ function requireMdk () {
 // Same topic-file rendezvous as getKernel's standalone DHT mode (a worker may
 // boot before the kernel and writes the topic file a later getKernel() picks
 // up).
-function resolveKernelTopic () {
-  const { DEFAULT_TOPIC_FILE } = requireMdk()
-  if (fs.existsSync(DEFAULT_TOPIC_FILE)) {
-    return fs.readFileSync(DEFAULT_TOPIC_FILE, 'utf8').trim()
-  }
+//
+// The data dir is created (or tightened) owner-only: it also holds the Kernel
+// key file and the trusted-keys dir. A new topic is written to a private temp
+// file and linked into place, which fails if the file exists, so two workers
+// booting at once end up on the one topic that won, never on two, and nobody
+// reads a half-written file.
+function resolveKernelTopic (topicFile = requireMdk().DEFAULT_TOPIC_FILE) {
+  _ensurePrivateDir(path.dirname(topicFile))
+  const existing = _readTopic(topicFile)
+  if (existing) return existing
   const kernelTopic = crypto.randomBytes(32).toString('hex')
-  fs.mkdirSync(path.dirname(DEFAULT_TOPIC_FILE), { recursive: true })
-  fs.writeFileSync(DEFAULT_TOPIC_FILE, kernelTopic, 'utf8')
+  const tmp = `${topicFile}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`
+  try {
+    fs.writeFileSync(tmp, kernelTopic, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+    fs.linkSync(tmp, topicFile)
+  } catch (err) {
+    if (err.code !== 'EEXIST') throw err
+    const won = _readTopic(topicFile)
+    if (!won) throw new Error(`ERR_MDK_TOPIC_FILE_INVALID: ${topicFile} does not hold a 32-byte hex topic`)
+    return won
+  } finally {
+    try { fs.unlinkSync(tmp) } catch {}
+  }
   return kernelTopic
+}
+
+function _readTopic (file) {
+  let raw
+  try {
+    raw = fs.readFileSync(file, 'utf8').trim()
+  } catch (err) {
+    if (err.code === 'ENOENT') return null
+    throw err
+  }
+  if (!/^[0-9a-f]{64}$/i.test(raw)) throw new Error(`ERR_MDK_TOPIC_FILE_INVALID: ${file} does not hold a 32-byte hex topic`)
+  return raw.toLowerCase()
 }
 
 // Worker RPC is fail-closed. A standalone worker admits the Kernel's client
@@ -247,66 +319,70 @@ async function runWorker (repoRoot) {
   if (!worker || !rack) {
     throw new Error('ERR_MDK_WORKER_ENV: WORKER and RACK are required')
   }
+  if (!RACK_NAME.test(rack)) {
+    throw new Error(`ERR_MDK_WORKER_ENV: RACK ${JSON.stringify(rack)} may only use letters, digits, ".", "_" and "-"`)
+  }
 
-  initialize({ sources: repoRoot })
+  initialize({ root: repoRoot })
 
   const root = process.env.MDK_WORKER_ROOT ||
     path.join(process.cwd(), 'data', rack)
+  _ensurePrivateDir(root)
   const kernelTopic = resolveKernelTopic()
   const { allowedKeys, allowAll, dir: trustDir } = resolveWorkerTrust()
   const dht = resolveDht()
 
   const { spec, factory } = resolveWorkerBoot(worker)
 
-  const v2 = spec.runtime === 'v2' ? { devices: parseWorkerDevices(), env: parseWorkerEnv() } : {}
+  const v2 = { devices: parseWorkerDevices(), env: parseWorkerEnv(), metadataSchema: parseWorkerMetadataSchema() }
 
   if (spec.pool) {
     const workerId = `${spec.prefix}-${rack}`
     const storeDir = path.join(root, 'workers', workerId, 'store')
-    fs.mkdirSync(storeDir, { recursive: true })
+    _ensurePrivateDir(storeDir)
     return _followTrust(await factory({ workerId, rack, storeDir, root, kernelTopic, allowedKeys, allowAll, ...dht, ...v2 }), trustDir)
   }
 
   if (!type) {
     throw new Error('ERR_MDK_WORKER_ENV: TYPE is required')
   }
-  const model = spec.models[type]
+  const model = resolveWorkerModel(spec, type)
   if (!model) {
-    throw new Error(`ERR_MDK_WORKER_UNKNOWN: no plugin model for ${worker}:${type}`)
+    throw new Error(`ERR_MDK_WORKER_UNKNOWN: ${worker} does not support model ${type} (one of ${Object.keys(spec.models).join(', ')})`)
   }
 
   const workerId = `${spec.prefix}-${model}-${rack}`
   const storeDir = path.join(root, 'workers', workerId, 'store')
-  fs.mkdirSync(storeDir, { recursive: true })
+  _ensurePrivateDir(storeDir)
 
-  const opts = { workerId, storeDir, kernelTopic, allowedKeys, allowAll, ...dht, ...v2 }
-  if (!spec.noModelOpt) opts.model = model
+  const opts = { workerId, storeDir, kernelTopic, allowedKeys, allowAll, model, ...dht, ...v2 }
   return _followTrust(await factory(opts), trustDir)
 }
 
 // The gateway worker's CLI flags; they land on its ctx, where it also reads
 // its DHT settings.
-function gatewayArgs ({ env, port, dht = {} }) {
+function gatewayArgs ({ env, port, dht = {}, serviceRoot }) {
   return [
     '--wtype', 'wrk-node-http',
     '--env', env,
     '--port', String(port),
+    ...(serviceRoot ? ['--serviceRoot', serviceRoot] : []),
     ...(dht.bootstrap ? ['--kernelBootstrap', dht.bootstrap.join(',')] : []),
     ...(dht.dhtHost ? ['--kernelDhtHost', dht.dhtHost] : [])
   ]
 }
 
 function runGateway () {
-  const gatewayRoot = gatewayPackageDir()
-  ensureConfigFromExamples(path.join(gatewayRoot, 'config'))
+  const serviceRoot = gatewayServiceRoot()
 
   const env = process.env.MDK_ENV || 'development'
   const port = process.env.PORT || '3000'
-  const workerPath = path.join(gatewayRoot, 'worker.js')
+  const workerPath = path.join(gatewayPackageDir(), 'worker.js')
 
-  // Spawn so bfx-svc-boot-js uses gateway as serviceRoot (require.main.filename).
-  const child = spawn(process.execPath, [workerPath, ...gatewayArgs({ env, port, dht: resolveDht() })], {
-    cwd: gatewayRoot,
+  // bfx-svc-boot-js reads config and the worker from --serviceRoot: the
+  // site-local root, never the installed package.
+  const child = spawn(process.execPath, [workerPath, ...gatewayArgs({ env, port, dht: resolveDht(), serviceRoot })], {
+    cwd: serviceRoot,
     stdio: 'inherit',
     env: process.env
   })
@@ -324,7 +400,7 @@ function runGateway () {
 
 // The private HyperDHT bootstrap for a local / air-gapped site:
 //   MDK_DHT_HOST   address it is reached at and advertised as (default 127.0.0.1)
-//   MDK_DHT_PORT   UDP port (default 49737)
+//   MDK_DHT_PORT   UDP port (default 31737)
 //   MDK_DHT_NODES  persistent nodes alongside it (default 2)
 // Runs until SIGINT/SIGTERM.
 async function runDhtBootstrap (env = process.env) {
@@ -364,9 +440,12 @@ async function main () {
 module.exports = {
   resolveRepoRoot,
   gatewayPackageDir,
+  gatewayServiceRoot,
   ensureConfigFromExamples,
-  WORKER_BOOTS,
-  isV2Worker,
+  resolveKernelTopic,
+  RACK_NAME,
+  workerBootSpec,
+  resolveWorkerModel,
   resolveWorkerBoot,
   runGateway,
   gatewayArgs,
@@ -376,7 +455,8 @@ module.exports = {
   resolveDht,
   main,
   parseWorkerDevices,
-  parseWorkerEnv
+  parseWorkerEnv,
+  parseWorkerMetadataSchema
 }
 
 if (require.main === module) {

@@ -6,6 +6,8 @@ import { cleanupTmpDirs, makeTmpDir } from '../helpers.js';
 const spawnSyncMock = vi.hoisted(() => vi.fn());
 vi.mock('node:child_process', () => ({ spawnSync: spawnSyncMock }));
 
+const { installDeps, installPackages, installScaffold, npmBin, npmCommand, npmVersion, npmErrorSummary } = await import('../../src/lib/npm.js');
+
 /** Matches the `--logs-dir=<tmp>` argument npm is always given. */
 const LOGS_ARG = expect.stringMatching(/^--logs-dir=/);
 
@@ -35,7 +37,6 @@ vi.mock('node:fs', async (importOriginal) => {
   };
 });
 
-const { installDeps, installPackages, installScaffold, npmBin, npmErrorSummary } = await import('../../src/lib/npm.js');
 
 afterEach(() => {
   fsMocks.mkdtempFails = false;
@@ -55,6 +56,43 @@ describe('npmBin', () => {
     Object.defineProperty(process, 'platform', { value: 'linux' });
     expect(npmBin()).toBe('npm');
     Object.defineProperty(process, 'platform', { value: original });
+  });
+});
+
+describe('npmCommand', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('runs npm itself when NPM is unset or blank', () => {
+    vi.stubEnv('NPM', undefined);
+    expect(npmCommand(['install'])).toEqual([npmBin(), ['install']]);
+    vi.stubEnv('NPM', '   ');
+    expect(npmCommand(['install'])).toEqual([npmBin(), ['install']]);
+  });
+
+  it('wraps npm in NPM, split on whitespace like $NPM in a shell', () => {
+    vi.stubEnv('NPM', ' sfw  npm ');
+    expect(npmCommand(['run', 'dev'])).toEqual(['sfw', ['npm', 'run', 'dev']]);
+  });
+
+  it('is what installDeps spawns', () => {
+    vi.stubEnv('NPM', 'sfw npm');
+    const dir = makeTmpDir();
+    writeFileSync(join(dir, 'package.json'), '{}', 'utf8');
+    spawnSyncMock.mockReturnValue({ status: 0 });
+    installDeps(dir);
+    expect(spawnSyncMock).toHaveBeenCalledWith('sfw', ['npm', 'install', LOGS_ARG], expect.objectContaining({ cwd: dir }));
+  });
+});
+
+describe('npmVersion', () => {
+  it("reads the version npm prints, or null when npm does not start", () => {
+    spawnSyncMock.mockReturnValueOnce({ status: 0, stdout: '11.6.2\n' });
+    expect(npmVersion('/proj')).toBe('11.6.2');
+    expect(spawnSyncMock).toHaveBeenCalledWith(npmBin(), ['--version'], expect.objectContaining({ cwd: '/proj', encoding: 'utf8' }));
+    spawnSyncMock.mockReturnValueOnce({ error: Object.assign(new Error('nope'), { code: 'ENOENT' }), stdout: null });
+    expect(npmVersion('/proj')).toBeNull();
   });
 });
 
@@ -147,6 +185,7 @@ describe('installDeps', () => {
     spawnSyncMock.mockReturnValue({ status: 1 });
     expect(installDeps(dir)).toEqual({ ok: false, message: 'npm install exited with code 1.', exitCode: 1 });
   });
+
 });
 
 describe('win32 spawning', () => {
@@ -340,5 +379,13 @@ describe('installScaffold', () => {
     spawnSyncMock.mockReturnValue({ status: 0 });
     const result = installScaffold(projectDir, pluginDir);
     expect(result.dir).toBe(projectDir);
+  });
+});
+
+describe('INSTALL_SPEC_RE refs', () => {
+  it('refuses a github spec whose ref starts with "-"', async () => {
+    const { INSTALL_SPEC_RE } = await import('../../src/lib/npm.js');
+    expect(INSTALL_SPEC_RE.test('github:org/repo#--upload-pack=x')).toBe(false);
+    expect(INSTALL_SPEC_RE.test('github:org/repo#abc123')).toBe(true);
   });
 });

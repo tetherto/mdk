@@ -1,0 +1,12 @@
+{
+  "id": "arch-10-container-site",
+  "kind": "architecture",
+  "group": "wiring",
+  "timeLimitMinutes": 15,
+  "output": "answer.json",
+  "publicInterfaces": [
+    "docs: guides/deployment/benchmark-results",
+    "skill: mdk-site-sizing",
+    "workers catalog"
+  ]
+}

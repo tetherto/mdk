@@ -11,7 +11,8 @@ const { MDK_STORE } = require('./utils/constants')
 const initialize = require('./utils/initialize')
 const { startServices } = require('./services')
 const {
-  keysDir, discoverWorkerKeys, trustedKeysDir, publishTrustedKey, admitTrustedKeys, KERNEL_KEY_NAME
+  keysDir, discoverWorkerKeys, trustedKeysDir, publishTrustedKey, admitTrustedKeys, KERNEL_KEY_NAME,
+  writePublicKeyFile, readPublicKeyFile
 } = require('./lib/local-discovery')
 const { startDhtBootstrap, dhtFromEnv, dhtFromProject, parseBootstrap, parseDhtHost, resolveDhtHost } = require('./lib/dht-bootstrap')
 
@@ -32,15 +33,27 @@ function _ensureDirs (...dirs) {
   for (const d of dirs) fs.mkdirSync(d, { recursive: true, mode: 0o700 })
 }
 
+// Removes group/other access from a directory this user owns.
+function _tightenOwnDir (dir) {
+  if (process.platform === 'win32') return
+  const st = fs.statSync(dir)
+  if ((st.mode & 0o077) !== 0 && (typeof process.getuid !== 'function' || st.uid === process.getuid())) fs.chmodSync(dir, 0o700)
+}
+
 // Publish the Kernel HRPC public key to a well-known file so out-of-process
 // clients (gateway, CLIs) can connect without configuration. The file is not
 // removed on shutdown: the key is stable across restarts (seeds persist in the
 // kernel store), so a leftover file stays correct for the same storeDir.
+//
+// The file is a public key (0644), but it decides which Kernel a Gateway or
+// CLI dials, so it is written atomically through a private temp file (a
+// symlink at its path is replaced, never written through) and read back
+// only when it is ours and not writable by anyone else.
 function _writeKernelKeyFile (kernel, keyFile) {
   const key = kernel.getPublicKey()
   if (!key) return
   _ensureDirs(path.dirname(keyFile))
-  fs.writeFileSync(keyFile, key.toString('hex'), 'utf8')
+  writePublicKeyFile(keyFile, key)
   debug('kernel key file written: %s', keyFile)
 }
 
@@ -56,8 +69,9 @@ function _resolveKernelKey (opts) {
   }
   const keyFile = opts.keyFile || DEFAULT_KEY_FILE
   if (fs.existsSync(keyFile)) {
-    const key = fs.readFileSync(keyFile, 'utf8').trim()
+    const key = readPublicKeyFile(keyFile)
     if (key) return key
+    throw new Error(`ERR_KERNEL_KEY_FILE_INVALID: ${keyFile} is not a 32-byte hex key in a regular file owned by this user and writable only by it`)
   }
   throw new Error(`ERR_KERNEL_KEY_FILE_NOT_FOUND: no kernel key at ${keyFile} — start the Kernel first, pass opts.kernelKey/opts.kernel, or set kernelKey: false to run without a Kernel connection`)
 }
@@ -122,7 +136,7 @@ function _writeConfigWithOverride (examplePath, destPath, overrides) {
  * @param {string|boolean} [opts.keyFile] - Path for the HRPC key file (default: DEFAULT_KEY_FILE); `false` to disable
  * @param {object|false} [opts.hrpc] - HRPC listener config, or `false` to disable it. Admission is
  *                                       fail-closed: only listed callers are admitted.
- * @param {Array<string|{key: string}>} [opts.hrpc.whitelist] - Caller allowlist: the hex DHT public keys
+ * @param {Array<string|{key: string}>} [opts.hrpc.allowlist] - Caller allowlist: the hex DHT public keys
  *                                       that may connect. Default `[]` = nobody until admitted via
  *                                       kernel.allowKey(), startGateway({ kernel }) or the trusted-keys dir.
  *                                       A key only connects: what its caller may do is set by its access
@@ -153,8 +167,10 @@ function _writeConfigWithOverride (examplePath, destPath, overrides) {
  *                                       the registered ones.
  * @param {object} [opts.identity]       - Token issuer settings (issuer, accessTtlSec, refreshTtlSec, ...).
  * @param {boolean} [opts.handleSignals] - Install SIGINT/SIGTERM handlers that drain kernel._cleanup,
- *                                       stop the Kernel and call process.exit(0). Default false
- *                                       (library use): stop it yourself with shutdown(kernel).
+ *                                       stop the Kernel and exit with code 0, or 1 with the reason on
+ *                                       stderr when a cleanup step throws, stop() rejects, or the
+ *                                       shutdown is forced. Default false (library use): stop it
+ *                                       yourself with shutdown(kernel).
  * @param {number}  [opts.shutdownForceMs] - With handleSignals: ms the signal handler allows for
  *                                       draining kernel._cleanup and stopping the Kernel before it
  *                                       force-exits with code 1. Default 3000 (onShutdown's forceMs)
@@ -164,6 +180,9 @@ async function getKernel (opts = {}) {
   const root = opts.root || defaultRoot
   const storeDir = opts.storeDir || path.join(root, MDK_STORE, 'kernel-db')
   _ensureDirs(storeDir)
+  // MDK's own data dir holds the topic, the key file and the trusted-keys dir:
+  // a standalone Worker may have created it first with a looser mode.
+  if (root === defaultRoot) _tightenOwnDir(defaultRoot)
 
   const mode = (opts.discovery && opts.discovery.mode) || 'dht'
 
@@ -183,8 +202,8 @@ async function getKernel (opts = {}) {
 
   const conf = { kernel: {} }
   // Propagate `false` explicitly — the manager treats an absent hrpc conf as enabled.
-  // An empty whitelist admits nobody (fail closed); callers are added below.
-  conf.kernel.hrpc = opts.hrpc === false ? false : { whitelist: [], ...(opts.hrpc || {}) }
+  // An empty allowlist admits nobody (fail closed); callers are added below.
+  conf.kernel.hrpc = opts.hrpc === false ? false : { allowlist: [], ...(opts.hrpc || {}) }
   if (opts.telemetryPullMs) conf.kernel.telemetryPullMs = opts.telemetryPullMs
   if (opts.healthPingMs) conf.kernel.healthPingMs = opts.healthPingMs
   if (opts.statePullMs) conf.kernel.statePullMs = opts.statePullMs
@@ -231,7 +250,7 @@ async function getKernel (opts = {}) {
   // shutdown(kernel)). Standalone processes opt in with handleSignals.
   // Same path as an explicit shutdown(kernel), so a process that also calls
   // shutdown(kernel) itself drains _cleanup once, not twice.
-  if (opts.handleSignals === true) onShutdown(() => shutdown(kernel), { forceMs: opts.shutdownForceMs })
+  if (opts.handleSignals === true) onShutdown(_signalShutdown(kernel), { forceMs: opts.shutdownForceMs })
 
   return kernel
 }
@@ -310,14 +329,19 @@ function _normalizeApps (apps = []) {
  *                                         `mount` defaults to `/apps/<name>` (`/` mounts at the root).
  * @param {string}  [opts.gatewayKeyFile] - Where the gateway writes its runtime-client public key once
  *                                          serving: the key app runtimes allow-list (`allowedKeyFiles`).
- * @param {object}  [opts.common]        - Overrides for common.json
- * @param {object}  [opts.httpd]         - Overrides for httpd.config.json
+ * @param {string}  [opts.statusProbeTokenFile] - Where the gateway writes (0600) the token `mdk status`
+ *                                          sends to keep its probe out of the request log.
+ * @param {object}  [opts.common]        - Overrides for common.json, including the gateway's HTTP bind
+ *                                         address (`host`; default: Fastify's, localhost)
+ * @param {object}  [opts.httpd]         - Deprecated: `{ h0: { host } }` (the old httpd.config.json shape) or
+ *                                         `{ host }`. Its `host` is written to common.json unless
+ *                                         opts.common.host is set
  * @param {object}  [opts.net]           - Overrides for net.config.json
  * @param {object}  [opts.store]         - Overrides for store.config.json
  * @param {object}  [opts.logging]       - Overrides for logging.config.json
  * @param {Array}   [opts.additionalRoutes] - Extra Fastify routes to register
  * @param {object}  [opts.authority]     - What checks every app route against spec.rbac (see
- *                                         @tetherto/mdk-gateway workers/lib/authority.js). Default: the
+ *                                         @tetherto/mdk-app-runtime lib/authority.js). Default: the
  *                                         in-process opts.kernel's issuer and policy, else a Kernel reached
  *                                         at opts.kernelKey as opts.gatewayCredential. With one, every app
  *                                         route needs a bearer token and a rule, and /auth/login|refresh|
@@ -328,6 +352,9 @@ function _normalizeApps (apps = []) {
  *                                         Gates every app route whose manifest says `auth: true` (401 when
  *                                         absent or falsy); the identity becomes the controller's `req._info`.
  *                                         Routes without `auth: true` stay open.
+ * @param {boolean} [opts.allowUnauthenticated] - Local tests only: start a Gateway that mounts apps with
+ *                                         neither an authority nor an authVerifier, so it checks no caller.
+ *                                         Without it such a Gateway refuses to start (ERR_GATEWAY_AUTH_REQUIRED).
  * @param {string[]} [opts.allowedHosts] - Extra Host header values to serve (`name` or `name:port`);
  *                                         loopback on `port` is always allowed. `['*']` disables the check.
  * @param {*}       [opts.trustProxy]    - Fastify trustProxy: the proxy's address, CIDR or a list of them (default: false).
@@ -344,8 +371,9 @@ function _normalizeApps (apps = []) {
  *                                         the key is also admitted in-process (kernel.allowKey).
  * @param {string}  [opts.trustedKeyName] - File name for that key (default 'gateway')
  * @param {boolean} [opts.handleSignals] - Standalone gateway (no opts.kernel) only: install
- *                                         SIGINT/SIGTERM handlers that stop it and call
- *                                         process.exit(0). Default false — use shutdown(hnd).
+ *                                         SIGINT/SIGTERM handlers that stop it and exit with code 0,
+ *                                         or 1 with the reason on stderr when the shutdown is forced.
+ *                                         Default false: use shutdown(hnd).
  * @param {number}  [opts.shutdownForceMs] - With handleSignals: ms the signal handler allows for
  *                                         stopping the Gateway before it force-exits with code 1.
  *                                         Default 3000 (onShutdown's forceMs)
@@ -373,14 +401,19 @@ async function startGateway (opts = {}) {
     )
   }
 
+  // The gateway owns its HTTP server (no httpd facility), and reads its bind
+  // address from common.json `host`. opts.httpd keeps working: its host goes
+  // there. A run dir's existing config/facs/httpd.config.json is still read as
+  // a fallback by the gateway.
+  const httpd = opts.httpd || {}
+  const legacyHost = httpd.h0 ? httpd.h0.host : httpd.host
   _writeConfigWithOverride(
     path.join(GATEWAY_PKG, 'config', 'common.json.example'),
     path.join(root, 'config', 'common.json'),
-    opts.common || {}
+    { ...(legacyHost !== undefined ? { host: legacyHost } : {}), ...(opts.common || {}) }
   )
 
   const facMappings = [
-    ['httpd.config.json', opts.httpd || {}],
     ['net.config.json', opts.net || {}],
     ['store.config.json', opts.store || {}],
     ['logging.config.json', opts.logging || {}]
@@ -415,26 +448,26 @@ async function startGateway (opts = {}) {
   else if (ctx.env === 'test') ctx.tmpdir = root
   if (opts.kernel) ctx.kernel = opts.kernel
   if (kernelKey) ctx.kernelKey = kernelKey
-  // A Kernel in another process admits this Gateway by its net facility's DHT
-  // key (gateway.pub), so the authority's Kernel client dials with that key.
-  // It is read on first connect, once the facility is up.
-  let hnd = null
-  const authority = _resolveAuthority(opts, kernelKey, () => hnd && hnd.net_r0 && hnd.net_r0.dht && hnd.net_r0.dht.defaultKeyPair)
-  if (authority) ctx.authority = authority
+  // The Gateway builds what enforces spec.rbac from these (see its
+  // resolveAuthority): opts.authority, else opts.kernel's issuer and policy,
+  // else the Kernel at kernelKey as opts.gatewayCredential.
+  if (opts.authority) ctx.authority = opts.authority
+  if (opts.gatewayCredential) ctx.gatewayCredential = opts.gatewayCredential
   if (opts.bootstrap) ctx.kernelBootstrap = opts.bootstrap
   if (opts.dhtHost) ctx.kernelDhtHost = opts.dhtHost
   if (apps.length) ctx.apps = apps
   if (opts.gatewayKeyFile) ctx.gatewayKeyFile = path.resolve(opts.gatewayKeyFile)
+  if (opts.statusProbeTokenFile) ctx.statusProbeTokenFile = path.resolve(opts.statusProbeTokenFile)
   if (opts.additionalRoutes) ctx.additionalRoutes = opts.additionalRoutes
   // HTTP hardening (see @tetherto/mdk-gateway workers/lib/security.js); unset
   // keys fall back to common.json, then to the gateway's safe defaults.
-  for (const key of ['authVerifier', 'allowedHosts', 'trustProxy', 'bodyLimit', 'rateLimit', 'helmet']) {
+  for (const key of ['authVerifier', 'allowUnauthenticated', 'allowedHosts', 'trustProxy', 'bodyLimit', 'rateLimit', 'helmet']) {
     if (opts[key] !== undefined) ctx[key] = opts[key]
   }
 
   // WrkServerHttp constructor calls this.init() + this.start() automatically.
   // bfx-wrk-base emits 'started' (via process.nextTick) when start() completes.
-  hnd = new WrkServerHttp({}, ctx)
+  const hnd = new WrkServerHttp({}, ctx)
   await new Promise((resolve) => hnd.once('started', resolve))
 
   _trustGatewayKey(hnd, opts)
@@ -448,29 +481,6 @@ async function startGateway (opts = {}) {
   }
 
   return hnd
-}
-
-// What enforces spec.rbac at this Gateway: given outright, the in-process
-// Kernel's own issuer and policy, or a Kernel in another process reached as
-// the Gateway's service account, dialing with `gatewayKeyPair()`. None: the
-// older authVerifier path.
-function _resolveAuthority (opts, kernelKey, gatewayKeyPair) {
-  const { localAuthority, remoteAuthority } = require('@tetherto/mdk-gateway/workers/lib/authority')
-  if (opts.authority) return opts.authority
-  if (opts.kernel && opts.kernel.identity && opts.kernel.rbac) return localAuthority(opts.kernel)
-  if (opts.gatewayCredential && kernelKey) {
-    const { createMdkClient } = require('@tetherto/mdk-client')
-    return remoteAuthority({
-      client: createMdkClient({
-        kernelKey,
-        kernelKeyPair: gatewayKeyPair,
-        kernelCredential: opts.gatewayCredential,
-        ...(opts.bootstrap ? { kernelBootstrap: opts.bootstrap } : {}),
-        ...(opts.dhtHost ? { kernelDhtHost: opts.dhtHost } : {})
-      })
-    })
-  }
-  return null
 }
 
 // The Kernel is fail-closed, so the gateway's client key (the one plugin
@@ -505,9 +515,14 @@ async function waitForDiscovery (kernel, opts = {}) {
 
 // Every onShutdown in the process shares one shutdown: the first signal runs
 // each registered cleanup once, last-registered first (as _drainCleanup does),
-// then exits 0. The unref'd force timer, the longest registered forceMs, bounds
-// a hung cleanup and exits 1, so a supervisor sees the cut-off cleanup. Returns the handler so tests can invoke it; removing it from
-// every one of its signals cancels its cleanup.
+// then exits 0, or 1 if any cleanup threw. The unref'd force timer, the longest
+// registered forceMs, bounds a hung cleanup and exits 1. Each cleanup error is
+// printed to stderr when it is caught, not after the drain, so a later cleanup
+// that hangs into the forced exit cannot hide it; the forced exit is printed
+// too, so a supervisor and the operator both see either failure. A repeat
+// signal during the shutdown is reported on stderr and otherwise ignored.
+// Returns the handler so tests can invoke it; removing it from every one of
+// its signals cancels its cleanup.
 const _shutdownSteps = []
 let _shutdownRun = null
 
@@ -520,15 +535,22 @@ function _runShutdown (invoked) {
   const steps = _shutdownSteps.splice(0).filter(s => s.handler === invoked || _attached(s))
   const forceMs = Math.max(0, ...steps.map(s => s.forceMs))
   const force = setTimeout(() => {
-    debug('shutdown cleanup still running after %dms; forcing exit', forceMs)
+    console.error(`[mdk] shutdown: forced exit after ${forceMs} ms; a cleanup was still running, and the cleanups after it did not run`)
     process.exit(1)
   }, forceMs).unref()
-  _shutdownRun = _drainCleanup(steps.map(s => s.cleanupFn)).then(() => {
+  // The first signal consumed every once listener, so a second one (Ctrl+C
+  // pressed again) would hit Node's default action and kill the process
+  // mid-cleanup. Hold the signals until the shutdown ends; forceMs still bounds it.
+  const signals = [...new Set(steps.flatMap(s => s.signals))]
+  const repeated = (sig) => console.error(`[mdk] shutdown: ${sig} received again; still running cleanups, forced exit after ${forceMs} ms`)
+  for (const sig of signals) process.on(sig, repeated)
+  _shutdownRun = _drainCleanup(steps.map(s => s.cleanupFn), _reportCleanupError).then((errors) => {
     clearTimeout(force)
+    for (const sig of signals) process.removeListener(sig, repeated)
     // process.exit never returns outside tests, which stub it; clearing the
     // latch lets the next test run a shutdown of its own.
     _shutdownRun = null
-    process.exit(0)
+    process.exit(errors.length > 0 ? 1 : 0)
   })
   return _shutdownRun
 }
@@ -555,34 +577,77 @@ function onShutdown (cleanupFn, { signals = ['SIGINT', 'SIGTERM'], forceMs = 300
   return handler
 }
 
+const _reportCleanupError = (err) => console.error('[mdk] shutdown: cleanup failed:', err)
+
+// Marks an error whose inner errors a nested drain already passed to onError,
+// so the outer drain counts them without printing them again.
+const REPORTED = Symbol('mdk.shutdown.reported')
+
 // Runs a handle's _cleanup steps last-registered first, so whatever started
 // last stops first: a Gateway pushed by startGateway({ kernel }) stops before a
 // Worker pushed earlier, and both before the Kernel's own trusted-keys steps.
-// A step that throws is logged and skipped; the rest still run. The list itself
-// is left as registered.
-async function _drainCleanup (cleanup) {
+// A step that throws is logged and skipped; the rest still run. Resolves the
+// errors thrown, in run order, and passes each to onError as it is caught. A
+// step that throws a REPORTED error (a nested drain's) contributes its inner
+// errors, already reported. The list itself is left as registered.
+async function _drainCleanup (cleanup, onError) {
+  const errors = []
   for (const fn of [...cleanup].reverse()) {
-    try { await fn() } catch (err) { debug('cleanup error: %s', err && err.message) }
+    try { await fn() } catch (err) {
+      if (err && err[REPORTED]) { errors.push(...err.errors); continue }
+      debug('cleanup error: %s', err && err.message)
+      errors.push(err)
+      if (onError) onError(err)
+    }
   }
+  return errors
 }
 
 // Tear down any boot handle without the caller knowing its shape: drain
 // _cleanup (last-registered first), then stop via the handle's top-level stop()
 // (kernel/gateway/runtime worker). Idempotent and partial-handle safe.
 async function shutdown (handle) {
-  if (!handle || handle.__mdkShutdownDone) return
+  await _shutdownHandle(handle)
+}
 
-  if (Array.isArray(handle._cleanup)) await _drainCleanup(handle._cleanup)
+// shutdown(handle), resolving the errors its _cleanup steps threw and its stop()
+// rejected with, each also passed to onError as it is caught.
+async function _shutdownHandle (handle, onError) {
+  if (!handle || handle.__mdkShutdownDone) return []
+
+  const errors = Array.isArray(handle._cleanup) ? await _drainCleanup(handle._cleanup, onError) : []
 
   if (typeof handle.stop === 'function') {
     // kernel.stop() resolves a promise; gateway hnd.stop(cb) calls back.
     await new Promise((resolve) => {
       const r = handle.stop(resolve)
-      if (r && typeof r.then === 'function') r.then(resolve, resolve)
+      if (r && typeof r.then === 'function') {
+        r.then(resolve, (err) => {
+          debug('stop error: %s', err && err.message)
+          errors.push(err)
+          if (onError) onError(err)
+          resolve()
+        })
+      }
     })
   }
 
   handle.__mdkShutdownDone = true
+  return errors
+}
+
+// The onShutdown step handleSignals registers for a handle: shutdown(handle),
+// printing each error as it is caught, then, once every step has run,
+// rejecting with them (marked REPORTED) so the signal shutdown exits 1. A
+// Worker whose stop() rejects inside kernel._cleanup would otherwise exit 0.
+function _signalShutdown (handle) {
+  return async () => {
+    const errors = await _shutdownHandle(handle, _reportCleanupError)
+    if (errors.length === 0) return
+    const err = new AggregateError(errors, `${errors.length} shutdown step(s) failed`)
+    err[REPORTED] = true
+    throw err
+  }
 }
 
 module.exports = {
@@ -593,6 +658,7 @@ module.exports = {
   waitForDiscovery,
   onShutdown,
   shutdown,
+  _signalShutdown, // exported for tests
   DEFAULT_TOPIC_FILE,
   DEFAULT_KEY_FILE,
   DEFAULT_TRUSTED_KEYS_DIR,
@@ -604,30 +670,5 @@ module.exports = {
   dhtFromProject,
   parseBootstrap,
   parseDhtHost,
-  resolveDhtHost,
-
-  // Worker-side infra: injectable services, device layer, and templates
-  LogsService: require('./lib/services/logs.service'),
-  LogHistoryService: require('./lib/services/log-history.service'),
-  SettingsService: require('./lib/services/settings.service'),
-  CommentsService: require('./lib/services/comments.service'),
-  AlertsService: require('./lib/services/alerts.service'),
-  StatsService: require('./lib/services/stats.service'),
-  SnapsService: require('./lib/services/snaps.service'),
-  ActionsService: require('./lib/services/actions.service'),
-  DeviceProvisioningService: require('./lib/services/provisioning.service'),
-  PoolService: require('./lib/services/pool.service'),
-  Thing: require('./lib/things/thing'),
-  Miner: require('./lib/things/miner'),
-  Container: require('./lib/things/container'),
-  PowerMeter: require('./lib/things/powermeter'),
-  Sensor: require('./lib/things/sensor'),
-  constants: require('./lib/things/constants'),
-  templates: {
-    alerts: require('./lib/templates/alerts'),
-    stats: require('./lib/templates/stats')
-  },
-  // Telemetry aggregation ops (applyStats/tallyStats, groupBy, getVal)
-  libStats: require('@tetherto/mdk-stats'),
-  utils: require('./lib/utils')
+  resolveDhtHost
 }

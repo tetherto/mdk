@@ -24,7 +24,7 @@ you get title, legend, range selector, and loading / empty states for free.
 | `height` | Optional | `number` | `240` | Controls the height of the chart |
 | `horizontalLineLabelVisible` | Optional | `boolean` | - | Show horizontal line at mouse position |
 | `priceFormat` | Optional | `LineChartPriceFormat` | - | Y-axis step and decimals. The default `minMove` of `0.01` leaves a series that moves less than that (e.g. 0.942 to 0.945) with no y-axis labels; set e.g. `{ minMove: 0.001 }` |
-| `priceFormatter` | Optional | `((value: number) => string)` | - | Callback to format ticks on y axis |
+| `priceFormatter` | Optional | `(value: number) => string` | - | Callback to format ticks on y axis |
 | `roundPrecision` | Optional | `number` | - | The number of decimals to show |
 | `shouldResetZoom` | Optional | `boolean` | - | Wether to Reset Zoom |
 | `showDateInTooltip` | Optional | `boolean` | - | Show date line in tooltip |
@@ -35,7 +35,7 @@ you get title, legend, range selector, and loading / empty states for free.
 | `uniformDistribution` | Optional | `boolean` | - | Changes horizontal scale marks generation. With this flag equal to true, marks of the same weight are either all drawn or none are drawn at all |
 | `unit` | Optional | `string` | `""` | The unit to display with values |
 | `verticalLineLabelVisible` | Optional | `boolean` | - | Show vertical line at mouse position |
-| `yTicksFormatter` | Optional | `((value: number) => string)` | - | Callback to format ticks on y axis. If `priceFormatter` is given. It would be used instead |
+| `yTicksFormatter` | Optional | `(value: number) => string` | - | Callback to format ticks on y axis. If `priceFormatter` is given. It would be used instead |
 
 ### `LineChartData`
 
@@ -71,6 +71,7 @@ type LineDataset = {
   borderColor: string;
   borderWidth?: number;
   lineStyle?: "solid" | "dotted" | "dashed" | "largeDashed" | "sparseDotted";
+  extraTooltipData?: Record<number, string>; // extra tooltip line per point time, rendered as plain text
   data: LineDataPoint[];
 };
 type LineChartData = { datasets: LineDataset[] };

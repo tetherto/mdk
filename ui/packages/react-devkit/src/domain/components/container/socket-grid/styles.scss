@@ -1,0 +1,169 @@
+@use '../socket-state' as *;
+
+// The zoom level is set as a CSS `zoom` from socket-grid/index.tsx: it is a
+// per-instance value, and it has to scale the tiles, their text and the gaps
+// together, which no single custom property can do.
+.mdk-socket-grid {
+  display: flex;
+  gap: 50px;
+  width: max-content;
+
+  // The zoom scale, as `ZOOM_LEVELS` lists it. CSS `zoom` scales the tiles,
+  // their text and the gaps together, which no single custom property can do —
+  // and the four values are fixed, so they live here rather than inline.
+  &[data-zoom='0.75'] {
+    zoom: 0.75;
+  }
+
+  &[data-zoom='1.25'] {
+    zoom: 1.25;
+  }
+
+  &[data-zoom='1.5'] {
+    zoom: 1.5;
+  }
+
+  // Ordered view: one list of every socket, wrapping, rather than a column
+  // per rack — so sockets can be read in position order across racks.
+  &[data-ordered='true'] {
+    display: block;
+    width: auto;
+
+    .mdk-socket-grid__sockets {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, 106px);
+    }
+  }
+
+  &__rack {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 140px;
+    padding: 7px 16px 16px;
+    border: 1px solid var(--mdk-color-white-12);
+    background: var(--mdk-color-surface);
+  }
+
+  &__rack-name {
+    margin: 0;
+    color: var(--mdk-color-text-secondary);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 16px;
+    text-transform: uppercase;
+  }
+
+  &__sockets {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+}
+
+// A socket: tinted in its miner's status colour, its position on a strip that
+// shows whether the PDU powers it.
+.mdk-socket {
+  @include socket-state-colors;
+
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 106px;
+  height: 58px;
+  padding: 7px 0 0;
+  border: 1px solid transparent;
+  background: rgba(var(--mdk-socket-rgb), 0.1);
+  color: rgb(var(--mdk-socket-rgb));
+  font: inherit;
+  font-size: 10px;
+  text-transform: uppercase;
+  cursor: pointer;
+
+  &[data-state='empty'] {
+    border-color: var(--mdk-color-white-12);
+    background: var(--mdk-color-surface);
+    cursor: default;
+  }
+
+  &[aria-pressed='true'] {
+    border-color: rgb(var(--mdk-socket-rgb));
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--mdk-color-primary);
+    outline-offset: 1px;
+  }
+
+  &__lines {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    line-height: 13px;
+  }
+
+  // One line — a power percentage, a heatmap value — sits centred rather than
+  // at the top, where it would float above nothing.
+  &__lines:has(> :only-child) {
+    padding-top: 7px;
+  }
+
+  &__position {
+    position: absolute;
+    right: 6px;
+    bottom: 4px;
+    left: 6px;
+    height: 14px;
+    background: var(--mdk-color-socket-on-green);
+    color: var(--mdk-color-text-primary);
+    line-height: 14px;
+  }
+
+  &[data-power='off'] &__position {
+    background: var(--mdk-color-white-12);
+  }
+
+  // No PDU reading: an outline, not a fill, so it reads as neither on nor off
+  // rather than quietly claiming the socket is dead.
+  &[data-power='unknown'] &__position {
+    outline: 1px dashed var(--mdk-color-white-12);
+    outline-offset: -1px;
+    background: transparent;
+  }
+
+  &[data-state='empty'] &__position {
+    color: var(--mdk-color-text-muted);
+  }
+
+  &[data-state='empty'][data-power='unknown'] &__position {
+    outline: none;
+  }
+
+  // Heat colouring. `--mdk-socket-heat` is the interpolated fill from
+  // `heatColorOf`, which no stylesheet could enumerate; `data-heat` is the ink
+  // that keeps the value legible on it, and wins over the status tint.
+  // The ink pair `heatColorOf` chooses between. Pure white rather than the
+  // softer text colour: mid-luminance fills leave neither ink much room, and
+  // anything less than white puts the worst point on the ramp under AA.
+  &[data-heat] {
+    background: var(--mdk-socket-heat, rgb(var(--mdk-color-grey-idle)));
+    color: var(--mdk-color-white);
+  }
+
+  &[data-heat='dark'] {
+    color: rgb(var(--mdk-color-black));
+  }
+
+  // No reading: a flat neutral with the same white ink. The fill and the text
+  // have to stay far apart — a muted grey dash on a grey tile is invisible.
+  &[data-heat='none'] {
+    background: rgb(var(--mdk-color-grey-idle));
+    color: var(--mdk-color-white);
+  }
+
+  // A heat tile has no power keys to show, so its strip is a plain scrim.
+  &[data-heat] &__position {
+    background: rgba(var(--mdk-color-black-bg), 0.45);
+  }
+}

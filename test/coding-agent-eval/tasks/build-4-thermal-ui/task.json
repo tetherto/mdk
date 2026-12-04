@@ -1,0 +1,14 @@
+{
+  "id": "build-4-thermal-ui",
+  "kind": "build",
+  "timeLimitMinutes": 45,
+  "starter": "../build-3-efficiency-route/starter.tgz",
+  "output": "apps/thermal",
+  "publicInterfaces": [
+    "mdk.yaml (apiVersion mdk/v1)",
+    "mdk-app.yaml + mdk-plugin.json",
+    "mdk create app (UI scaffold, @tetherto/mdk-react-adapter, @tetherto/mdk-react-devkit)",
+    "mdk validate app --strict --smoke --json",
+    "mdk run, mdk user add, Gateway /auth/login and /apps/<app>/ routes"
+  ]
+}

@@ -56,9 +56,12 @@
     --mdk-color-white-alpha-024: #ffffff24;
     --mdk-color-white-alpha-08c: #ffffff8c;
     --mdk-color-white-transparent: #ffffff1a;
+    --mdk-color-text-primary: #f5f5f0;
     --mdk-color-text-secondary: #ffffffd9;
     --mdk-color-text-disabled: #ffffff80;
     --mdk-color-dark-black: #10100f;
+    /* Destructive actions and negative figures (e.g. Sign Out). */
+    --mdk-color-danger: #ff5a5a;
     --mdk-black-alpha-03: #0000004d;
     --mdk-border-default-color: #424242;
     --mdk-color-green: #72f59e;
@@ -80,7 +83,7 @@
     --mdk-color-gold: 255, 215, 0; /* #ffd700 in Hex */
     --mdk-color-sleep-blue: 59, 130, 246; /* #3b82f6 in Hex */
     --mdk-color-dark-grey: 159, 166, 172; /* #9fa6ac in Hex */
-    --mdk-color-purple-high: 139, 92, 246; /* #8b5cf6 in Hex */
+    --mdk-color-purple-high: 167, 139, 250; /* #a78bfa in Hex */
     /* Deprecated — kept for backward compatibility with external consumers.
        Plain CSS can't extract RGB components from --mdk-color-primary, so this
        triplet won't follow theme overrides. New callsites should use
@@ -177,6 +180,10 @@
 
     /* Data Table specific colors */
     --mdk-table-border: #ffffff1a;
+    --mdk-table-bg: #141414;
+    --mdk-table-cell-text: #ffffffd9;
+    --mdk-table-scrollbar-thumb: #ffffff4d;
+    --mdk-table-scrollbar-thumb-hover: #ffffff80;
     --mdk-table-row-border: #303030;
 
     --mdk-table-loader-overlay-bg: #00000033;
@@ -189,6 +196,15 @@
 
     --mdk-table-text-primary: #ffffff80;
     --mdk-table-text-secondary: #ffffffb3;
+
+    /* Pagination specific colors */
+    /* Page items sit on the same surface as the table they usually page. */
+    --mdk-pagination-item-bg: var(--mdk-table-bg);
+    --mdk-pagination-item-border: #ffffff33;
+    --mdk-pagination-size-changer-border: #424242;
+    --mdk-pagination-text: #ffffff80;
+    --mdk-pagination-text-hover: #ffffffcc;
+    --mdk-pagination-arrow-hover-bg: #ffffff1f;
 
     /* mdk button tokens */
     --mdk-radius: 0px;

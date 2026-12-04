@@ -159,15 +159,26 @@ class TelemetryCollector {
     return { ...result, ...(Object.keys(errors).length ? { errors } : {}) }
   }
 
+  // A Worker answers for the devices bound to it only: an entry naming
+  // another Worker's device is dropped, so one Worker cannot overwrite (or
+  // invent) readings for devices it does not hold. Built with fromEntries, not
+  // assignment, so a key such as `__proto__` stays a plain own key.
   _mergeSnapshot (answers) {
-    const devices = {}
+    const entries = []
     let snapshotTs = null
-    for (const { payload } of answers) {
-      if (!payload.devices) continue
-      Object.assign(devices, payload.devices)
+    for (const { workerId, payload } of answers) {
+      if (!payload.devices || typeof payload.devices !== 'object') continue
+      for (const [deviceId, reading] of Object.entries(payload.devices)) {
+        const owner = this.registry.resolveWorkerForDevice(deviceId)
+        if (!owner || owner.workerId !== workerId) {
+          debug('snapshot from %s names device %s it does not hold; dropped', workerId, deviceId)
+          continue
+        }
+        entries.push([deviceId, reading])
+      }
       if (typeof payload.snapshotTs === 'number' && (snapshotTs === null || payload.snapshotTs > snapshotTs)) snapshotTs = payload.snapshotTs
     }
-    return { devices, snapshotTs }
+    return { devices: Object.fromEntries(entries), snapshotTs }
   }
 
   // Folds one worker at a time so a malformed partial only drops that worker.

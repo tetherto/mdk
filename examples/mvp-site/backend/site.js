@@ -14,6 +14,7 @@ const { getKernel, parseBootstrap, parseDhtHost, resolveDhtHost } = require('@te
 const {
   publishWorkerKey, keysDir, trustedKeysDir, readTrustedKeys, waitForKernelKey, trustKernel, trustKeysFromDir
 } = require('@tetherto/mdk-core/lib/local-discovery')
+const { DEFAULT_PORT: DHT_DEFAULT_PORT } = require('@tetherto/mdk-core/lib/dht-bootstrap')
 const { GIT_DEPS } = require('./constants')
 const { siteAccess, syncUsers } = require('./access')
 
@@ -88,7 +89,7 @@ const DHT = DHT_CONF
 
 function _dhtConf (dht) {
   const bootstrap = parseBootstrap(dht.bootstrap)
-  return { host: resolveDhtHost(parseDhtHost(dht.host), bootstrap), port: dht.port || 49737, bootstrap }
+  return { host: resolveDhtHost(parseDhtHost(dht.host), bootstrap), port: dht.port || DHT_DEFAULT_PORT, bootstrap }
 }
 const WORKER_ID = deploy.worker.id
 const OCEAN_WORKER_ID = deploy.ocean.worker.id

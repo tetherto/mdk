@@ -1,6 +1,7 @@
 import { CheckIcon, Cross2Icon } from '@radix-ui/react-icons'
 import * as SelectPrimitive from '@radix-ui/react-select'
 
+import type { ComponentSize } from '../../types'
 import { cn, hexToRgba } from '../../utils'
 import {
   type ComponentPropsWithoutRef,
@@ -9,6 +10,9 @@ import {
   type CSSProperties,
   forwardRef,
   useContext,
+  useEffect,
+  useImperativeHandle,
+  useRef,
   useState,
 } from 'react'
 
@@ -55,12 +59,28 @@ export type SelectProps = SelectRootProps & {
   allowClear?: boolean
 }
 
-export type SelectSize = 'sm' | 'md' | 'lg'
+export type SelectSize = ComponentSize
 export type SelectVariant = 'default' | 'colored'
 
 const SelectGroup = SelectPrimitive.Group
 
-const SelectValue = SelectPrimitive.Value
+/**
+ * The selected option's text inside `<SelectTrigger>` (or `placeholder` while none is picked),
+ * in a `mdk-select__value` span that the trigger cuts short with an ellipsis and measures for
+ * its hover title. The class sits on a wrapper because Radix's Value drops any `className`.
+ * @category forms
+ * @domain generic
+ * @tier internal
+ */
+const SelectValue = forwardRef<
+  ComponentRef<typeof SelectPrimitive.Value>,
+  ComponentPropsWithoutRef<typeof SelectPrimitive.Value>
+>(({ className, ...props }, ref) => (
+  <span className={cn('mdk-select__value', className)}>
+    <SelectPrimitive.Value ref={ref} {...props} />
+  </span>
+))
+SelectValue.displayName = SelectPrimitive.Value.displayName
 
 /**
  * Dropdown select built on Radix UI. Supports `default` and `colored`
@@ -123,14 +143,56 @@ export type SelectTriggerProps = ComponentPropsWithoutRef<typeof SelectPrimitive
 }
 
 /**
+ * The selected value's full text while the trigger cuts it short with an ellipsis, for the
+ * trigger's hover title; `undefined` while it fits. Radix writes the value into the trigger
+ * after render, and a resize can cut it, so the trigger is watched for both.
+ */
+const useCutValueTitle = (
+  triggerRef: { current: HTMLButtonElement | null },
+  enabled: boolean,
+): string | undefined => {
+  const [cutValue, setCutValue] = useState<string | undefined>(undefined)
+
+  useEffect(() => {
+    const trigger = triggerRef.current
+    if (!enabled || !trigger) {
+      setCutValue(undefined)
+      return undefined
+    }
+    const update = () => {
+      const valueEl = trigger.querySelector<HTMLElement>('.mdk-select__value')
+      const isCut = valueEl !== null && valueEl.scrollWidth > valueEl.clientWidth
+      setCutValue(isCut ? (valueEl.textContent ?? undefined) : undefined)
+    }
+    update()
+    const mutations = new MutationObserver(update)
+    mutations.observe(trigger, { subtree: true, childList: true, characterData: true })
+    const resizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    resizes?.observe(trigger)
+    return () => {
+      mutations.disconnect()
+      resizes?.disconnect()
+    }
+  }, [triggerRef, enabled])
+
+  return cutValue
+}
+
+/**
  * SelectTrigger - The button that toggles the select dropdown
  * @category forms
  * @domain generic
  * @tier internal
  */
 const SelectTrigger = forwardRef<ComponentRef<typeof SelectPrimitive.Trigger>, SelectTriggerProps>(
-  ({ className, children, size = 'lg', variant = 'default', color, style, ...props }, ref) => {
+  (
+    { className, children, size = 'lg', variant = 'default', color, style, title, ...props },
+    ref,
+  ) => {
     const { value, onClear, allowClear } = useContext(SelectContext)
+    const triggerRef = useRef<HTMLButtonElement>(null)
+    useImperativeHandle(ref, () => triggerRef.current as HTMLButtonElement)
+    const valueTitle = useCutValueTitle(triggerRef, title === undefined)
 
     const hasValue = Boolean(value)
     const showClear = allowClear && hasValue
@@ -147,7 +209,6 @@ const SelectTrigger = forwardRef<ComponentRef<typeof SelectPrimitive.Trigger>, S
 
     return (
       <SelectPrimitive.Trigger
-        ref={ref}
         className={cn(
           'mdk-select__trigger',
           `mdk-select__trigger--${size}`,
@@ -155,7 +216,9 @@ const SelectTrigger = forwardRef<ComponentRef<typeof SelectPrimitive.Trigger>, S
           className,
         )}
         style={coloredStyle}
+        title={title ?? valueTitle}
         {...props}
+        ref={triggerRef}
       >
         {children}
 

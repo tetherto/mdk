@@ -138,6 +138,9 @@ export const useThing = (): ThingView => {
 - Import `useQuery`, `useMutation` and `useQueryClient` from `@tetherto/mdk-react-adapter`, never from
   `@tanstack/react-query`.
 - Put every input the request depends on (the period, a filter) in the `queryKey`.
+- When the data layer is one route checked by a schema's `parse`, `useQueryView({ url, parse, refetchInterval })` from
+  `@tetherto/mdk-react-adapter` sends the request and returns the view in one call, and `useMappedView(view, map)` reshapes
+  its ready data once per response. Define `map` at module level, or it runs on every render.
 - Move shaping that is more than a few lines into a pure `<thing>-shape.ts` with no React, so it can be unit-tested
   (the scaffold has no test runner; add Vitest to `ui-src/` for it).
 - In a dashboard page there is no `useMdkApp`: build the URL from `useMdkContext().apiBaseUrl` instead.

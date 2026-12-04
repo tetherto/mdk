@@ -1,0 +1,37 @@
+{
+  "$comment": "Test files that exercise the site security blueprint (docs/guides/security/index.md) directly. run-checks.mjs --phases security checks each exists and reads its workspace's result from the tests phase. `workspace` is the root workspace (or `ui`) whose test script runs the file. Add a file here when a new blueprint control gets a test.",
+  "suites": [
+    { "path": "backend/core/rbac/tests/unit/policy.test.js", "workspace": "backend/core/rbac", "covers": "default deny, no superadmin, malformed requests denied" },
+    { "path": "backend/core/rbac/tests/unit/validate.test.js", "workspace": "backend/core/rbac", "covers": "invalid policy refused" },
+    { "path": "backend/core/rbac/tests/unit/store.test.js", "workspace": "backend/core/rbac", "covers": "in-force policy kept when a new one is refused" },
+    { "path": "backend/core/gateway/tests/unit/lib/security.test.js", "workspace": "backend/core/gateway", "covers": "safe defaults, loopback Host allowlist, rate limit before auth, trustProxy" },
+    { "path": "backend/core/gateway/tests/unit/lib/authz.test.js", "workspace": "backend/core/gateway", "covers": "bearer + rbac on every route, 403 before body validation" },
+    { "path": "backend/core/gateway/tests/unit/lib/auth-routes.test.js", "workspace": "backend/core/gateway", "covers": "HttpOnly / SameSite refresh cookie" },
+    { "path": "backend/core/gateway/tests/unit/lib/plugin-loader.test.js", "workspace": "backend/core/gateway", "covers": "route auth wiring, error-body masking" },
+    { "path": "backend/core/kernel/tests/unit/caller-auth.test.js", "workspace": "backend/core/kernel", "covers": "Kernel admission denies by default" },
+    { "path": "backend/core/kernel/tests/unit/envelope-router.test.js", "workspace": "backend/core/kernel", "covers": "refused commands logged" },
+    { "path": "backend/core/kernel/tests/unit/envelope-router-rbac.test.js", "workspace": "backend/core/kernel", "covers": "rbac on every Kernel request" },
+    { "path": "backend/core/kernel/tests/unit/envelope-router-identity.test.js", "workspace": "backend/core/kernel", "covers": "token bound to the transport key" },
+    { "path": "backend/core/kernel/tests/unit/authorizer.test.js", "workspace": "backend/core/kernel", "covers": "app + user dual check" },
+    { "path": "backend/core/kernel/tests/integration/kernel-identity.test.js", "workspace": "backend/core/kernel", "covers": "identity end to end over HRPC" },
+    { "path": "backend/core/kernel/tests/integration/kernel-manager.test.js", "workspace": "backend/core/kernel", "covers": "allowAnyWorker fail-closed, policy reload" },
+    { "path": "backend/core/mdk-worker/tests/integration/runtime-transport.test.js", "workspace": "backend/core/mdk-worker", "covers": "Worker refuses to start without an allowlist" },
+    { "path": "backend/core/mdk/tests/unit/local-discovery.test.js", "workspace": "backend/core/mdk", "covers": "trusted-keys dir ownership and permissions" },
+    { "path": "backend/core/mdk/tests/unit/service-bootstrap.test.js", "workspace": "backend/core/mdk", "covers": "explicit allow-all opt-in" },
+    { "path": "backend/core/app-runtime/tests/unit/firewall.test.js", "workspace": "backend/core/app-runtime", "covers": "app runtime admits only Gateway / MCP keys" },
+    { "path": "backend/core/mcp/tests/integration/mcp-server.test.js", "workspace": "backend/core/mcp", "covers": "MCP loopback-only, token required" },
+    { "path": "backend/core/mcp/tests/integration/mcp-server-rbac.test.js", "workspace": "backend/core/mcp", "covers": "static token / identity refused, rbac" },
+    { "path": "backend/workers/containers/bitdeer/tests/unit/broker.test.js", "workspace": "backend/workers/containers/bitdeer", "covers": "MQTT broker anonymous-client scope" },
+    { "path": "backend/workers/containers/bitdeer/tests/unit/broker-auth.test.js", "workspace": "backend/workers/containers/bitdeer", "covers": "MQTT broker credentials" },
+    { "path": "packages/cli/tests/commands/run.test.ts", "workspace": "packages/cli", "covers": "mdk run refuses an unadministrable policy" },
+    { "path": "packages/cli/tests/lib/runtime.test.ts", "workspace": "packages/cli", "covers": "Worker allowedKeys = Kernel client key, policy administrability" },
+    { "path": "packages/cli/tests/lib/spec.test.ts", "workspace": "packages/cli", "covers": "authVerifier and spec.mcp.token refused, ${VAR} device passwords" },
+    { "path": "packages/cli/tests/lib/rbac.test.ts", "workspace": "packages/cli", "covers": "mdk validate app grant checks" },
+    { "path": "ui/packages/ui-foundation/src/auth/gateway-redirect-auth.test.ts", "workspace": "ui", "covers": "redirect auth state nonce (login CSRF)" },
+    { "path": "ui/packages/ui-foundation/src/auth/password-auth.test.ts", "workspace": "ui", "covers": "password auth token handling" },
+    { "path": "ui/packages/ui-foundation/src/auth/provider.test.ts", "workspace": "ui", "covers": "auth provider defaults" }
+  ],
+  "allowedTrackedSecretLike": [
+    "examples/mdk-ui-shell-template/.env.example"
+  ]
+}

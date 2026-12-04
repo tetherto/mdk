@@ -11,7 +11,9 @@ export type Miner = {
   type: string;
   workerId: string;
   container: string;
-  pos: string;
+  // Where the container's layout places the miner; null when it cannot.
+  pdu: string | null;
+  socket: string | null;
   status: string;
   powerMode: string | null;
   hashrateMhs: number;
@@ -28,7 +30,37 @@ export type Container = {
   ambientTempC: number;
   inletTempC: number;
   minerCount: number;
+  // Absent on a container the UI synthesizes (SitePage's unassigned bucket).
+  layout?: ContainerLayout;
 };
+
+// A container's PDU → socket → miner layout. `reported: false` marks what the
+// container did not report itself (an offline PDU, or a container with no PDU
+// telemetry), placed from the pdu and socket the miners' Workers declared as metadata instead.
+export type ContainerSocket = {
+  socket: string;
+  pos: string;
+  minerId: string | null;
+  reported: boolean;
+  enabled: boolean | null;
+  powerW: number | null;
+};
+
+export type ContainerPdu = {
+  pdu: string;
+  reported: boolean;
+  offline: boolean;
+  powerW: number | null;
+  sockets: ContainerSocket[];
+};
+
+export type UnplacedMiner = {
+  minerId: string;
+  pos: string | null;
+  reason: "no_pos" | "no_pdu" | "unknown_pdu" | "duplicate_pos";
+};
+
+export type ContainerLayout = { pdus: ContainerPdu[]; unplaced: UnplacedMiner[] };
 
 export type Powermeter = {
   deviceId: string;

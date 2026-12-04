@@ -14,6 +14,8 @@ export type {
   SidebarProps,
 } from './types'
 
+export { sidebarActiveId } from './active-id'
+
 export {
   clearSidebarState,
   useSidebarExpandedState,

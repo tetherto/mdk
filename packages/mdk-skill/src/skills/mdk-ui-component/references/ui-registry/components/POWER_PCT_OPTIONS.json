@@ -1,0 +1,1 @@
+{"name":"POWER_PCT_OPTIONS","path":"src/domain/components/container/power-commands.ts","description":"The power percentages the controls offer, highest first","tier":"advanced","public":true,"category":"misc","domainContext":"mining-operations","props":[]}

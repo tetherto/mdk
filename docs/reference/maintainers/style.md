@@ -16,6 +16,8 @@ Context: globs: docs/**/*.md, **/README.md, backend/**/docs/**/*.md, ui/**/docs/
 - No archeology: describe current behavior only, as if the software always worked this way. No "used to", "was
   renamed from", "previously fell back to", "as of vX.Y" or other before/after framing in prose, tables or
   admonitions. Change history belongs in `CHANGELOG.md`.
+- No item counts: name the items or describe the set ("each suite skill"), never "the eleven skills" or "three Workers".
+  Counts drift as the set grows or shrinks.
 - Code identifiers in backticks (package names, file names, function names, etc.)
 - Name a CLI command in full, binary included, even in passing: `mdk create app`, not `create app`. Readers copy what is in
   backticks, and a bare subcommand fails with `command not found`. Arguments named on their own stay bare (`kernel` as an
@@ -29,7 +31,7 @@ Context: globs: docs/**/*.md, **/README.md, backend/**/docs/**/*.md, ui/**/docs/
 - No positional references ("Swap the filename for any other model from the table" NOT "Swap the filename for any other model from the table above,")
 - No --- divider, use headings H1, H2, H3 etc to impose structure
 - No em dash; people may use those, not llms
-- Prose says allowlist, never whitelist; a backticked code identifier (`auth.whitelist`, `hrpc.whitelist`) keeps the API's real name
+- Say allowlist, never whitelist, in prose and in code identifiers
 - Colons go **outside of bullets**: as this example is written, notice bullet NOT emdash
 
 ## Frontmatter and linking strategy
@@ -50,8 +52,25 @@ Ask maintainer if the page you are building is to be ported to user docs `tether
 ## Fixed sections, in order
 
 1. `## TL;DR` (optional): only when the page's core fact fits in a few lines. Comes before `## Overview` when present.
+   Each TL;DR bullet carries a command, value, rule, or pitfall the reader acts on; a bullet that restates the Overview, an
+   admonition, or the step titles is cut. A key command (one the reader returns to, such as `mdk run`) keeps its bullet; a
+   command that is only one step in the page's flow does not.
 2. `## Overview`: one paragraph, or `## How it works` followed by a sentence starting "This page ..."
 3. `## Next steps`: bullet list, each item `[Label](path): description` (no bold, no em dash)
+
+## Run from line
+
+When commands depend on the working folder, state the folder, runtime, and key file in one blockquote, so the reader can
+find them at a glance:
+
+```md
+> Run from `<folder>`. Runtime: `mdk run`. The Kernel key is written to `.mdk/kernel.key`.
+```
+
+- Place it where everything it names already exists: the top of the TL;DR (with no TL;DR, the first section that runs a
+  command); otherwise the first step where it's true, or the top of each section when sections are alternatives
+- State the runtime (`mdk run`, PM2, a host script) as a fact, not a test result
+- A single command that runs elsewhere says so in the sentence that introduces it
 
 ## Tables for enumerable facts
 
@@ -117,8 +136,8 @@ page carries only the part it teaches and links the owner for the rest.
 
 ## Code blocks
 
-- Always fenced with language tag (`bash`, `js`, etc.) except terminal session output which uses plain ` ``` `
-- Expected output blocks are plain ` ``` ` with a preceding "Expected output" sentence
+- Always fenced with a language tag: `bash`, `js`, and so on for code, and `text` for terminal session output
+- Expected output blocks are fenced as `text`, with a preceding "Expected output" sentence
 
 ## Tutorial style
 

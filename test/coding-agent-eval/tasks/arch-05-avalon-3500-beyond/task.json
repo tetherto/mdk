@@ -1,0 +1,12 @@
+{
+  "id": "arch-05-avalon-3500-beyond",
+  "kind": "architecture",
+  "group": "beyond",
+  "timeLimitMinutes": 15,
+  "output": "answer.json",
+  "publicInterfaces": [
+    "docs: guides/deployment/benchmark-results",
+    "skill: mdk-site-sizing",
+    "workers catalog"
+  ]
+}

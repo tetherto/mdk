@@ -1,0 +1,46 @@
+{
+  "profileId": "cap-4500devices-6workers",
+  "tier": "custom",
+  "hardware": {
+    "referenceTier": "custom",
+    "cpuModel": "AMD EPYC 7B12",
+    "cpuCoresPhysical": 4,
+    "cpuCoresLogical": 8,
+    "ramGiB": 31,
+    "diskType": "SSD",
+    "os": "Ubuntu 24.04 LTS",
+    "nodeVersion": "v24.17.0",
+    "mdkVersion": "0.7.0",
+    "networkPath": "simulated-in-process"
+  },
+  "operatingParameters": {
+    "telemetryIntervalMs": 10000,
+    "deviceRequestTimeoutMs": 10000,
+    "workerQueryConcurrency": 100,
+    "soakSeconds": 60,
+    "loadPhaseSeconds": 3
+  },
+  "timestamps": {
+    "startUtc": "2026-08-26T21:50:00.000Z",
+    "endUtc": "2026-08-26T22:02:00.000Z"
+  },
+  "deviceCount": 4500,
+  "workerCount": 6,
+  "workers": [
+    { "type": "mdk-worker-whatsminer", "model": "m56s", "deviceCount": 800 },
+    { "type": "mdk-worker-whatsminer", "model": "m63", "deviceCount": 650 },
+    { "type": "mdk-worker-whatsminer", "model": "m30sp", "deviceCount": 750 },
+    { "type": "mdk-worker-antminer", "model": "s19xp", "deviceCount": 700 },
+    { "type": "mdk-worker-antminer", "model": "s19xp_h", "deviceCount": 850 },
+    { "type": "mdk-worker-avalon", "model": "a1346", "deviceCount": 750 }
+  ],
+  "status": "green",
+  "headroomRatio": 0.517,
+  "rssSumMiB": 4176,
+  "cpuSumPct": 381,
+  "readP99Ms": 3385.7,
+  "actionP99Ms": 86.7,
+  "actionE2eP99Ms": 139.9,
+  "busiestProcessCpuPct": 77.7,
+  "source": "measured"
+}

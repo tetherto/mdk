@@ -21,12 +21,14 @@ test('generateToolsFromGatewayPlugin - sanitizes route id into a valid tool id',
 test('generateToolsFromGatewayPlugin - uses route description, falling back to plugin description', (t) => {
   const plugin = makePlugin([
     { id: 'with-desc', description: 'route-level description', http: {}, _handler: async () => ({}) },
-    { id: 'without-desc', http: {}, _handler: async () => ({}) }
+    { id: 'without-desc', http: {}, _handler: async () => ({}) },
+    { id: 'blank-desc', description: '   ', http: {}, _handler: async () => ({}) }
   ])
 
-  const [withDesc, withoutDesc] = generateToolsFromGatewayPlugin(plugin)
+  const [withDesc, withoutDesc, blankDesc] = generateToolsFromGatewayPlugin(plugin)
   t.is(withDesc.description, 'route-level description', 'should prefer the route description')
   t.is(withoutDesc.description, 'fallback plugin description', 'should fall back to the plugin description')
+  t.is(blankDesc.description, 'fallback plugin description', 'should treat a whitespace-only description as none')
   t.pass()
 })
 

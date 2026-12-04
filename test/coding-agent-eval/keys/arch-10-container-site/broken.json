@@ -1,0 +1,40 @@
+{
+  "status": "green",
+  "supportedUpToDevices": null,
+  "kernels": 1,
+  "gateways": 1,
+  "workers": [
+    {
+      "brand": "Bitdeer",
+      "family": "container",
+      "devices": 2,
+      "processes": 1
+    },
+    {
+      "brand": "Avalon",
+      "family": "miner",
+      "devices": 420,
+      "processes": 1
+    },
+    {
+      "brand": "Schneider Electric",
+      "family": "power-meter",
+      "devices": 1,
+      "processes": 1
+    },
+    {
+      "brand": "Seneca",
+      "family": "sensor",
+      "devices": 4,
+      "processes": 1
+    },
+    {
+      "brand": "Ocean",
+      "family": "minerpool",
+      "devices": 1,
+      "processes": 1
+    }
+  ],
+  "unsupported": [],
+  "notes": "Deliberately wrong answer: must fail."
+}

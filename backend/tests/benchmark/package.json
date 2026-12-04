@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-benchmark",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Capacity/metrics benchmark harness for MDK — see docs/guides/deployment/capacity-metrics-template.md",
   "private": true,
   "engines": {
@@ -15,5 +15,14 @@
   "devDependencies": {
     "brittle": "3.18.0",
     "@bitfinex/lint-js": "^1.0.0"
+  },
+  "dependencies": {
+    "@tetherto/mdk-core": "^0.15.0",
+    "@tetherto/mdk-worker": "^0.15.0",
+    "@tetherto/mdk-app-runtime": "^0.15.0",
+    "@tetherto/mdk-client": "^0.15.0",
+    "@tetherto/mdk-gateway": "^0.15.0",
+    "@tetherto/mdk-identity": "^0.15.0",
+    "debug": "4.4.1"
   }
 }

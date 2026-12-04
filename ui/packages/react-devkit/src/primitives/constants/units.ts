@@ -26,6 +26,14 @@ export const UNITS = {
   EFFICIENCY_W_PER_TH: 'W/TH',
   EFFICIENCY_W_PER_TH_S: 'W/TH/s',
   FLOW_M3H_UNICODE: 'm³/h',
+  USD_PER_BTC: '$/BTC',
+  USD_PER_MWH: '$/MWh',
+  BTC_PER_MWH: 'BTC/MWh',
+  SATS_PER_MWH: 'sats/MWh',
+  USD_PER_PH_S_DAY: '$/PH/s/day',
+  BTC_PER_PH_S_DAY: 'BTC/PH/s/day',
+  SATS_PER_PH_S_DAY: 'sats/PH/s/day',
+  SATS_PER_VBYTE: 'sats/vB',
 } as const
 
 export const CURRENCY = {

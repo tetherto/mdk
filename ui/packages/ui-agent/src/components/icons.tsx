@@ -229,3 +229,19 @@ export const WarningIcon = createIcon({
     </g>
   ),
 })
+
+/** A picture frame with a stroke through it: an image the panel did not fetch. */
+export const ImageOffIcon = createIcon({
+  displayName: 'ImageOffIcon',
+  viewBox: '0 0 14 14',
+  defaultWidth: 14,
+  defaultHeight: 14,
+  path: ({ color }) => (
+    <g stroke={color} fill="none" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.1">
+      <rect x="1.2" y="2.4" width="11.6" height="9.2" rx="1.4" />
+      <path d="m2.4 9.6 2.7-2.7 2.3 2.3" />
+      <circle cx="9.3" cy="5.6" r="0.9" />
+      <path d="M1.6 12.4 12.4 1.6" />
+    </g>
+  ),
+})

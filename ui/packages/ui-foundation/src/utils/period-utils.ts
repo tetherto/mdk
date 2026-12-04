@@ -51,9 +51,11 @@ export type Period = {
   granularity: Granularity
 }
 
-/** How far back each rolling preset reaches, in days (`ytd` is to January 1). */
-const ROLLING_DAYS: Record<Exclude<RollingPresetId, 'ytd'>, number> = {
-  '24h': 1,
+/**
+ * How many whole days each preset counted in days covers, today included
+ * (`24h` is the last 24 hours, `ytd` is from January 1).
+ */
+const ROLLING_DAYS: Record<Exclude<RollingPresetId, '24h' | 'ytd'>, number> = {
   '7d': 7,
   '30d': 30,
   '90d': 90,
@@ -96,9 +98,20 @@ const ymd = (day: string): [number, number, number] => {
   return [y, m, d]
 }
 
-const nextDay = (day: string): string => {
+/**
+ * A `YYYY-MM-DD` day moved by whole days. Calendar arithmetic, so no timezone
+ * (or daylight saving) is involved.
+ *
+ * @example
+ * ```ts
+ * shiftDay('2026-03-01', -1) // '2026-02-28'
+ * ```
+ *
+ * @category utils
+ */
+export const shiftDay = (day: string, days: number): string => {
   const [y, m, d] = ymd(day)
-  return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10)
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10)
 }
 
 /**
@@ -132,10 +145,14 @@ export const zonedDayOf = (ts: number, timezone: string): string =>
 
 /**
  * A period's `[start, end)` in ms. Rolling presets end at `now`, rounded up to
- * the minute; a custom range runs from its first day's midnight to the
- * midnight after its last day, in `timezone`. A custom range missing a day
- * defaults to the last 30 days, and one whose days are the wrong way round
- * (`from` after `to`) is read the right way round.
+ * the minute. `24h` starts 24 hours before that; a preset counted in days
+ * (`7d`, `30d`, `90d`, `12m`) starts at midnight of its first whole day in
+ * `timezone`, so "Last 7 days" is today and the six days before it, matching
+ * the days a date picker shows and the site's day buckets. A custom range runs
+ * from its first day's midnight to the midnight after its last day, in
+ * `timezone`. A custom range missing a day defaults to the last 30 days, and
+ * one whose days are the wrong way round (`from` after `to`) is read the right
+ * way round.
  *
  * @category utils
  */
@@ -145,18 +162,40 @@ export const periodRange = (
   now = Date.now(),
 ): { start: number; end: number } => {
   const end = Math.ceil(now / MINUTE) * MINUTE
+  const today = zonedDayOf(now, timezone)
   if (period.preset === CUSTOM_PERIOD) {
-    const a = period.from ?? zonedDayOf(now - 30 * DAY, timezone)
-    const b = period.to ?? zonedDayOf(now, timezone)
+    const a = period.from ?? shiftDay(today, 1 - ROLLING_DAYS['30d'])
+    const b = period.to ?? today
     // `YYYY-MM-DD` days compare as strings.
     const [from, to] = a <= b ? [a, b] : [b, a]
-    return { start: zonedDayStart(from, timezone), end: zonedDayStart(nextDay(to), timezone) }
+    return { start: zonedDayStart(from, timezone), end: zonedDayStart(shiftDay(to, 1), timezone) }
   }
+  if (period.preset === '24h') return { start: end - DAY, end }
   if (period.preset === 'ytd') {
-    return { start: zonedDayStart(`${zonedDayOf(now, timezone).slice(0, 4)}-01-01`, timezone), end }
+    return { start: zonedDayStart(`${today.slice(0, 4)}-01-01`, timezone), end }
   }
-  return { start: end - ROLLING_DAYS[period.preset] * DAY, end }
+  return {
+    start: zonedDayStart(shiftDay(today, 1 - ROLLING_DAYS[period.preset]), timezone),
+    end,
+  }
 }
+
+/** What a report asks its route for: `[start, end)` in ms and the bucket size. */
+export type PeriodQuery = { start: number; end: number; granularity: Granularity }
+
+/**
+ * A period query as the `?start=&end=&granularity=` search params a report route reads.
+ *
+ * @example
+ * ```ts
+ * const url = `${apiUrl('/consumption')}?${periodSearchParams(period.query)}`
+ * // ".../consumption?start=1761955200000&end=1764547200000&granularity=day"
+ * ```
+ *
+ * @category utils
+ */
+export const periodSearchParams = ({ start, end, granularity }: PeriodQuery): URLSearchParams =>
+  new URLSearchParams({ start: String(start), end: String(end), granularity })
 
 /**
  * The range, in days, each granularity fits: hourly up to a month, daily up to three years,

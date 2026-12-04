@@ -10,6 +10,11 @@ interface ImportMetaEnv {
   readonly VITE_AUTH_MODE?: string
   /** `true` mounts the co-pilot without the agent app listed; see `src/constants/env.ts`. */
   readonly VITE_AGENT_COPILOT?: string
+  /** Build identity for the user menu, set by vite.config.ts; see `vite/build-info.ts`. */
+  readonly VITE_APP_VERSION?: string
+  readonly VITE_GIT_BRANCH?: string
+  readonly VITE_GIT_COMMIT?: string
+  readonly VITE_BUILD_TIME?: string
 }
 
 interface ImportMeta {

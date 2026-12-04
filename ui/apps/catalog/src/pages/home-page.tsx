@@ -61,6 +61,10 @@ const CATEGORY_DESCRIPTIONS: Record<string, { description: string; path: string 
     description: 'Error handling and user feedback components',
     path: '/error-boundary',
   },
+  Container: {
+    description: "One container's racks, sockets and miners: the card, the grid and its views",
+    path: '/container/overview',
+  },
   Dashboard: {
     description: 'Domain-specific dashboard components for mining operations',
     path: '/active-incidents-card',

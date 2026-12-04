@@ -7,6 +7,7 @@ const debug = require('debug')('mdk:kernel')
 const StoreFacility = require('@tetherto/hp-svc-facs-store')
 
 const { WorkerRegistry } = require('./modules/worker-registry')
+const { DeviceMetadataStore } = require('./modules/device-metadata/store')
 const { CommandDispatcher } = require('./modules/command-dispatcher')
 const { CommandStateMachine } = require('./modules/command-state-machine')
 const { CommandLog } = require('./modules/command-log')
@@ -15,6 +16,7 @@ const { Scheduler } = require('./modules/scheduler')
 const { HealthMonitor } = require('./modules/health-monitor')
 const { DHTListener } = require('./discovery/dht-listener')
 const { HRPCListener } = require('./transport/hrpc-listener')
+const { ROLES_UNSUPPORTED } = require('./transport/caller-auth')
 const { WorkerChannel } = require('./transport/worker-channel')
 const { createStores } = require('./storage/stores')
 const { ActionCaller } = require('./modules/action-caller')
@@ -23,6 +25,24 @@ const ActionApproverFacility = require('@tetherto/svc-facs-action-approver')
 const { PolicyStore, validatePolicy } = require('@tetherto/mdk-rbac')
 const { TokenIssuer } = require('@tetherto/mdk-identity')
 const { KernelAuthorizer } = require('./transport/authorizer')
+
+/**
+ * Create `dir` owner-only (0700), or tighten an existing one that grants any
+ * group or other access. Files inside then stay unreadable to other local
+ * users whatever umask the store writes them with. Refuses a path that is not
+ * a directory, and one it cannot tighten (owned by another user).
+ */
+function _ensurePrivateDir (dir) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const st = fs.statSync(dir)
+  if (!st.isDirectory()) throw new Error(`ERR_KERNEL_STORE_DIR_INVALID: ${dir} is not a directory`)
+  if (process.platform === 'win32' || (st.mode & 0o077) === 0) return
+  try {
+    fs.chmodSync(dir, 0o700)
+  } catch (err) {
+    throw new Error(`ERR_KERNEL_STORE_DIR_INSECURE: ${dir} is accessible to other users and cannot be made private (${err.code || err.message})`)
+  }
+}
 
 /**
  * MDK Kernel Manager — Orchestration Kernel
@@ -62,7 +82,7 @@ const { KernelAuthorizer } = require('./transport/authorizer')
  *
  * Transports:
  *   HRPCListener (@hyperswarm/rpc). Fail-closed: only allowlisted caller keys
- *   (conf.kernel.hrpc.whitelist, or allowKey() at runtime) are admitted; an
+ *   (conf.kernel.hrpc.allowlist, or allowKey() at runtime) are admitted; an
  *   empty allowlist admits nobody. Admission only lets a key connect.
  *
  * Discovery:
@@ -89,6 +109,7 @@ class KernelManager extends EventEmitter {
 
     // Modules
     this.registry = null
+    this.deviceMetadata = null
     this.dispatcher = null
     this.stateMachine = null
     this.telemetryCollector = null
@@ -116,7 +137,10 @@ class KernelManager extends EventEmitter {
 
     this.loadConf('kernel', 'kernel')
     if (this.conf.kernel && this.conf.kernel.hrpc && this.conf.kernel.hrpc.allowAll !== undefined) {
-      throw new Error('ERR_KERNEL_ALLOW_ALL_REMOVED: hrpc.allowAll is gone; admit callers by key (whitelist, allowKey)')
+      throw new Error('ERR_KERNEL_ALLOW_ALL_REMOVED: hrpc.allowAll is gone; admit callers by key (allowlist, allowKey)')
+    }
+    if (this.conf.kernel && this.conf.kernel.hrpc && this.conf.kernel.hrpc.whitelist !== undefined) {
+      throw new Error('ERR_KERNEL_WHITELIST_RENAMED: hrpc.whitelist is now hrpc.allowlist')
     }
 
     // An invalid policy refuses the boot before anything is opened.
@@ -189,12 +213,16 @@ class KernelManager extends EventEmitter {
    * Admission is fail-closed: callers not on the allowlist are rejected.
    *
    * Admission only lets the key connect: what it may do is decided per request
-   * by its access token and spec.rbac.
+   * by its access token and spec.rbac. There are no allowlist roles: passing
+   * any throws ERR_KERNEL_CALLER_ROLES_UNSUPPORTED, as an `allowlist` entry
+   * with `roles` does at start.
    *
    * @param {string|Buffer} key - caller DHT public key (hex or Buffer)
+   * @param {string[]} [roles] - refused; accepted only so a pre-0.13 call fails loudly instead of dropping them
    * @returns {string} the normalized hex key
    */
-  allowKey (key) {
+  allowKey (key, roles) {
+    if (roles !== undefined) throw new Error(ROLES_UNSUPPORTED)
     if (!this.hrpcListener) throw new Error('ERR_KERNEL_NO_HRPC: call init() first, or HRPC is disabled')
     const hex = this.hrpcListener.allowKey(key)
     this.emit('caller-allowed', { key: hex })
@@ -245,7 +273,8 @@ class KernelManager extends EventEmitter {
    * (skips DHT discovery, connects via RPC key directly).
    *
    * @param {string|Buffer} rpcKey - Worker's RPC public key (hex string or Buffer)
-   * @returns {Promise<object>} `{ registered: true, workerId }`, or
+   * @returns {Promise<object>} `{ registered: true, workerId, metadataError? }`
+   *   (metadataError: why the Worker's device metadata was not stored), or
    *   `{ registered: false, error, ... }` (see DHTListener.discoverWorker); a
    *   key already registered or registering resolves that attempt's outcome.
    */
@@ -278,6 +307,9 @@ class KernelManager extends EventEmitter {
     }
 
     const storeDir = ctx.storeDir || 'store/kernel-db'
+    // The store holds the token signing key and the HRPC seeds: anyone who can
+    // read it can forge access tokens or present the Kernel's identity.
+    _ensurePrivateDir(storeDir)
 
     this.store_s0 = new StoreFacility(this, { storeDir }, ctx)
     await this._startFacility(this.store_s0)
@@ -330,6 +362,11 @@ class KernelManager extends EventEmitter {
       store: this.stores.registry,
       capabilityStore: this.stores.capabilities,
       onRelease: (workerId) => this.dhtListener?.retryRefusedBy(workerId)
+    })
+
+    this.deviceMetadata = new DeviceMetadataStore({
+      store: this.stores.deviceMetadata,
+      registry: this.registry
     })
 
     this.telemetryCollector = new TelemetryCollector({
@@ -393,7 +430,10 @@ class KernelManager extends EventEmitter {
       actionApprover: this.actionApprover_0,
       actionCaller: this.actionCaller,
       store: this.stores.actionApprover,
-      actionIntvlMs: orkConf.actionIntvlMs || 30000
+      actionIntvlMs: orkConf.actionIntvlMs || 30000,
+      authzStore: this.stores.actionAuthz,
+      // Resolved when an approved action executes, against the policy in force then.
+      canWriteAs: (principal, deviceId) => this.authorizer.canWriteDevice(principal.identity, deviceId, principal.actor || undefined)
     })
 
     this.rbac = new PolicyStore({ bee: this.stores.rbac })
@@ -407,7 +447,9 @@ class KernelManager extends EventEmitter {
       refreshTtlSec: idConf.refreshTtlSec,
       familyTtlSec: idConf.familyTtlSec,
       assertionMaxTtlSec: idConf.assertionMaxTtlSec,
-      ...(idConf.scryptParams ? { scryptParams: idConf.scryptParams } : {})
+      ...(idConf.scryptParams ? { scryptParams: idConf.scryptParams } : {}),
+      ...(idConf.throttle ? { throttle: idConf.throttle } : {}),
+      ...(idConf.hashing ? { hashing: idConf.hashing } : {})
     })
 
     this.authorizer = new KernelAuthorizer({
@@ -429,11 +471,12 @@ class KernelManager extends EventEmitter {
         dispatcher: this.dispatcher,
         telemetryCollector: this.telemetryCollector,
         registry: this.registry,
+        deviceMetadata: this.deviceMetadata,
         actionManager: this.actionManager,
         rbac: this.rbac,
         identity: this.identity,
         authorizer: this.authorizer,
-        whitelist: (orkConf.hrpc && orkConf.hrpc.whitelist) || [],
+        allowlist: (orkConf.hrpc && orkConf.hrpc.allowlist) || [],
         bootstrap: (orkConf.hrpc && orkConf.hrpc.bootstrap) || null,
         dhtHost: (orkConf.hrpc && orkConf.hrpc.dhtHost) || null,
         store: this.store_s0
@@ -449,6 +492,7 @@ class KernelManager extends EventEmitter {
         workerKeys: orkConf.discovery.workerKeys,
         allowAnyWorker: orkConf.discovery.allowAnyWorker === true,
         registry: this.registry,
+        deviceMetadata: this.deviceMetadata,
         workerChannel: this.workerChannel,
         onConflict: (conflict) => this.emit('worker-rejected', conflict),
         onAdmitted: (admitted) => this.emit('worker-admitted', admitted),
@@ -461,6 +505,7 @@ class KernelManager extends EventEmitter {
 
   async _recoverState () {
     await this.registry.recover()
+    await this.deviceMetadata.recover()
     await this.stateMachine.recover()
     try {
       await this.rbac.load()

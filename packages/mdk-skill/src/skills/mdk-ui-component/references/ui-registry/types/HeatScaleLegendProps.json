@@ -1,0 +1,1 @@
+{"name":"HeatScaleLegendProps","path":"src/domain/components/container/heat-scale-legend/index.tsx","kind":"type","description":"","public":true,"definition":"{ /** Which reading the grid is coloured by; names the scale. */ metric: HeatmapMetric /** The container's spread, from `heatScaleOf`. */ scale: HeatScale /** Additional class names. */ className?: string }"}

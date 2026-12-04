@@ -29,3 +29,13 @@ test('malformed stored hashes never verify', async (t) => {
   }
   t.absent(await verifyPassword(123, 'scrypt$1024$8$1$AA$AA'))
 })
+
+test('default parameters are OWASP-equivalent, and needsRehash spots weaker ones', async (t) => {
+  const { DEFAULT_PARAMS, needsRehash } = require('../../lib/passwords')
+  t.alike({ ...DEFAULT_PARAMS }, { N: 32768, r: 8, p: 3 }, 'N=2^15, r=8, p=3: the work of N=2^17, p=1')
+  const weak = await hashPassword('correct horse battery', FAST_SCRYPT)
+  t.ok(needsRehash(weak, DEFAULT_PARAMS))
+  t.absent(needsRehash(weak, FAST_SCRYPT))
+  t.ok(needsRehash('not-a-hash', FAST_SCRYPT))
+  t.absent(needsRehash(undefined, FAST_SCRYPT))
+})

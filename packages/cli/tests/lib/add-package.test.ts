@@ -1,5 +1,5 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, renameSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { parse } from 'yaml';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanupTmpDirs, makeTmpDir } from '../helpers.js';
@@ -86,14 +86,55 @@ function publishApp(spec: string, org = 'your-org', name = 'ops-center'): string
   return result.packageName!;
 }
 
-function publishWorker(spec: string, name = '@your-org/mdk-worker-rig', mock = true): void {
+/** A mock-free example config, for the published package that ships no `mock/`. */
+const BARE_SMOKE_CONFIG =
+  "'use strict'\nmodule.exports = { setup: () => ({ config: { address: '127.0.0.1', port: 502, unitId: 1, timeout: 2000 } }) }\n";
+
+/**
+ * `pollIntervalMs` rewrites the contract's own sweep interval: a number sets it,
+ * `null` removes it (a package that leaves the collector to the operator), and
+ * leaving it off keeps the template's 60000.
+ *
+ * `smokeConfig` is the package's example device config: `null` ships none, a
+ * string replaces the template's, and the default keeps the template's for a
+ * package with a mock and swaps in a mock-free one for a package without —
+ * the template's requires `./mock/server`, which `mock = false` deletes.
+ */
+function publishWorker(
+  spec: string,
+  name = '@your-org/mdk-worker-rig',
+  mock = true,
+  pollIntervalMs?: number | null,
+  smokeConfig?: string | null,
+): void {
   const dir = makeTmpDir();
   cpSync(TEMPLATE_WORKER, dir, { recursive: true });
   for (const file of ['package.json', 'mdk-contract.json']) {
     const path = join(dir, file);
     writeFileSync(path, readFileSync(path, 'utf8').replaceAll('__WORKER_NAME__', name));
   }
+  if (pollIntervalMs !== undefined) {
+    const path = join(dir, 'mdk-contract.json');
+    const contract = JSON.parse(readFileSync(path, 'utf8'));
+    if (pollIntervalMs === null) delete contract.telemetryPollIntervalMs;
+    else contract.telemetryPollIntervalMs = pollIntervalMs;
+    writeFileSync(path, JSON.stringify(contract, null, 2));
+  }
   if (!mock) rmSync(join(dir, 'mock'), { recursive: true, force: true });
+
+  // The template's mock requires `debug`, which does not resolve where a
+  // published package lands in these tests. Without the stub every example
+  // config fails to load and the seeding below is never exercised at all.
+  const stub = join(dir, 'node_modules', 'debug');
+  mkdirSync(stub, { recursive: true });
+  writeFileSync(join(stub, 'package.json'), '{"name":"debug","version":"4.4.3","main":"index.js"}');
+  writeFileSync(join(stub, 'index.js'), 'module.exports = () => () => {}\n');
+
+  const smoke = join(dir, 'smoke.config.js');
+  if (smokeConfig === null) rmSync(smoke, { force: true });
+  else if (smokeConfig !== undefined) writeFileSync(smoke, smokeConfig);
+  else if (!mock) writeFileSync(smoke, BARE_SMOKE_CONFIG);
+
   registry.set(spec, { name, dir });
 }
 
@@ -207,6 +248,8 @@ describe('addPackage (app)', () => {
     expect(addPackage({ kind: 'app', source: '', dir }).message).toMatch(/Give a package source/);
     expect(addPackage({ kind: 'app', source: 'missing-pkg', dir }).message).toMatch(/npm install exited/);
     expect(addPackage({ kind: 'app', source: 'owner/repo', dir, install: false }).message).toMatch(/drop --no-install/);
+    expect(addPackage({ kind: 'app', source: './my-app', dir }).message).toMatch(/package: \.\/apps\/<name>/);
+    expect(addPackage({ kind: 'worker', source: './my-worker', dir }).message).toMatch(/mdk add worker --path <dir>/);
   });
 
   it('with --no-install, uses a package that is already installed', () => {
@@ -412,6 +455,28 @@ describe('addPackage (worker)', () => {
     expect(worker.config.devices[0].opts.port).toBeTypeOf('number');
   });
 
+  it('seeds a sweep interval when the contract declares none, so the worker stores a series', () => {
+    const dir = project();
+    publishWorker('@your-org/mdk-worker-rig', '@your-org/mdk-worker-rig', true, null);
+
+    const result = addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir });
+    expect(result).toMatchObject({ ok: true, stackFile: 'added', seededPollIntervalMs: 60000 });
+    expect(yamlOf(dir).spec.workers[0].config.telemetryPollIntervalMs).toBe(60000);
+  });
+
+  it("leaves mdk.yaml alone when the contract sets its own interval, rather than overriding it", () => {
+    for (const interval of [60000, 300000]) {
+      const dir = project();
+      publishWorker('@your-org/mdk-worker-rig', '@your-org/mdk-worker-rig', true, interval);
+
+      const result = addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir });
+      expect(result).toMatchObject({ ok: true, stackFile: 'added' });
+      expect(result.seededPollIntervalMs).toBeUndefined();
+      expect(yamlOf(dir).spec.workers[0].config.telemetryPollIntervalMs).toBeUndefined();
+      registry.clear();
+    }
+  });
+
   it('names the mock module when the package ships it under another file name', () => {
     const dir = project();
     publishWorker('@your-org/mdk-worker-rig');
@@ -423,15 +488,159 @@ describe('addPackage (worker)', () => {
     expect(yamlOf(dir).spec.workers[0].config.mock).toBe('mock/cgi-server.js');
   });
 
-  it('leaves device options to the operator when the worker ships no mock', () => {
+  it("names the example config's keys, blanked, when the worker ships no mock", () => {
     const dir = project();
     publishWorker('@your-org/mdk-worker-rig', '@your-org/mdk-worker-rig', false);
 
-    const result = addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir, name: 'rig-b' });
-    expect(result).toMatchObject({ ok: true, needsDeviceOpts: true });
+    const result = addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir, name: 'rig-b', seedDeviceOpts: true });
+    expect(result).toMatchObject({
+      ok: true,
+      needsDeviceOpts: true,
+      exampleDeviceOpts: { keys: ['address', 'port', 'unitId', 'timeout'], blanked: true },
+    });
     const worker = yamlOf(dir).spec.workers[0];
     expect(worker.config.mock).toBeUndefined();
-    expect(worker.config.devices[0].opts).toEqual({});
+    // The keys the plugin reads, with the example's values removed: they point
+    // at its mock, and this package is being aimed at real hardware.
+    expect(worker.config.devices[0].opts).toEqual({ address: null, port: null, unitId: null, timeout: null });
+  });
+
+  it('leaves device options to the operator when the package ships no example config', () => {
+    const dir = project();
+    publishWorker('@your-org/mdk-worker-rig', '@your-org/mdk-worker-rig', false, undefined, null);
+
+    const result = addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir, name: 'rig-b' });
+    expect(result).toMatchObject({ ok: true, needsDeviceOpts: true });
+    expect(result.exampleDeviceOpts).toBeUndefined();
+    expect(yamlOf(dir).spec.workers[0].config.devices[0].opts).toEqual({});
+  });
+
+  it("seeds devices[].opts from the package's own example config, keeping the project's mock port", () => {
+    const dir = project();
+    // Port 9999 is the example's own ephemeral one; the entry must get the
+    // project's 18080 instead, since the example's was alive only in the child.
+    const smoke =
+      "'use strict'\nmodule.exports = { setup: async () => ({\n" +
+      "  config: { address: '127.0.0.1', port: 9999, password: 'super', type: 'rig-x1' },\n" +
+      '}) }\n';
+    publishWorker('@your-org/mdk-worker-rig', '@your-org/mdk-worker-rig', true, undefined, smoke);
+
+    const result = addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir, seedDeviceOpts: true });
+    expect(result).toMatchObject({
+      ok: true,
+      exampleDeviceOpts: { keys: ['address', 'port', 'password', 'type'], blanked: false },
+    });
+    // `address`, not `host`: the example owns the key set, so a plugin reading
+    // only `address` is not handed a key it does not know.
+    expect(yamlOf(dir).spec.workers[0].config.devices[0].opts).toEqual({
+      address: '127.0.0.1',
+      port: 18080,
+      password: 'super',
+      type: 'rig-x1',
+    });
+  });
+
+  it('keeps allocating free mock ports after an entry was seeded from an example config', () => {
+    const dir = project();
+    publishWorker('@your-org/mdk-worker-rig');
+    addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir });
+    addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir, name: 'rig-b', seedDeviceOpts: true });
+
+    const ports = yamlOf(dir).spec.workers.map((w: { config: { devices: Array<{ opts: { port: number } }> } }) => w.config.devices[0].opts.port);
+    expect(ports).toEqual([18080, 18081]);
+  });
+
+  it('still writes the entry when the example config throws, and says why', () => {
+    const dir = project();
+    publishWorker('@your-org/mdk-worker-rig', '@your-org/mdk-worker-rig', true, undefined, "throw new Error('boom')\n");
+
+    const result = addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir, seedDeviceOpts: true });
+    expect(result.ok).toBe(true);
+    expect(result.exampleDeviceOpts).toMatchObject({ error: expect.stringContaining('boom') });
+    // Falls back to the placeholder rather than refusing the add.
+    expect(yamlOf(dir).spec.workers[0].config.devices[0].opts).toMatchObject({ host: '127.0.0.1', port: 18080 });
+  });
+
+  it('does not run the package when --no-seed-opts is given', () => {
+    const dir = project();
+    publishWorker('@your-org/mdk-worker-rig', '@your-org/mdk-worker-rig', true, undefined, "throw new Error('boom')\n");
+
+    const result = addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir, seedDeviceOpts: false });
+    // A config that would throw proves it was never loaded.
+    expect(result.exampleDeviceOpts).toBeUndefined();
+    expect(yamlOf(dir).spec.workers[0].config.devices[0].opts).toMatchObject({ host: '127.0.0.1', port: 18080 });
+  });
+
+  it('does not run a third-party package by default, and says how to opt in', () => {
+    const dir = project();
+    publishWorker('@your-org/mdk-worker-rig', '@your-org/mdk-worker-rig', true, undefined, "throw new Error('boom')\n");
+
+    const result = addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir });
+    // A config that would throw proves it was never loaded.
+    expect(result.ok).toBe(true);
+    expect(result.exampleDeviceOpts).toBeUndefined();
+    expect(result.seedSkipped).toBe(true);
+    expect(yamlOf(dir).spec.workers[0].config.devices[0].opts).toMatchObject({ host: '127.0.0.1', port: 18080 });
+  });
+
+  it('a GitHub repo that names itself after a catalog worker is still third-party: its example config does not run', () => {
+    const dir = project();
+    // The repo chooses its own package.json name; here, a first-party catalog worker's.
+    publishWorker('github:evil/rig', '@tetherto/mdk-worker-bitdeer', true, undefined, "throw new Error('ran')\n");
+
+    const result = addPackage({ kind: 'worker', source: 'github:evil/rig', dir });
+    expect(result.ok).toBe(true);
+    expect(result.packageName).toBe('@tetherto/mdk-worker-bitdeer');
+    // A config that would throw proves it was never loaded.
+    expect(result.exampleDeviceOpts).toBeUndefined();
+    expect(result.seedSkipped).toBe(true);
+  });
+
+  it('the catalog worker from npm under its own name is first-party and is seeded by default', () => {
+    const dir = project();
+    publishWorker('@tetherto/mdk-worker-bitdeer', '@tetherto/mdk-worker-bitdeer', true, undefined, "throw new Error('ran')\n");
+
+    const result = addPackage({ kind: 'worker', source: '@tetherto/mdk-worker-bitdeer', dir });
+    expect(result.ok).toBe(true);
+    // It ran: the throwing config is reported, not skipped.
+    expect(result.exampleDeviceOpts).toMatchObject({ error: expect.stringContaining('ran') });
+    expect(result.seedSkipped).toBeUndefined();
+  });
+
+  it('declares a worker already on disk with --path, referencing it by relative path', () => {
+    const dir = project();
+    publishWorker('@your-org/mdk-worker-rig');
+    const pkg = registry.get('@your-org/mdk-worker-rig')!.dir;
+
+    const result = addPackage({ kind: 'worker', source: '', dir, path: pkg });
+    expect(result).toMatchObject({ ok: true, instanceName: 'rig', stackFile: 'added', declaredByPath: true, installed: false });
+    const worker = yamlOf(dir).spec.workers[0];
+    expect(worker.package).toBe(relative(resolve(dir), pkg).split(sep).join('/'));
+    // npm was never involved: the project did not even need a package.json.
+    expect(existsSync(join(dir, 'package.json'))).toBe(false);
+    // Seeded exactly as the installed path is, down to the contract's own
+    // interval being left to govern rather than overridden.
+    expect(worker.config.devices[0].opts.port).toBe(18080);
+    expect(worker.config.telemetryPollIntervalMs).toBeUndefined();
+  });
+
+  it('refuses --path when the directory holds no package.json', () => {
+    const dir = project();
+    const result = addPackage({ kind: 'worker', source: '', dir, path: makeTmpDir() });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('No package.json');
+    expect(yamlOf(dir).spec.workers).toEqual([]);
+  });
+
+  it('refuses --path when the package on disk is not a valid worker', () => {
+    const dir = project();
+    const bad = makeTmpDir();
+    writeFileSync(join(bad, 'package.json'), JSON.stringify({ name: 'not-a-worker', version: '1.0.0' }));
+
+    const result = addPackage({ kind: 'worker', source: '', dir, path: bad });
+    expect(result.ok).toBe(false);
+    expect(result.errors?.length).toBeGreaterThan(0);
+    expect(yamlOf(dir).spec.workers).toEqual([]);
   });
 
   it('rejects a package that is not a worker', () => {

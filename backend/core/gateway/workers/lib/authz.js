@@ -7,7 +7,7 @@ const { routeAccess, routeRequest, IDENTITY_KIND } = require('@tetherto/mdk-rbac
 //   preParsing  the bearer token is verified, or the request answers 401
 //               (after the Host check and rate limit, both onRequest hooks, so
 //               failed attempts are throttled too; before the body is read).
-//               A user's token is kept as req._actorToken for the forward
+//               A user's token is kept as req._actorToken; the forward sends it delegated to the app
 //               (plugin-adapter.js)
 //   preValidation  the identity is evaluated as the route's resource and verb,
 //               with its instance name from the declared param, query or body
@@ -60,9 +60,11 @@ function createRouteAuthz (app, route, authority) {
     // What the app runtime receives as req._info: who asked, never their token.
     req._info = req._identity
     req._authenticated = true
-    // An operator's token goes on to the app runtime beside the request, so the
-    // Kernel can verify and authorize the operator too (envelope.actor). A
-    // service account's never does: the Kernel takes no actor but a user.
+    // An operator's token is kept so the forward can hand the app runtime that
+    // token delegated to the app (plugin-adapter.js _forward), and the Kernel
+    // can verify and authorize the operator too (envelope.actor). The token
+    // itself never leaves the Gateway. A service account's is not kept: the
+    // Kernel takes no actor but a user.
     if (req._identity.kind === IDENTITY_KIND.USER) req._actorToken = token
   }
 

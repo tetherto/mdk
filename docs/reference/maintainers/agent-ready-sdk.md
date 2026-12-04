@@ -9,7 +9,7 @@ Applies to [`backend/core/`](../../../backend/core/README.md) and [`backend/work
 
 Every Worker package on disk carries an **`mdk-contract.json`** that is the canonical contract for both programmatic capabilities and AI context.
 
-Schema: [`mdk-contract.schema.json`](../../../backend/core/mdk-worker/mdk-contract.schema.json) — formal JSON Schema, vendored in this repo. See [QA gates](ia.md#qa-gates) for the proposed `check:contract` step that would make validation against it build-blocking (it already runs warn-only via [`generate-catalogue.js`](../../../backend/workers/scripts/generate-catalogue.js)).
+Schema: [`mdk-contract.schema.json`](../../../backend/core/mdk-worker/mdk-contract.schema.json) — formal JSON Schema, vendored in this repo. See [QA gates](ia.md#qa-gates) for the proposed `check:contract` step that would make validation against it build-blocking (it already runs warn-only via [`generate-catalog.js`](../../../backend/workers/scripts/generate-catalog.js)).
 
 Required top-level shape:
 
@@ -49,7 +49,7 @@ Nothing yet. Core monorepo presence today. The open question is whether [`backen
 
 ## What this monorepo adds on top
 
-`mdk-contract.json` covers the **runtime** contract. For the **docs / discovery** layer the monorepo adds co-located files per artefact:
+`mdk-contract.json` covers the **runtime** contract. For the **docs / discovery** layer the monorepo adds co-located files per artifact:
 
 ```text
 backend/workers/miners/avalon/
@@ -71,7 +71,7 @@ backend/workers/miners/avalon/
 - One-paragraph overview that complements `metadata.overview` (the contract field is short; `USAGE.md` can go deeper).
 - Install / run instructions per-`--wtype`, with a link to the matching example.
 - Operational notes that don't fit in the schema (firmware caveats, mock setup, links to vendor docs).
-- **Do not** restate `capabilities.telemetry` / `commands` / `health` — those are already in `mdk-contract.json` and the docs catalogue reads them from there.
+- **Do not** restate `capabilities.telemetry` / `commands` / `health` — those are already in `mdk-contract.json` and the docs catalog reads them from there.
 
 Cross-references in `USAGE.md` carry the comment vocabulary defined in [`single-source-of-truth.md`](single-source-of-truth.md) — reference-style link definitions get a `<!-- docs@tether.io: … -->` or `<!-- mdk-monorepo: … -->` adjacent comment so the port-sync to tether.io knows how to handle each target. `check:port-signals` warns on missing routing hints.
 
@@ -93,21 +93,21 @@ overlay bucket:
 | `metadata.provider` | open string in current schema | [`tag-vocab.yaml`](./tag-vocab.yaml) → `providers` (label only, falls back to slug) |
 | `metadata.modelsSupported[]` | per-contract | aggregated by the docs build into namespaced ids |
 
-## Catalogue aggregation
+## Catalog aggregation
 
 Planned: a build step that walks `backend/workers/**/mdk-contract.json` and emits:
 
 - `dist/contracts.json` — flat array of every contract for cross-cutting queries.
 - `dist/index.json` — combined with UI's `dist/registry.json` for a single browsable surface in published docs.
-- `dist/facets.json` — derived facet membership: every `provider`, `device-family`, `model`, `tier`, `category`, `domain`, `kernel-capability` slug that actually ships across contracts and the UI registry. The docs site reads this for catalogue membership; [`tag-vocab.yaml`](tag-vocab.yaml) becomes overlay-only (display labels + `integration-kinds`). See [Derived vocabulary](ia.md#derived-vocabulary).
+- `dist/facets.json` — derived facet membership: every `provider`, `device-family`, `model`, `tier`, `category`, `domain`, `kernel-capability` slug that actually ships across contracts and the UI registry. The docs site reads this for catalog membership; [`tag-vocab.yaml`](tag-vocab.yaml) becomes overlay-only (display labels + `integration-kinds`). See [Derived vocabulary](ia.md#derived-vocabulary).
 
 This mirrors how the UI workspace already handles components: read source-of-truth annotations (JSDoc → `dist/registry.json`), aggregate, ship to consumers. The aggregator itself is not yet built.
 
-Once `dist/index.json` is shipping, it would also unlock [`check:integrations-fresh`](ia.md#checkintegrations-fresh) if engineering adopts it: the gate would compare shipping Workers against the hand-maintained catalogue tables under [`integrations/`](integrations/index.md) and fail the build on drift. Until then (and indefinitely if not adopted), the catalogue is docs-maintainer-owned (see Tag rules above).
+Once `dist/index.json` is shipping, it would also unlock [`check:integrations-fresh`](ia.md#checkintegrations-fresh) if engineering adopts it: the gate would compare shipping Workers against the hand-maintained catalog tables under [`integrations/`](integrations/index.md) and fail the build on drift. Until then (and indefinitely if not adopted), the catalog is docs-maintainer-owned (see Tag rules above).
 
 ## App route table reference
 
-The apps MDK ships live in their own repositories, each listed in [`supported-apps.md`](../supported-apps.md). Each carries an
+The apps MDK ships live in their own repositories, each listed in [`supported-apps.md`](../apps/supported-apps.md). Each carries an
 `mdk-plugin.json` route table, the source of truth for its HTTP routes, and documents those routes in its own README, as any
 third-party app a stack declares in `spec.apps` does.
 
@@ -115,5 +115,5 @@ third-party app a stack declares in `spec.apps` does.
 
 - **JSDoc parity for core exports.** Whether [`backend/core/`](../../../backend/core/README.md) adopts UI's JSDoc shape (`@tier`, `@category`, `@domain`, `@kernelCapability`) for non-UI exports, or stays contract-free. Do not introduce another format alongside `mdk-contract.json` and JSDoc — no `manifest.yaml` for core.
 - **Where the JSON Schema lives long-term.** When monorepo absorbs schema ownership, discover location of [`mdk-contract.schema.json`](../../../backend/core/mdk-worker/mdk-contract.schema.json) — a possible home is `docs/schemas/` (not created yet; proposal only).
-- **Whether `wtype`, `cooling`, `powerModes` deserve schema fields.** The current contract has them implicitly via `commands.setPowerMode.params`, but UI catalogue browse may want first-class fields.
+- **Whether `wtype`, `cooling`, `powerModes` deserve schema fields.** The current contract has them implicitly via `commands.setPowerMode.params`, but UI catalog browse may want first-class fields.
 - **Per-model folders** (`*/packages/hardware/<vendor>/<model>/`) appear only when there is genuinely model-specific prose the contract can't hold (firmware caveats, photos, vendor links). Default: no folder, just an entry in `modelsSupported[]`.

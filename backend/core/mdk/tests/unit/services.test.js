@@ -11,7 +11,7 @@ const childProcess = require('child_process')
 // mdk/index.js, which requires ./services) already loaded and cached it in
 // this same process, requiring it again here would silently hand back that
 // stale, unpatched copy and this suite would shell out to a real
-// `pm2 start` / `docker compose up`. Bust the cache so our require below is
+// `pm2 start`. Bust the cache so our require below is
 // guaranteed to re-evaluate services.js against our patched execFileSync,
 // regardless of load order across the whole test run.
 const execCalls = []
@@ -24,11 +24,11 @@ const { startServices, GENERATED_MARKER } = require('../../services')
 
 const repoRoot = path.join(__dirname, '..', '..', '..', '..', '..')
 
-// miner-avalon is a WorkerRuntimeV2 family, so it needs a device list.
+// Every Worker package is directory-loaded onto WorkerRuntimeV2, so it needs a device list.
 const AVALON_WK = {
   kind: 'worker',
   name: 'wk',
-  worker: 'miner-avalon',
+  worker: '@tetherto/mdk-worker-avalon',
   type: 'A1346',
   rack: 'r1',
   devices: [{ id: 'av-1', opts: { address: '127.0.0.1', port: 4028 } }]
@@ -49,6 +49,17 @@ function useTmpSiteDir (t) {
 
 test('startServices throws for an unsupported runtime', async (t) => {
   await t.exception(startServices({ runtime: 'nope' }), /Unsupported runtime: nope/)
+  await t.exception(startServices({ runtime: 'docker', repoRoot, image: 'mdk:latest', services: [] }), /Unsupported runtime: docker \(only "pm2" is supported/)
+})
+
+test('startServices refuses Docker-only options before writing anything', async (t) => {
+  const siteDir = useTmpSiteDir(t)
+  const run = (over) => startServices({ runtime: 'pm2', repoRoot, services: [AVALON_WK], ...over })
+  await t.exception(run({ image: 'mdk:latest' }), /ERR_MDK_SERVICES_OPTION_UNSUPPORTED: image only applied/)
+  await t.exception(run({ host: '127.0.0.1' }), /ERR_MDK_SERVICES_OPTION_UNSUPPORTED: host only applied/)
+  await t.exception(run({ dht: { subnet: '10.0.0.0/24', internal: true } }), /ERR_MDK_SERVICES_OPTION_UNSUPPORTED: dht.subnet, dht.internal only applied/)
+  await t.exception(run({ services: [{ kind: 'gateway', name: 'gw', port: 3000, host: '0.0.0.0' }] }), /ERR_MDK_SERVICES_OPTION_UNSUPPORTED: services\["gw"\].host only applied/)
+  t.absent(fs.existsSync(path.join(siteDir, 'ecosystem.config.js')), 'no ecosystem written')
 })
 
 test('startServices dispatches to pm2, writes ecosystem.config.js, does not autostart by default', async (t) => {
@@ -60,7 +71,7 @@ test('startServices dispatches to pm2, writes ecosystem.config.js, does not auto
     repoRoot,
     services: [
       { kind: 'gateway', name: 'gw', port: 3000 },
-      { ...AVALON_WK }
+      { kind: 'worker', name: 'wk', worker: '@tetherto/mdk-worker-avalon', type: 'A1346', rack: 'r1', devices: [{ id: 'av-1', opts: { address: '127.0.0.1', port: 4028 } }] }
     ]
   })
 
@@ -73,7 +84,7 @@ test('startServices dispatches to pm2, writes ecosystem.config.js, does not auto
   t.is(written.apps[0].env.PORT, '3000')
   t.is(written.apps[1].name, 'mdk-wk')
   t.is(written.apps[1].env.SERVICE, 'worker')
-  t.is(written.apps[1].env.WORKER, 'miner-avalon')
+  t.is(written.apps[1].env.WORKER, '@tetherto/mdk-worker-avalon')
   t.is(written.apps[1].env.RACK, 'r1')
   t.is(written.apps[1].env.MDK_REPO_ROOT, path.resolve(repoRoot), 'checkout handed to the process explicitly')
 
@@ -90,68 +101,12 @@ test('startServices pm2 autostarts when shouldAutoStart is set', async (t) => {
     runtime: 'pm2',
     repoRoot,
     shouldAutoStart: true,
-    services: [{ ...AVALON_WK }]
+    services: [{ kind: 'worker', name: 'wk', worker: '@tetherto/mdk-worker-avalon', type: 'A1346', rack: 'r1', devices: [{ id: 'av-1', opts: { address: '127.0.0.1', port: 4028 } }] }]
   })
 
   t.is(execCalls.length, 1)
   t.is(execCalls[0].file, 'pm2')
   t.alike(execCalls[0].args, ['start', path.join(process.cwd(), 'ecosystem.config.js')])
-})
-
-test('startServices dispatches to docker, writes docker-compose.generated.yml', async (t) => {
-  const siteDir = useTmpSiteDir(t)
-  execCalls.length = 0
-
-  const result = await startServices({
-    runtime: 'docker',
-    repoRoot,
-    image: 'mdk:latest',
-    services: [
-      { kind: 'gateway', name: 'gw', port: 3000 },
-      { ...AVALON_WK }
-    ]
-  })
-
-  t.is(result.siteDir, siteDir)
-  t.ok(fs.existsSync(result.file), 'docker-compose.generated.yml written')
-  const yaml = fs.readFileSync(result.file, 'utf8')
-  t.ok(yaml.includes('  gw:'))
-  t.ok(yaml.includes('  wk:'))
-  t.ok(yaml.includes('SERVICE: gateway'))
-  t.ok(yaml.includes('SERVICE: worker'))
-  t.ok(yaml.includes('MDK_REPO_ROOT: /app/repo'), 'checkout handed to the container explicitly')
-  t.is(execCalls.length, 0, 'no autostart requested, docker not invoked')
-})
-
-test('startServices docker autostarts when shouldAutoStart is set', async (t) => {
-  useTmpSiteDir(t)
-  execCalls.length = 0
-
-  await startServices({
-    runtime: 'docker',
-    repoRoot,
-    image: 'mdk:latest',
-    shouldAutoStart: true,
-    services: [{ ...AVALON_WK }]
-  })
-
-  t.is(execCalls.length, 1)
-  t.is(execCalls[0].file, 'docker')
-  t.alike(execCalls[0].args, [
-    'compose',
-    '-f',
-    path.join(process.cwd(), 'docker-compose.generated.yml'),
-    'up',
-    '-d'
-  ])
-})
-
-test('startServices docker requires an image', async (t) => {
-  useTmpSiteDir(t)
-  await t.exception(
-    startServices({ runtime: 'docker', repoRoot, services: [] }),
-    /Docker runtime requires "image"/
-  )
 })
 
 test('startServices removes stale generated legacy pm2-bootstrap.js files only', async (t) => {
@@ -164,30 +119,29 @@ test('startServices removes stale generated legacy pm2-bootstrap.js files only',
   await startServices({
     runtime: 'pm2',
     repoRoot,
-    services: [{ ...AVALON_WK }]
+    services: [{ kind: 'worker', name: 'wk', worker: '@tetherto/mdk-worker-avalon', type: 'A1346', rack: 'r1', devices: [{ id: 'av-1', opts: { address: '127.0.0.1', port: 4028 } }] }]
   })
 
   t.absent(fs.existsSync(path.join(siteDir, 'mdk', 'pm2-bootstrap.js')), 'stale root legacy file removed')
   t.absent(fs.existsSync(path.join(siteDir, 'mdk', 'utils', 'pm2-bootstrap.js')), 'stale utils legacy file removed')
 })
 
-test('startServices docker binds gateway ports to loopback unless a host is set', async (t) => {
-  useTmpSiteDir(t)
-  const svcs = [{ kind: 'gateway', name: 'gw', port: 3000 }, { kind: 'gateway', name: 'gw2', port: 3001, host: '0.0.0.0' }]
+test('startServices removes a generated docker-compose.generated.yml but keeps a hand-written one', async (t) => {
+  const siteDir = useTmpSiteDir(t)
+  const compose = path.join(siteDir, 'docker-compose.generated.yml')
 
-  const { file } = await startServices({ runtime: 'docker', repoRoot, image: 'mdk:latest', services: svcs })
-  const yaml = fs.readFileSync(file, 'utf8')
-  t.ok(yaml.includes('127.0.0.1:3000:3000'), 'default loopback bind')
-  t.ok(yaml.includes('0.0.0.0:3001:3001'), 'per-service host honoured')
-  t.ok(yaml.startsWith(`# ${GENERATED_MARKER}`), 'generated marker')
+  fs.writeFileSync(compose, `# ${GENERATED_MARKER} — do not edit manually\nversion: '3.8'\n`)
+  await startServices({ runtime: 'pm2', repoRoot, services: [AVALON_WK] })
+  t.absent(fs.existsSync(compose), 'generated compose file removed')
 
-  const res = await startServices({ runtime: 'docker', repoRoot, image: 'mdk:latest', host: '10.0.0.1', services: [svcs[0]] })
-  t.ok(fs.readFileSync(res.file, 'utf8').includes('10.0.0.1:3000:3000'), 'config.host honoured')
+  fs.writeFileSync(compose, 'services: {}\n')
+  await startServices({ runtime: 'pm2', repoRoot, services: [AVALON_WK] })
+  t.ok(fs.existsSync(compose), 'hand-written compose file kept')
 })
 
 test('startServices refuses to overwrite user files in the site dir', async (t) => {
   const siteDir = useTmpSiteDir(t)
-  const services = [{ ...AVALON_WK }]
+  const services = [{ kind: 'worker', name: 'wk', worker: '@tetherto/mdk-worker-avalon', type: 'A1346', rack: 'r1', devices: [{ id: 'av-1', opts: { address: '127.0.0.1', port: 4028 } }] }]
 
   fs.writeFileSync(path.join(siteDir, 'ecosystem.config.js'), 'module.exports = { mine: true }\n')
   await t.exception(startServices({ runtime: 'pm2', repoRoot, services }), /ERR_MDK_GENERATED_FILE_CONFLICT/)
@@ -205,9 +159,8 @@ test('startServices refuses to overwrite user files in the site dir', async (t) 
 
 test('startServices requires an explicit repoRoot and never searches for one', async (t) => {
   useTmpSiteDir(t)
-  const services = [{ ...AVALON_WK }]
+  const services = [{ kind: 'worker', name: 'wk', worker: '@tetherto/mdk-worker-avalon', type: 'A1346', rack: 'r1', devices: [{ id: 'av-1', opts: { address: '127.0.0.1', port: 4028 } }] }]
   await t.exception(startServices({ runtime: 'pm2', services }), /ERR_MDK_REPO_ROOT_REQUIRED/)
-  await t.exception(startServices({ runtime: 'docker', image: 'mdk:latest', services }), /ERR_MDK_REPO_ROOT_REQUIRED/)
   await t.exception(startServices({ runtime: 'pm2', repoRoot: '', services }), /ERR_MDK_REPO_ROOT_REQUIRED/)
 })
 
@@ -220,7 +173,7 @@ test('startServices pm2 dht profile - loopback bootstrap app and env on every pr
     dht: {},
     services: [
       { kind: 'gateway', name: 'gw', port: 3000 },
-      { ...AVALON_WK }
+      { kind: 'worker', name: 'wk', worker: '@tetherto/mdk-worker-avalon', type: 'A1346', rack: 'r1', devices: [{ id: 'av-1', opts: { address: '127.0.0.1', port: 4028 } }] }
     ]
   })
 
@@ -229,9 +182,9 @@ test('startServices pm2 dht profile - loopback bootstrap app and env on every pr
   t.is(apps[0].name, 'mdk-dht-bootstrap', 'bootstrap starts first')
   t.is(apps[0].env.SERVICE, 'dht-bootstrap')
   t.is(apps[0].env.MDK_DHT_HOST, '127.0.0.1')
-  t.is(apps[0].env.MDK_DHT_PORT, '49737')
+  t.is(apps[0].env.MDK_DHT_PORT, '31737')
   for (const app of apps.slice(1)) {
-    t.is(app.env.MDK_DHT_BOOTSTRAP, '127.0.0.1:49737', `${app.name} joins the private bootstrap`)
+    t.is(app.env.MDK_DHT_BOOTSTRAP, '127.0.0.1:31737', `${app.name} joins the private bootstrap`)
     t.is(app.env.MDK_DHT_HOST, '127.0.0.1', `${app.name} binds loopback`)
   }
 })
@@ -243,7 +196,7 @@ test('startServices pm2 dht profile - an existing LAN list and interface, no gen
     runtime: 'pm2',
     repoRoot,
     dht: { bootstrap: ['10.0.0.5:49737'], host: '10.0.0.7' },
-    services: [{ ...AVALON_WK }]
+    services: [{ kind: 'worker', name: 'wk', worker: '@tetherto/mdk-worker-avalon', type: 'A1346', rack: 'r1', devices: [{ id: 'av-1', opts: { address: '127.0.0.1', port: 4028 } }] }]
   })
 
   const { apps } = require(path.join(siteDir, 'ecosystem.config.js'))
@@ -259,7 +212,7 @@ test('startServices pm2 dht profile - a LAN list without a host binds every inte
     runtime: 'pm2',
     repoRoot,
     dht: { bootstrap: ['10.0.0.5:49737'] },
-    services: [{ ...AVALON_WK }]
+    services: [{ kind: 'worker', name: 'wk', worker: '@tetherto/mdk-worker-avalon', type: 'A1346', rack: 'r1', devices: [{ id: 'av-1', opts: { address: '127.0.0.1', port: 4028 } }] }]
   })
 
   const { apps } = require(path.join(siteDir, 'ecosystem.config.js'))
@@ -269,46 +222,27 @@ test('startServices pm2 dht profile - a LAN list without a host binds every inte
 
 test('startServices dht profile refuses public bootstrap nodes and bad hosts', async (t) => {
   useTmpSiteDir(t)
-  const services = [{ ...AVALON_WK }]
+  const services = [{ kind: 'worker', name: 'wk', worker: '@tetherto/mdk-worker-avalon', type: 'A1346', rack: 'r1', devices: [{ id: 'av-1', opts: { address: '127.0.0.1', port: 4028 } }] }]
   await t.exception(startServices({ runtime: 'pm2', repoRoot, services, dht: { bootstrap: ['node1.hyperdht.org:49737'] } }), /ERR_MDK_DHT_BOOTSTRAP_PUBLIC/)
   await t.exception(startServices({ runtime: 'pm2', repoRoot, services, dht: { host: 'localhost' } }), /ERR_MDK_DHT_HOST_INVALID/)
   await t.exception(startServices({ runtime: 'pm2', repoRoot, services, dht: { host: '127.0.0.1', bootstrap: ['10.0.0.5:49737'] } }), /ERR_MDK_DHT_HOST_UNREACHABLE/)
-  await t.exception(startServices({ runtime: 'docker', image: 'mdk:latest', repoRoot, services, dht: { internal: true, bootstrap: ['10.0.0.5:49737'] } }), /ERR_MDK_DHT_CONFIG_INVALID/)
 })
 
-test('startServices docker dht profile - private network, fixed addresses, bootstrap service', async (t) => {
-  useTmpSiteDir(t)
+const { resolveWorkerBoot, parseWorkerDevices, parseWorkerEnv } = require('../../utils/service-bootstrap')
 
-  const { file } = await startServices({
-    runtime: 'docker',
-    repoRoot,
-    image: 'mdk:latest',
-    dht: { internal: true },
-    services: [
-      { kind: 'gateway', name: 'gw', port: 3000 },
-      { ...AVALON_WK }
-    ]
-  })
-  const yaml = fs.readFileSync(file, 'utf8')
-
-  t.ok(yaml.includes('  dht-bootstrap:'), 'bootstrap service generated')
-  t.ok(yaml.includes('SERVICE: dht-bootstrap'))
-  t.ok(yaml.includes('MDK_DHT_HOST: 172.31.249.2'), 'bootstrap advertises its fixed address')
-  t.ok(yaml.includes('MDK_DHT_BOOTSTRAP: "172.31.249.2:49737"'), 'services join it')
-  t.ok(yaml.includes('MDK_DHT_HOST: 172.31.249.10'), 'gateway binds its own address')
-  t.ok(yaml.includes('MDK_DHT_HOST: 172.31.249.11'), 'worker binds its own address')
-  t.ok(yaml.includes('ipv4_address: 172.31.249.11'))
-  t.ok(/networks:\n {2}mdk-dht:\n {4}driver: bridge\n {4}internal: true\n {4}ipam:\n {6}config:\n {8}- subnet: 172\.31\.249\.0\/24/.test(yaml), 'internal network declared')
-  t.ok(/ {2}gw:[\s\S]*? {6}default: \{\}/.test(yaml), 'gateway also on the default network to publish its port')
-  t.absent(/hyperdht\.org/.test(yaml))
-})
-
-const { WORKER_BOOTS, parseWorkerDevices, parseWorkerEnv } = require('../../utils/service-bootstrap')
-
-// Every WorkerRuntimeV2 family, as a startServices Worker entry with devices.
-const V2_SERVICES = Object.entries(WORKER_BOOTS)
-  .filter(([, spec]) => spec.runtime === 'v2')
-  .map(([worker, spec], i) => ({
+// Every in-repo Worker package, as a startServices Worker entry with devices.
+// The boot spec comes from each package's own mdk-contract.json, so this does
+// not restate what a family supports.
+const V2_WORKERS = [
+  '@tetherto/mdk-worker-avalon',
+  '@tetherto/mdk-worker-abb',
+  '@tetherto/mdk-worker-satec',
+  '@tetherto/mdk-worker-schneider',
+  '@tetherto/mdk-worker-f2pool'
+]
+const V2_SERVICES = V2_WORKERS.map((worker, i) => {
+  const { spec } = resolveWorkerBoot(worker)
+  return {
     kind: 'worker',
     name: `v2-${i}`,
     worker,
@@ -316,7 +250,8 @@ const V2_SERVICES = Object.entries(WORKER_BOOTS)
     rack: 'r1',
     devices: [{ id: `${spec.prefix}-1`, opts: { address: '127.0.0.1', port: 1000 + i, password: 'device-secret' } }],
     env: { API_SECRET: 'worker-secret' }
-  }))
+  }
+})
 
 test('startServices pm2 points every V2 Worker at a devices file it boots with', async (t) => {
   const siteDir = useTmpSiteDir(t)
@@ -341,34 +276,14 @@ test('startServices pm2 points every V2 Worker at a devices file it boots with',
   }
 })
 
-test('startServices docker points every V2 Worker at its devices file inside the container', async (t) => {
-  const siteDir = useTmpSiteDir(t)
-
-  const { file } = await startServices({ runtime: 'docker', repoRoot, image: 'mdk:latest', services: V2_SERVICES })
-
-  const yaml = fs.readFileSync(file, 'utf8')
-  t.absent(yaml.includes('device-secret'), 'device credentials stay out of the compose file')
-  t.absent(yaml.includes('worker-secret'), 'worker env stays out of the compose file')
-
-  const containerSite = path.posix.join('/app/repo', path.relative(repoRoot, siteDir).split(path.sep).join('/'))
-  for (const svc of V2_SERVICES) {
-    const inContainer = `${containerSite}/mdk-workers/${svc.name}.devices.json`
-    t.ok(yaml.includes(`MDK_WORKER_DEVICES_FILE: ${inContainer}`), `${svc.worker}: container path set`)
-    t.ok(yaml.includes(`MDK_WORKER_ENV_FILE: ${containerSite}/mdk-workers/${svc.name}.env.json`), `${svc.worker}: env file set`)
-    const onHost = path.join(siteDir, 'mdk-workers', `${svc.name}.devices.json`)
-    t.alike(parseWorkerDevices({ MDK_WORKER_DEVICES_FILE: onHost }), [{ deviceId: svc.devices[0].id, config: svc.devices[0].opts }])
-  }
-})
-
 test('startServices refuses a V2 Worker without devices before writing anything', async (t) => {
   const siteDir = useTmpSiteDir(t)
   for (const svc of V2_SERVICES) {
     const { devices, ...noDevices } = svc
     await t.exception(startServices({ runtime: 'pm2', repoRoot, services: [noDevices] }), /ERR_MDK_WORKER_DEVICES_REQUIRED/, `${svc.worker}: pm2`)
-    await t.exception(startServices({ runtime: 'docker', image: 'mdk:latest', repoRoot, services: [{ ...noDevices, devices: [] }] }), /ERR_MDK_WORKER_DEVICES_REQUIRED/, `${svc.worker}: docker`)
+    await t.exception(startServices({ runtime: 'pm2', repoRoot, services: [{ ...noDevices, devices: [] }] }), /ERR_MDK_WORKER_DEVICES_REQUIRED/, `${svc.worker}: empty`)
   }
   t.absent(fs.existsSync(path.join(siteDir, 'ecosystem.config.js')), 'no ecosystem written')
-  t.absent(fs.existsSync(path.join(siteDir, 'docker-compose.generated.yml')), 'no compose file written')
   t.absent(fs.existsSync(path.join(siteDir, 'mdk')), 'no mdk/ entry written')
 })
 
@@ -379,19 +294,17 @@ test('startServices validates Worker devices, env and names', async (t) => {
   await t.exception(run({ env: ['x'] }), /ERR_MDK_WORKER_ENV_INVALID/)
   await t.exception(run({ env: null }), /ERR_MDK_WORKER_ENV_INVALID/)
   await t.exception(run({ name: '../escape' }), /ERR_MDK_SERVICE_NAME_INVALID/)
-  await t.exception(
-    startServices({ runtime: 'pm2', repoRoot, services: [{ kind: 'worker', name: 'ant', worker: 'container-antspace', type: 'HK3', rack: 'r1', devices: [{ id: 'a' }] }] }),
-    /ERR_MDK_WORKER_DEVICES_UNSUPPORTED/,
-    'a v1 Worker refuses devices instead of ignoring them'
-  )
 })
 
-test('startServices v1 Workers need no devices and get no devices file', async (t) => {
-  const siteDir = useTmpSiteDir(t)
-  await startServices({ runtime: 'pm2', repoRoot, services: [{ kind: 'worker', name: 'ant', worker: 'container-antspace', type: 'HK3', rack: 'r1' }] })
-  const { apps } = require(path.join(siteDir, 'ecosystem.config.js'))
-  t.absent('MDK_WORKER_DEVICES_FILE' in apps[0].env)
-  t.absent(fs.existsSync(path.join(siteDir, 'mdk-workers')))
+// Every Worker package is directory-loaded onto WorkerRuntimeV2, which boots
+// from a fixed device list, so a service without one is refused here rather
+// than generating a stack whose Worker exits at boot.
+test('startServices refuses a Worker service with no devices', async (t) => {
+  useTmpSiteDir(t)
+  await t.exception(
+    startServices({ runtime: 'pm2', repoRoot, services: [{ kind: 'worker', name: 'ant', worker: '@tetherto/mdk-worker-antspace', type: 'HK3', rack: 'r1' }] }),
+    /ERR_MDK_WORKER_DEVICES_REQUIRED/
+  )
 })
 
 test('startServices drops a stale generated env file when env is removed', async (t) => {
@@ -410,4 +323,38 @@ test('startServices refuses to overwrite a hand-written devices file', async (t)
   fs.mkdirSync(path.join(siteDir, 'mdk-workers'))
   fs.writeFileSync(path.join(siteDir, 'mdk-workers', 'wk.devices.json'), '[{"id":"mine"}]')
   await t.exception(startServices({ runtime: 'pm2', repoRoot, services: [{ ...AVALON_WK }] }), /ERR_MDK_GENERATED_FILE_CONFLICT/)
+})
+
+test('startServices refuses service names, ports and racks that could reach the stack definition', async (t) => {
+  const base = { runtime: 'pm2', repoRoot }
+  const gw = (over) => ({ kind: 'gateway', name: 'gw', port: 3000, ...over })
+  const wk = (over) => ({ kind: 'worker', name: 'w1', worker: '@tetherto/mdk-worker-avalon', type: 'A1346', rack: 'r1', devices: [{ id: 'a', opts: {} }], ...over })
+  const cases = [
+    [[gw({ name: 'gw:\n    privileged: true' })], /ERR_MDK_SERVICE_NAME_INVALID/],
+    [[gw({ port: '3000"\n    privileged: true' })], /ERR_MDK_SERVICE_PORT_INVALID/],
+    [[gw({ port: 70000 })], /ERR_MDK_SERVICE_PORT_INVALID/],
+    [[wk({ rack: '../../etc' })], /ERR_MDK_SERVICE_RACK_INVALID/],
+    [[gw(), gw()], /ERR_MDK_SERVICE_NAME_INVALID: "gw" is used twice/]
+  ]
+  for (const [services, re] of cases) {
+    await t.exception(startServices({ ...base, services }), re)
+  }
+})
+
+test('worker inputs are written owner-only through a fresh file, replacing a planted symlink', { skip: process.platform === 'win32' }, async (t) => {
+  const site = useTmpSiteDir(t)
+
+  const inputs = path.join(site, 'mdk-workers')
+  fs.mkdirSync(inputs, { mode: 0o755 })
+  fs.chmodSync(inputs, 0o755)
+  const victim = path.join(site, 'victim.txt')
+  fs.writeFileSync(victim, 'untouched')
+  fs.symlinkSync(victim, path.join(inputs, 'w1.devices.json'))
+
+  await startServices({ runtime: 'pm2', repoRoot, overwrite: true, services: [{ ...AVALON_WK, name: 'w1', rack: 'r1', devices: [{ id: 'a', opts: { password: 'secret' } }] }] })
+  t.is(fs.readFileSync(victim, 'utf8'), 'untouched', 'the symlink target is not written through')
+  const file = path.join(inputs, 'w1.devices.json')
+  t.absent(fs.lstatSync(file).isSymbolicLink())
+  t.is(fs.statSync(file).mode & 0o777, 0o600)
+  t.is(fs.statSync(inputs).mode & 0o777, 0o700, 'mdk-workers/ is tightened')
 })

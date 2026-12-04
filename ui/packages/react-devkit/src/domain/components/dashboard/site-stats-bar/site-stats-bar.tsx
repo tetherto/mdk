@@ -29,6 +29,12 @@ export type SiteStatsBarProps = {
   /** Total container count across the site. */
   containerCount?: number
   /**
+   * What the site calls those units, pluralised. A deployment that groups its
+   * miners into pods or sheds should not be told it has containers.
+   * @default 'Containers'
+   */
+  containerLabel?: string
+  /**
    * Render a skeleton bar while data is loading.
    * @default false
    */
@@ -66,6 +72,7 @@ export const SiteStatsBar = ({
   hashrateUnit = 'TH/s',
   minerCount,
   containerCount,
+  containerLabel = 'Containers',
   isLoading = false,
   className,
 }: SiteStatsBarProps): JSX.Element => {
@@ -94,7 +101,7 @@ export const SiteStatsBar = ({
             isHighlighted: true,
           },
           { label: 'Miners', value: minerCount },
-          { label: 'Containers', value: containerCount },
+          { label: containerLabel, value: containerCount },
         ]}
         fallbackValue="—"
       />

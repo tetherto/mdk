@@ -269,6 +269,7 @@ describe('mdk create dashboard', () => {
     vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     await program.parseAsync(['node', 'mdk', 'create', 'dashboard', 'custom']);
     expect(stderr.mock.calls.join('')).toContain('boom');
+    expect(process.exitCode ?? 0).toBe(0);
     stderr.mockRestore();
 
     createDashboardMock.mockResolvedValue({ ok: false, message: 'nope', detail: 'd' });
@@ -276,6 +277,24 @@ describe('mdk create dashboard', () => {
     await program.parseAsync(['node', 'mdk', 'create', 'dashboard', 'custom']);
     expect(process.exitCode).toBe(1);
     process.exitCode = 0;
+  });
+
+  it('notes a --legacy-peer-deps retry that worked, and exits 1 when it failed too', async () => {
+    const program = buildProgram();
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const scaffolded = { ok: true, appPath: '/proj/apps/custom', source: 'github', installRetried: true };
+    createDashboardMock.mockResolvedValue(scaffolded);
+    await program.parseAsync(['node', 'mdk', 'create', 'dashboard', 'custom']);
+    expect(stderr.mock.calls.join('')).toContain('npm install failed, so it was retried with --legacy-peer-deps; the npm error above can be ignored.\n');
+    expect(process.exitCode ?? 0).toBe(0);
+
+    createDashboardMock.mockResolvedValue({ ...scaffolded, installWarning: 'npm install exited with code 1.' });
+    await program.parseAsync(['node', 'mdk', 'create', 'dashboard', 'custom']);
+    expect(stderr.mock.calls.join('')).toContain('warning: npm install exited with code 1.');
+    expect(process.exitCode).toBe(1);
+    process.exitCode = 0;
+    stderr.mockRestore();
   });
 
   it('rejects an unsafe explicit name or mdk.yaml stack name without scaffolding', async () => {

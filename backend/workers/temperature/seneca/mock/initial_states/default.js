@@ -52,6 +52,8 @@ module.exports = function (ctx) {
 
   function bind (connection) {
     connection.on('read-holding-registers', (request, reply) => {
+      // Optional request hook, as on the power-meter mocks (tests count reads).
+      if (ctx?.telemetry) ctx.telemetry.sendRequest({ req: request })
       const address = request.request.address
       const quantity = request.request.quantity
       // only read from 2-5

@@ -1,0 +1,57 @@
+@use '../socket-state' as *;
+
+.mdk-socket-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+
+  &__keys {
+    display: grid;
+    // Five keys a row, as the design sets them; the last column is wide enough
+    // for "Mining with Error", which is the longest label by some way.
+    grid-template-columns: repeat(4, minmax(0, 1fr)) max-content;
+    gap: 8px 16px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  &__key {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--mdk-color-text-secondary);
+    font-size: 12px;
+  }
+
+  &__count {
+    color: var(--mdk-color-text-primary);
+    font-weight: 600;
+  }
+
+  // The swatches mirror the grid's own rules, so a key cannot come to mean
+  // something the tiles do not.
+  &__swatch {
+    @include socket-state-colors;
+
+    flex: none;
+    width: 12px;
+    height: 12px;
+    border: 1px solid transparent;
+    background: rgba(var(--mdk-socket-rgb), 0.3);
+
+    &[data-state='empty'] {
+      border-color: var(--mdk-color-white-12);
+      background: var(--mdk-color-surface);
+    }
+
+    // The power keys are the strip behind a socket's position, not a tint.
+    &[data-power='on'] {
+      background: var(--mdk-color-socket-on-green);
+    }
+
+    &[data-power='off'] {
+      background: var(--mdk-color-white-12);
+    }
+  }
+}

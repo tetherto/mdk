@@ -8,8 +8,14 @@ const scrypt = promisify(crypto.scrypt)
 // scrypt password hashes, self-describing so the parameters can be raised
 // later without invalidating stored hashes:
 //   scrypt$<N>$<r>$<p>$<salt b64url>$<hash b64url>
+//
+// The default is one of OWASP's equivalent scrypt settings (N=2^15, r=8, p=3:
+// the work of N=2^17, p=1) chosen for its smaller memory, 32 MiB per hash
+// rather than 128 MiB, which matters with several sign-ins in flight. A hash
+// stored with weaker parameters is upgraded at the user's next sign-in
+// (needsRehash).
 
-const DEFAULT_PARAMS = Object.freeze({ N: 16384, r: 8, p: 1 })
+const DEFAULT_PARAMS = Object.freeze({ N: 32768, r: 8, p: 3 })
 const KEY_LEN = 64
 const MIN_LENGTH = 12
 const MAX_LENGTH = 1024
@@ -45,4 +51,17 @@ async function verifyPassword (password, stored) {
   return expected.length === actual.length && crypto.timingSafeEqual(expected, actual)
 }
 
-module.exports = { hashPassword, verifyPassword, checkPassword, DEFAULT_PARAMS, MIN_LENGTH }
+/**
+ * Whether a stored hash was made with different scrypt parameters than
+ * `params` (or is not one this module reads), so a sign-in that just
+ * verified the password should store a fresh hash.
+ */
+function needsRehash (stored, params = DEFAULT_PARAMS) {
+  if (typeof stored !== 'string') return false
+  const parts = stored.split('$')
+  if (parts.length !== 6 || parts[0] !== 'scrypt') return true
+  const [N, r, p] = parts.slice(1, 4).map(Number)
+  return N !== params.N || r !== params.r || p !== params.p
+}
+
+module.exports = { hashPassword, verifyPassword, checkPassword, needsRehash, DEFAULT_PARAMS, MIN_LENGTH }

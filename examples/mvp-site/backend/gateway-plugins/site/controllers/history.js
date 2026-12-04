@@ -3,9 +3,23 @@
 const { loadSite, requestClient, pullPoolStatsHistory } = require('./utils')
 
 const ONE_HOUR_MS = 60 * 60 * 1000
+const MINUTE_MS = 60 * 1000
+// The store's sampling step for the same minute grid. It goes in pairs with
+// MINUTE_MS: the store samples at these steps from a whole minute, and
+// onMinuteGrid rounds each sample back to its MINUTE_MS mark.
+const GRID_GRANULARITY = '1m'
+// The contract metric a stored meter's power history is read from (W).
+const ACTIVE_POWER = 'active_power'
+// How long the site power total carries a meter's last reading across marks it
+// has none for: past a tail-log's write interval (5 min by default), short
+// enough that a meter which stopped reporting drops out of the total.
+const CARRY_MS = 10 * MINUTE_MS
 
 // Historical time-series, all persisted by the real workers:
-//   power         — site powermeter tail-log (telemetry.pull 'logs' on thing-5m)
+//   power         — site powermeter series: a contract meter's (SATEC on
+//                   WorkerRuntimeV2) `active_power` from its Worker's telemetry
+//                   store (a per-meter snapshot over the range), as it keeps no tail-log;
+//                   any other meter's tail-log (telemetry.pull 'logs' on thing-5m)
 //   temperature   — Seneca sensor tail-log (snap.stats.temp_c)
 //   hashrate      — pool stats-history (telemetry.pull 'ext_data' key 'stats-history',
 //                   or the `stats_history` channel on contract-only pool workers),
@@ -31,6 +45,108 @@ const UNITS = new Map([
   ['power', 'W'],
   ['temperature', '°C']
 ])
+
+// Summed series (power, site-hashrate): each reader returns one device's
+// readings on the minute grid (onMinuteGrid), and totalOnGrid adds the
+// devices' series into the chart's. A device whose pull fails — a Worker gone
+// down since loadSite, the client unavailable — gives an empty series rather
+// than failing the route, as utils.js's contract adapters do. A refusal of
+// the caller's token or roles still fails it, so the UI can sign in again
+// instead of drawing an empty chart.
+
+// The refusals the mdk client raises (its REFUSAL).
+const REFUSAL = /^ERR_KERNEL_(ACTION_FORBIDDEN|TOKEN_REQUIRED|TOKEN_INVALID|ACTOR_INVALID)\b/
+const noSeriesUnlessRefused = (err) => {
+  if (REFUSAL.test(String((err && (err.code || err.message)) || err))) throw err
+  return null
+}
+
+// Contract meters (SATEC on WorkerRuntimeV2) keep no tail-log: their Worker
+// polls `active_power` into its telemetry store. The snapshot query is
+// addressed to one meter (a deviceId) rather than its whole Worker
+// (pullSnapshot), so the Kernel checks `devices: read` on that meter alone and
+// a caller allowed only some of a Worker's meters still reads theirs.
+// GRID_GRANULARITY from a whole minute has the store return at most the
+// reading nearest each minute mark, which bounds the answer however wide the
+// range is (as the tail-log read's `limit` does). A Worker that cannot answer
+// (store off, a range of more steps than the store samples) returns
+// { error }: no points.
+const pullStoreSeries = async (mdkClient, meter, { start, end }) => {
+  const snap = await mdkClient.pullTelemetry(meter.id, {
+    type: 'snapshot',
+    metrics: [ACTIVE_POWER],
+    from: Math.floor(start / MINUTE_MS) * MINUTE_MS,
+    to: end,
+    granularity: GRID_GRANULARITY
+  }).catch(noSeriesUnlessRefused)
+  const device = snap && snap.devices && snap.devices[meter.id]
+  const series = device && device.metrics && device.metrics[ACTIVE_POWER]
+  return onMinuteGrid((series && series.points) || [])
+}
+
+// A device's snapshot tail-log (thing-5m); `read` takes the value from a
+// snap's stats. The Worker logs an unreachable device as an offline snap
+// ({ success: false, stats: { status: 'offline' } }, with no readings): that
+// is the device down, so 0, and the total drops at once instead of carrying
+// its last reading. A snap whose read failed on a device still online
+// (`status: 'error'`) or a field missing from a snap is a gap.
+const pullLogSeries = async (mdkClient, device, { start, end }, read) => {
+  const tel = await mdkClient.pullTelemetry(device.id, {
+    type: 'logs', key: 'thing-5m', tag: device.id, start, end, limit: 5000
+  }).catch(noSeriesUnlessRefused)
+  return onMinuteGrid(((tel && tel.logs) || [])
+    .filter((e) => e && e.snap && e.snap.stats)
+    .map((e) => ({ ts: e.ts, value: isOfflineSnap(e.snap) ? 0 : read(e.snap.stats) })))
+}
+
+const isOfflineSnap = (snap) => snap.stats.status === 'offline'
+
+// A reading's value as a number. A numeric string ('400') counts, as the
+// Number() these readers used before read it; null, '' and anything
+// non-numeric give NaN, which onMinuteGrid leaves as a gap.
+const toReading = (v) => typeof v === 'number' || (typeof v === 'string' && v.trim() !== '') ? Number(v) : NaN
+
+// One device's readings on the minute grid. Each device is read on its own
+// clock, so exact timestamps never line up across devices: a reading goes to
+// its nearest minute mark, and when two share a mark the one nearer to it
+// wins (the later one on a tie). That does not depend on the order the points
+// come in — the store answers oldest first, the tail-log newest first.
+// A point with no finite value — a failed stored reading ({ error }), or a
+// missing or non-numeric one — is a gap, not a zero reading.
+const onMinuteGrid = (points) => {
+  const byMark = new Map()
+  for (const p of points) {
+    const value = toReading(p.value)
+    if (!Number.isFinite(value)) continue
+    const mark = Math.round(p.ts / MINUTE_MS) * MINUTE_MS
+    const held = byMark.get(mark)
+    const nearer = !held || Math.abs(p.ts - mark) < Math.abs(held.ts - mark) ||
+      (Math.abs(p.ts - mark) === Math.abs(held.ts - mark) && p.ts > held.ts)
+    if (nearer) byMark.set(mark, { ts: p.ts, value })
+  }
+  return [...byMark].map(([ts, p]) => ({ ts, value: p.value }))
+}
+
+// Add per-device series into one, a point per mark any device has, inside
+// [start, end] (a reading rounds to a mark up to 30 s away, and the store is
+// sampled from the minute at or before `start`). A device with no reading at
+// a mark counts at its last reading for up to CARRY_MS: a missed poll or a
+// tail-log written every few minutes is not zero. A device counts nothing
+// before its first reading or once its last is older than CARRY_MS. One
+// device's own series has only its own marks, so its gaps stay gaps.
+const totalOnGrid = (series, { start, end }) => {
+  const marks = [...new Set(series.flatMap((s) => s.map((p) => p.ts)))].sort((a, b) => a - b)
+  const byMark = series.map((s) => new Map(s.map((p) => [p.ts, p.value])))
+  const last = [] // per device: its latest { ts, value } at or before the mark
+  return marks.map((ts) => {
+    let value = 0
+    byMark.forEach((values, i) => {
+      if (values.has(ts)) last[i] = { ts, value: values.get(ts) }
+      if (last[i] && ts - last[i].ts <= CARRY_MS) value += last[i].value
+    })
+    return { ts, value }
+  }).filter((p) => p.ts >= start && p.ts <= end)
+}
 
 // Read as the signed-in user, so they see only the devices their roles let them read.
 // `ctx` is a test-only seam — see utils.js requestClient.
@@ -58,21 +174,12 @@ module.exports = async (req, ctx) => {
       throw new Error('ERR_UNKNOWN_DEVICE_ID')
     }
 
-    const byTs = new Map()
-    await Promise.all(meters.map(async (device) => {
-      const tel = await mdkClient.pullTelemetry(device.id, {
-        type: 'logs', key: 'thing-5m', tag: device.id, start, end, limit: 5000
-      })
-      for (const e of ((tel && tel.logs) || [])) {
-        if (!e || !e.snap || !e.snap.stats) continue
-        const value = Number(e.snap.stats.power_w) || 0
-        byTs.set(e.ts, (byTs.get(e.ts) || 0) + value)
-      }
-    }))
+    const range = { start, end }
+    const perMeter = await Promise.all(meters.map((meter) => meter.hasTelemetryStore
+      ? pullStoreSeries(mdkClient, meter, range)
+      : pullLogSeries(mdkClient, meter, range, (stats) => stats.power_w)))
 
-    const log = [...byTs.entries()]
-      .map(([ts, value]) => ({ ts, value }))
-      .sort((a, b) => a.ts - b.ts)
+    const log = totalOnGrid(perMeter, range)
     return {
       metric,
       unit: UNITS.get(metric),
@@ -134,34 +241,16 @@ module.exports = async (req, ctx) => {
       throw new Error('ERR_UNKNOWN_DEVICE_ID')
     }
 
-    // Snap timestamps never align across devices — bucket to the minute and
-    // forward-fill per device so the sum is the site total, not a sawtooth.
-    const bucketMs = 60000
-    const perDevice = new Map()
-    await Promise.all(selected.map(async (device) => {
-      const tel = await mdkClient.pullTelemetry(device.id, {
-        type: 'logs', key: 'thing-5m', tag: device.id, start, end, limit: 5000
-      })
-      const buckets = new Map()
-      for (const e of ((tel && tel.logs) || [])) {
-        if (!e || !e.snap || !e.snap.stats) continue
-        const hr = e.snap.stats.hashrate_mhs || {}
-        const value = Number(hr.t_5m) || Number(hr.avg) || 0
-        buckets.set(Math.floor(e.ts / bucketMs) * bucketMs, value)
-      }
-      if (buckets.size) perDevice.set(device.id, buckets)
-    }))
+    // Snap timestamps never align across devices: the same minute grid and
+    // per-device carry as the power total, so the sum is the site total, not a
+    // sawtooth. A snap with neither hashrate is a gap, not 0 MH/s.
+    const range = { start, end }
+    const perDevice = await Promise.all(selected.map((device) => pullLogSeries(mdkClient, device, range, (stats) => {
+      const hr = stats.hashrate_mhs || {}
+      return Number(hr.t_5m) || Number(hr.avg)
+    })))
 
-    const allBuckets = [...new Set([...perDevice.values()].flatMap((b) => [...b.keys()]))].sort((a, b) => a - b)
-    const lastSeen = new Map()
-    const log = allBuckets.map((ts) => {
-      let value = 0
-      for (const [id, buckets] of perDevice) {
-        if (buckets.has(ts)) lastSeen.set(id, buckets.get(ts))
-        value += lastSeen.get(id) || 0
-      }
-      return { ts, value }
-    })
+    const log = totalOnGrid(perDevice, range)
 
     return {
       metric,

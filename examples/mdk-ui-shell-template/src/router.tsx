@@ -3,7 +3,7 @@ import { lazy, Suspense } from 'react'
 import { createBrowserRouter, Navigate } from 'react-router'
 
 import { App } from './App'
-import { APP_PAGES_ROUTE } from './apps/paths'
+import { APP_PAGES_ROUTE } from '@tetherto/mdk-ui-foundation'
 import { AUTH_BYPASS } from './constants/env'
 import { ROUTE_PATHS } from './constants/routes'
 import Home from './pages/Home'

@@ -207,12 +207,26 @@ describe('validateApp', () => {
     ]);
   });
 
-  it('warns about a route with no description', () => {
+  it('does not warn about a route with a top-level description', () => {
+    expect(validateApp(appPackage()).warnings).toEqual([]);
+  });
+
+  it('warns about a route with no description, for both the API reference and the MCP tool', () => {
     const { description: _, ...route } = ROUTE_TABLE.routes[0];
     const result = validateApp(appPackage({ 'plugin/mdk-plugin.json': JSON.stringify({ ...ROUTE_TABLE, routes: [route] }) }));
     expect(result.errors).toEqual([]);
     expect(result.warnings).toEqual([
       'plugin/mdk-plugin.json: route "demo.status" has no description, so its API reference shows Purpose as "Not declared" and its MCP tool falls back to the app\'s description',
+    ]);
+  });
+
+  it('warns only about the MCP tool for a route described by http.description alone', () => {
+    const { description: _, ...rest } = ROUTE_TABLE.routes[0];
+    const route = { ...rest, http: { ...rest.http, description: 'Lists the fleet summary.' } };
+    const result = validateApp(appPackage({ 'plugin/mdk-plugin.json': JSON.stringify({ ...ROUTE_TABLE, routes: [route] }) }));
+    expect(result.errors).toEqual([]);
+    expect(result.warnings).toEqual([
+      'plugin/mdk-plugin.json: route "demo.status" has no top-level description, so its MCP tool falls back to the app\'s description (the API reference uses http.description)',
     ]);
   });
 
@@ -248,6 +262,67 @@ describe('validateApp', () => {
     expect(result.errors).toEqual([]);
     expect(result.warnings).toEqual([
       'plugin/mdk-plugin.json: route "demo.status" sets permissions, which spec.rbac ignores, so they gate nothing under mdk run (declare verb or resourceName, and grant the route in spec.rbac)',
+    ]);
+  });
+
+  it('warns about route keys nothing reads, pointing an http key under http', () => {
+    const route = {
+      ...ROUTE_TABLE.routes[0],
+      http: { method: 'GET', path: '/devices/{id}' },
+      parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }],
+      inputs: {},
+      // A route is not an OpenAPI object, so an x- extension is an unknown key too.
+      'x-owner': 'ops',
+    };
+    const result = validateApp(appPackage({ 'plugin/mdk-plugin.json': JSON.stringify({ ...ROUTE_TABLE, routes: [route] }) }));
+    expect(result.errors).toEqual([]);
+    expect(result.warnings).toEqual([
+      'plugin/mdk-plugin.json: route "demo.status" has unknown key "parameters", which the Gateway and its MCP tool ignore (it belongs under http (http.parameters))',
+      expect.stringMatching(/^plugin\/mdk-plugin\.json: route "demo\.status" has unknown key "inputs", which the Gateway and its MCP tool ignore \(allowed: id, handler, .*http\)$/),
+      expect.stringMatching(/^plugin\/mdk-plugin\.json: route "demo\.status" has unknown key "x-owner", which the Gateway and its MCP tool ignore \(allowed: /),
+      'plugin/mdk-plugin.json: route "demo.status" path param "id" is not declared in http.parameters, so its MCP tool has no "id" input and the handler runs with params.id undefined (add { "in": "path", "name": "id", "required": true, "schema": { "type": "string" } })',
+    ]);
+  });
+
+  it('warns about path params http.parameters does not declare, in either templating', () => {
+    const declared = [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }];
+    const routes = [
+      { ...ROUTE_TABLE.routes[0], id: 'demo.ok', http: { method: 'GET', path: '/devices/{id}', parameters: declared } },
+      { ...ROUTE_TABLE.routes[0], id: 'demo.flat', http: undefined, method: 'GET', path: '/sites/:site/devices/{id}' },
+      // find-my-way reads `:2fa` as a param; `::` is a literal colon.
+      { ...ROUTE_TABLE.routes[0], id: 'demo.digit', http: { method: 'GET', path: '/users/:2fa/codes::all' } },
+      { ...ROUTE_TABLE.routes[0], id: 'demo.empty', path: '/units/{unit}', http: { method: 'GET', path: '' } },
+      { ...ROUTE_TABLE.routes[0], id: 'demo.query', http: { method: 'GET', path: '/racks/{rack}', parameters: [{ in: 'query', name: 'rack' }] } },
+      { ...ROUTE_TABLE.routes[0], id: 'demo.stream', stream: true, http: { method: 'GET', path: '/live/{id}' } },
+    ];
+    const result = validateApp(appPackage({ 'plugin/mdk-plugin.json': JSON.stringify({ ...ROUTE_TABLE, routes }) }));
+    expect(result.errors).toEqual([]);
+    expect(result.warnings.filter((w) => w.includes('path param')).map((w) => w.match(/route "([^"]+)" path param "([^"]+)"/)!.slice(1))).toEqual([
+      ['demo.flat', 'site'],
+      ['demo.flat', 'id'],
+      ['demo.digit', '2fa'],
+      ['demo.empty', 'unit'],
+      ['demo.query', 'rack'],
+    ]);
+  });
+
+  it('warns about http.parameters path entries the path does not template', () => {
+    const route = {
+      ...ROUTE_TABLE.routes[0],
+      http: {
+        method: 'GET',
+        path: '/devices/{id}',
+        parameters: [
+          { in: 'path', name: 'id', required: true, schema: { type: 'string' } },
+          { in: 'path', name: 'rack', required: true, schema: { type: 'string' } },
+          { in: 'query', name: 'site', schema: { type: 'string' } },
+        ],
+      },
+    };
+    const result = validateApp(appPackage({ 'plugin/mdk-plugin.json': JSON.stringify({ ...ROUTE_TABLE, routes: [route] }) }));
+    expect(result.errors).toEqual([]);
+    expect(result.warnings.filter((w) => w.includes('path param'))).toEqual([
+      'plugin/mdk-plugin.json: route "demo.status" declares path param "rack" in http.parameters, but its path has no {rack}, so its MCP tool takes a "rack" input that no Gateway request carries',
     ]);
   });
 

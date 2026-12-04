@@ -1,6 +1,6 @@
 'use strict'
 
-const { PowerMeter } = require('@tetherto/mdk-core')
+const { PowerMeter } = require('@tetherto/mdk-worker/kit')
 const { series } = require('async')
 const { FUNCTION_CODES, PROTOCOL } = require('@tetherto/svc-facs-modbus/lib/constants')
 const { promiseTimeout } = require('@bitfinex/lib-js-util-promise')

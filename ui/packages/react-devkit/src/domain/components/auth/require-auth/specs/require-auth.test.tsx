@@ -100,6 +100,35 @@ describe('RequireAuth', () => {
       expect(window.sessionStorage.getItem(STORAGE_KEY)).toBeNull()
     })
   })
+
+  describe('a shell whose routes are not in the pathname', () => {
+    it('remembers the path it is given, not the browser\u2019s', () => {
+      // A hash router: the browser's pathname is always `/` and the route is
+      // in the hash, so the default would store `/#/site` where the router
+      // expects `/site`.
+      setLocation('/', '', '#/site/miners')
+
+      render(
+        <RequireAuth fallback={<p>out</p>} currentPath="/site/miners">
+          <p>in</p>
+        </RequireAuth>,
+      )
+
+      expect(window.sessionStorage.getItem(STORAGE_KEY)).toBe('/site/miners')
+    })
+
+    it('still falls back to the browser for a path router', () => {
+      setLocation('/dashboard', '?tab=power')
+
+      render(
+        <RequireAuth fallback={<p>out</p>}>
+          <p>in</p>
+        </RequireAuth>,
+      )
+
+      expect(window.sessionStorage.getItem(STORAGE_KEY)).toBe('/dashboard?tab=power')
+    })
+  })
 })
 
 describe('consumeLastVisitedPath', () => {

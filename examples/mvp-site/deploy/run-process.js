@@ -21,6 +21,7 @@ const {
   bootSpiderpoolWorker, bootFoundryWorker
 } = require('../backend/site')
 const { SITE_ROLES } = require('./roles')
+const { dhtPortInUseMessage } = require('./dht-port')
 const { credentialFile, signingCredential, MCP_TOOLS_ACCOUNT, GATEWAY_ACCOUNT } = require('../backend/access')
 
 const arg = (name, fallback) => {
@@ -42,7 +43,9 @@ const readKernelTopic = (root, mode) => {
 // started first joins on its next refresh, within about five minutes.
 const runDhtBootstrap = async () => {
   if (!DHT_CONF || DHT_CONF.bootstrap) throw new Error('ERR_DHT_BOOTSTRAP_ROLE_UNUSED: site.deploy.json has no dht section, or lists its own dht.bootstrap')
-  const net = await startDhtBootstrap({ host: DHT_CONF.host, port: DHT_CONF.port })
+  const net = await startDhtBootstrap({ host: DHT_CONF.host, port: DHT_CONF.port }).catch((err) => {
+    throw err.code === 'EADDRINUSE' ? new Error(dhtPortInUseMessage(DHT_CONF.host, DHT_CONF.port), { cause: err }) : err
+  })
   onShutdown(() => net.close())
   console.log('MDK_READY dht-bootstrap bootstrap=%s', net.bootstrap.join(','))
 }

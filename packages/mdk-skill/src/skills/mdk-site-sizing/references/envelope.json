@@ -1,283 +1,993 @@
 {
-  "compiledAt": "1970-01-01T00:00:00.000Z",
+  "compiledAt": "2026-10-27T12:34:48.981Z",
   "provenance": {
-    "kind": "fixture",
-    "note": "Fixture envelope for skill eval. Replace eval/profiles with committed harness reports (PE-1) and re-run compile-envelope.mjs."
+    "kind": "measured",
+    "note": "Compiled from 17 harness reports in backend/tests/benchmark/published/2026-08-26-epyc7b12, backend/tests/benchmark/published/2026-10-27-m3max."
   },
   "thresholds": {
     "headroomGreenBelow": 0.7,
     "headroomAmberBelow": 1,
-    "actionSubmitP99Ms": 2000,
+    "actionE2eP99GreenMs": 500,
+    "actionE2eP99AmberMs": 2000,
+    "fleetActionGreenMs": 60000,
+    "fleetActionAmberMs": 120000,
+    "capacityP99Ms": 2000,
+    "actionCapacityTargetPerSec": 50,
     "steadyCpuPctOfOneCore": 80
+  },
+  "recommendations": {
+    "maxDevicesPerWorker": 1000
+  },
+  "emptySite": {
+    "rssMiB": {
+      "base": 234,
+      "perWorker": 82.6
+    },
+    "cpuPct": {
+      "base": 0.6,
+      "perWorker": 0
+    },
+    "baselines": 16
   },
   "profiles": [
     {
-      "profileId": "cap-100devices-2workers",
-      "tier": "site-server",
+      "profileId": "cap-1000devices-1workers",
+      "tier": "custom",
       "hardware": {
-        "referenceTier": "site-server",
-        "cpuCoresPhysical": 16,
-        "cpuCoresLogical": 32,
-        "ramGiB": 64,
-        "diskType": "nvme"
+        "referenceTier": "custom",
+        "cpuModel": "Apple M3 Max",
+        "cpuCoresPhysical": "14",
+        "cpuCoresLogical": "14",
+        "ramGiB": "36",
+        "diskType": "NVMe (Apple Fabric SSD)",
+        "diskSizeGiB": "926",
+        "os": "macOS 15.8.1 (24H32), darwin arm64",
+        "nodeVersion": "v24.19.0",
+        "mdkVersion": "0.12.1 @ 2d71e224",
+        "networkPath": "simulated-in-process",
+        "notes": "Developer workstation, loopback mocks (one mock TCP/HTTP listener per Worker). Not a reference tier; results are indicative."
       },
-      "deviceCount": 100,
+      "deviceCount": 1000,
+      "workerCount": 1,
+      "workers": [
+        {
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
+          "deviceCount": 1000
+        }
+      ],
+      "status": "green",
+      "headroomRatio": 0.0951149278,
+      "rssSumMiB": 1082.6610486891386,
+      "cpuSumPct": 64.37486238532104,
+      "readP99Ms": 841.121458,
+      "actionP99Ms": 195.400459,
+      "actionP99Kind": "accept",
+      "actionCapacityPerSec": null,
+      "fleetActionMs": null,
+      "fleetActionIncompleteRuns": null,
+      "source": "measured",
+      "runs": [
+        {
+          "profileId": "cap-1000devices-1workers-r1",
+          "status": "green"
+        },
+        {
+          "profileId": "cap-1000devices-1workers-r2",
+          "status": "green"
+        },
+        {
+          "profileId": "cap-1000devices-1workers-r3",
+          "status": "green"
+        }
+      ]
+    },
+    {
+      "profileId": "cap-1000devices-2workers",
+      "tier": "custom",
+      "hardware": {
+        "referenceTier": "custom",
+        "cpuModel": "Apple M3 Max",
+        "cpuCoresPhysical": "14",
+        "cpuCoresLogical": "14",
+        "ramGiB": "36",
+        "diskType": "NVMe (Apple Fabric SSD)",
+        "diskSizeGiB": "926",
+        "os": "macOS 15.8.1 (24H32), darwin arm64",
+        "nodeVersion": "v24.19.0",
+        "mdkVersion": "0.12.1 @ 2d71e224",
+        "networkPath": "simulated-in-process",
+        "notes": "Developer workstation, loopback mocks (one mock TCP/HTTP listener per Worker). Not a reference tier; results are indicative."
+      },
+      "deviceCount": 1000,
       "workerCount": 2,
       "workers": [
         {
-          "type": "mdk-worker-whatsminer",
-          "model": "m56s",
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
+          "deviceCount": 500
+        },
+        {
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
+          "deviceCount": 500
+        }
+      ],
+      "status": "green",
+      "headroomRatio": 0.043825148599999995,
+      "rssSumMiB": 1269.1540048543688,
+      "cpuSumPct": 69.00582524271846,
+      "readP99Ms": 628.959833,
+      "actionP99Ms": 95.843208,
+      "actionP99Kind": "accept",
+      "actionCapacityPerSec": null,
+      "fleetActionMs": null,
+      "fleetActionIncompleteRuns": null,
+      "source": "measured",
+      "runs": [
+        {
+          "profileId": "cap-1000devices-2workers",
+          "status": "green"
+        }
+      ]
+    },
+    {
+      "profileId": "cap-100devices-1workers",
+      "tier": "custom",
+      "hardware": {
+        "referenceTier": "custom",
+        "cpuModel": "Apple M3 Max",
+        "cpuCoresPhysical": "14",
+        "cpuCoresLogical": "14",
+        "ramGiB": "36",
+        "diskType": "NVMe (Apple Fabric SSD)",
+        "diskSizeGiB": "926",
+        "os": "macOS 15.8.1 (24H32), darwin arm64",
+        "nodeVersion": "v24.19.0",
+        "mdkVersion": "0.12.1 @ 2d71e224",
+        "networkPath": "simulated-in-process",
+        "notes": "Developer workstation, loopback mocks (one mock TCP/HTTP listener per Worker). Not a reference tier; results are indicative."
+      },
+      "deviceCount": 100,
+      "workerCount": 1,
+      "workers": [
+        {
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
           "deviceCount": 100
         }
       ],
       "status": "green",
-      "headroomRatio": 0.55,
-      "rssSumMiB": 1200,
-      "cpuSumPct": 60,
-      "readP99Ms": 70,
-      "actionP99Ms": 110,
-      "source": "fixture"
-    },
-    {
-      "profileId": "cap-100devices-2workers-mixed",
-      "tier": "site-server",
-      "hardware": {
-        "referenceTier": "site-server",
-        "cpuCoresPhysical": 16,
-        "cpuCoresLogical": 32,
-        "ramGiB": 64,
-        "diskType": "nvme"
-      },
-      "deviceCount": 100,
-      "workerCount": 2,
-      "workers": [
+      "headroomRatio": 0.0411489861,
+      "rssSumMiB": 505.4654926607347,
+      "cpuSumPct": 17.047095435684646,
+      "readP99Ms": 556.832792,
+      "actionP99Ms": 35.32175,
+      "actionP99Kind": "accept",
+      "actionCapacityPerSec": null,
+      "fleetActionMs": null,
+      "fleetActionIncompleteRuns": null,
+      "source": "measured",
+      "runs": [
         {
-          "type": "mdk-worker-whatsminer",
-          "model": "m56s",
-          "deviceCount": 60
+          "profileId": "cap-100devices-1workers-r1",
+          "status": "green"
         },
         {
-          "type": "mdk-worker-antminer",
-          "model": "s19xp",
-          "deviceCount": 40
+          "profileId": "cap-100devices-1workers-r2",
+          "status": "green"
+        },
+        {
+          "profileId": "cap-100devices-1workers-r3",
+          "status": "green"
         }
-      ],
-      "status": "green",
-      "headroomRatio": 0.5,
-      "rssSumMiB": 1300,
-      "cpuSumPct": 65,
-      "readP99Ms": 75,
-      "actionP99Ms": 120,
-      "source": "fixture"
+      ]
     },
     {
       "profileId": "cap-10devices-1workers",
-      "tier": "edge",
+      "tier": "custom",
       "hardware": {
-        "referenceTier": "edge",
-        "cpuCoresPhysical": 4,
-        "cpuCoresLogical": 4,
-        "ramGiB": 8,
-        "diskType": "sata"
+        "referenceTier": "custom",
+        "cpuModel": "Apple M3 Max",
+        "cpuCoresPhysical": "14",
+        "cpuCoresLogical": "14",
+        "ramGiB": "36",
+        "diskType": "NVMe (Apple Fabric SSD)",
+        "diskSizeGiB": "926",
+        "os": "macOS 15.8.1 (24H32), darwin arm64",
+        "nodeVersion": "v24.19.0",
+        "mdkVersion": "0.12.1 @ 2d71e224",
+        "networkPath": "simulated-in-process",
+        "notes": "Developer workstation, loopback mocks (one mock TCP/HTTP listener per Worker). Not a reference tier; results are indicative."
       },
       "deviceCount": 10,
       "workerCount": 1,
       "workers": [
         {
-          "type": "mdk-worker-whatsminer",
-          "model": "m56s",
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
           "deviceCount": 10
         }
       ],
       "status": "green",
-      "headroomRatio": 0.15,
-      "rssSumMiB": 400,
-      "cpuSumPct": 20,
-      "readP99Ms": 40,
-      "actionP99Ms": 70,
-      "source": "fixture"
+      "headroomRatio": 0.049010476399999996,
+      "rssSumMiB": 403.70157113259665,
+      "cpuSumPct": 9.029452134128682,
+      "readP99Ms": 671.308042,
+      "actionP99Ms": 24.972916,
+      "actionP99Kind": "accept",
+      "actionCapacityPerSec": null,
+      "fleetActionMs": null,
+      "fleetActionIncompleteRuns": null,
+      "source": "measured",
+      "runs": [
+        {
+          "profileId": "cap-10devices-1workers-r1",
+          "status": "green"
+        },
+        {
+          "profileId": "cap-10devices-1workers-r2",
+          "status": "green"
+        },
+        {
+          "profileId": "cap-10devices-1workers-r3",
+          "status": "amber"
+        }
+      ]
     },
     {
-      "profileId": "cap-15devices-2workers",
+      "profileId": "cap-2000devices-1workers",
       "tier": "custom",
       "hardware": {
         "referenceTier": "custom",
-        "cpuCoresPhysical": 8,
-        "cpuCoresLogical": 16,
-        "ramGiB": 32,
-        "diskType": "sata"
+        "cpuModel": "Apple M3 Max",
+        "cpuCoresPhysical": "14",
+        "cpuCoresLogical": "14",
+        "ramGiB": "36",
+        "diskType": "NVMe (Apple Fabric SSD)",
+        "diskSizeGiB": "926",
+        "os": "macOS 15.8.1 (24H32), darwin arm64",
+        "nodeVersion": "v24.19.0",
+        "mdkVersion": "0.12.1 @ 2d71e224",
+        "networkPath": "simulated-in-process",
+        "notes": "Developer workstation, loopback mocks (one mock TCP/HTTP listener per Worker). Not a reference tier; results are indicative."
       },
-      "deviceCount": 15,
-      "workerCount": 2,
+      "deviceCount": 2000,
+      "workerCount": 1,
+      "workers": [
+        {
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
+          "deviceCount": 2000
+        }
+      ],
+      "status": "green",
+      "headroomRatio": 0.2003339055333333,
+      "rssSumMiB": 1441.4937667511736,
+      "cpuSumPct": 98.76829776477537,
+      "readP99Ms": 926.950708,
+      "actionP99Ms": 282.372916,
+      "actionP99Kind": "accept",
+      "actionCapacityPerSec": null,
+      "fleetActionMs": null,
+      "fleetActionIncompleteRuns": null,
+      "source": "measured",
+      "runs": [
+        {
+          "profileId": "cap-2000devices-1workers",
+          "status": "green"
+        }
+      ]
+    },
+    {
+      "profileId": "cap-2000devices-4workers",
+      "tier": "custom",
+      "hardware": {
+        "referenceTier": "custom",
+        "cpuModel": "Apple M3 Max",
+        "cpuCoresPhysical": "14",
+        "cpuCoresLogical": "14",
+        "ramGiB": "36",
+        "diskType": "NVMe (Apple Fabric SSD)",
+        "diskSizeGiB": "926",
+        "os": "macOS 15.8.1 (24H32), darwin arm64",
+        "nodeVersion": "v24.19.0",
+        "mdkVersion": "0.12.1 @ 2d71e224",
+        "networkPath": "simulated-in-process",
+        "notes": "Developer workstation, loopback mocks (one mock TCP/HTTP listener per Worker). Not a reference tier; results are indicative."
+      },
+      "deviceCount": 2000,
+      "workerCount": 4,
+      "workers": [
+        {
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
+          "deviceCount": 500
+        },
+        {
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
+          "deviceCount": 500
+        },
+        {
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
+          "deviceCount": 500
+        },
+        {
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
+          "deviceCount": 500
+        }
+      ],
+      "status": "green",
+      "headroomRatio": 0.06243551943333333,
+      "rssSumMiB": 2073.450796247383,
+      "cpuSumPct": 121.52737097260662,
+      "readP99Ms": 579.74,
+      "actionP99Ms": 146.686625,
+      "actionP99Kind": "accept",
+      "actionCapacityPerSec": null,
+      "fleetActionMs": null,
+      "fleetActionIncompleteRuns": null,
+      "source": "measured",
+      "runs": [
+        {
+          "profileId": "cap-2000devices-4workers",
+          "status": "green"
+        }
+      ]
+    },
+    {
+      "profileId": "cap-4500devices-6workers",
+      "tier": "custom",
+      "hardware": {
+        "referenceTier": "custom",
+        "cpuModel": "AMD EPYC 7B12",
+        "cpuCoresPhysical": 4,
+        "cpuCoresLogical": 8,
+        "ramGiB": 31,
+        "diskType": "SSD",
+        "os": "Ubuntu 24.04 LTS",
+        "nodeVersion": "v24.17.0",
+        "mdkVersion": "0.7.0",
+        "networkPath": "simulated-in-process"
+      },
+      "deviceCount": 4500,
+      "workerCount": 6,
       "workers": [
         {
           "type": "mdk-worker-whatsminer",
           "model": "m56s",
-          "deviceCount": 10
+          "deviceCount": 800
+        },
+        {
+          "type": "mdk-worker-whatsminer",
+          "model": "m63",
+          "deviceCount": 650
+        },
+        {
+          "type": "mdk-worker-whatsminer",
+          "model": "m30sp",
+          "deviceCount": 750
         },
         {
           "type": "mdk-worker-antminer",
           "model": "s19xp",
-          "deviceCount": 5
+          "deviceCount": 700
+        },
+        {
+          "type": "mdk-worker-antminer",
+          "model": "s19xp_h",
+          "deviceCount": 850
+        },
+        {
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
+          "deviceCount": 750
         }
       ],
       "status": "green",
-      "headroomRatio": 0.2,
-      "rssSumMiB": 500,
-      "cpuSumPct": 25,
-      "readP99Ms": 50,
-      "actionP99Ms": 85,
-      "source": "fixture"
-    },
-    {
-      "profileId": "cap-200devices-4workers",
-      "tier": "site-server",
-      "hardware": {
-        "referenceTier": "site-server",
-        "cpuCoresPhysical": 16,
-        "cpuCoresLogical": 32,
-        "ramGiB": 64,
-        "diskType": "nvme"
-      },
-      "deviceCount": 200,
-      "workerCount": 4,
-      "workers": [
+      "headroomRatio": 0.517,
+      "rssSumMiB": 4176,
+      "cpuSumPct": 381,
+      "readP99Ms": 3385.7,
+      "actionP99Ms": 86.7,
+      "actionP99Kind": "accept",
+      "actionCapacityPerSec": null,
+      "fleetActionMs": null,
+      "fleetActionIncompleteRuns": null,
+      "source": "measured",
+      "runs": [
         {
-          "type": "mdk-worker-whatsminer",
-          "model": "m56s",
-          "deviceCount": 200
+          "profileId": "cap-4500devices-6workers",
+          "status": "green"
         }
-      ],
-      "status": "amber",
-      "headroomRatio": 0.85,
-      "rssSumMiB": 2000,
-      "cpuSumPct": 90,
-      "readP99Ms": 140,
-      "actionP99Ms": 220,
-      "source": "fixture"
+      ]
     },
     {
-      "profileId": "cap-500devices-4workers",
-      "tier": "site-server",
+      "profileId": "cap-4500devices-6workers/antminer",
+      "tier": "custom",
       "hardware": {
-        "referenceTier": "site-server",
-        "cpuCoresPhysical": 16,
-        "cpuCoresLogical": 32,
-        "ramGiB": 64,
-        "diskType": "nvme"
+        "referenceTier": "custom",
+        "cpuModel": "AMD EPYC 7B12",
+        "cpuCoresPhysical": 4,
+        "cpuCoresLogical": 8,
+        "ramGiB": 31,
+        "diskType": "SSD",
+        "os": "Ubuntu 24.04 LTS",
+        "nodeVersion": "v24.17.0",
+        "mdkVersion": "0.7.0",
+        "networkPath": "simulated-in-process"
       },
-      "deviceCount": 500,
-      "workerCount": 4,
-      "workers": [
-        {
-          "type": "mdk-worker-whatsminer",
-          "model": "m56s",
-          "deviceCount": 500
-        }
-      ],
-      "status": "red",
-      "headroomRatio": 1.4,
-      "rssSumMiB": 4500,
-      "cpuSumPct": 180,
-      "readP99Ms": 800,
-      "actionP99Ms": 2100,
-      "source": "fixture"
-    },
-    {
-      "profileId": "cap-50devices-2workers",
-      "tier": "site-server",
-      "hardware": {
-        "referenceTier": "site-server",
-        "cpuCoresPhysical": 16,
-        "cpuCoresLogical": 32,
-        "ramGiB": 64,
-        "diskType": "nvme"
-      },
-      "deviceCount": 50,
+      "deviceCount": 1550,
       "workerCount": 2,
       "workers": [
         {
-          "type": "mdk-worker-whatsminer",
-          "model": "m56s",
-          "deviceCount": 50
+          "type": "mdk-worker-antminer",
+          "model": "s19xp",
+          "deviceCount": 700
+        },
+        {
+          "type": "mdk-worker-antminer",
+          "model": "s19xp_h",
+          "deviceCount": 850
         }
       ],
       "status": "green",
-      "headroomRatio": 0.35,
-      "rssSumMiB": 800,
-      "cpuSumPct": 40,
-      "readP99Ms": 55,
-      "actionP99Ms": 90,
-      "source": "fixture"
+      "headroomRatio": 0.517,
+      "rssSumMiB": 1586.2933333333333,
+      "cpuSumPct": 131.62666666666667,
+      "readP99Ms": 3385.7,
+      "actionP99Ms": 86.7,
+      "actionP99Kind": "accept",
+      "actionCapacityPerSec": null,
+      "fleetActionMs": null,
+      "fleetActionIncompleteRuns": null,
+      "source": "measured",
+      "runs": [
+        {
+          "profileId": "cap-4500devices-6workers",
+          "status": "green"
+        }
+      ],
+      "derivedFrom": "cap-4500devices-6workers"
+    },
+    {
+      "profileId": "cap-4500devices-6workers/antminer+avalon",
+      "tier": "custom",
+      "hardware": {
+        "referenceTier": "custom",
+        "cpuModel": "AMD EPYC 7B12",
+        "cpuCoresPhysical": 4,
+        "cpuCoresLogical": 8,
+        "ramGiB": 31,
+        "diskType": "SSD",
+        "os": "Ubuntu 24.04 LTS",
+        "nodeVersion": "v24.17.0",
+        "mdkVersion": "0.7.0",
+        "networkPath": "simulated-in-process"
+      },
+      "deviceCount": 2300,
+      "workerCount": 3,
+      "workers": [
+        {
+          "type": "mdk-worker-antminer",
+          "model": "s19xp",
+          "deviceCount": 700
+        },
+        {
+          "type": "mdk-worker-antminer",
+          "model": "s19xp_h",
+          "deviceCount": 850
+        },
+        {
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
+          "deviceCount": 750
+        }
+      ],
+      "status": "green",
+      "headroomRatio": 0.517,
+      "rssSumMiB": 2243.293333333333,
+      "cpuSumPct": 195.02666666666664,
+      "readP99Ms": 3385.7,
+      "actionP99Ms": 86.7,
+      "actionP99Kind": "accept",
+      "actionCapacityPerSec": null,
+      "fleetActionMs": null,
+      "fleetActionIncompleteRuns": null,
+      "source": "measured",
+      "runs": [
+        {
+          "profileId": "cap-4500devices-6workers",
+          "status": "green"
+        }
+      ],
+      "derivedFrom": "cap-4500devices-6workers"
+    },
+    {
+      "profileId": "cap-4500devices-6workers/antminer+whatsminer",
+      "tier": "custom",
+      "hardware": {
+        "referenceTier": "custom",
+        "cpuModel": "AMD EPYC 7B12",
+        "cpuCoresPhysical": 4,
+        "cpuCoresLogical": 8,
+        "ramGiB": 31,
+        "diskType": "SSD",
+        "os": "Ubuntu 24.04 LTS",
+        "nodeVersion": "v24.17.0",
+        "mdkVersion": "0.7.0",
+        "networkPath": "simulated-in-process"
+      },
+      "deviceCount": 3750,
+      "workerCount": 5,
+      "workers": [
+        {
+          "type": "mdk-worker-whatsminer",
+          "model": "m56s",
+          "deviceCount": 800
+        },
+        {
+          "type": "mdk-worker-whatsminer",
+          "model": "m63",
+          "deviceCount": 650
+        },
+        {
+          "type": "mdk-worker-whatsminer",
+          "model": "m30sp",
+          "deviceCount": 750
+        },
+        {
+          "type": "mdk-worker-antminer",
+          "model": "s19xp",
+          "deviceCount": 700
+        },
+        {
+          "type": "mdk-worker-antminer",
+          "model": "s19xp_h",
+          "deviceCount": 850
+        }
+      ],
+      "status": "green",
+      "headroomRatio": 0.517,
+      "rssSumMiB": 3519,
+      "cpuSumPct": 317.6,
+      "readP99Ms": 3385.7,
+      "actionP99Ms": 86.7,
+      "actionP99Kind": "accept",
+      "actionCapacityPerSec": null,
+      "fleetActionMs": null,
+      "fleetActionIncompleteRuns": null,
+      "source": "measured",
+      "runs": [
+        {
+          "profileId": "cap-4500devices-6workers",
+          "status": "green"
+        }
+      ],
+      "derivedFrom": "cap-4500devices-6workers"
+    },
+    {
+      "profileId": "cap-4500devices-6workers/avalon",
+      "tier": "custom",
+      "hardware": {
+        "referenceTier": "custom",
+        "cpuModel": "AMD EPYC 7B12",
+        "cpuCoresPhysical": 4,
+        "cpuCoresLogical": 8,
+        "ramGiB": 31,
+        "diskType": "SSD",
+        "os": "Ubuntu 24.04 LTS",
+        "nodeVersion": "v24.17.0",
+        "mdkVersion": "0.7.0",
+        "networkPath": "simulated-in-process"
+      },
+      "deviceCount": 750,
+      "workerCount": 1,
+      "workers": [
+        {
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
+          "deviceCount": 750
+        }
+      ],
+      "status": "green",
+      "headroomRatio": 0.517,
+      "rssSumMiB": 891,
+      "cpuSumPct": 63.99999999999999,
+      "readP99Ms": 3385.7,
+      "actionP99Ms": 86.7,
+      "actionP99Kind": "accept",
+      "actionCapacityPerSec": null,
+      "fleetActionMs": null,
+      "fleetActionIncompleteRuns": null,
+      "source": "measured",
+      "runs": [
+        {
+          "profileId": "cap-4500devices-6workers",
+          "status": "green"
+        }
+      ],
+      "derivedFrom": "cap-4500devices-6workers"
+    },
+    {
+      "profileId": "cap-4500devices-6workers/avalon+whatsminer",
+      "tier": "custom",
+      "hardware": {
+        "referenceTier": "custom",
+        "cpuModel": "AMD EPYC 7B12",
+        "cpuCoresPhysical": 4,
+        "cpuCoresLogical": 8,
+        "ramGiB": 31,
+        "diskType": "SSD",
+        "os": "Ubuntu 24.04 LTS",
+        "nodeVersion": "v24.17.0",
+        "mdkVersion": "0.7.0",
+        "networkPath": "simulated-in-process"
+      },
+      "deviceCount": 2950,
+      "workerCount": 4,
+      "workers": [
+        {
+          "type": "mdk-worker-whatsminer",
+          "model": "m56s",
+          "deviceCount": 800
+        },
+        {
+          "type": "mdk-worker-whatsminer",
+          "model": "m63",
+          "deviceCount": 650
+        },
+        {
+          "type": "mdk-worker-whatsminer",
+          "model": "m30sp",
+          "deviceCount": 750
+        },
+        {
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
+          "deviceCount": 750
+        }
+      ],
+      "status": "green",
+      "headroomRatio": 0.517,
+      "rssSumMiB": 2823.706666666667,
+      "cpuSumPct": 249.9733333333333,
+      "readP99Ms": 3385.7,
+      "actionP99Ms": 86.7,
+      "actionP99Kind": "accept",
+      "actionCapacityPerSec": null,
+      "fleetActionMs": null,
+      "fleetActionIncompleteRuns": null,
+      "source": "measured",
+      "runs": [
+        {
+          "profileId": "cap-4500devices-6workers",
+          "status": "green"
+        }
+      ],
+      "derivedFrom": "cap-4500devices-6workers"
+    },
+    {
+      "profileId": "cap-4500devices-6workers/whatsminer",
+      "tier": "custom",
+      "hardware": {
+        "referenceTier": "custom",
+        "cpuModel": "AMD EPYC 7B12",
+        "cpuCoresPhysical": 4,
+        "cpuCoresLogical": 8,
+        "ramGiB": 31,
+        "diskType": "SSD",
+        "os": "Ubuntu 24.04 LTS",
+        "nodeVersion": "v24.17.0",
+        "mdkVersion": "0.7.0",
+        "networkPath": "simulated-in-process"
+      },
+      "deviceCount": 2200,
+      "workerCount": 3,
+      "workers": [
+        {
+          "type": "mdk-worker-whatsminer",
+          "model": "m56s",
+          "deviceCount": 800
+        },
+        {
+          "type": "mdk-worker-whatsminer",
+          "model": "m63",
+          "deviceCount": 650
+        },
+        {
+          "type": "mdk-worker-whatsminer",
+          "model": "m30sp",
+          "deviceCount": 750
+        }
+      ],
+      "status": "green",
+      "headroomRatio": 0.517,
+      "rssSumMiB": 2166.706666666667,
+      "cpuSumPct": 186.57333333333332,
+      "readP99Ms": 3385.7,
+      "actionP99Ms": 86.7,
+      "actionP99Kind": "accept",
+      "actionCapacityPerSec": null,
+      "fleetActionMs": null,
+      "fleetActionIncompleteRuns": null,
+      "source": "measured",
+      "runs": [
+        {
+          "profileId": "cap-4500devices-6workers",
+          "status": "green"
+        }
+      ],
+      "derivedFrom": "cap-4500devices-6workers"
+    },
+    {
+      "profileId": "cap-5000devices-1workers",
+      "tier": "custom",
+      "hardware": {
+        "referenceTier": "custom",
+        "cpuModel": "Apple M3 Max",
+        "cpuCoresPhysical": "14",
+        "cpuCoresLogical": "14",
+        "ramGiB": "36",
+        "diskType": "NVMe (Apple Fabric SSD)",
+        "diskSizeGiB": "926",
+        "os": "macOS 15.8.1 (24H32), darwin arm64",
+        "nodeVersion": "v24.19.0",
+        "mdkVersion": "0.12.1 @ 2d71e224",
+        "networkPath": "simulated-in-process",
+        "notes": "Developer workstation, loopback mocks (one mock TCP/HTTP listener per Worker). Not a reference tier; results are indicative."
+      },
+      "deviceCount": 5000,
+      "workerCount": 1,
+      "workers": [
+        {
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
+          "deviceCount": 5000
+        }
+      ],
+      "status": "red",
+      "headroomRatio": 1.2402979458333334,
+      "rssSumMiB": 2392.2055353757837,
+      "cpuSumPct": 138.5444925731658,
+      "readP99Ms": 5019.750209,
+      "actionP99Ms": 664.110459,
+      "actionP99Kind": "accept",
+      "actionCapacityPerSec": null,
+      "fleetActionMs": null,
+      "fleetActionIncompleteRuns": null,
+      "source": "measured",
+      "runs": [
+        {
+          "profileId": "cap-5000devices-1workers",
+          "status": "red"
+        }
+      ]
+    },
+    {
+      "profileId": "cap-5000devices-5workers",
+      "tier": "custom",
+      "hardware": {
+        "referenceTier": "custom",
+        "cpuModel": "Apple M3 Max",
+        "cpuCoresPhysical": "14",
+        "cpuCoresLogical": "14",
+        "ramGiB": "36",
+        "diskType": "NVMe (Apple Fabric SSD)",
+        "diskSizeGiB": "926",
+        "os": "macOS 15.8.1 (24H32), darwin arm64",
+        "nodeVersion": "v24.19.0",
+        "mdkVersion": "0.12.1 @ 2d71e224",
+        "networkPath": "simulated-in-process",
+        "notes": "Developer workstation, loopback mocks (one mock TCP/HTTP listener per Worker). Not a reference tier; results are indicative."
+      },
+      "deviceCount": 5000,
+      "workerCount": 5,
+      "workers": [
+        {
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
+          "deviceCount": 1000
+        },
+        {
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
+          "deviceCount": 1000
+        },
+        {
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
+          "deviceCount": 1000
+        },
+        {
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
+          "deviceCount": 1000
+        },
+        {
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
+          "deviceCount": 1000
+        }
+      ],
+      "status": "red",
+      "headroomRatio": 0.35047342086666666,
+      "rssSumMiB": 3588.9261039223966,
+      "cpuSumPct": 164.24091136705042,
+      "readP99Ms": 7018.340208,
+      "actionP99Ms": 2590.81375,
+      "actionP99Kind": "accept",
+      "actionCapacityPerSec": null,
+      "fleetActionMs": null,
+      "fleetActionIncompleteRuns": null,
+      "source": "measured",
+      "runs": [
+        {
+          "profileId": "cap-5000devices-5workers-r1",
+          "status": "red"
+        },
+        {
+          "profileId": "cap-5000devices-5workers-r2",
+          "status": "green"
+        }
+      ]
+    },
+    {
+      "profileId": "cap-500devices-1workers",
+      "tier": "custom",
+      "hardware": {
+        "referenceTier": "custom",
+        "cpuModel": "Apple M3 Max",
+        "cpuCoresPhysical": "14",
+        "cpuCoresLogical": "14",
+        "ramGiB": "36",
+        "diskType": "NVMe (Apple Fabric SSD)",
+        "diskSizeGiB": "926",
+        "os": "macOS 15.8.1 (24H32), darwin arm64",
+        "nodeVersion": "v24.19.0",
+        "mdkVersion": "0.12.1 @ 2d71e224",
+        "networkPath": "simulated-in-process",
+        "notes": "Developer workstation, loopback mocks (one mock TCP/HTTP listener per Worker). Not a reference tier; results are indicative."
+      },
+      "deviceCount": 500,
+      "workerCount": 1,
+      "workers": [
+        {
+          "type": "mdk-worker-avalon",
+          "model": "a1346",
+          "deviceCount": 500
+        }
+      ],
+      "status": "green",
+      "headroomRatio": 0.03823619026666667,
+      "rssSumMiB": 747.8674820840342,
+      "cpuSumPct": 39.48456603835817,
+      "readP99Ms": 348.598417,
+      "actionP99Ms": 57.912792,
+      "actionP99Kind": "accept",
+      "actionCapacityPerSec": null,
+      "fleetActionMs": null,
+      "fleetActionIncompleteRuns": null,
+      "source": "measured",
+      "runs": [
+        {
+          "profileId": "cap-500devices-1workers",
+          "status": "green"
+        }
+      ]
     }
   ],
   "supportedUpTo": {
-    "site-server": {
-      "mdk-worker-whatsminer": {
-        "devices": 100,
+    "custom": {
+      "mdk-worker-avalon": {
+        "devices": 2000,
+        "workers": 4,
+        "profileId": "cap-2000devices-4workers"
+      },
+      "mdk-worker-antminer,mdk-worker-avalon,mdk-worker-whatsminer": {
+        "devices": 4500,
+        "workers": 6,
+        "profileId": "cap-4500devices-6workers"
+      },
+      "mdk-worker-antminer": {
+        "devices": 1550,
         "workers": 2,
-        "profileId": "cap-100devices-2workers"
+        "profileId": "cap-4500devices-6workers/antminer"
+      },
+      "mdk-worker-antminer,mdk-worker-avalon": {
+        "devices": 2300,
+        "workers": 3,
+        "profileId": "cap-4500devices-6workers/antminer+avalon"
       },
       "mdk-worker-antminer,mdk-worker-whatsminer": {
-        "devices": 100,
-        "workers": 2,
-        "profileId": "cap-100devices-2workers-mixed"
-      }
-    },
-    "edge": {
+        "devices": 3750,
+        "workers": 5,
+        "profileId": "cap-4500devices-6workers/antminer+whatsminer"
+      },
+      "mdk-worker-avalon,mdk-worker-whatsminer": {
+        "devices": 2950,
+        "workers": 4,
+        "profileId": "cap-4500devices-6workers/avalon+whatsminer"
+      },
       "mdk-worker-whatsminer": {
-        "devices": 10,
-        "workers": 1,
-        "profileId": "cap-10devices-1workers"
-      }
-    },
-    "custom": {
-      "mdk-worker-antminer,mdk-worker-whatsminer": {
-        "devices": 15,
-        "workers": 2,
-        "profileId": "cap-15devices-2workers"
+        "devices": 2200,
+        "workers": 3,
+        "profileId": "cap-4500devices-6workers/whatsminer"
       }
     }
   },
   "formulas": {
-    "site-server|mdk-worker-whatsminer": {
+    "custom|mdk-worker-avalon": {
       "rssMiB": {
-        "base": 400,
-        "perDevice": 8
+        "base": 395.31087150890426,
+        "perDevice": 0.8390699623692394
       },
       "cpuPct": {
-        "base": 23.333333333333336,
-        "perDevice": 0.3333333333333333
+        "base": 8.464135959060954,
+        "perDevice": 0.05653161750677284
       }
     },
-    "site-server|mdk-worker-antminer,mdk-worker-whatsminer": {
+    "custom|mdk-worker-antminer,mdk-worker-avalon,mdk-worker-whatsminer": {
       "rssMiB": {
         "base": 0,
-        "perDevice": 13
+        "perDevice": 0.928
       },
       "cpuPct": {
         "base": 0,
-        "perDevice": 0.65
+        "perDevice": 0.08466666666666667
       }
     },
-    "edge|mdk-worker-whatsminer": {
+    "custom|mdk-worker-antminer": {
       "rssMiB": {
         "base": 0,
-        "perDevice": 40
+        "perDevice": 1.0234150537634408
       },
       "cpuPct": {
         "base": 0,
-        "perDevice": 2
+        "perDevice": 0.08492043010752688
+      }
+    },
+    "custom|mdk-worker-antminer,mdk-worker-avalon": {
+      "rssMiB": {
+        "base": 0,
+        "perDevice": 0.9753449275362318
+      },
+      "cpuPct": {
+        "base": 0,
+        "perDevice": 0.08479420289855072
       }
     },
     "custom|mdk-worker-antminer,mdk-worker-whatsminer": {
       "rssMiB": {
         "base": 0,
-        "perDevice": 33.333333333333336
+        "perDevice": 0.9384
       },
       "cpuPct": {
         "base": 0,
-        "perDevice": 1.6666666666666667
+        "perDevice": 0.08469333333333334
+      }
+    },
+    "custom|mdk-worker-avalon,mdk-worker-whatsminer": {
+      "rssMiB": {
+        "base": 0,
+        "perDevice": 0.9571887005649719
+      },
+      "cpuPct": {
+        "base": 0,
+        "perDevice": 0.0847367231638418
+      }
+    },
+    "custom|mdk-worker-whatsminer": {
+      "rssMiB": {
+        "base": 0,
+        "perDevice": 0.9848666666666668
+      },
+      "cpuPct": {
+        "base": 0,
+        "perDevice": 0.08480606060606061
       }
     }
   }

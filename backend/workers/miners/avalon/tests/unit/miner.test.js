@@ -1,7 +1,7 @@
 'use strict'
 
 const test = require('brittle')
-const { STATUS, POWER_MODE } = require('../../../../../core/mdk').constants
+const { STATUS, POWER_MODE } = require('@tetherto/mdk-worker/kit').constants
 
 function makeStubMiner (opts = {}) {
   const AvalonMiner = require('../../lib/avalon.miner.js')

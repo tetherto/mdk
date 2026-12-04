@@ -37,7 +37,7 @@ export type UseTokenPollingOptions = {
  * @remarks
  * The provider decides which endpoint a refresh calls, so the provider has to
  * match its backend: against an MDK stack, that is `passwordAuth`.
- * [Choosing an auth provider](https://github.com/tetherto/mdk/blob/main/ui/packages/react-adapter/README.md#authentication)
+ * [Choosing an auth provider](https://github.com/tetherto/mdk/blob/v0.15.0/ui/packages/react-adapter/README.md#authentication)
  * covers each one and the backend it expects.
  *
  * @category auth

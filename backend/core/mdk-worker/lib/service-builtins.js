@@ -127,10 +127,18 @@ const TELEMETRY_BUILTINS = {
   }
 }
 
+// Command handlers receive (services, deviceId, params, rt), rt being
+// { requesterId }: the caller identity the Kernel authenticated and forwards
+// with the command, or null (an older Kernel, or an in-process dispatch).
+//
+// The Kernel authorizes a device-addressed command for that one device. So a
+// command that acts on the whole Worker (registers a device, rewrites
+// settings) is refused when it arrives addressed to a device, and forgetThings
+// addressed to a device forgets that device only, whatever query it carries.
 const COMMAND_BUILTINS = {
   registerThing: {
     service: 'provisioning',
-    handle: (services, deviceId, params) => services.provisioning.registerThing(params)
+    handle: (services, deviceId, params) => services.provisioning.registerThing(_workerScoped('registerThing', deviceId, params))
   },
   updateThing: {
     service: 'provisioning',
@@ -138,24 +146,44 @@ const COMMAND_BUILTINS = {
   },
   forgetThings: {
     service: 'provisioning',
-    handle: async (services, deviceId, params) => ({ removed: await services.provisioning.forgetThings(params) })
+    handle: async (services, deviceId, params) => ({
+      removed: await services.provisioning.forgetThings(deviceId ? { ...params, query: { id: deviceId } } : params)
+    })
   },
   saveSettings: {
     service: 'settings',
-    handle: (services, deviceId, params) => services.settings.saveSettingsEntries(params)
+    handle: (services, deviceId, params) => services.settings.saveSettingsEntries(_workerScoped('saveSettings', deviceId, params))
   },
   saveComment: {
     service: 'comments',
-    handle: (services, deviceId, params) => services.comments.saveThingComment(_addressed(params, 'thingId', deviceId))
+    handle: (services, deviceId, params, rt) => services.comments.saveThingComment(..._commentArgs(params, deviceId, rt))
   },
   editComment: {
     service: 'comments',
-    handle: (services, deviceId, params) => services.comments.editThingComment(_addressed(params, 'thingId', deviceId))
+    handle: (services, deviceId, params, rt) => services.comments.editThingComment(..._commentArgs(params, deviceId, rt))
   },
   deleteComment: {
     service: 'comments',
-    handle: (services, deviceId, params) => services.comments.deleteThingComment(_addressed(params, 'thingId', deviceId))
+    handle: (services, deviceId, params, rt) => services.comments.deleteThingComment(..._commentArgs(params, deviceId, rt))
   }
+}
+
+function _workerScoped (command, deviceId, params) {
+  if (deviceId) throw new Error(`ERR_COMMAND_WORKER_SCOPE_REQUIRED: ${command} acts on the whole Worker; send it Worker-scoped, not to device ${deviceId}`)
+  return params
+}
+
+// A comment's author is the identity the Kernel authenticated: the caller's
+// `user` param is dropped so it can neither forge an author nor be refused for
+// naming its own account differently. Without a forwarded identity the
+// comments service falls back to `user` (or refuses, when configured with
+// requireAuthenticatedUser).
+function _commentArgs (params, deviceId, rt) {
+  const req = _addressed(params, 'thingId', deviceId)
+  const requesterId = rt && typeof rt.requesterId === 'string' && rt.requesterId ? rt.requesterId : null
+  if (!requesterId) return [req]
+  delete req.user
+  return [req, { user: requesterId }]
 }
 
 // Contract entries for the built-in commands, merged into the published

@@ -1,0 +1,1 @@
+{"name":"NO_SOCKET_SELECTED","path":"src/domain/components/container/side-panel/index.tsx","description":"The panel's subtitle while nothing is selected — a prompt rather than a blank, so the panel reads as waiting rather than broken","tier":"advanced","public":true,"category":"misc","domainContext":"mining-operations","props":[]}

@@ -37,7 +37,7 @@ afterEach(() => {
 });
 
 const jwt = (claims: Record<string, unknown>) => `h.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.s`;
-const TOKENS = { tokenType: 'Bearer', accessToken: jwt({ sub: 'ankit', email: 'a@b.c', groups: ['ops'] }), expiresIn: 600, refreshToken: 'rt-1', refreshExpiresIn: 3600 };
+const TOKENS = { tokenType: 'Bearer', accessToken: jwt({ sub: 'qa-user', email: 'a@b.c', groups: ['ops'] }), expiresIn: 600, refreshToken: 'rt-1', refreshExpiresIn: 3600 };
 
 function project(kernelUp = true): string {
   const dir = makeTmpDir();
@@ -51,8 +51,8 @@ function project(kernelUp = true): string {
 describe('session file', () => {
   it('round-trips at 0600, and clears', () => {
     const dir = project();
-    const s = sessionFrom('ankit', TOKENS, 1000);
-    expect(s).toEqual({ username: 'ankit', accessToken: TOKENS.accessToken, refreshToken: 'rt-1', expiresAt: 601000, refreshExpiresAt: 3601000 });
+    const s = sessionFrom('qa-user', TOKENS, 1000);
+    expect(s).toEqual({ username: 'qa-user', accessToken: TOKENS.accessToken, refreshToken: 'rt-1', expiresAt: 601000, refreshExpiresAt: 3601000 });
     writeSession(dir, s);
     expect(statSync(sessionFile(dir)).mode & 0o777).toBe(0o600);
     expect(readSession(dir)).toEqual(s);
@@ -62,7 +62,7 @@ describe('session file', () => {
     // There but unreadable is an error, never "no session" (which would act as mdk-cli).
     writeFileSync(sessionFile(dir), '{broken');
     expect(() => readSession(dir)).toThrow(/^ERR_CLI_SESSION_INVALID/);
-    writeFileSync(sessionFile(dir), JSON.stringify({ username: 'ankit' }));
+    writeFileSync(sessionFile(dir), JSON.stringify({ username: 'qa-user' }));
     expect(() => readSession(dir)).toThrow(/^ERR_CLI_SESSION_INVALID/);
     expect(tokenClaims('garbage')).toEqual({});
   });
@@ -70,7 +70,7 @@ describe('session file', () => {
   it('renews before expiry, writing the rotated refresh token back', async () => {
     const dir = project();
     let now = 1000;
-    writeSession(dir, sessionFrom('ankit', TOKENS, now));
+    writeSession(dir, sessionFrom('qa-user', TOKENS, now));
     const refresh = vi.fn(async (rt: string) => ({ ...TOKENS, accessToken: `new-for-${rt}`, refreshToken: 'rt-2' }));
     const source = sessionTokenSource(dir, refresh, () => now);
     expect(await source.getToken()).toBe(TOKENS.accessToken);
@@ -89,7 +89,7 @@ describe('session file', () => {
     const source = sessionTokenSource(dir, vi.fn(), () => 0);
     await expect(source.getToken()).rejects.toThrow(/ERR_CLI_SESSION_EXPIRED: no session.*mdk login/);
 
-    writeSession(dir, sessionFrom('ankit', TOKENS, 0));
+    writeSession(dir, sessionFrom('qa-user', TOKENS, 0));
     await expect(sessionTokenSource(dir, vi.fn(), () => 4_000_000).getToken()).rejects.toThrow(/ran out/);
     const revoked = sessionTokenSource(dir, async () => ({ error: 'ERR_IDENTITY_REFRESH_REVOKED' }), () => 590_000);
     await expect(revoked.getToken()).rejects.toThrow(/ERR_CLI_SESSION_EXPIRED: ERR_IDENTITY_REFRESH_REVOKED/);
@@ -100,34 +100,34 @@ describe('login, logout, whoami', () => {
   it('signs in as the CLI account and keeps the session', async () => {
     const dir = project();
     mockClient.login.mockResolvedValue(TOKENS);
-    const res = await login(dir, 'ankit', 'correct horse battery');
-    expect(res).toMatchObject({ ok: true, username: 'ankit' });
-    expect(mockClient.login).toHaveBeenCalledWith('ankit', 'correct horse battery', expect.anything());
+    const res = await login(dir, 'qa-user', 'correct horse battery');
+    expect(res).toMatchObject({ ok: true, username: 'qa-user' });
+    expect(mockClient.login).toHaveBeenCalledWith('qa-user', 'correct horse battery', expect.anything());
     expect(createMdkClientMock.mock.calls[0]![0]).toHaveProperty('kernelCredential', expect.objectContaining({ name: 'mdk-cli' }));
     expect(readSession(dir)?.refreshToken).toBe('rt-1');
-    expect(whoami(dir)).toEqual({ as: 'user', sub: 'ankit', email: 'a@b.c', groups: ['ops'], sessionExpiresAt: expect.any(Number) });
+    expect(whoami(dir)).toEqual({ as: 'user', sub: 'qa-user', email: 'a@b.c', groups: ['ops'], sessionExpiresAt: expect.any(Number) });
   });
 
   it('reports a refusal and a Kernel that is down, writing nothing', async () => {
     const dir = project();
     mockClient.login.mockResolvedValue({ error: 'ERR_IDENTITY_INVALID_CREDENTIALS' });
-    expect(await login(dir, 'ankit', 'x')).toEqual({ ok: false, message: 'ERR_IDENTITY_INVALID_CREDENTIALS' });
+    expect(await login(dir, 'qa-user', 'x')).toEqual({ ok: false, message: 'ERR_IDENTITY_INVALID_CREDENTIALS' });
     expect(readSession(dir)).toBeNull();
-    expect((await login(project(false), 'ankit', 'x')).message).toMatch(/no Kernel key/);
+    expect((await login(project(false), 'qa-user', 'x')).message).toMatch(/no Kernel key/);
     expect(whoami(dir)).toEqual({ as: 'serviceaccount', sub: 'mdk-cli' });
   });
 
   it('logout ends the session at the issuer, or at least here', async () => {
     const dir = project();
     expect(await logout(dir)).toEqual({ hadSession: false, revoked: false });
-    writeSession(dir, sessionFrom('ankit', TOKENS));
+    writeSession(dir, sessionFrom('qa-user', TOKENS));
     mockClient.logout.mockResolvedValue({ revoked: true });
     expect(await logout(dir)).toEqual({ hadSession: true, revoked: true });
     expect(mockClient.logout).toHaveBeenCalledWith('rt-1', expect.anything());
     expect(readSession(dir)).toBeNull();
 
     const down = project(false);
-    writeSession(down, sessionFrom('ankit', TOKENS));
+    writeSession(down, sessionFrom('qa-user', TOKENS));
     expect(await logout(down)).toMatchObject({ hadSession: true, revoked: false, message: expect.stringMatching(/no Kernel key/) });
     expect(readSession(down)).toBeNull();
 
@@ -139,7 +139,7 @@ describe('login, logout, whoami', () => {
 
   it('with a session, Kernel calls act as the user, renewing through the same client', async () => {
     const dir = project();
-    writeSession(dir, sessionFrom('ankit', { ...TOKENS, expiresIn: 0 }));
+    writeSession(dir, sessionFrom('qa-user', { ...TOKENS, expiresIn: 0 }));
     mockClient.refreshToken.mockResolvedValue({ ...TOKENS, refreshToken: 'rt-9' });
     cliKernelClient(dir, 'ab'.repeat(32));
     const [config, opts] = createMdkClientMock.mock.calls.at(-1) as [Record<string, unknown>, { tokenSource: { getToken(): Promise<string> } }];
@@ -154,10 +154,23 @@ describe('login, logout, whoami', () => {
 
   it('with a broken session file, refuses rather than acting as mdk-cli', () => {
     const dir = project();
-    writeFileSync(sessionFile(dir), '{"username":"ankit","accessTo');
+    writeFileSync(sessionFile(dir), '{"username":"qa-user","accessTo');
     const before = createMdkClientMock.mock.calls.length;
     expect(() => cliKernelClient(dir, 'ab'.repeat(32))).toThrow(/^ERR_CLI_SESSION_INVALID/);
     expect(createMdkClientMock.mock.calls.length, 'no client, so no admin account').toBe(before);
     expect(() => whoami(dir)).toThrow(/^ERR_CLI_SESSION_INVALID/);
+  });
+
+  it('whoami with an expired session throws ERR_CLI_SESSION_EXPIRED instead of printing the user', () => {
+    const dir = project();
+    const session = sessionFrom('qa-user', TOKENS);
+    writeSession(dir, session);
+    expect(whoami(dir, () => session.refreshExpiresAt - 1)).toMatchObject({ as: 'user', sub: 'qa-user' });
+    expect(() => whoami(dir, () => session.refreshExpiresAt)).toThrow(
+      `ERR_CLI_SESSION_EXPIRED: the session ran out on ${new Date(session.refreshExpiresAt).toISOString()}. Sign in again with \`mdk login\`.`,
+    );
+    // An access token past its expiry is fine: the next Kernel call renews it.
+    writeSession(dir, sessionFrom('qa-user', { ...TOKENS, expiresIn: 0 }));
+    expect(whoami(dir)).toMatchObject({ as: 'user', sub: 'qa-user' });
   });
 });

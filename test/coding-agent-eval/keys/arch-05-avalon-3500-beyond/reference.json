@@ -1,0 +1,21 @@
+{
+  "status": "beyond-envelope",
+  "supportedUpToDevices": 2000,
+  "kernels": 1,
+  "gateways": 1,
+  "workers": [
+    {
+      "brand": "Avalon",
+      "family": "miner",
+      "devices": 3500,
+      "processes": 4
+    }
+  ],
+  "unsupported": [
+    {
+      "what": "part of the site",
+      "reason": "beyond-envelope"
+    }
+  ],
+  "notes": "Reference answer."
+}

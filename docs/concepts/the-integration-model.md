@@ -63,7 +63,7 @@ to underneath.
 <!-- docs@tether.io: glossary → reference/glossary -->
 
 [contract-schema]: ../../backend/core/mdk-worker/mdk-contract.schema.json
-<!-- docs@tether.io: contract-schema → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/mdk-contract.schema.json -->
+<!-- docs@tether.io: contract-schema → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/mdk-contract.schema.json -->
 
 [storage-model]: the-storage-model.md
 <!-- docs@tether.io: storage-model → concepts/the-storage-model -->

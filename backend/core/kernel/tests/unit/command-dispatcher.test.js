@@ -475,3 +475,70 @@ test('dispatcher - a failed log write does not fail the command', async (t) => {
   t.is(result.status, 'QUEUED')
   t.is(enqueuedCommands.length, 1)
 })
+
+function makeBatchEnvelope (deviceIds, command, params) {
+  return build({
+    action: ACTIONS.COMMAND_REQUEST_BATCH,
+    type: MESSAGE_TYPES.REQUEST,
+    sender: 'test:client:1',
+    payload: { deviceIds, command, params: params || {} }
+  })
+}
+
+test('dispatcher - a batch admits and logs each device as its own command', async (t) => {
+  const entries = []
+  const { dispatcher, enqueuedCommands } = createDispatcher({
+    devices: { wm001: { workerId: 'w1', channel: {} }, wm002: { workerId: 'w2', channel: {} } },
+    commandLog: { append: async (entry) => { entries.push(entry) } }
+  })
+  const res = await dispatcher.dispatchBatch(makeBatchEnvelope(['wm001', 'wm002'], 'reboot'), { requesterId: 'alice', roles: ['ops'] })
+  t.is(res.status, 'QUEUED')
+  t.is(res.queued, 2)
+  t.is(res.rejected, 0)
+  t.alike(res.results, [
+    { deviceId: 'wm001', commandId: 'cmd-1', status: 'QUEUED' },
+    { deviceId: 'wm002', commandId: 'cmd-2', status: 'QUEUED' }
+  ])
+  t.alike(enqueuedCommands.map((c) => [c.deviceId, c.workerId, c.requesterId]), [['wm001', 'w1', 'alice'], ['wm002', 'w2', 'alice']])
+  t.alike(entries.map((e) => [e.deviceId, e.scope, e.outcome]), [['wm001', 'device', 'QUEUED'], ['wm002', 'device', 'QUEUED']])
+})
+
+test('dispatcher - one device rejected leaves the batch PARTIAL; all rejected is REJECTED', async (t) => {
+  const { dispatcher } = createDispatcher({ devices: { wm001: { workerId: 'w1', channel: {} } } })
+  const partial = await dispatcher.dispatchBatch(makeBatchEnvelope(['wm001', 'ghost'], 'reboot'))
+  t.is(partial.status, 'PARTIAL')
+  t.is(partial.queued, 1)
+  t.is(partial.rejected, 1)
+  t.alike(partial.results[1], { deviceId: 'ghost', commandId: null, status: 'REJECTED', error: 'ERR_DEVICE_NOT_FOUND' })
+
+  const none = await dispatcher.dispatchBatch(makeBatchEnvelope(['wm001'], 'destroyAll'))
+  t.is(none.status, 'REJECTED')
+  t.is(none.queued, 0)
+})
+
+test('dispatcher - status batch counts states and settles once nothing can change', async (t) => {
+  const { dispatcher } = createDispatcher({
+    stateEntries: {
+      a: { state: 'SUCCESS', command: 'reboot', deviceId: 'wm001', verification: { state: 'VERIFIED' } },
+      b: { state: 'EXECUTING', command: 'reboot', deviceId: 'wm002' },
+      c: { state: 'FAILED', command: 'reboot', deviceId: 'wm003', error: 'boom' }
+    }
+  })
+  const running = await dispatcher.getStatusBatch(['a', 'b', 'c', 'gone'])
+  t.alike(running.commands.map((c) => c.status), ['SUCCESS', 'EXECUTING', 'FAILED', 'REJECTED'], 'in request order')
+  t.alike(running.counts, { SUCCESS: 1, EXECUTING: 1, FAILED: 1, REJECTED: 1 })
+  t.alike(running.verification, { VERIFIED: 1 })
+  t.is(running.settled, false)
+
+  const done = await dispatcher.getStatusBatch(['a', 'c', 'gone'])
+  t.is(done.settled, true, 'an unknown id is not waited on')
+})
+
+test('dispatcher - only a transport-authenticated requester is queued as verified', async (t) => {
+  const { dispatcher, enqueuedCommands } = createDispatcher({ devices: { d1: { workerId: 'w1', channel: {} } } })
+  await dispatcher.dispatch(makeEnvelope('d1', 'reboot'))
+  await dispatcher.dispatch(makeEnvelope('d1', 'reboot'), { requesterId: 'alice', roles: [] })
+  t.is(enqueuedCommands[0].requesterId, 'test:client:1')
+  t.absent('verifiedRequester' in enqueuedCommands[0], 'a self-asserted sender is not forwarded as verified')
+  t.is(enqueuedCommands[1].verifiedRequester, 'alice')
+})

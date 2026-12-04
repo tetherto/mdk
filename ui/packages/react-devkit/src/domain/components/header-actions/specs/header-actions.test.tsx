@@ -97,6 +97,120 @@ describe('ProfileMenu', () => {
     expect(button.className).toMatch(/extra-class/)
   })
 
+  it('renders the footer under the items, outside the selectable items', async () => {
+    render(
+      <ProfileMenu
+        items={[{ label: 'Sign out', onSelect: () => {} }]}
+        footer={<span data-testid="app-version">v1.0.0 · abc1234</span>}
+      />,
+    )
+    const trigger = screen.getByRole('button', { name: 'Profile menu' })
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false })
+    fireEvent.click(trigger)
+
+    const footer = await screen.findByTestId('app-version')
+    expect(footer).toHaveTextContent('v1.0.0 · abc1234')
+    expect(footer.closest('[role="menuitem"]')).toBeNull()
+    expect(screen.getAllByRole('menuitem')).toHaveLength(1)
+  })
+
+  it('lets the keyboard reach the footer details and keeps the menu open on Enter', async () => {
+    const onSelect = vi.fn()
+    render(
+      <ProfileMenu
+        items={[{ label: 'Sign out', onSelect }]}
+        footer={<span data-testid="app-version">v1.0.0 · abc1234</span>}
+        footerDetails={<span>Commit: abc1234def</span>}
+      />,
+    )
+    const trigger = screen.getByRole('button', { name: 'Profile menu' })
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false })
+    fireEvent.click(trigger)
+
+    // The footer is in the menu's arrow-key order, after the items.
+    const items = await screen.findAllByRole('menuitem')
+    expect(items).toHaveLength(2)
+    const footerItem = items[1]!
+    expect(footerItem).toContainElement(screen.getByTestId('app-version'))
+
+    // Focus (where the arrow keys land) opens the details.
+    fireEvent.focus(footerItem)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Commit: abc1234def')
+
+    // Choosing it neither runs an item nor closes the menu.
+    fireEvent.keyDown(footerItem, { key: 'Enter' })
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(screen.getByTestId('app-version')).toBeInTheDocument()
+  })
+
+  it('renders the identity row with only the lines it is given, outside the menu items', async () => {
+    render(
+      <ProfileMenu
+        identity={{ primary: 'alice@example.com', role: 'Admin' }}
+        items={[{ label: 'Sign out', onSelect: () => {} }]}
+      />,
+    )
+    const trigger = screen.getByRole('button', { name: 'Profile menu' })
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false })
+    fireEvent.click(trigger)
+
+    const menu = await screen.findByRole('menu')
+    expect(menu).toHaveClass('mdk-profile-menu__content')
+    expect(screen.getByText('alice@example.com')).toHaveClass('mdk-profile-menu__identity-primary')
+    expect(screen.getByText('Admin')).toHaveClass('mdk-profile-menu__identity-role')
+    expect(menu.querySelector('.mdk-profile-menu__identity-name')).toBeNull()
+    // Information only: the one menu item is the caller's.
+    expect(screen.getAllByRole('menuitem')).toHaveLength(1)
+  })
+
+  it('renders an overline above an item label, and a custom identity icon', async () => {
+    render(
+      <ProfileMenu
+        identity={{ primary: 'alice@example.com', icon: <span data-testid="identity-icon" /> }}
+        items={[{ overline: 'Timezone', label: 'Europe/Paris', onSelect: () => {} }]}
+      />,
+    )
+    const trigger = screen.getByRole('button', { name: 'Profile menu' })
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false })
+    fireEvent.click(trigger)
+
+    const item = await screen.findByRole('menuitem')
+    expect(item).toHaveClass('mdk-profile-menu__item--with-overline')
+    const overline = screen.getByText('Timezone')
+    expect(overline).toHaveClass('mdk-profile-menu__item-overline')
+    // The overline comes first, then the value it names.
+    expect(overline.nextElementSibling).toHaveTextContent('Europe/Paris')
+    expect(screen.getByTestId('identity-icon')).toBeInTheDocument()
+  })
+
+  it('prefers identity over user, and skips the row for an empty identity', async () => {
+    const { unmount } = render(
+      <ProfileMenu
+        user="legacy label"
+        identity={{ primary: 'alice@example.com' }}
+        items={[{ label: 'Sign out', onSelect: () => {} }]}
+      />,
+    )
+    let trigger = screen.getByRole('button', { name: 'Profile menu' })
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false })
+    fireEvent.click(trigger)
+    expect(await screen.findByText('alice@example.com')).toBeInTheDocument()
+    expect(screen.queryByText('legacy label')).toBeNull()
+    unmount()
+
+    render(
+      <ProfileMenu
+        user="legacy label"
+        identity={{}}
+        items={[{ label: 'Sign out', onSelect: () => {} }]}
+      />,
+    )
+    trigger = screen.getByRole('button', { name: 'Profile menu' })
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false })
+    fireEvent.click(trigger)
+    expect(await screen.findByText('legacy label')).toBeInTheDocument()
+  })
+
   it('accepts items that exercise the danger / description / icon branches without throwing on mount', () => {
     expect(() =>
       render(

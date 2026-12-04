@@ -1,5 +1,5 @@
 import type { JSX } from 'react'
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 
 import { Typography } from '@tetherto/mdk-react-devkit/primitives'
 import { ChatUIEntry, CoPilot, createConversationStore } from '@tetherto/mdk-ui-agent'
@@ -17,6 +17,16 @@ export const AgentCoPilotPage = (): JSX.Element => {
   const gateway = useMemo(() => createDemoGateway(), [])
   const dockedStore = useMemo(() => createConversationStore({ storage: null }), [])
   const pageStore = useMemo(() => createConversationStore({ storage: null }), [])
+
+  // A store holds listeners on the session and on `storage`, both of which
+  // outlive this page — without this, every visit leaves two more behind.
+  useEffect(
+    () => () => {
+      dockedStore.destroy()
+      pageStore.destroy()
+    },
+    [dockedStore, pageStore],
+  )
 
   return (
     <div className="agent-co-pilot-page">

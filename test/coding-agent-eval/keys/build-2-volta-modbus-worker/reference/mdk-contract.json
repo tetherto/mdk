@@ -1,0 +1,25 @@
+{
+  "contractVersion": "1",
+  "metadata": {
+    "provider": "volta",
+    "deviceFamily": "power-meter",
+    "brand": "Volta",
+    "modelsSupported": ["VM-3"],
+    "overview": "Volta VM-3 power meter over Modbus TCP (function 0x03). Readings are withheld until the meter flags them valid, about a minute after power-up."
+  },
+  "capabilities": {
+    "telemetry": [
+      { "name": "power", "unit": "W", "type": "number", "handler": "src/telemetry/power.js", "description": "Total active power. Negative while the site exports." },
+      { "name": "voltage", "unit": "V", "type": "number", "handler": "src/telemetry/voltage.js", "description": "Line 1 voltage." },
+      { "name": "current", "unit": "A", "type": "number", "handler": "src/telemetry/current.js", "description": "Line 1 current." },
+      { "name": "frequency", "unit": "Hz", "type": "number", "handler": "src/telemetry/frequency.js", "description": "Grid frequency." }
+    ],
+    "commands": [],
+    "health": { "supportedStates": ["OK", "OFFLINE"] },
+    "errors": {
+      "ERR_VOLTA_NOT_VALID": "The meter has not flagged its measurements valid yet (about a minute after power-up).",
+      "ERR_MODBUS_EXCEPTION": "The meter answered with a Modbus exception; the code follows.",
+      "ERR_DEVICE_CALL_FAILED": "The meter did not answer within 3 s or the connection failed."
+    }
+  }
+}

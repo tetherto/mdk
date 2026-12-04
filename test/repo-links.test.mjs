@@ -1,7 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { checkRepoLinks, mapProse, slug } from '../docs/scripts/lib/repo-links.mjs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { checkRepoLinks, listInputs, mapProse, slug } from '../docs/scripts/lib/repo-links.mjs'
 
 // Every fixture is a map of tracked path -> content. `markdown` is derived
 // from it, so a fixture never has to list the same file twice.
@@ -329,6 +335,93 @@ test('a relative link in a comment resolves from its file; code is not read', ()
     'backend/core/plugin.js -> ./nope2.js (comment, line 5)',
     'backend/core/plugin.js -> ./nope3.js (comment, line 6)'
   ])
+})
+
+test('a comment link in a published package must stay inside it; the failure names a pinned URL that passes the check', () => {
+  const files = {
+    'ui/pkg/src/hook.ts': [
+      '/**',
+      ' * [readme](../README.md) and [sibling](./util.ts)',
+      ' * [line](../../../docs/guide.md?plain=1#L3)',
+      ' */'
+    ].join('\n'),
+    'ui/pkg/src/util.ts': '',
+    'ui/pkg/README.md': '# Pkg\n',
+    'docs/guide.md': '# Guide\n'
+  }
+  const opts = { source: ['ui/pkg/src/hook.ts'], packages: [{ dir: 'ui/pkg', name: '@x/pkg' }], version: '1.2.3' }
+  const [failure, ...rest] = run(files, opts).failures
+  const suggested = 'https://github.com/tetherto/mdk/blob/v1.2.3/docs/guide.md?plain=1#L3'
+  assert.deepEqual([failure, ...rest], ['ui/pkg/src/hook.ts -> ../../../docs/guide.md?plain=1#L3 (comment, line 3): ' +
+    `outside the published package @x/pkg, so dead once installed; use ${suggested}`])
+  const pinned = { ...files, 'ui/pkg/src/hook.ts': `// [line](${suggested})` }
+  assert.deepEqual(run(pinned, { ...opts, linked: ['ui/pkg/src/hook.ts'] }).failures, [], 'the suggestion passes the check')
+})
+
+test('listInputs reads packages from tracked manifests: root, private when truthy as npm reads it, nameless skipped', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'repo-links-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const manifests = {
+    'package.json': { name: '@x/root', private: true },
+    'ui/pub/package.json': { name: '@x/pub' },
+    'ui/priv/package.json': { name: '@x/priv', private: true },
+    'ui/stringly/package.json': { name: '@x/stringly', private: 'true' },
+    'ui/nameless/package.json': { version: '1.0.0' }
+  }
+  for (const [f, json] of Object.entries(manifests)) {
+    mkdirSync(path.join(dir, path.dirname(f)), { recursive: true })
+    writeFileSync(path.join(dir, f), JSON.stringify(json))
+  }
+  execFileSync('git', ['init', '-q'], { cwd: dir })
+  execFileSync('git', ['add', '.'], { cwd: dir })
+  assert.deepEqual(listInputs(dir).packages.sort((a, b) => a.dir.localeCompare(b.dir)), [
+    { dir: '', name: '@x/root', private: true },
+    { dir: 'ui/priv', name: '@x/priv', private: true },
+    { dir: 'ui/pub', name: '@x/pub', private: false },
+    { dir: 'ui/stringly', name: '@x/stringly', private: true }
+  ])
+})
+
+test('on the real tree, the CLI is a published package and its template manifests are not packages', () => {
+  const { packages } = listInputs(fileURLToPath(new URL('..', import.meta.url)))
+  assert.ok(packages.some((p) => p.dir === 'packages/cli' && !p.private))
+  assert.deepEqual(packages.filter((p) => p.dir.startsWith('packages/cli/templates/')), [])
+})
+
+test('no package escape from a private package, a private or published root, or a file under no package', () => {
+  const files = {
+    'ui/private/src/a.ts': '// [guide](../../../docs/guide.md)',
+    'ui/pkg/fixtures/app/a.ts': '// [guide](../../../../docs/guide.md)',
+    'src/a.ts': '// [guide](../docs/guide.md)',
+    'docs/guide.md': '# Guide\n'
+  }
+  const source = Object.keys(files).filter((f) => f.endsWith('.ts'))
+  const packages = [
+    { dir: 'ui/pkg', name: '@x/pkg' },
+    { dir: 'ui/private', name: '@x/private', private: true },
+    { dir: 'ui/pkg/fixtures/app', name: 'app', private: true }
+  ]
+  for (const root of [[], [{ dir: '', name: '@x/root' }], [{ dir: '', name: '@x/root', private: true }]]) {
+    assert.deepEqual(run(files, { source, packages: [...packages, ...root] }).failures, [])
+  }
+})
+
+test('the nearest package wins: a link inside a nested package that stays in it passes, one leaving it fails', () => {
+  const files = {
+    'ui/outer/inner/src/a.ts': '// [own](../README.md) [outer](../../README.md)',
+    'ui/outer/inner/README.md': '# Inner\n',
+    'ui/outer/README.md': '# Outer\n'
+  }
+  const packages = [{ dir: 'ui/outer', name: '@x/outer' }, { dir: 'ui/outer/inner', name: '@x/inner' }]
+  const r = run(files, { source: ['ui/outer/inner/src/a.ts'], packages })
+  assert.deepEqual(r.failures.map((f) => f.split(':')[0]), ['ui/outer/inner/src/a.ts -> ../../README.md (comment, line 1)'])
+  assert.match(r.failures[0], /@x\/inner/)
+})
+
+test('a dead comment link fails once, as unresolved, not also as a package escape', () => {
+  const r = run({ 'ui/pkg/src/a.ts': '// [gone](../../../docs/gone.md)' },
+    { source: ['ui/pkg/src/a.ts'], packages: [{ dir: 'ui/pkg', name: '@x/pkg' }] })
+  assert.deepEqual(r.failures, ['ui/pkg/src/a.ts -> ../../../docs/gone.md (comment, line 1)'])
 })
 
 // What is left for the network: every other http(s) URL a reader can follow, with where it sits.

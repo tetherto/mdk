@@ -1,0 +1,22 @@
+{
+  "name": "thermal",
+  "version": "0.1.0",
+  "description": "MDK app: the hall's hottest miners.",
+  "routes": [
+    {
+      "id": "thermal.summary",
+      "description": "The workers the Kernel knows, with how many devices each one runs.",
+      "handler": "./controllers/summary.js",
+      "safety": "read-only",
+      "http": { "method": "GET", "path": "/api/thermal/summary" }
+    },
+    {
+      "id": "thermal.hottest",
+      "description": "The hottest miners first, by their temperature channel. limit: 1 to 50, default 3.",
+      "handler": "./controllers/hottest.js",
+      "safety": "read-only",
+      "errors": ["ERR_LIMIT_RANGE"],
+      "http": { "method": "GET", "path": "/api/thermal/hottest" }
+    }
+  ]
+}

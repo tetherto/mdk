@@ -165,7 +165,7 @@ spec:
 ```
 
 `spec.gateway.plugins` is rejected by the CLI; move any such entry to `spec.apps`.
-Then restart (`mdk run`, or `mdk run app <app-name>` beside `mdk run gateway`).
+Then restart (`mdk restart` for a stack started with `mdk run --detach`, else `mdk run`, or `mdk run app <app-name>` beside `mdk run gateway`).
 Wiring and boot order details live in [`mdk-deployment`](../mdk-deployment/SKILL.md).
 
 ### 6. Smoke-check the route
@@ -218,4 +218,4 @@ Only then build UI against it.
 - [`../mdk/references/protocol.md`](../mdk/references/protocol.md): envelope / action set
 - Shipped app repositories: [`mdk-app-demo`](https://github.com/tetherto/mdk-app-demo) (read-only
   fan-out) and [`mdk-app-agent`](https://github.com/tetherto/mdk-app-agent) (auth + stream routes);
-  [`supported-apps.md`](../../../../../docs/reference/supported-apps.md#availability) says how to install them
+  [`supported-apps.md`](../../../../../docs/reference/apps/supported-apps.md#availability) says how to install them

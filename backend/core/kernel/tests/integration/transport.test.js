@@ -78,7 +78,7 @@ test('hrpc-listener - starts, accepts request, returns response', async (t) => {
   const mocks = createMockModules()
   const { auth, listener } = await authed(t, {
     ...mocks,
-    whitelist: []
+    allowlist: []
   })
 
   const { publicKey } = await listener.start()
@@ -114,7 +114,7 @@ test('hrpc-listener - starts, accepts request, returns response', async (t) => {
   t.is(response.workers[0].workerId, 'worker-1')
 })
 
-test('hrpc-listener - whitelist blocks unauthorized client', async (t) => {
+test('hrpc-listener - allowlist blocks unauthorized client', async (t) => {
   await useTestnet(t)
   const mocks = createMockModules()
 
@@ -124,7 +124,7 @@ test('hrpc-listener - whitelist blocks unauthorized client', async (t) => {
 
   const listener = hrpcListener({
     ...mocks,
-    whitelist: [authorizedHex]
+    allowlist: [authorizedHex]
   })
 
   const { publicKey } = await listener.start()
@@ -154,7 +154,7 @@ test('hrpc-listener - whitelist blocks unauthorized client', async (t) => {
   }
 })
 
-test('hrpc-listener - whitelist admits authorized client', async (t) => {
+test('hrpc-listener - allowlist admits authorized client', async (t) => {
   await useTestnet(t)
   const mocks = createMockModules()
 
@@ -164,7 +164,7 @@ test('hrpc-listener - whitelist admits authorized client', async (t) => {
 
   const { auth, listener } = await authed(t, {
     ...mocks,
-    whitelist: [authorizedHex]
+    allowlist: [authorizedHex]
   })
 
   const { publicKey } = await listener.start()
@@ -194,9 +194,9 @@ test('hrpc-listener - whitelist admits authorized client', async (t) => {
   t.is(response.workers.length, 1, 'response contains workers')
 })
 
-test('hrpc-listener - empty whitelist rejects every caller (fail closed)', async (t) => {
+test('hrpc-listener - empty allowlist rejects every caller (fail closed)', async (t) => {
   await useTestnet(t)
-  const listener = hrpcListener({ ...createMockModules(), whitelist: [] })
+  const listener = hrpcListener({ ...createMockModules(), allowlist: [] })
   const { publicKey } = await listener.start()
   const clientDht = dhtNode()
   const clientRpc = new HyperswarmRPC({ dht: clientDht })
@@ -218,7 +218,7 @@ test('hrpc-listener - tokens and spec.rbac gate actions, revokeKey cuts an open 
     roles: [{ name: 'lister', rules: [{ resources: ['workers'], verbs: ['list'] }] }],
     bindings: [{ role: 'lister', subjects: [{ kind: 'ServiceAccount', name: 'test-admin' }] }]
   }
-  const { auth, listener } = await authed(t, { ...createMockModules(), whitelist: [keyPair.publicKey.toString('hex')] }, { policy })
+  const { auth, listener } = await authed(t, { ...createMockModules(), allowlist: [keyPair.publicKey.toString('hex')] }, { policy })
   const { publicKey } = await listener.start()
   const dht = dhtNode({ keyPair })
   const rpc = new HyperswarmRPC({ dht })
@@ -239,15 +239,18 @@ test('hrpc-listener - tokens and spec.rbac gate actions, revokeKey cuts an open 
 
   listener.revokeKey(keyPair.publicKey)
   t.is((await send(ACTIONS.WORKER_LIST, {})).error, 'ERR_KERNEL_CALLER_NOT_ALLOWED')
+  t.exception(() => listener.allowKey(keyPair.publicKey, ['read']), /ERR_KERNEL_CALLER_ROLES_UNSUPPORTED/)
+  t.absent(listener.isAllowed(keyPair.publicKey), 'a key offered with roles is not admitted')
 
   t.exception(() => new HRPCListener({ ...createMockModules(), allowAll: true }), /ERR_KERNEL_ALLOW_ALL_REMOVED/)
-  t.exception(() => new HRPCListener({ ...createMockModules(), whitelist: [{ key: keyPair.publicKey.toString('hex'), roles: ['read'] }] }), /ERR_KERNEL_CALLER_ROLES_UNSUPPORTED/)
+  t.exception(() => new HRPCListener({ ...createMockModules(), whitelist: [] }), /ERR_KERNEL_WHITELIST_RENAMED/)
+  t.exception(() => new HRPCListener({ ...createMockModules(), allowlist: [{ key: keyPair.publicKey.toString('hex'), roles: ['read'] }] }), /ERR_KERNEL_CALLER_ROLES_UNSUPPORTED/)
 })
 
 test('hrpc-listener - getRpc returns rpc instance', async (t) => {
   await useTestnet(t)
   const mocks = createMockModules()
-  const listener = hrpcListener({ ...mocks, whitelist: [] })
+  const listener = hrpcListener({ ...mocks, allowlist: [] })
 
   await listener.start()
   t.teardown(() => listener.stop())

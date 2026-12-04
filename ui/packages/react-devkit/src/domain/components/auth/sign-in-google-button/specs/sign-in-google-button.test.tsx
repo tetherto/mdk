@@ -1,7 +1,18 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useMdkAuth } from '@tetherto/mdk-react-adapter'
+import type { AuthProvider } from '@tetherto/mdk-ui-foundation'
+
 import { SignInGoogleButton } from '../sign-in-google-button'
+
+/* `createContext` is mocked for the whole `domain-dom` project (see
+ * src/test-utils/mocks/react.ts), so a real `<MdkProvider>` cannot publish a
+ * value here. Stubbing the hook tests the same branch without fighting that. */
+vi.mock('@tetherto/mdk-react-adapter', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tetherto/mdk-react-adapter')>()),
+  useMdkAuth: vi.fn(() => ({ getToken: () => null, signOut: vi.fn() }) as AuthProvider),
+}))
 
 const installLocationMock = (): { getHref: () => string } => {
   let hrefValue = 'http://localhost/'
@@ -54,13 +65,21 @@ describe('SignInGoogleButton', () => {
   })
 
   describe('click behaviour', () => {
-    it('redirects to <oauthBaseUrl>/oauth/google on click', () => {
+    it('redirects to <oauthBaseUrl>/oauth/google carrying a state nonce', () => {
       const location = installLocationMock()
       render(<SignInGoogleButton oauthBaseUrl="http://api.test" />)
 
       fireEvent.click(screen.getByRole('button'))
 
-      expect(location.getHref()).toBe('http://api.test/oauth/google')
+      const url = new URL(location.getHref())
+      expect(`${url.origin}${url.pathname}`).toBe('http://api.test/oauth/google')
+      /* The nonce `gatewayRedirectAuth.bootstrap` demands on the way back.
+       * Without it the returned token is refused, so a button that navigated
+       * on its own would break sign-in rather than merely skip a check. */
+      expect(url.searchParams.get('state')).toBe(
+        window.sessionStorage.getItem('mdk:auth:oauth-state'),
+      )
+      expect(url.searchParams.get('state')).toBeTruthy()
     })
 
     it('trims trailing slashes from oauthBaseUrl before redirecting', () => {
@@ -69,7 +88,24 @@ describe('SignInGoogleButton', () => {
 
       fireEvent.click(screen.getByRole('button'))
 
-      expect(location.getHref()).toBe('http://api.test/oauth/google')
+      const url = new URL(location.getHref())
+      expect(`${url.origin}${url.pathname}`).toBe('http://api.test/oauth/google')
+    })
+
+    it('starts the provider’s own signIn when there is one', () => {
+      const location = installLocationMock()
+      const signIn = vi.fn()
+      vi.mocked(useMdkAuth).mockReturnValue({
+        getToken: () => null,
+        signOut: vi.fn(),
+        signIn,
+      } as AuthProvider)
+
+      render(<SignInGoogleButton oauthBaseUrl="http://api.test" />)
+      fireEvent.click(screen.getByRole('button'))
+
+      expect(signIn).toHaveBeenCalledTimes(1)
+      expect(location.getHref(), 'the provider owns the navigation').toBe('http://localhost/')
     })
 
     it('invokes onClick override instead of redirecting when provided', () => {

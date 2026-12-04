@@ -4,12 +4,12 @@
     {
       "source": "packages/mdk-skill/src/skills",
       "dest": ".",
-      "note": "Hand-authored suite content: router + mdk-worker, mdk-app-routes, mdk-create-app, mdk-app-rbac, mdk-ui-component, mdk-deployment, mdk-site-sizing, mdk-publish-security, mdk-worker-security, mdk-app-security (full workflows). One folder in this tree is generated, not hand-authored: skills/mdk-ui-component/references/ui-registry/ is ui/packages/react-devkit/dist/registry.json split into an index plus one file per entry by docs/scripts/sync-ui-registry.mjs. Regenerate it with `npm run generate:ui-registry` from the repo root; never hand-edit it. mdk-site-sizing/references/envelope.json is compiled from eval/profiles (or harness results) by skills/mdk-site-sizing/scripts/compile-envelope.mjs."
+      "note": "Hand-authored suite content: router + mdk-worker, mdk-app-routes, mdk-create-app, mdk-app-rbac, mdk-ui-component, mdk-deployment, mdk-site-sizing, mdk-publish-security, mdk-worker-security, mdk-app-security, mdk-validation-suite (full workflows). One folder in this tree is generated, not hand-authored: skills/mdk-ui-component/references/ui-registry/ is ui/packages/react-devkit/dist/registry.json split into an index plus one file per entry by docs/scripts/sync-ui-registry.mjs. Regenerate it with `npm run generate:ui-registry` from the repo root; never hand-edit it. mdk-site-sizing/references/envelope.json is compiled from the published harness runs in backend/tests/benchmark/published/ (listed in DEFAULT_FROM) by skills/mdk-site-sizing/scripts/compile-envelope.mjs."
     },
     {
       "source": "backend/core/mdk-worker/mdk-contract.schema.json",
       "dest": "mdk/references/mdk-contract.schema.json",
-      "note": "Verbatim copy of the runtime contract schema owned by backend/core/mdk-worker, so agents author against exactly what generate-catalogue.js and the Kernel validate. Change the schema there, never in a bundle."
+      "note": "Verbatim copy of the runtime contract schema owned by backend/core/mdk-worker, so agents author against exactly what generate-catalog.js and the Kernel validate. Change the schema there, never in a bundle."
     },
     {
       "source": "backend/core/mdk-worker/mdk-contract.schema.json",

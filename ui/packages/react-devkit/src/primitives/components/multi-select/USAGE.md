@@ -23,7 +23,7 @@ instead.
 | `id` | Optional | `string` | - | - |
 | `maxSelectedDisplay` | Optional | `number` | - | Max number of selected chips rendered in the trigger before collapsing the rest into a "+N more" badge. `undefined` (default) renders every chip |
 | `name` | Optional | `string` | - | - |
-| `onValueChange` | Optional | `((next: string[]) => void)` | - | Fires with the next array on toggle / chip remove / clear-all |
+| `onValueChange` | Optional | `(next: string[]) => void` | - | Fires with the next array on toggle / chip remove / clear-all |
 | `placeholder` | Optional | `React.ReactNode` | `"Select..."` | Rendered when nothing is selected |
 | `size` | Optional | `"sm" \| "md" \| "lg"` | `"lg"` | Trigger sizing tokens. Mirror the `<Select>` sizes |
 | `value` | Optional | `string[]` | - | Controlled selected values. Omit to use `defaultValue` for uncontrolled mode |

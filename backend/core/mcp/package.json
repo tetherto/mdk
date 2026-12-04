@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-mcp",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "MDK MCP Server",
   "main": "server.js",
   "keywords": [
@@ -20,22 +20,20 @@
     "test:coverage": "NODE_ENV=test brittle --coverage 'tests/**/*.test.js'"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.1",
-    "@tetherto/mdk-app-runtime": "^0.14.0",
-    "@tetherto/mdk-client": "^0.14.0",
-    "@tetherto/mdk-rbac": "^0.14.0",
-    "@tetherto/mdk-gateway": "^0.14.0",
-    "@tetherto/mdk-worker": "^0.14.0",
-    "async": "3.2.6",
-    "debug": "4.4.3",
-    "zod": "^4.6.6",
-    "hono": "^4.12.34",
-    "@hono/node-server": "^2.0.12"
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@tetherto/mdk-app-runtime": "^0.15.0",
+    "@tetherto/mdk-client": "^0.15.0",
+    "@tetherto/mdk-rbac": "^0.15.0",
+    "debug": "4.4.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "brittle": "3.18.0",
     "hyperdht": "6.34.1",
-    "@bitfinex/lint-js": "^1.0.0"
+    "@bitfinex/lint-js": "^1.0.0",
+    "@tetherto/mdk-identity": "^0.15.0",
+    "corestore": "7.16.1",
+    "hyperbee": "2.27.3"
   },
   "repository": {
     "type": "git",

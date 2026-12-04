@@ -19,9 +19,9 @@ Designed to be controlled by URL state in the host app.
 | `className` | Optional | `string` | - | Additional class names |
 | `columns` | Optional | `ColumnDef<Device>[]` | - | Table columns. Defaults to the miner columns ({@link getMinerColumns}) |
 | `filters` | Optional | `LocalFilters` | - | Controlled filter values |
-| `onRowClick` | Optional | `((device: Device) => void)` | - | Called when a row is clicked (e.g. to open the device's detail page) |
-| `onSelectedDevicesChange` | Optional | `((selections: RowSelectionState) => void)` | - | Setter for row selection |
-| `onSortingChange` | Optional | `((sorting: SortingState) => void)` | - | - |
+| `onRowClick` | Optional | `(device: Device) => void` | - | Called when a row is clicked (e.g. to open the device's detail page) |
+| `onSelectedDevicesChange` | Optional | `(selections: RowSelectionState) => void` | - | Setter for row selection |
+| `onSortingChange` | Optional | `(sorting: SortingState) => void` | - | - |
 | `selectedDevices` | Optional | `RowSelectionState` | - | Controlled row-selection state |
 
 ### `DeviceExplorerFilterOption`

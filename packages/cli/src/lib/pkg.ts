@@ -6,6 +6,7 @@ interface PackageJson {
   name: string;
   version: string;
   description?: string;
+  engines: { node: string; npm: string };
 }
 
 // dist/lib/pkg.js -> ../../package.json resolves to the package root.

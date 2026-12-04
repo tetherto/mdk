@@ -5,7 +5,7 @@ Drives Canaan Avalon Bitcoin miners over the native TCP CGMiner API. Supports on
 This page documents what's specific to Avalon: how the package is hosted, the device options, how to run a mock
 device, and the class the package exports. For the runtime contract (telemetry units, command shapes, error codes)
 read [`mdk-contract.json`](mdk-contract.json) directly. For model coverage across all Workers, see the
-[generated catalogue](../../docs/supported-workers.md).
+[generated catalog](../../docs/supported-workers.md).
 
 The canonical install pattern that applies to every Worker in the monorepo is in
 [`backend/workers/docs/install-pattern.md`](../../docs/install-pattern.md).

@@ -63,7 +63,7 @@ describe('Alert', () => {
       expect(container.querySelector('.mdk-alert--info')).toBeInTheDocument()
     })
 
-    it.each(['success', 'info', 'warning', 'error'] as const)(
+    it.each(['success', 'info', 'warning', 'error', 'accent'] as const)(
       'applies correct class for type "%s"',
       (type) => {
         const { container } = render(<Alert type={type} />)
@@ -190,12 +190,25 @@ describe('Alert', () => {
     })
 
     it('renders correct icon for each type', () => {
-      const types = ['success', 'info', 'warning', 'error'] as const
+      const types = ['success', 'info', 'warning', 'error', 'accent'] as const
       types.forEach((type) => {
         const { container, unmount } = render(<Alert showIcon type={type} />)
         expect(container.querySelector('.mdk-alert__icon svg')).toBeInTheDocument()
         unmount()
       })
+    })
+
+    it('sizes the icon from iconSize', () => {
+      const { container } = render(<Alert showIcon iconSize={26} />)
+
+      const icon = container.querySelector<HTMLElement>('.mdk-alert__icon')
+      expect(icon?.style.getPropertyValue('--mdk-alert-icon-size')).toBe('26px')
+    })
+
+    it('leaves the icon size to the stylesheet without iconSize', () => {
+      const { container } = render(<Alert showIcon />)
+
+      expect(container.querySelector('.mdk-alert__icon')).not.toHaveAttribute('style')
     })
   })
 

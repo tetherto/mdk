@@ -8,10 +8,11 @@ A Chart.js doughnut chart with a custom HTML legend, slice toggle, and percentag
 | Prop | Status | Type / Options | Default | Description |
 |------|--------|----------------|---------|-------------|
 | `data` | Required | `DoughnutChartDataset[]` | - | Array of labelled slices |
+| `allHiddenMessage` | Optional | `React.ReactNode` | `"All slices hidden"` | Shown in the ring when the legend has hidden every slice that has a value, so the chart does not go blank. `null` shows nothing |
 | `borderWidth` | Optional | `number` | `4` | Border width between segments (default: 4) |
 | `className` | Optional | `string` | - | Additional class for the root element |
 | `cutout` | Optional | `string` | `"75%"` | Doughnut cutout percentage (default: '75%') |
-| `formatValue` | Optional | `((value: number) => string)` | - | Formats slice values in the built-in legend and default tooltip (default: raw number) |
+| `formatValue` | Optional | `(value: number) => string` | - | Formats slice values in the built-in legend and default tooltip (default: raw number) |
 | `height` | Optional | `number` | `260` | Chart height in pixels |
 | `legendPosition` | Optional | `"left" \| "right" \| "top" \| "bottom"` | `"top"` | Where to place the legend relative to the chart (default: 'top') |
 | `minSliceAngle` | Optional | `number` | `0` | Smallest angle, in degrees, a visible non-zero slice is drawn with, so a tiny share (e.g. 0.5%) stays visible. Only the drawing changes: the legend and tooltip keep the true values and percentages. `0` draws every slice to scale |
@@ -57,3 +58,5 @@ import { DoughnutChart } from "@tetherto/mdk-react-devkit"
 - A slice that is a tiny share of the total (e.g. fees at 0.5% of revenue) can be too thin to see. Set `minSliceAngle`
   (e.g. `10`) to draw it at least that many degrees wide; the legend and tooltip keep the true values. A smaller
   `borderWidth` also helps, since the border is drawn over each slice
+- Once the legend hides every slice that has a value, the empty ring says "All slices hidden". Pass `allHiddenMessage`
+  to word it differently, or `null` to show nothing

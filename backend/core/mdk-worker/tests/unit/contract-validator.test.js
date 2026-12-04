@@ -116,6 +116,16 @@ test('units outside the canonical vocabulary are strict-tier', (t) => {
   t.ok(l.warnings.some((w) => w.startsWith('ERR_CONTRACT_ENUM') && w.includes('/unit')))
 })
 
+test('units added for pool, power-meter and ratio workers validate under v1', (t) => {
+  for (const unit of ['H/s', 'BTC', 'var', 'ratio']) {
+    const c = contract()
+    c.capabilities.telemetry[0].unit = unit
+    const { ok, errors, warnings } = validateContract(c)
+    t.ok(ok, `${unit}: ${errors.join('; ')}`)
+    t.alike(warnings, [], unit)
+  }
+})
+
 test('declaring any contractVersion opts into strict: unknown value errors alongside body problems', (t) => {
   const c = contract({ contractVersion: '9' })
   delete c.capabilities.telemetry[0].unit

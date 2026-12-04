@@ -1,7 +1,8 @@
 # Workers/miners
 
-Bitcoin ASIC miner Workers. Each package is a directory-loaded Worker Plugin, an `mdk-contract.json` at its root plus
-the handler files it names, hosted by [`WorkerRuntimeV2`][mdk-worker-runtime-v2].
+Bitcoin ASIC miner Workers. Each is a directory-loaded Worker package (`mdk-contract.json` plus handler files) hosted
+on [`WorkerRuntimeV2`][mdk-worker-runtime-v2], with its vendor device driver built on the `Miner` class from
+[`@tetherto/mdk-worker/kit`][mdk-worker-kit].
 
 ## Packages
 
@@ -14,18 +15,18 @@ and [Run a Whatsminer Worker][run-whatsminer-worker] for how they're hosted.
 
 ## Package shape
 
-Every package here follows the same layout. `WorkerRuntimeV2` loads it by directory, so there is no boot function or
-plugin module to `require()`:
+Every package here follows the same layout:
 
 ```text
 miners/<vendor>/
-  mdk-contract.json    # the telemetry fields, commands, health states and errors the Worker serves
+  mdk-contract.json    # the Worker Plugin contract WorkerRuntimeV2 loads
   src/
-    device.js          # builds one device's driver from its config, once per device
-    telemetry/*.js     # one handler per telemetry field
-    commands/*.js      # one handler per command
-  lib/                 # the vendor device driver, the package's only export
+    device.js          # per-device setup for the handlers
+    telemetry/*.js
+    commands/*.js
+  lib/                 # the vendor device driver, a `Miner` subclass
   mock/                # a standalone mock of the vendor's native API
+  index.js             # exports the driver class for hosts that drive a device without the runtime
 ```
 
 ## Common telemetry fields
@@ -36,11 +37,11 @@ Every miner Worker shipped here declares these telemetry fields; its `mdk-contra
 |----------------|------|---------------------------------------------|
 | `hashrate_avg` | TH/s | Average hashrate                            |
 | `power`        | W    | Current power draw                          |
-| `temperature`  | C    | Average chip temperature                    |
-| `fan_speed`    | RPM  | Average fan speed                           |
+| `temperature`  | °C   | Average chip temperature                    |
+| `fan_speed`    | rpm  | Average fan speed                           |
 | `status`       |      | Device status                               |
 | `uptime`       | s    | Seconds since last boot                     |
-| `efficiency`   | W/TH | Power efficiency                            |
+| `efficiency`   | J/TH | Power efficiency                            |
 | `power_mode`   |      | Current power mode                          |
 | `snap`         |      | Full structured snapshot (stats and config) |
 
@@ -59,11 +60,26 @@ No miner Worker shipped here serves device provisioning (`registerThing`, `updat
 settings (`saveSettings`) or device comments (`saveComment`, `editComment`, `deleteComment`). Those are
 [store services][worker-runtime-store] built-ins, served only by a legacy Worker that injects them.
 
+### Power mode names
+
+`@tetherto/mdk-worker/kit` exports `constants.POWER_MODE` (`low`, `normal`, `high`, `sleep`) as the shared vocabulary the Thing
+layer reports in `power_mode` telemetry. What a given firmware accepts on `setPowerMode` is vendor vocabulary: one
+firmware's `high` is another's `high_performance`. Each contract lists its accepted names in the `setPowerMode` `mode`
+param's `enum`, and the Kernel and WorkerRuntime reject any other value with `ERR_PARAM_ENUM: mode` before the command is
+queued. Read the names from `mdkClient.getCapabilities(deviceId)` rather than hardcoding them.
+
+| Worker            | Accepted `mode` values    | Notes                                                     |
+| ----------------- | ------------------------- | --------------------------------------------------------- |
+| [Avalon](avalon/) | `sleep`, `normal`, `high` | `normal` and `high` reboot the miner; `sleep` is soft off |
+
 ## Health states
 
 Every miner contract shipped here declares `OK`, `DEGRADED`, `OFFLINE`.
 
 ## Quickstart
+
+The sample reads the miner's password from `AVALON_PASSWORD`, exported or loaded with `node --env-file=.env`; with it unset, the Worker fails to start with an error that includes
+[`ERR_DEVICE_CONFIG_INVALID`](avalon/README.md#errors).
 
 ```js
 const path = require('path')
@@ -76,7 +92,7 @@ const runtime = new WorkerRuntimeV2(path.dirname(require.resolve('@tetherto/mdk-
   workerId: 'avalon-rack-1',
   storeDir: './store/avalon-rack-1',
   allowedKeys: [kernel.getClientPublicKey()],
-  devices: [{ deviceId: 'AV-001', config: { address: '192.168.1.10', port: 4028, password: 'admin' } }]
+  devices: [{ deviceId: 'AV-001', config: { address: '192.168.1.10', port: 4028, password: process.env.AVALON_PASSWORD } }]
 })
 await runtime.start()
 await kernel.registerWorker(runtime.getPublicKey())
@@ -92,16 +108,19 @@ list sits under the Worker's `config.devices` in `mdk.yaml`.
 ## Links
 
 [mdk-worker-runtime-v2]: ../../core/mdk-worker/lib/worker-runtime-v2.js
-<!-- docs@tether.io: mdk-worker-runtime-v2 → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/lib/worker-runtime-v2.js -->
+<!-- docs@tether.io: mdk-worker-runtime-v2 → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/lib/worker-runtime-v2.js -->
+
+[mdk-worker-kit]: ../../core/mdk-worker/README.md#device-kit-tethertomdk-workerkit
+<!-- docs@tether.io: mdk-worker-kit → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#device-kit-tethertomdk-workerkit -->
 
 [worker-runtime-store]: ../../core/mdk-worker/README.md#store-services
-<!-- docs@tether.io: worker-runtime-store → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/README.md#store-services -->
+<!-- docs@tether.io: worker-runtime-store → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#store-services -->
 
 [run-whatsminer-worker]: ../../../docs/guides/miners/run-whatsminer-worker.md
-<!-- docs@tether.io: run-whatsminer-worker → https://github.com/tetherto/mdk/blob/main/docs/guides/miners/run-whatsminer-worker.md -->
+<!-- docs@tether.io: run-whatsminer-worker → https://github.com/tetherto/mdk/blob/v0.15.0/docs/guides/miners/run-whatsminer-worker.md -->
 
 [run-antminer-worker]: ../../../docs/guides/miners/run-antminer-worker.md
-<!-- docs@tether.io: run-antminer-worker → https://github.com/tetherto/mdk/blob/main/docs/guides/miners/run-antminer-worker.md -->
+<!-- docs@tether.io: run-antminer-worker → https://github.com/tetherto/mdk/blob/v0.15.0/docs/guides/miners/run-antminer-worker.md -->
 
 [avalon-usage]: ./avalon/USAGE.md
-<!-- docs@tether.io: avalon-usage → https://github.com/tetherto/mdk/blob/main/backend/workers/miners/avalon/USAGE.md -->
+<!-- docs@tether.io: avalon-usage → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/miners/avalon/USAGE.md -->

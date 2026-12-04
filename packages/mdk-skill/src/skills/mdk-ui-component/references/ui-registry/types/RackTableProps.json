@@ -1,0 +1,1 @@
+{"name":"RackTableProps","path":"src/domain/components/container/rack-table/index.tsx","kind":"type","description":"","public":true,"definition":"{ /** The container's racks, already in display units. */ racks: RackRow[] /** * Heading of the first column. * @default 'Rack' */ rackHeader?: string /** Additional class names. */ className?: string }"}

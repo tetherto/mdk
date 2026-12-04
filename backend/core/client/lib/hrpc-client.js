@@ -3,8 +3,8 @@
 const debug = require('debug')('mdk:client:hrpc')
 const HyperswarmRPC = require('@hyperswarm/rpc')
 const DHT = require('hyperdht')
-const { serialize, deserialize } = require('@tetherto/mdk-kernel/protocol/envelope')
-const { dhtPortOpts } = require('@tetherto/mdk-kernel/dht')
+const { serialize, deserialize } = require('@tetherto/mdk-protocol/envelope')
+const { dhtPortOpts } = require('@tetherto/mdk-protocol/dht')
 
 // Default per-request timeout. protomux-rpc has none, so without it an
 // unresponsive peer would hang the caller (and pin its DHT connection) forever.

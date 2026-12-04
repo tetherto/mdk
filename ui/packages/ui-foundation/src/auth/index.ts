@@ -16,6 +16,7 @@ export {
 } from './password-auth.js'
 export {
   authTokenMutation,
+  beginGatewayRedirect,
   GATEWAY_REFRESH_INTERVAL_MS,
   gatewayRedirectAuth,
   type GatewayRedirectAuthOptions,
@@ -30,3 +31,9 @@ export {
   noAuth,
   SESSION_EXPIRED_STATUS,
 } from './provider.js'
+
+export {
+  beginSessionEpoch,
+  currentSessionEpoch,
+  endSessionEpoch,
+} from './session-epoch.js'

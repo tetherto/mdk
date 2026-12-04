@@ -2,8 +2,15 @@
 title: Run the agent as a standalone CLI
 description: Boot the demo fleet, serve a model, and talk to the operator agent from the terminal
 docs@tether_slug: guides/agent/run-standalone
-lastReviewedAt: "0.14.0"
+lastReviewedAt: "0.15.0"
 ---
+
+## TL;DR
+
+> Run the agent from `backend/core/agent` in your MDK checkout. Runtime: the demo fleet under PM2, with `qvac serve` and the
+> agent CLI on the host. The QVAC CLI and its engines (about 6 GB) install in `~/qvac-runtime`.
+
+- `node bin/mdk-agent.js` runs the agent against the served model and the fleet's MCP server
 
 ## Overview
 
@@ -14,11 +21,13 @@ This is one of [two ways to run the agent][agent-guides-index].
 
 ## Prerequisites
 
-- Node.js ≥ 24
+- [Node.js][node] [>=24][node-version]
 - npm 11 [(< 12)][npm-version]
 - GPU:
-  - **macOS:** Metal
-  - **Linux and Windows:** Requires **Vulkan 1.4+**. On macOS and Linux, a missing GPU backend falls back to CPU (slower but functional). On Windows, the native runtime requires Vulkan 1.4+ even for CPU inference and fails outright if missing or on an older version. Verify with `vulkaninfo --summary` before running.
+  - **macOS:** Metal. A missing GPU backend falls back to CPU (slower but functional).
+  - **Linux:** Requires **Vulkan 1.4+**. With the Vulkan loader installed (`libvulkan1` on Debian and Ubuntu), a missing GPU backend falls back to CPU. Without the loader, the model worker fails to start with `RPC initialization timed out after 30000ms`, even though `qvac doctor` passes.
+  - **Windows:** Requires **Vulkan 1.4+** even for CPU inference, and fails outright if it is missing or older
+  - Verify with `vulkaninfo --summary` before running
 - The MDK repository cloned, with dependencies installed by a single `npm install` at its root, not one run inside the
   package ([the agent's prerequisites][agent-prereqs] explain why):
 
@@ -38,10 +47,6 @@ This is one of [two ways to run the agent][agent-guides-index].
 
 If you already have an MCP tool server, skip this and point the agent at its URL when you
 [start the agent](#start-the-agent-and-ask).
-
-Start the fleet before the model server. On its first run, QVAC downloads the model over a DHT that takes UDP port `49737`
-by default, the port the fleet's private DHT bootstrap needs. Started after the fleet, QVAC uses another port; started
-first, it breaks the fleet's tools (see [troubleshooting](#troubleshooting)).
 
 Navigate to `examples/mvp-site` in your `mdk` clone and boot the [MVP site example][mvp-site-example]. It brings up a
 simulated fleet (miners, a powermeter, pools) under PM2 and exposes the MDK tools over MCP on port `3101`:
@@ -98,11 +103,15 @@ keeps the lockfile clean.
 >   ```bash
 >   rm -rf node_modules/@qvac/*/prebuilds/{win32,darwin,android,ios,linux-arm64}*
 >   ```
+> - **Linux (arm64):**
+>   ```bash
+>   rm -rf node_modules/@qvac/*/prebuilds/{win32,darwin,android,ios,linux-x64}*
+>   ```
 > - **Windows (PowerShell):**
 >   ```powershell
 >   Remove-Item "node_modules/@qvac/*/prebuilds/*" -Exclude "win32*" -Recurse -Force
 >   ```
-> *(Note: This is disk relief rather than a permanent fix: running `npm install` again will restore them.)*
+> *(Note: This is disk relief rather than a permanent fix. To restore the prebuilds, delete `node_modules` and run `npm install` again.)*
 
 #### 2.2 Copy the model configuration
 
@@ -160,12 +169,14 @@ You may now query the site in plain language, for example:
 ```text
 you › how many miners are on the site?
   → tool   count_devices({"family":"miner","state":"all"})
-  ← data   { "summary": "10 miners.", "count": 10, … }
+  ← data   <untrusted-tool-output tool="count_devices"> { "summary": "10 miners.", "count": 10, … }
   ▌ 10 miners.
 
 you › list the devices that are not ready
-you › reboot AM-003              ← a write: the agent stops and asks you to approve
 ```
+
+The demo fleet's MCP server serves read-only tools only, so the agent can't propose a write here. Against an MCP server
+started with write tools allowed, the agent stops before each write and asks you to approve it.
 
 REPL commands: `/about` (what this is) · `/tools` · `/info` · `/new` · `/exit`.
 
@@ -175,10 +186,11 @@ REPL commands: `/about` (what this is) · `/tools` · `/info` · `/new` · `/exi
 
 ## Troubleshooting
 
-### The CLI exits with `the MCP server at <url> answered 401`
+### The CLI exits with `Failed to start: connectMcp: <url> answered 401`
 
 The MCP server checks agents against `spec.rbac`, and the agent sent no access token, or one it refused. Start the CLI with
-`--mcp-credential` and `--gateway-url`, pointing at the credential `mdk sa add` wrote and the Gateway of the same stack.
+`--mcp-credential` and `--gateway-url`, pointing at the credential `mdk sa add` wrote and the Gateway of the same stack, or
+pass a token with `--mcp-token` or `MDK_AGENT_MCP_TOKEN`.
 
 ### `npx qvac` fails with a 404
 
@@ -217,33 +229,31 @@ failed fetch. Three things help:
 Budget ~6 GB for the CLI, ~5 GB for the model (~2.5 GB of weights in `~/.qvac/models`, plus a second copy the registry
 keeps in `~/.qvac/registry-corestore`), and a KV cache in `~/.qvac/kv-cache` that grows over time.
 Of the CLI's ~6 GB, ~4.6 GB consists of native prebuilt binaries across multiple platforms and architectures.
-Deleting the foreign prebuilds reclaims ~2.5 to 4.4 GB safely — see [Free foreign prebuilds in Step 2.1](#21-install-the-qvac-cli) for the commands.
+Deleting the foreign prebuilds reclaims ~2.5 to 4.4 GB safely. The commands are in the optional disk-space step of
+[Install the QVAC CLI](#21-install-the-qvac-cli).
 
-### Every tool call returns `ERR_MDK_CLIENT_UNAVAILABLE: CHANNEL_CLOSED`
+### `npm start` exits with `ERR_DHT_PORT_IN_USE`
 
 On its first run, `qvac serve` joins a DHT to download the model, on UDP port `49737` by default, and keeps the port after
-the download completes. The demo fleet's private DHT bootstrap uses the same port, so when QVAC starts first, the fleet's
-`dht-bootstrap` process can't bind it and keeps restarting. This guide [starts the fleet first](#optional-start-the-demo-fleet)
-to avoid this. `npm start` still reports success and `pm2 list` shows the rest of the fleet online, but `dht-bootstrap` sits
-in `waiting restart` (or `errored`) with its restart count (`↺`) climbing, and every tool call fails.
+the download completes. The demo fleet's private DHT bootstrap defaults to port `31737`, but a
+[`config/site.deploy.json`](../../../examples/mvp-site/config/site.deploy.json.example) can set
+`"dht": { "port": 49737 }`. With that file, when QVAC starts first, the fleet's `dht-bootstrap` process can't bind the port
+and keeps restarting: `npm start` stops with `ERR_DHT_PORT_IN_USE`, or `pm2 list` shows the rest of the fleet online while
+`dht-bootstrap` sits in `waiting restart` (or `errored`) with its restart count (`↺`) climbing, and every tool call fails.
 
-To confirm, run `lsof -nP -iUDP:49737`: a `bare` process holding the port is QVAC's worker.
+To confirm, run `lsof -nP -iUDP:49737` (install `lsof` first if your system lacks it): a `bare` process holding the port is
+QVAC's worker.
 
-Once the model has finished downloading (the server logs `listening on http://127.0.0.1:11500`):
+To fix it:
 
-1. Stop `qvac serve` with `Ctrl+C` in its terminal.
+1. In `examples/mvp-site/config/site.deploy.json`, set `dht.port` to `31737`.
 2. Restart the demo fleet from `examples/mvp-site`:
 
    ```bash
    npm run stop:pm2 && npm start
    ```
 
-   Do this even if `dht-bootstrap` comes back online by itself once QVAC stops: the tools still fail until the fleet
-   restarts.
-
-3. Start `qvac serve` again with the [same command](#23-start-the-model-server). With the weights cached, it loads in
-   seconds and doesn't join the DHT.
-4. In the agent CLI, start a fresh conversation with `/new` and repeat your question.
+3. In the agent CLI, start a fresh conversation with `/new` and repeat your question.
 
 ### The fleet has fewer devices than expected
 
@@ -259,14 +269,20 @@ seed) sticks around. Run `npm run stop:pm2`, then clear `examples/mvp-site/.site
 
 ## Links
 
-[npm-version]: ../../reference/environment.md#why-npm-stays-below-12
-<!-- docs@tether.io: npm-version → reference/environment -->
+[npm-version]: ../../reference/setup/environment.md#why-npm-stays-below-12
+<!-- docs@tether.io: npm-version → reference/setup/environment -->
+
+[node-version]: ../../reference/setup/environment.md#nodejs-support
+<!-- docs@tether.io: node-version → reference/setup/environment#nodejs-support -->
+
+[node]: https://nodejs.org/
+<!-- docs@tether.io: external link — preserve URL -->
 
 [agent-core-readme]: ../../../backend/core/agent/README.md
-<!-- docs@tether.io: agent-core-readme → https://github.com/tetherto/mdk/blob/main/backend/core/agent/README.md -->
+<!-- docs@tether.io: agent-core-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/agent/README.md -->
 
 [agent-prereqs]: ../../../backend/core/agent/README.md#prerequisites
-<!-- docs@tether.io: agent-prereqs → https://github.com/tetherto/mdk/blob/main/backend/core/agent/README.md#prerequisites -->
+<!-- docs@tether.io: agent-prereqs → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/agent/README.md#prerequisites -->
 
 [connect-over-mcp]: connect-over-mcp.md
 <!-- docs@tether.io: connect-over-mcp → guides/agent/connect-over-mcp -->
@@ -278,7 +294,7 @@ seed) sticks around. Run `npm run stop:pm2`, then clear `examples/mvp-site/.site
 <!-- docs@tether.io: gateway-deployment → guides/agent/gateway-deployment -->
 
 [mvp-site-example]: ../../../examples/mvp-site/README.md
-<!-- docs@tether.io: mvp-site-example → https://github.com/tetherto/mdk/blob/main/examples/mvp-site/README.md -->
+<!-- docs@tether.io: mvp-site-example → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/README.md -->
 
 [qvac-config]: ../../../backend/core/agent/qvac-runtime/qvac.config.json
-<!-- docs@tether.io: qvac-config → https://github.com/tetherto/mdk/blob/main/backend/core/agent/qvac-runtime/qvac.config.json -->
+<!-- docs@tether.io: qvac-config → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/agent/qvac-runtime/qvac.config.json -->

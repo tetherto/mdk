@@ -2,14 +2,15 @@
 title: Install the CLI
 description: "[⏱️ ~3 min] Get `mdk` installed and verified from npm"
 docs@tether_slug: guides/cli/run-with-npm
-lastReviewedAt: "0.14.0"
+lastReviewedAt: "0.15.0"
 ---
 
 ## TL;DR
 
-- Operate the stack from your terminal
+> Run from any folder: `npm install -g` puts `mdk` in npm's global folder (`npm prefix -g`), not in a project. A source
+> checkout runs its install line from the clone's root, `mdk/`.
+
 - Install `mdk` on your PATH with `npm install -g @tetherto/mdk-cli`
-- Confirm it with `mdk --version`
 
 ## Overview
 
@@ -19,7 +20,7 @@ lastReviewedAt: "0.14.0"
 
 ## Prerequisites
 
-- [Node.js][node] >=24 (LTS)
+- [Node.js][node] [>=24][node-version]
 - npm 11 [(< 12)][npm-version]
 
 ## Install
@@ -43,7 +44,7 @@ npm install -g @tetherto/mdk-cli
 
 > [!TIP]
 > This installs the newest published release. To install a specific release, add its version after the package name, for
-> example `npm install -g @tetherto/mdk-cli@0.14.0`, and follow the docs for that release.
+> example `npm install -g @tetherto/mdk-cli@0.15.0`, and follow the docs for that release.
 >
 > `npx @tetherto/mdk-cli <command>` [runs a single command without installing anything globally][run-with-npx], which
 > suits CI and one-off scaffolding.
@@ -61,8 +62,17 @@ npm install && cd packages/cli && npm run build && npm link
 The last line runs from the repository root, `mdk/`. `npm install` there installs every workspace, which the CLI's
 sibling packages need, and the line can be run again from `mdk/` after a `git pull` or a tag checkout.
 
+A CLI built from source scaffolds from the checkout's own templates, so `mdk create app` and `mdk create dashboard`
+need the checkout's UI packages built. Build them once from `mdk/`:
+
+```bash
+npm run setup:ui && npm run build:ui
+```
+
+Without them, those commands skip the starter UI and print the same command.
+
 To pin a tagged release, pick a tag from [mdk tags][mdk-tags] and check it out before installing, for example
-`git checkout -b local/v0.14.0 v0.14.0`.
+`git checkout -b local/v0.15.0 v0.15.0`.
 
 </Step>
 
@@ -74,6 +84,8 @@ To pin a tagged release, pick a tag from [mdk tags][mdk-tags] and check it out b
 mdk --version
 ```
 
+It prints the installed version, for example `0.15.0`.
+
 </Step>
 
 <Step>
@@ -81,7 +93,8 @@ mdk --version
 ### Run project commands from your project
 
 Commands such as `mdk skill add` and `mdk onboard` write into your current directory, so run them from the app or UI
-project you are working in. Only `mdk --version` is global.
+project you are working in. `mdk --version`, `mdk version`, `mdk help` and `--help` read no project, so they work from
+any directory.
 
 </Step>
 
@@ -91,14 +104,13 @@ project you are working in. Only `mdk --version` is global.
 
 Commands grouped by purpose:
 
-| Group            | Commands                                                                                                  |
-| ---------------- | --------------------------------------------------------------------------------------------------------- |
-| Set up           | `mdk onboard`                                                                                             |
-| Build            | `mdk create worker\|app\|dashboard`, `mdk add app\|worker <source>`, `mdk validate app\|worker <name>`    |
-| Run              | `mdk run [target]`, `mdk status`                                                                          |
-| Auth             | `mdk rbac init\|apply\|show`, `mdk user`, `mdk serviceaccount`, `mdk login`, `mdk logout`, `mdk whoami`   |
-| Agent enablement | `mdk skill add`                                                                                           |
-| Meta             | `mdk version`                                                                                             |
+| Group  | Commands                                                                                                                         |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| Set up | `mdk onboard`                                                                                                                    |
+| Build  | `mdk create worker\|app\|dashboard`, `mdk add app\|worker <source>`, `mdk remove app <name>`, `mdk validate app\|worker [name]` |
+| Run    | `mdk run [target] [name]`, `mdk stop`, `mdk restart`, `mdk status`                                                               |
+| Auth   | `mdk rbac init\|apply\|show`, `mdk user`, `mdk serviceaccount`, `mdk login`, `mdk logout`, `mdk whoami`                          |
+| Other  | `mdk skill add`, `mdk version`, `mdk help`                                                                                       |
 
 The [CLI's command surface][cli-reference] documents the full flag reference.
 
@@ -110,7 +122,7 @@ npm install -g @tetherto/mdk-cli
 
 > [!TIP]
 > This replaces the installed CLI with the newest published release. To move to a specific release, install it by version,
-> for example `npm install -g @tetherto/mdk-cli@0.14.0`, and follow the docs for that release.
+> for example `npm install -g @tetherto/mdk-cli@0.15.0`, and follow the docs for that release.
 
 ### Update a source checkout
 
@@ -125,13 +137,13 @@ git pull
 npm install && npm --workspace packages/cli run build
 ```
 
-On a pinned tag, such as a `local/v0.13.1` branch, `git pull` fails with `There is no tracking information for the current
+On a pinned tag, such as a `local/v0.14.0` branch, `git pull` fails with `There is no tracking information for the current
 branch`, since a branch created from a tag tracks no remote branch. Fetch the tags and check out the new one instead, for
-example `v0.14.0`:
+example `v0.15.0`:
 
 ```bash
 git fetch --tags
-git checkout -b local/v0.14.0 v0.14.0
+git checkout -b local/v0.15.0 v0.15.0
 npm install && npm --workspace packages/cli run build
 ```
 
@@ -152,11 +164,8 @@ npm rm -g @tetherto/mdk-cli
 
 ## Links
 
-[node]: https://nodejs.org/
-<!-- docs@tether.io: external link — preserve URL -->
-
-[npm-version]: ../../reference/environment.md#why-npm-stays-below-12
-<!-- docs@tether.io: npm-version → reference/environment -->
+[npm-version]: ../../reference/setup/environment.md#why-npm-stays-below-12
+<!-- docs@tether.io: npm-version → reference/setup/environment -->
 
 [mdk-tags]: https://github.com/tetherto/mdk/tags
 <!-- docs@tether.io: external link — preserve URL -->
@@ -164,8 +173,8 @@ npm rm -g @tetherto/mdk-cli
 [agent-skills]: ../ui/agent-skills.md
 <!-- docs@tether.io: agent-skills → guides/ui/agent-skills -->
 
-[cli-reference]: ../../reference/tooling/cli.md
-<!-- docs@tether.io: cli-reference → reference/tooling/cli -->
+[cli-reference]: ../../reference/command-line/cli.md
+<!-- docs@tether.io: cli-reference → reference/command-line/cli -->
 
 [first-operator]: ../security/create-the-first-operator.md
 <!-- docs@tether.io: first-operator → guides/security/create-the-first-operator -->
@@ -178,3 +187,9 @@ npm rm -g @tetherto/mdk-cli
 
 [run-your-worker]: run-your-worker.md
 <!-- docs@tether.io: run-your-worker → guides/cli/run-your-worker -->
+
+[node]: https://nodejs.org/
+<!-- docs@tether.io: external link — preserve URL -->
+
+[node-version]: ../../reference/setup/environment.md#nodejs-support
+<!-- docs@tether.io: node-version → reference/setup/environment#nodejs-support -->

@@ -66,17 +66,16 @@ The settings column names runtime defaults; the last column identifies what an o
 | --- | --- | --- | --- | --- | --- |
 | Kernel `kernel-registry`, `ork-capabilities` | Worker identities, device to contract mappings | Number of Workers and devices | Rewritten only when a device list changes; `terminate()` deletes the entry | None | Nothing to tune |
 | Kernel `kernel-command-wal` | Every command's lifecycle and terminal result | Command volume | TTL pruning removes terminal keys from the current view on recovery and at most hourly while new commands arrive; it does not establish a disk bound | Manager configuration `kernel.commandResultTtlMs`, 24 h; not forwarded by the factories | Measure physical disk growth separately from the number of readable results |
-| Worker time logs, legacy surface (`thing-5m-<deviceId>`, `stat-<tf>`, `thing-alerts`, `thing-history-log`) | One snapshot per device per interval, per-timeframe stats, alerts, provisioning history | Devices multiplied by snapshot rate | Rotation requires an explicit length threshold; retention cleanup unlinks older segments | `logRotateMaxLength` unset (rotation off); `logKeepCount`, 3; `storeSnapItvMs`, 5 min | Explicitly configure rotation through the [Worker boot options][worker-retention] and measure retained disk usage |
+| Worker time logs, legacy surface (`thing-5m-<deviceId>`, `stat-<tf>`, `thing-alerts`, `thing-history-log`) | One snapshot per device per interval, per-timeframe stats, alerts, info history | Devices multiplied by snapshot rate | Rotation requires an explicit length threshold; retention cleanup unlinks older segments | `logRotateMaxLength` unset (rotation off); `logKeepCount`, 3; `storeSnapItvMs`, 5 min | Explicitly configure rotation through the [device kit services' `conf`][worker-retention] and measure retained disk usage |
 | Worker storage, `WorkerRuntimeV2` | Whatever the Worker Plugin persists | Plugin-defined | Plugin-defined | Plugin-defined | Read the Worker's own README |
 | Worker telemetry series, the Worker Runtime's collector (`WorkerRuntime` and `WorkerRuntimeV2`) | One `{ data, ts }` point per device per sweep, thinned to one point per rollup bucket | Devices multiplied by poll rate, until `rawMs`; then by rollup bucket, until `keepMs` | Points older than `rawMs` roll up, points older than `keepMs` are deleted, and the runtime reclaims the blocks they unlinked when it owns the store | `telemetryRetention.rawMs`, 24 h; `rollupIntervalMs`, 5 min; `keepMs`, 30 d; `telemetryArchive` off, all set in [the contract or `spec.workers[].config`][worker-telemetry] | Size `keepMs` against the disk the Worker has, and turn `telemetryArchive` on only where the NDJSON day files are shipped or pruned |
 | Worker seeds (`storeDir`) | The DHT and RPC seeds that fix the Worker's identity | Constant | Constant | None | Back up with the same care as a private key |
 | Gateway store (`<root>/http`) | Identity seeds | Constant | Constant; response caches are in memory | None | Nothing to tune |
 | App runtime store (`storeDir`) | The app's RPC and Kernel seeds under `identity/`, and whatever its controllers write to `data/` | One directory per app, plus app-defined data | App-defined | `createAppRuntime({ storeDir })`; `data/` reaches controllers as `config.dataDir` | Without a `storeDir` both keys are random per start and `config.dataDir` is `null` |
 
-The legacy rows describe the thing and adapter surface (`createWorkerInfra`), which some in-repo Workers use (for
-example, Antspace) and which is deprecated; a `WorkerRuntimeV2` Worker, for example the in-repo Avalon Worker, the external
-Antminer Worker or any new Worker, owns its own storage and its own retention. The [capacity template][capacity-template] is where
-measured growth per store goes.
+The legacy rows describe the deprecated store services surface: the `@tetherto/mdk-worker/kit` services a host injects into
+`WorkerRuntime`. No first-party Worker uses it. A `WorkerRuntimeV2` Worker, such as every in-repo Worker, the external Antminer
+Worker and every new Worker, owns its own storage and its own retention. The [capacity template][capacity-template] is where measured growth per store goes.
 
 ## Can you swap the backend?
 
@@ -122,31 +121,31 @@ with no cross-site consistency to reason about.
 <!-- docs@tether.io: scalability → concepts/scalability -->
 
 [worker-health]: control-plane.md#worker-health-is-not-device-liveness
-<!-- docs@tether.io: worker-health → https://github.com/tetherto/mdk/blob/main/docs/concepts/control-plane.md#worker-health-is-not-device-liveness -->
+<!-- docs@tether.io: worker-health → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/control-plane.md#worker-health-is-not-device-liveness -->
 
 [capacity-template]: ../guides/deployment/capacity-metrics-template.md#storage-breakdown
 <!-- docs@tether.io: capacity-template → guides/deployment/capacity-metrics-template#storage-breakdown -->
 
-[worker-retention]: ../../backend/core/mdk/README.md#start-a-worker
-<!-- docs@tether.io: worker-retention → https://github.com/tetherto/mdk/blob/main/backend/core/mdk/README.md#start-a-worker -->
+[worker-retention]: ../../backend/core/mdk-worker/README.md#device-kit-tethertomdk-workerkit
+<!-- docs@tether.io: worker-retention → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#device-kit-tethertomdk-workerkit -->
 
 [kernel-storage]: ../../backend/core/kernel/README.md#storage
-<!-- docs@tether.io: kernel-storage → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md#storage -->
+<!-- docs@tether.io: kernel-storage → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#storage -->
 
 [worker-telemetry]: ../../backend/core/mdk-worker/README.md#telemetry-collector
-<!-- docs@tether.io: worker-telemetry → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/README.md#telemetry-collector -->
+<!-- docs@tether.io: worker-telemetry → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#telemetry-collector -->
 
 [worker-archive]: ../../backend/core/mdk-worker/README.md#archive
-<!-- docs@tether.io: worker-archive → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/README.md#archive -->
+<!-- docs@tether.io: worker-archive → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#archive -->
 
 [mdk-client]: ../../backend/core/client/README.md
-<!-- docs@tether.io: mdk-client → https://github.com/tetherto/mdk/blob/main/backend/core/client/README.md -->
+<!-- docs@tether.io: mdk-client → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md -->
 
 [fleet-reads]: ../../backend/core/client/README.md#client-methods
-<!-- docs@tether.io: fleet-reads → https://github.com/tetherto/mdk/blob/main/backend/core/client/README.md#client-methods -->
+<!-- docs@tether.io: fleet-reads → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md#client-methods -->
 
 [fleet-reads-concept]: control-plane.md#fleet-reads
-<!-- docs@tether.io: fleet-reads-concept → https://github.com/tetherto/mdk/blob/main/docs/concepts/control-plane.md#fleet-reads -->
+<!-- docs@tether.io: fleet-reads-concept → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/control-plane.md#fleet-reads -->
 
 [gateway-apps]: ../guides/gateway/apps.md
 <!-- docs@tether.io: gateway-apps → guides/gateway/apps -->

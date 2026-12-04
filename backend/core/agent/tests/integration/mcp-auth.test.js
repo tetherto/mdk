@@ -106,7 +106,7 @@ function serviceAccount (t) {
 
 test('without auth, a server that checks agents refuses the connection', async (t) => {
   const mcp = await serveMcp(t, new Set())
-  await t.exception(connectMcp(mcp.url), /answered 401: set mcp.credential to the agent's service account/)
+  await t.exception(connectMcp(mcp.url), /answered 401:.*set mcp.credential to the agent's service account/)
   t.ok(mcp.seen.every(({ token }) => token === null), 'no Authorization header was sent')
 })
 

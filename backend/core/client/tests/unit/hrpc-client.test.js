@@ -4,8 +4,7 @@ const test = require('brittle')
 const crypto = require('crypto')
 const DHT = require('hyperdht')
 const createTestnet = require('hyperdht/testnet')
-const { HRPCListener } = require('../../../kernel/lib/transport/hrpc-listener')
-const { createTestAuth } = require('../../../kernel/lib/testing')
+const { HRPCListener, createTestAuth } = require('@tetherto/mdk-kernel/testing')
 const { createAssertion } = require('@tetherto/mdk-identity')
 const {
   createRawMdkClient: rawMdkClient,
@@ -74,8 +73,8 @@ async function authedListener (t, opts) {
   credential = auth.credential
   lastAuth = auth
   const { allowAll, ...rest } = opts
-  const whitelist = allowAll ? [CLIENT_KP.publicKey.toString('hex')] : rest.whitelist
-  return new HRPCListener({ ...rest, bootstrap, dhtHost: LOOPBACK, whitelist, identity: auth.identity, authorizer: auth.authorizer })
+  const allowlist = allowAll ? [CLIENT_KP.publicKey.toString('hex')] : rest.allowlist
+  return new HRPCListener({ ...rest, bootstrap, dhtHost: LOOPBACK, allowlist, identity: auth.identity, authorizer: auth.authorizer })
 }
 
 async function startListener (t) {
@@ -94,7 +93,7 @@ test('hrpc client - createRawMdkClient over HRPC exposes the full method surface
 
   for (const m of [
     'connect', 'close', 'listWorkers', 'getCapabilities', 'pullTelemetry', 'pullState',
-    'sendCommand', 'terminateWorker', 'pushAction', 'pushActionsBatch', 'getAction',
+    'sendCommand', 'sendCommandBatch', 'getCommandStatusBatch', 'terminateWorker', 'pushAction', 'pushActionsBatch', 'getAction',
     'getActionsBatch', 'queryActions', 'voteAction', 'cancelActionsBatch'
   ]) {
     t.is(typeof client[m], 'function', `has ${m}()`)
@@ -202,7 +201,7 @@ test('hrpc client - removed ipc option no longer selects a transport', (t) => {
 test('hrpc client - kernelKeyPair pins the caller key the Kernel allowlist sees', async (t) => {
   const keyPair = DHT.keyPair(crypto.randomBytes(32))
   const callerKey = keyPair.publicKey.toString('hex')
-  const listener = await authedListener(t, { ...createMockModules(), whitelist: [callerKey] })
+  const listener = await authedListener(t, { ...createMockModules(), allowlist: [callerKey] })
   const { publicKey } = await listener.start()
   t.teardown(() => listener.stop())
 

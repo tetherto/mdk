@@ -23,7 +23,7 @@ A set of components for displaying paginated incident and activity log lists ins
 | Prop | Status | Type / Options | Default | Description |
 |------|--------|----------------|---------|-------------|
 | `data` | Required | `LogData` | - | - |
-| `onLogClicked` | Optional | `((uuid: string) => void)` | - | - |
+| `onLogClicked` | Optional | `(uuid: string) => void` | - | - |
 
 ### `LogRow` props
 
@@ -31,7 +31,7 @@ A set of components for displaying paginated incident and activity log lists ins
 |------|--------|----------------|---------|-------------|
 | `log` | Required | `LogData` | - | Log entry data |
 | `type` | Required | `string` | - | Log type (controls dot appearance) |
-| `onLogClicked` | Optional | `((uuid: string) => void)` | - | Click handler |
+| `onLogClicked` | Optional | `(uuid: string) => void` | - | Click handler |
 | `style` | Optional | `React.CSSProperties` | - | Inline style for the row container |
 
 ### `LogsCard` props

@@ -1,14 +1,11 @@
-import { cn, formatValueUnit } from '@primitives'
+import { cn, formatValueUnit, hasContent } from '@primitives'
 import type { ReactNode } from 'react'
 import './single-stat-card.scss'
 
 const LONG_VALUE_THRESHOLD = 6 // chars
 
-// Whether an optional slot (caption, tag, detail) has anything to show: null,
-// undefined, false and '' all leave it out.
-const hasContent = (node: ReactNode): boolean => node != null && node !== false && node !== ''
-
-export type SingleStatCardVariant = 'primary' | 'secondary' | 'tertiary' | 'highlighted' | 'compact'
+export type SingleStatCardVariant =
+  'primary' | 'secondary' | 'tertiary' | 'highlighted' | 'compact' | 'flat'
 
 type SingleStatCardProps = {
   /** Stat name/label */
@@ -45,7 +42,8 @@ type SingleStatCardProps = {
   superflash?: boolean
   /**
    * Card variant. `compact` is a centred name-over-value tile in muted text, for
-   * dense grids of secondary metrics
+   * dense grids of secondary metrics. `flat` is a raised tile with no border: the name over its
+   * caption, a larger value with a quiet tag, and the detail lines under it, for a row of KPIs
    * @default "primary"
    */
   variant?: SingleStatCardVariant
@@ -125,7 +123,7 @@ export const SingleStatCard = ({
       // oxlint-disable-next-line react/forbid-dom-props -- consumer-supplied color, passed as a custom property
       style={color === 'inherit' ? undefined : ({ '--stat-color': color } as React.CSSProperties)}
     >
-      {variant === 'primary' || variant === 'compact' ? (
+      {variant === 'primary' || variant === 'compact' || variant === 'flat' ? (
         textContent
       ) : (
         <div className="mdk-single-stat-card__text">{textContent}</div>

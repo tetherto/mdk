@@ -2,6 +2,8 @@
 $_prefix: mdk-table;
 // Keep in step with SORT_ICON_SIZE in data-table-header.tsx.
 $sort-icon-size: 24px;
+// Ant Design's line-height ratio (22px at 14px), which the reference app's tables use.
+$cell-line-height: 1.5715;
 
 .#{$_prefix} {
   margin: 10px 0;
@@ -42,29 +44,59 @@ $sort-icon-size: 24px;
   }
 
   &__content-section {
-    overflow-x: scroll;
+    // `auto`, not `scroll`: a table that fits shows no scrollbar at all.
+    overflow-x: auto;
     border: 1px solid var(--mdk-table-border);
+    background-color: var(--mdk-table-bg);
 
-    &::-webkit-scrollbar {
-      width: 4px;
-      height: 4px;
+    // The scrollbar keeps its 4px so the table never changes height, but its
+    // thumb is only drawn while the pointer is over the table or focus is in it.
+    // Engines with the WebKit scrollbar pseudo-elements ignore them once
+    // `scrollbar-color` or `scrollbar-width` is set. `scrollbar-color`
+    // inherits, and an app-wide rule can set either one on this element, so
+    // reset both first.
+    @supports selector(::-webkit-scrollbar) {
+      scrollbar-color: auto;
+      scrollbar-width: auto;
+
+      &::-webkit-scrollbar {
+        width: 4px;
+        height: 4px;
+        background-color: transparent;
+      }
+
+      &::-webkit-scrollbar-corner {
+        display: none;
+      }
+
+      &::-webkit-scrollbar-track {
+        background: transparent;
+      }
+
+      &::-webkit-scrollbar-thumb {
+        background-color: transparent;
+        border-radius: 0;
+      }
+
+      &:hover::-webkit-scrollbar-thumb,
+      &:focus-within::-webkit-scrollbar-thumb {
+        background-color: var(--mdk-table-scrollbar-thumb);
+      }
+
+      &::-webkit-scrollbar-thumb:hover {
+        background-color: var(--mdk-table-scrollbar-thumb-hover);
+      }
     }
 
-    &::-webkit-scrollbar-corner {
-      display: none;
-    }
+    // Engines without them (Firefox).
+    @supports not selector(::-webkit-scrollbar) {
+      scrollbar-width: thin;
+      scrollbar-color: transparent transparent;
 
-    &::-webkit-scrollbar-track {
-      background: transparent;
-    }
-
-    &::-webkit-scrollbar-thumb {
-      background-color: var(--mdk-color-primary);
-      border-radius: 0;
-    }
-
-    &::-webkit-scrollbar-thumb:hover {
-      background-color: var(--mdk-color-primary-hover);
+      &:hover,
+      &:focus-within {
+        scrollbar-color: var(--mdk-table-scrollbar-thumb) transparent;
+      }
     }
 
     &--empty {
@@ -121,7 +153,7 @@ $sort-icon-size: 24px;
       }
 
       thead tr {
-        border-bottom: 1px solid var(--mdk-table-border);
+        border-bottom: 1px solid var(--mdk-table-row-border);
 
         th {
           padding: 10px 16px;
@@ -129,7 +161,8 @@ $sort-icon-size: 24px;
           background-color: var(--mdk-table-header-bg);
           border-spacing: 0;
           font-size: 12px;
-          height: 50px;
+          font-weight: 600;
+          line-height: $cell-line-height;
 
           position: sticky;
           top: 0;
@@ -181,6 +214,8 @@ $sort-icon-size: 24px;
 
       tbody {
         .#{$_prefix}__body-row {
+          transition: background-color 0.2s;
+
           &:hover {
             background-color: var(--mdk-table-body-hover-bg);
           }
@@ -204,9 +239,11 @@ $sort-icon-size: 24px;
           td {
             padding: 16px;
             margin: 0;
-            color: var(--mdk-color-white);
+            color: var(--mdk-table-cell-text);
             border-spacing: 0;
-            font-size: 12px;
+            font-size: 14px;
+            font-weight: 400;
+            line-height: $cell-line-height;
             border-bottom: 1px solid var(--mdk-table-row-border);
 
             &.mdk-table__cell--align-center {
@@ -227,6 +264,7 @@ $sort-icon-size: 24px;
   }
 
   &__pagination-section {
-    padding-top: 10px;
+    margin-top: 16px;
+    padding: 12px 0;
   }
 }

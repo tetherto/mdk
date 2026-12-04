@@ -34,7 +34,9 @@
   }
 }
 
-@layer app {
+/* App-wide scrollbars. In `base`, not `app`, so a devkit component that styles
+ * its own scrollbar (e.g. the data table, in the `mdk` layer) still wins. */
+@layer base {
   ::-webkit-scrollbar {
     background-color: transparent;
     width: 4px;

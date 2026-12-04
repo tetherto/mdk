@@ -1,0 +1,30 @@
+.mdk-power-command-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+
+  // A disabled Radix trigger sets `pointer-events: none`, so the cursor it
+  // declares never applies — the pointer lands on this wrapper instead. Without
+  // a rule here the operator gets the default arrow and no sign that the
+  // control is off until they click it and nothing happens.
+  &--disabled {
+    cursor: not-allowed;
+  }
+
+  // Nothing to lay out in two columns: the unsupported state is one line of
+  // text, which the control grid would otherwise squeeze into half the width.
+  &--unsupported {
+    display: block;
+  }
+
+  // The reason the controls are off, for assistive tech. `title` on the
+  // wrapper covers the mouse; this covers everyone else.
+  &__hint {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}

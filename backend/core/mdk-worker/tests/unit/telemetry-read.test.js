@@ -114,3 +114,47 @@ test('read - a rolled-up point carries n, a raw point does not', async (t) => {
   const rolledOnly = fakeStore({ a: [{ ts: 0, data: { v: 1 }, n: 5 }] })
   t.alike((await snapshot(rolledOnly, ['a'], {})).devices.a, { ts: 0, n: 5, metrics: { v: { value: 1 } } })
 })
+
+test('read - a range is refused, not truncated, beyond the per-device point cap', async (t) => {
+  const { MAX_RANGE_POINTS_PER_DEVICE } = require('../../lib/telemetry')
+  const asked = []
+  const store = {
+    async latest () { return null },
+    async range (deviceId, from, to, limit) {
+      asked.push(limit)
+      return Array.from({ length: limit }, (_, i) => ({ ts: i, data: { power: i } }))
+    }
+  }
+  const res = await snapshot(store, ['a'], { from: 0 })
+  t.ok(res.error.startsWith('ERR_RANGE_TOO_LARGE: device a'), res.error)
+  t.alike(asked, [MAX_RANGE_POINTS_PER_DEVICE + 1], 'the store read is bounded, not the whole span')
+})
+
+test('read - a fleet-wide range is refused beyond the total point cap', async (t) => {
+  const { MAX_RANGE_POINTS_TOTAL, MAX_RANGE_POINTS_PER_DEVICE } = require('../../lib/telemetry')
+  const perDevice = MAX_RANGE_POINTS_PER_DEVICE
+  const devices = Array.from({ length: Math.ceil(MAX_RANGE_POINTS_TOTAL / perDevice) + 1 }, (_, i) => `d${i}`)
+  const store = {
+    async latest () { return null },
+    async range () { return Array.from({ length: perDevice }, (_, i) => ({ ts: i, data: { power: i } })) }
+  }
+  const res = await snapshot(store, devices, { from: 0 })
+  t.ok(res.error.startsWith('ERR_RANGE_TOO_LARGE: more than'), res.error)
+
+  // A granularity keeps the same fleet within bounds.
+  const sampled = await snapshot(store, devices, { from: 0, to: perDevice, granularity: perDevice })
+  t.absent(sampled.error)
+})
+
+test('read - the real store honors a range limit', async (t) => {
+  const fs = require('fs')
+  const os = require('os')
+  const path = require('path')
+  const { openTelemetryStore } = require('../../lib/telemetry')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mdk-worker-range-limit-'))
+  const store = await openTelemetryStore({ storeDir: dir })
+  t.teardown(async () => { await store.close(); fs.rmSync(dir, { recursive: true, force: true }) })
+  for (let i = 0; i < 5; i++) await store.put('a', i * 1000, { power: i })
+  t.is((await store.range('a', 0, 10000)).length, 5)
+  t.is((await store.range('a', 0, 10000, 2)).length, 2)
+})

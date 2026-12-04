@@ -251,6 +251,9 @@ Overwrite [`CHANGELOG.md`](../../CHANGELOG.md) for `NEW_VERSION`, following the 
 - Omit any section that has no entries (the existing files do).
 - Use concrete paths, tables, and dependency lists as the existing entries do.
 - Keep the trailing archive blockquote.
+- Mark changes that ship without their docs. Run `npm run release:docs-queue -- <NEW_VERSION> --ref <TARGET>`: for each item labelled
+  `docs-deferred`, end the bullet describing that change with "Docs follow in the next release." Describe the change as usual;
+  never cite the PR, per the rules above.
 
 ## Step 5 — Verify and hand off
 

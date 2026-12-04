@@ -64,6 +64,36 @@ export const SingleStatCardDemo = (): ReactElement => {
         </div>
       </DemoBlock>
 
+      <DemoBlock
+        title="Flat"
+        description="A raised tile with no border, for a row of KPIs: the caption under the name, a quiet tag, detail lines under the value"
+      >
+        <div className="single-stat-card-demo__grid">
+          <SingleStatCard
+            name="Hash cost"
+            caption="per PH/s/day"
+            value={16.39}
+            unit={CURRENCY.USD}
+            tag="estimated"
+            detail={
+              <>
+                <span>From 12 payouts</span>
+                <span>Energy at $57.20/MWh</span>
+              </>
+            }
+            variant="flat"
+          />
+          <SingleStatCard
+            name="Revenue"
+            caption="this period"
+            value={4.2}
+            unit="BTC"
+            variant="flat"
+          />
+          <SingleStatCard name="Uptime" value={99.8} unit={UNITS.PERCENT} variant="flat" />
+        </div>
+      </DemoBlock>
+
       <div className="single-stat-card-demo__examples">
         <div className="single-stat-card-demo__section">
           <h3>Primary Variant</h3>

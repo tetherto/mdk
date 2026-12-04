@@ -32,6 +32,10 @@ const FIXTURES: Record<string, string> = {
   'panel without id': `export default { ...${ok}, panels: [{ slot: 'home', component: () => null }] }`,
   'duplicate panel ids': `export default { ...${ok}, panels: [{ id: 'a', slot: 'home', component: () => null }, { id: 'a', slot: 'home', component: () => null }] }`,
   'panel without slot': `export default { ...${ok}, panels: [{ id: 'a', component: () => null }] }`,
+  'app icon a component': `export default { ...${ok}, icon: () => null }`,
+  'app icon not a component': `export default { ...${ok}, icon: '/app-ui/demo/icon.svg' }`,
+  'app header a component': `export default { ...${ok}, header: () => null }`,
+  'app header not a component': `export default { ...${ok}, header: '<div>stats</div>' }`,
   'panel component not a component': `export default { ...${ok}, panels: [{ id: 'a', slot: 'home', component: 'x' }] }`,
 };
 

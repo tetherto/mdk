@@ -380,7 +380,7 @@ if (yamlText && manifest && !manifest.__error) {
     } catch (err) {
       status = err.status
       out = err.stdout
-      if (status === 2) notes.push(`derive-permissions --check could not run: ${String(err.stderr || '').trim().split('\n')[0]} (an app checked out alone needs \`npm install --no-save yaml\`).`)
+      if (status === 2) notes.push(`derive-permissions --check could not run: ${String(err.stderr || '').trim().split('\n')[0]} (run the scan with the MDK site as working directory so the site's \`yaml\` is used, or record the check as not run; never install packages inside the app under review).`)
     }
     if (out && status !== 2) {
       try {

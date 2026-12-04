@@ -11,6 +11,7 @@ A layout wrapper for charts that provides a title/header row, interactive legend
 | `className` | Optional | `string` | - | Additional class for the root element |
 | `empty` | Optional | `boolean` | - | Hides the chart and shows `emptyMessage` |
 | `emptyMessage` | Optional | `React.ReactNode` | `"No data available"` | Message shown when `empty` is true: a string, or any element (an `EmptyState`, say) |
+| `error` | Optional | `React.ReactNode` | - | Hides the chart and says why it could not load: a string shows as an `ErrorCard` titled "Could not load", any other element as it is. Loading wins over it, and it wins over `empty` |
 | `footer` | Optional | `React.ReactNode` | - | Custom footer content rendered below the chart |
 | `footerClassName` | Optional | `string` | - | Additional class for the footer area |
 | `header` | Optional | `React.ReactNode` | - | Replaces the default `title` heading with a custom element |
@@ -20,7 +21,7 @@ A layout wrapper for charts that provides a title/header row, interactive legend
 | `loader` | Optional | `React.ReactNode` | - | Replaces the default `<Loader>` in the loading overlay |
 | `loading` | Optional | `boolean` | - | Shows a centered `<Loader>` overlay |
 | `minMaxAvg` | Optional | `Partial<{ min: string; max: string; avg: string }>` | - | Built-in footer showing Min / Avg / Max values |
-| `onToggleDataset` | Optional | `((index: number) => void)` | - | Fired when a legend item is clicked |
+| `onToggleDataset` | Optional | `(index: number) => void` | - | Fired when a legend item is clicked |
 | `rangeSelector` | Optional | `RangeSelectorProps` | - | Radio-card time-range selector |
 | `timeRange` | Optional | `string` | - | Time range label shown in the footer |
 | `title` | Optional | `string` | - | Chart heading (renders as `<h3>` unless `header` is provided) |
@@ -40,6 +41,7 @@ A layout wrapper for charts that provides a title/header row, interactive legend
 |------|--------|----------------|---------|-------------|
 | `value` | Required | `string \| number` | - | The primary value to display |
 | `className` | Optional | `string` | - | Additional class |
+| `label` | Optional | `string` | - | Names the value, shown small above it, e.g. "Average" |
 | `style` | Optional | `React.CSSProperties` | - | Inline style |
 | `unit` | Optional | `string` | - | Unit suffix |
 
@@ -76,3 +78,7 @@ import { ChartContainer, BarChart } from "@tetherto/mdk-react-devkit"
 ## Notes
 
 - `minMaxAvg` and `timeRange` are only rendered when the chart is not loading or empty
+- `error` replaces the chart with why it could not load: pass the `message` of an error `QueryView`. Loading wins over
+  it, and it wins over `empty`.
+- `highlightedValue.label` names the value above it, e.g. "Average".
+- When the title and the header controls don't fit on one line, the controls drop under the title.

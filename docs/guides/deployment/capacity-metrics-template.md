@@ -236,6 +236,8 @@ Set site-wide defaults, then mark each profile green / amber / red.
 | --- | --- | --- | --- | --- |
 | Telemetry freshness (cycle ≤ interval) | headroom `< 0.7` | `0.7–1.0` | `≥ 1.0` | `_` |
 | Action e2e p99 | `≤ _` ms | `≤ _` ms | above amber | `_` |
+| Fleet-wide action (every device executed, slowest run) | `≤ _` ms | `≤ _` ms | above amber, or any device not executed | `_` |
+| Action accept capacity (highest sustainable submit rate) | `≥ _` /s | `≥ _` /s | below amber | `_` |
 | Steady-state CPU (host or busiest process) | `≤ _` % | `≤ _` % | above amber | `_` |
 | Rejected + timed-out under sustained load | `0` | `< _` | otherwise | `_` |
 | RSS slope over 24 h soak | flat / `_` MiB/h | `_` | clear leak | `_` |
@@ -282,7 +284,9 @@ Use the same checklist for every profile so results stay comparable.
 6. Measure device-only baseline response times; derive MDK overhead
 7. Measure full telemetry cycle time vs configured interval (headroom)
 8. Drive a defined read load; record read-path latencies and sustained reads/s
-9. Drive a defined action load (single and batch); record submit, exec, e2e, actions/s, queue depth, rejects/timeouts
+9. Drive the site's write path: routine commands at a realistic rate, followed to execution (submit, exec, e2e); one command to
+   every device at once, individually and in batches (time until every device has executed it); and the accept capacity, ramping
+   the submit rate until the accept p99 or rejects say it is no longer sustainable (actions/s, queue depth, rejects/timeouts)
 10. Induce or wait for alerts; record Kernel and Gateway visibility latencies (alert generation itself is Worker-internal and not independently observable)
 11. Run failure drills (Worker restart, Kernel READY, unreachable-device impact — measured live plus the analytical hung-device worst case) for the profile set
 12. Compute storage growth per Worker store from the soak (size at start vs. now, divided by elapsed time); label 6/12-month projections **indicative**

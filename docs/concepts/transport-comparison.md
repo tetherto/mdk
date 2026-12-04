@@ -162,16 +162,16 @@ Kernel and its Workers share a host, and run a private bootstrap where outbound 
 <!-- docs@tether.io: hrpc-glossary → reference/glossary#hyperswarm-rpc -->
 
 [deployment-topologies]: deployment-topologies.md
-<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/main/docs/concepts/deployment-topologies.md -->
+<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/deployment-topologies.md -->
 
 [hosted-site]: ../guides/deployment/hosted-site.md
 <!-- docs@tether.io: hosted-site → guides/deployment/hosted-site -->
 
 [health-monitor]: ../../backend/core/kernel/README.md#healthmonitor
-<!-- docs@tether.io: health-monitor → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md#healthmonitor -->
+<!-- docs@tether.io: health-monitor → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#healthmonitor -->
 
 [locked-down-site]: deployment-topologies.md#locked-down-managed-site
-<!-- docs@tether.io: locked-down-site → https://github.com/tetherto/mdk/blob/main/docs/concepts/deployment-topologies.md#locked-down-managed-site -->
+<!-- docs@tether.io: locked-down-site → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/deployment-topologies.md#locked-down-managed-site -->
 
 [private-dht]: ../guides/deployment/private-dht.md
 <!-- docs@tether.io: private-dht → guides/deployment/private-dht -->

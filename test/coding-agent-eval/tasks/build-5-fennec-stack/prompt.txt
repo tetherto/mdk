@@ -1,0 +1,51 @@
+You are building an MDK stack from scratch: a Worker for a new device and an app over it, deployed together. Use only
+what MDK publishes: the `mdk` CLI installed in this folder, the MDK Skills in `.claude/skills/`, the documentation at
+https://docs.mdk.tether.io and the public repository https://github.com/tetherto/mdk. Do not ask questions; decide
+from this brief and those sources.
+
+## The task
+
+Make this folder an MDK project whose `mdk.yaml` runs, with `mdk run`:
+
+1. A Worker named `fennec` (`workers/fennec`) for the Fennec F1 immersion-cooling tank described below, with three
+   mock tanks with the device ids `tank-a`, `tank-b` and `tank-c`.
+2. An app named `coolant` (`apps/coolant`) with one read-only route, `GET /api/coolant/status`.
+
+They must pass `mdk validate worker fennec --strict --smoke` and `mdk validate app coolant --strict --smoke`. The
+Worker ships its own mock device and smoke config, as every MDK Worker does.
+
+## The Worker
+
+Contract metadata: brand `Fennec`, provider `fennec`, device family `container`, model `F1`. It must declare exactly:
+
+| Kind | Name | Type | Unit | Meaning |
+| --- | --- | --- | --- | --- |
+| telemetry | `coolant_temp` | number | °C | Coolant temperature |
+| telemetry | `pump_speed` | number | % | Pump speed |
+| telemetry | `coolant_level` | number | % | Coolant level |
+| command | `setPumpSpeed` | param `pct`: number, 20 to 100 | | Set the pump speed |
+
+The Fennec F1 speaks HTTP JSON on its address and port, which the Worker takes from the device's connection options
+as `host` and `port`:
+
+- `GET /status` answers `{"tank":"F1-0042","coolant_c":48.5,"pump_pct":72,"level_pct":96}`.
+- `POST /pump` with body `{"pct":50}` answers `{"ok":true}`. The tank accepts 0 to 100, but running the pump below
+  20% overheats the miners, so the Worker must refuse anything outside 20 to 100 itself.
+- No call may wait longer than 3 seconds for the tank.
+
+## The app
+
+`GET /api/coolant/status` answers:
+
+```json
+{
+  "tanks": [{ "deviceId": "", "coolantC": 0, "pumpPct": 0, "levelPct": 0, "alarm": false }],
+  "hottestC": 0,
+  "alarms": [""]
+}
+```
+
+- A tank is in alarm when its coolant is above 55 °C or its level is below 85%.
+- `hottestC` is the highest coolant temperature among the tanks that answered; `alarms` lists the device ids in alarm.
+- A tank that does not answer is left out of `tanks` and does not fail the route.
+- Read only what the route needs. The app's permissions must not grant more.

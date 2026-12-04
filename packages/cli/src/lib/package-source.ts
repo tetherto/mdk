@@ -1,3 +1,4 @@
+import type { PackageKind } from './add-package.js';
 import { INSTALL_SPEC_RE } from './npm.js';
 import { isLocalPackagePath } from './spec.js';
 
@@ -15,10 +16,24 @@ export interface PackageSource {
 }
 
 // The owner starts with a letter or digit, so `../x` is never read as a repo;
-// a ref is a branch, tag or SHA (`/` allowed for `release/1.x`).
-const GITHUB_URL = /^(?:git\+)?https:\/\/github\.com\/([A-Za-z0-9][\w.-]*)\/([\w.-]+?)(?:\.git)?(?:#([\w./-]+))?$/;
-const GITHUB_SHORTHAND = /^(?:github:)?([A-Za-z0-9][\w.-]*)\/([\w.-]+?)(?:\.git)?(?:#([\w./-]+))?$/;
+// a ref is a branch, tag or SHA (`/` allowed for `release/1.x`), and never
+// starts with `-`, so it cannot be read as an option by whatever git or npm
+// command it reaches.
+const GITHUB_URL = /^(?:git\+)?https:\/\/github\.com\/([A-Za-z0-9][\w.-]*)\/([\w.-]+?)(?:\.git)?(?:#((?!-)[\w./-]+))?$/;
+const GITHUB_SHORTHAND = /^(?:github:)?([A-Za-z0-9][\w.-]*)\/([\w.-]+?)(?:\.git)?(?:#((?!-)[\w./-]+))?$/;
 const NPM_NAME = /^[a-z0-9][a-z0-9._~-]*$/;
+// npm installs a spec as a local file, even with no `./`, when its unscoped name or its
+// version ends in one of these (npm-package-arg's `isFileType`).
+const TARBALL = /\.(?:tgz|tar\.gz|tar)$/i;
+
+function pathError(raw: string, kind: PackageKind): Error {
+  // A Worker on disk has its own flag; the mdk.yaml path hint only fits apps.
+  const onDisk =
+    kind === 'worker'
+      ? 'declare it with `mdk add worker --path <dir>` (the package directory; unpack a tarball first).'
+      : 'reference it by path in mdk.yaml (`package: ./apps/<name>`), or scaffold one with `mdk create`.';
+  return new Error(`"${raw}" is a path. \`mdk add\` installs from npm or GitHub; for a package on disk, ${onDisk}`);
+}
 
 function github(owner: string, repo: string, ref?: string): PackageSource {
   return { kind: 'github', installSpec: `github:${owner}/${repo}${ref ? `#${ref}` : ''}` };
@@ -33,15 +48,14 @@ function github(owner: string, repo: string, ref?: string): PackageSource {
  *
  * `owner/repo` is read as GitHub, as npm itself does; an unscoped npm package with a
  * subpath is therefore ambiguous and has to be written `pkg@latest/sub`.
+ *
+ * @param kind Only picks which on-disk hint the error for a path or tarball carries.
  */
-export function parseSource(raw: string): PackageSource {
+export function parseSource(raw: string, kind: PackageKind): PackageSource {
   const source = raw.trim();
   if (!source) throw new Error('Give a package source: an npm package or a GitHub repo (owner/repo).');
   if (isLocalPackagePath(source) || source.startsWith('file:') || source.startsWith('~')) {
-    throw new Error(
-      `"${raw}" is a path. \`mdk add\` installs from npm or GitHub; for a package on disk, ` +
-        'reference it by path in mdk.yaml (`package: ./apps/<name>`), or scaffold one with `mdk create`.',
-    );
+    throw pathError(raw, kind);
   }
 
   const url = GITHUB_URL.exec(source);
@@ -73,6 +87,9 @@ export function parseSource(raw: string): PackageSource {
   const range = at === -1 ? '' : last.slice(at);
   const bareHead = [...head.slice(0, -1), bareLast];
   const packageName = bareHead.join('/');
+  // Checked on the name and version npm receives, so a subpath (`x.tgz/apps/ops`) cannot hide it.
+  if ((nameSegments === 1 && TARBALL.test(packageName)) || TARBALL.test(range)) throw pathError(raw, kind);
+  const installSpec = `${packageName}${range}`;
   const nameOnly = bareHead[bareHead.length - 1]!;
   if (!NPM_NAME.test(nameOnly) || (nameSegments === 2 && !/^@[a-z0-9][a-z0-9._~-]*$/.test(bareHead[0]!))) {
     throw new Error(`"${raw}" is not a valid npm package name.`);
@@ -82,13 +99,13 @@ export function parseSource(raw: string): PackageSource {
     throw new Error(`"${raw}" is not a valid package subpath (directory names only, no "..").`);
   }
 
-  if (range && !INSTALL_SPEC_RE.test(`${packageName}${range}`)) {
+  if (range && !INSTALL_SPEC_RE.test(installSpec)) {
     throw new Error(`"${raw}" has a version npm install cannot take as one argument (no spaces; use e.g. ^1.2.0).`);
   }
 
   return {
     kind: 'npm',
-    installSpec: `${packageName}${range}`,
+    installSpec,
     packageName,
     ...(subpath ? { subpath } : {}),
   };

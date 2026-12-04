@@ -1,5 +1,5 @@
 # The app manifest `mdk run` reads; `plugin/mdk-plugin.json` holds the route table.
-id: __MANIFEST_ID__
+id: __APP_ID__
 version: 0.1.0
 displayName: "__PLUGIN_NAME__"
 # The Kernel access the app's own service account needs (required; [] for none).

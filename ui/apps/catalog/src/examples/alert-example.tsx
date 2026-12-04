@@ -1,5 +1,7 @@
-import { CoreAlert as Alert, Button } from '@tetherto/mdk-react-devkit/primitives'
+import { CoreAlert as Alert, Button, LiveIcon } from '@tetherto/mdk-react-devkit/primitives'
 import type { ReactElement } from 'react'
+
+import { DemoBlock } from '../components/demo-block'
 
 export const AlertExample = (): ReactElement => {
   return (
@@ -14,6 +16,7 @@ export const AlertExample = (): ReactElement => {
             <Alert type="info" title="Info Text" />
             <Alert type="warning" title="Warning Text" />
             <Alert type="error" title="Error Text" />
+            <Alert type="accent" title="Accent Text" />
           </div>
         </section>
 
@@ -125,6 +128,22 @@ export const AlertExample = (): ReactElement => {
             />
           </div>
         </section>
+
+        {/* Accent, with a larger icon */}
+        <DemoBlock title="Accent, with a larger icon">
+          <div className="demo-section__alerts--content">
+            <Alert
+              type="accent"
+              role="status"
+              title="Data Update Feed"
+              description="Data as of 14:32 today. Refresh to sample the fleet again."
+              showIcon
+              icon={<LiveIcon />}
+              iconSize={26}
+              action={<Button variant="tertiary">Refresh</Button>}
+            />
+          </div>
+        </DemoBlock>
 
         {/* Live region */}
         <section>

@@ -189,25 +189,47 @@ const formatType = (type: Type): string => {
 };
 
 // Display form of a prop's type for the docs table. Optionality is shown in the
-// separate `Status` column, so a trailing `| undefined` is dropped as noise. A
+// separate `Status` column, so an optional prop's top-level `| undefined` is
+// dropped as noise. Any other `undefined` is kept: a required prop typed
+// `T | undefined` accepts it as a value, and a function may return it. A
 // huge expanded object type (e.g. Chart.js `ChartJS<'line'>['options']` resolving
 // to `_DeepPartialObject<CoreChartOptions<…> & …>`) is collapsed to `object` —
 // the source alias is unreadable and adds no value in a table cell.
 const OBJECT_COLLAPSE_CHARS = 120;
-const formatPropType = (type: Type): string => {
+
+// The checker brackets a function type that sits in a union, so dropping
+// `| undefined` leaves `((x) => y)`. Drop that pair only when it wraps the
+// whole text — `((a) => void) | ((b) => void)` opens with `((` too.
+const unwrapParens = (text: string): string => {
+  if (!text.startsWith("(") || !text.endsWith(")")) return text;
+  let depth = 0;
+  for (let i = 0; i < text.length - 1; i++) {
+    if (text[i] === "(") depth++;
+    else if (text[i] === ")") depth--;
+    if (depth === 0) return text; // the opening bracket closes before the end
+  }
+  return text.slice(1, -1);
+};
+
+const formatPropType = (type: Type, optional: boolean): string => {
+  const dropUndefined = optional && type.isUnion() && type.getUnionTypes().some((m) => m.isUndefined());
   // Expand a string-literal union (enum-like options) to its members even when it
   // is written as a named alias (e.g. `TextAlign` -> `"left" | "center" | …`), so
-  // every option-set prop uniformly shows its allowed values. Drop only `undefined`
-  // (optionality is in the Status column) — a `null` member is meaningful and kept.
+  // every option-set prop uniformly shows its allowed values. Drop `undefined` only
+  // when optional (the Status column says so) — a `null` member is meaningful and kept.
   if (type.isUnion()) {
-    const members = type.getUnionTypes().filter((m) => !m.isUndefined());
+    const all = type.getUnionTypes();
+    const members = all.filter((m) => !m.isUndefined());
     if (members.length > 1 && members.every((m) => m.isStringLiteral() || m.isNull())) {
-      return members.map((m) => (m.isNull() ? "null" : m.getText())).join(" | ");
+      const kept = all.length > members.length && !dropUndefined ? ["undefined"] : [];
+      return [...members.map((m) => (m.isNull() ? "null" : m.getText())), ...kept].join(" | ");
     }
   }
   const core = type.getNonNullableType();
-  let text = formatType(type)
-    .replace(/\s*\|\s*undefined\s*$/, "")
+  let text = formatType(type);
+  // Only a top-level union member — never the tail of a function's return type.
+  if (dropUndefined) text = unwrapParens(text.replace(/\s*\|\s*undefined\s*$/, ""));
+  text = text
     // Inline object members: `?:` already says optional, so the checker's
     // `?: T | undefined;` and the trailing `; }` are noise in a table cell.
     .replace(/(\?: [^;{}]*?) \| undefined;/g, "$1;")
@@ -229,7 +251,7 @@ const isExcludedSourceFile = (filePath: string): boolean =>
 
 // ─── Prop extraction ────────────────────────────────────────────────────────
 
-const propsFromType = (type: Type): PropMeta[] => {
+export const propsFromType = (type: Type): PropMeta[] => {
   const props: PropMeta[] = [];
 
   // Unwrap `Partial<T>` so we expose the inner shape with required=false.
@@ -266,7 +288,6 @@ const propsFromType = (type: Type): PropMeta[] => {
     } catch {
       propType = undefined;
     }
-    const propTypeText = propType ? formatPropType(propType) : "unknown";
 
     // Resolved optionality — true when the property is optional in the final type,
     // including optionality applied by an intersected `Partial<…>` alias (e.g.
@@ -295,10 +316,13 @@ const propsFromType = (type: Type): PropMeta[] => {
       isOptionalFromDecl = hasQ ? hasQ.call(declaration) : false;
     }
 
+    const required = !isPartial && !isOptionalFromDecl && !isOptionalResolved;
+    const propTypeText = propType ? formatPropType(propType, !required) : "unknown";
+
     props.push({
       name: prop.getName(),
       type: truncateType(propTypeText),
-      required: !isPartial && !isOptionalFromDecl && !isOptionalResolved,
+      required,
       ...(defaultValue ? { default: defaultValue } : {}),
       description,
       ...(descriptionFull ? { descriptionFull } : {}),
@@ -388,7 +412,28 @@ const resolveComponent = (
     const statement = variable.getVariableStatement();
     jsDocs = statement ? statement.getJsDocs() : [];
 
-    const initializer = variable.getInitializer();
+    // A generic component keeps its type parameter through a cast
+    // (`forwardRef(Inner) as <T>(props: Props<T>) => ReactElement`): look through the cast,
+    // or `satisfies` / parentheses, to a `forwardRef` / `memo` call it wraps. Other casts
+    // (`Object.assign(Root, { Slot }) as Compound`) are left as they were.
+    let initializer = variable.getInitializer();
+    let unwrapped = initializer;
+    while (
+      unwrapped &&
+      (Node.isAsExpression(unwrapped) ||
+        Node.isSatisfiesExpression(unwrapped) ||
+        Node.isParenthesizedExpression(unwrapped))
+    ) {
+      unwrapped = unwrapped.getExpression();
+    }
+    if (
+      unwrapped !== initializer &&
+      unwrapped &&
+      Node.isCallExpression(unwrapped) &&
+      /(^|\.)(forwardRef|memo)$/.test(unwrapped.getExpression().getText())
+    ) {
+      initializer = unwrapped;
+    }
     if (initializer) {
       if (Node.isArrowFunction(initializer) || Node.isFunctionExpression(initializer)) {
         parameters = (initializer as ArrowFunction | FunctionExpression).getParameters();
@@ -775,4 +820,5 @@ const main = (): void => {
 
 };
 
-main();
+// Run only as a script, so tests can import `propsFromType` without writing dist/.
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

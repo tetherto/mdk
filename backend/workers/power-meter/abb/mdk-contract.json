@@ -1,5 +1,6 @@
 {
-  "$schema": "https://raw.githubusercontent.com/tetherto/mdk/main/backend/core/mdk-worker/mdk-contract.schema.json",
+  "$schema": "https://raw.githubusercontent.com/tetherto/mdk/v0.15.0/backend/core/mdk-worker/mdk-contract.schema.json",
+  "contractVersion": "1",
   "telemetryPollIntervalMs": 30000,
   "metadata": {
     "provider": "abb",
@@ -67,14 +68,13 @@
       },
       {
         "name": "reactive_power",
-        "unit": "VAR",
+        "unit": "var",
         "type": "number",
         "handler": "src/telemetry/reactive-power.js",
         "description": "Total reactive power."
       },
       {
         "name": "snap",
-        "unit": "",
         "type": "object",
         "handler": "src/telemetry/snap.js",
         "description": "Full structured snapshot (stats + config), same shape the legacy metrics pull returned."

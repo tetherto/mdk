@@ -220,4 +220,4 @@ done
 - Checking only a lock's root `version` misses embedded `file:`-dep drift
   (gateway, example UIs). Always run the full per-lock regen in step 4.
 - Node/npm version differences can reshuffle lock formatting. Use the repo's
-  expected Node (CI uses `lts/*`, engines want `>=24`).
+  expected Node (CI uses the version in `.nvmrc`, engines want `>=24`).

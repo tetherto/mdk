@@ -2,6 +2,7 @@
 title: See an app serve your data
 description: "[⏱️ ~5 min] Scaffold a Worker and an app with the CLI, run the stack, and watch the app answer an HTTP request with live fleet data"
 docs@tether_slug: tutorials/see-an-app-serve-data
+lastReviewedAt: "0.15.0"
 ---
 
 > [!NOTE]
@@ -20,9 +21,11 @@ What you'll have at the end:
 - A Gateway on `:3847` forwarding `GET /apps/fleet/api/fleet/summary` to that app
 - The JSON body of that request printed to your terminal, counting the Workers and devices the Kernel knows about
 
+The steps below scaffold both packages in a new project, run the stack, call the route, and then read the files that answered it.
+
 ## Prerequisites
 
-- [Node.js][node] >=24 (LTS)
+- [Node.js][node] [>=24][node-version]
 - npm 11 [(< 12)][npm-version]
 - The [`mdk` CLI installed][cli-install]
 - [Outbound UDP to the HyperDHT bootstrap nodes][network-requirements]
@@ -35,8 +38,11 @@ What you'll have at the end:
 ### Create a project
 
 ```bash
-mkdir fleet-demo && cd fleet-demo
+mkdir ~/fleet-demo && cd ~/fleet-demo
 ```
+
+> Run every later command from `~/fleet-demo`, in a second terminal too. Runtime: `mdk run`. Everything goes inside the folder,
+> with the stack's state in `.mdk` and the Kernel key in `.mdk/kernel.key`.
 
 Write a minimal `mdk.yaml`:
 
@@ -66,7 +72,7 @@ mdk create worker demo-miner
 mdk create app fleet
 ```
 
-Each command copies a template, links the package into the project's `package.json`, runs `npm install`, and adds an entry to
+Each command copies a template, adds the package to the project's `package.json` (creating it the first time), runs `npm install`, and adds an entry to
 `mdk.yaml`: the Worker under `spec.workers` with a `mock: true` seed device, the app under `spec.apps`. `mdk create app` also
 builds the app's starter UI into `ui/` and writes the app's grant into `spec.rbac`: the role and binding that give it the
 Kernel access its manifest requests.
@@ -82,7 +88,8 @@ mdk rbac init
 mdk run
 ```
 
-`mdk rbac init` completes `spec.rbac`: it binds the CLI's own account to an admin role and reports the app grant that
+`mdk rbac init` completes `spec.rbac`: it binds the CLI's own account to an admin role, and the Gateway and MCP server to a
+role that reads the policy, and it reports the app grant that
 `mdk create app` already wrote as in place. Without the admin binding `mdk run` refuses to boot a Kernel nobody could
 administer.
 
@@ -91,6 +98,7 @@ No app route is open, so [create the first operator][first-operator] from a seco
 the access token:
 
 ```bash
+cd ~/fleet-demo
 mdk user add ops@example.com --admin   # prompts for a password of at least 12 characters; the Kernel must still be running
 
 TOKEN=$(curl -s -X POST http://localhost:3847/auth/login \
@@ -135,6 +143,8 @@ apps/fleet/
 └── ui/                        # that page, built by `mdk create app`
 ```
 
+The tree is abridged: the scaffold also writes `README.md`, `package.json`, `.gitignore`, `test/`, and `plugin/types.d.ts`.
+
 `plugin/mdk-plugin.json` declares the route: an `id`, the `handler` path, an `http` block giving the method and path, and
 `"safety": "read-only"`, which is what lets `mdk run mcp` offer the route to an agent as a tool.
 
@@ -162,7 +172,7 @@ so combining Workers into a fleet view is the app's job.
 > The route answered because `--admin` bound `ops@example.com` to a role holding wildcards. Every app route is checked against `spec.rbac`:
 > a request with no token answers `401`, and a signed-in caller with no rule over `fleet/api/fleet/summary` answers `403`.
 > Narrowing a user down to the resources they should reach is covered in
-> [auth and permissions](../guides/gateway/apps.md#auth-and-permissions).
+> [auth and permissions][app-auth].
 
 </Step>
 
@@ -191,18 +201,18 @@ cd .. && rm -rf fleet-demo
 
 ## Next steps
 
-- Write your own routes by [building an app][apps]: the manifests, controllers, reading hardware, and sending commands
-- Put a page in front of your route by [building a minimal single-page dashboard][build-a-dashboard]: the same shape with a React front end
-- Integrate your own hardware by [building a third-party Worker][build-a-worker]
-- See the whole stack instead of one route by [running a mining site end to end][run-a-site]
+- [Build an app][apps]: write your own routes, from manifests and controllers to reading hardware and sending commands
+- [Build a minimal single-page dashboard][build-a-dashboard]: put a React page in front of your route
+- [Build a third-party Worker][build-a-worker]: integrate your own hardware
+- [Run a mining site end to end][run-a-site]: see the whole stack instead of one route
 
 ## Links
 
-[node]: https://nodejs.org/
-<!-- docs@tether.io: external link — preserve URL -->
+[app-auth]: ../guides/gateway/apps.md#auth-and-permissions
+<!-- docs@tether.io: app-auth → guides/gateway/apps#auth-and-permissions -->
 
-[npm-version]: ../reference/environment.md#why-npm-stays-below-12
-<!-- docs@tether.io: npm-version → reference/environment -->
+[npm-version]: ../reference/setup/environment.md#why-npm-stays-below-12
+<!-- docs@tether.io: npm-version → reference/setup/environment -->
 
 [terminology]: ../reference/glossary.md
 <!-- docs@tether.io: terminology → reference/glossary -->
@@ -225,11 +235,17 @@ cd .. && rm -rf fleet-demo
 [first-operator]: ../guides/security/create-the-first-operator.md
 <!-- docs@tether.io: first-operator → guides/security/create-the-first-operator -->
 
-[network-requirements]: ../reference/environment.md#requirements
-<!-- docs@tether.io: network-requirements → reference/environment#requirements -->
+[network-requirements]: ../reference/setup/environment.md#requirements
+<!-- docs@tether.io: network-requirements → reference/setup/environment#requirements -->
 
 [private-dht]: ../guides/deployment/private-dht.md
 <!-- docs@tether.io: private-dht → guides/deployment/private-dht -->
 
-[mdk-yaml]: ../reference/mdk-yaml.md
-<!-- docs@tether.io: mdk-yaml → reference/mdk-yaml -->
+[mdk-yaml]: ../reference/setup/mdk-yaml.md
+<!-- docs@tether.io: mdk-yaml → reference/setup/mdk-yaml -->
+
+[node]: https://nodejs.org/
+<!-- docs@tether.io: external link — preserve URL -->
+
+[node-version]: ../reference/setup/environment.md#nodejs-support
+<!-- docs@tether.io: node-version → reference/setup/environment#nodejs-support -->

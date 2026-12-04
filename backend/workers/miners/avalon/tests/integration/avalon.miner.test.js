@@ -4,7 +4,7 @@ const test = require('brittle')
 const TcpFacility = require('@tetherto/svc-facs-tcp')
 const { createServer } = require('../../mock/server')
 const AvalonMiner = require('../../lib/avalon.miner')
-const { POWER_MODE } = require('../../../../../core/mdk').constants
+const { POWER_MODE } = require('@tetherto/mdk-worker/kit').constants
 
 async function withMiner (opts, fn) {
   const port = 4028

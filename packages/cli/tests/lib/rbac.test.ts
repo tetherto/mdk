@@ -173,8 +173,8 @@ describe('bindSubject', () => {
   it('binds once, writing the admin role only when missing', async () => {
     const { bindSubject } = await import('../../src/lib/rbac.js');
     const dir = project(APP);
-    expect(bindSubject(dir, 'admin', { kind: 'User', name: 'ankit' })).toEqual({ roleCreated: true, bound: true });
-    expect(bindSubject(dir, 'admin', { kind: 'User', name: 'ankit' })).toEqual({ roleCreated: false, bound: false });
+    expect(bindSubject(dir, 'admin', { kind: 'User', name: 'qa-user' })).toEqual({ roleCreated: true, bound: true });
+    expect(bindSubject(dir, 'admin', { kind: 'User', name: 'qa-user' })).toEqual({ roleCreated: false, bound: false });
     expect(bindSubject(dir, 'admin', { kind: 'Group', name: 'ops' })).toEqual({ roleCreated: false, bound: true });
     expect(yamlOf(dir).spec.rbac.bindings).toHaveLength(2);
     expect(() => bindSubject(dir, 'viewer', { kind: 'User', name: 'x' })).toThrow(/no role named "viewer"/);
@@ -184,7 +184,7 @@ describe('bindSubject', () => {
   it('keeps an existing admin role as the operator wrote it', async () => {
     const { bindSubject } = await import('../../src/lib/rbac.js');
     const dir = project(`${APP}  rbac:\n    roles:\n      - name: admin\n        rules: [{ resources: ["ops-center/*"], verbs: ["*"] }]\n`);
-    expect(bindSubject(dir, 'admin', { kind: 'User', name: 'ankit' })).toEqual({ roleCreated: false, bound: true });
+    expect(bindSubject(dir, 'admin', { kind: 'User', name: 'qa-user' })).toEqual({ roleCreated: false, bound: true });
     expect(yamlOf(dir).spec.rbac.roles[0].rules[0].resources).toEqual(['ops-center/*']);
   });
 });

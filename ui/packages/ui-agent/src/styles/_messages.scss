@@ -212,10 +212,49 @@
     border-top: 1px solid var(--mdk-agent-border);
   }
 
-  /* An image the model links to must not push the panel wider than the viewport. */
+  /* An image in an answer is never fetched — `markdown-image.tsx` replaces it
+     with a placeholder naming where it pointed. The rule stays so that an `img`
+     reaching the DOM through some future path still cannot widen the panel. */
   img {
     max-width: 100%;
     height: auto;
+  }
+
+  /* Spans, not divs: a markdown image is phrasing content, so this renders
+     inside the paragraph that held it and a block element would be invalid
+     there — and would break hydration in a server-rendered host. */
+  .mdk-agent-image {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 2px 0;
+    padding: 8px 10px;
+    border: 1px dashed var(--mdk-agent-border-strong);
+    color: var(--mdk-agent-text-muted);
+    font-size: 11px;
+
+    &__head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    &__icon {
+      flex: none;
+    }
+
+    &__caption {
+      color: var(--mdk-agent-text);
+      overflow-wrap: anywhere;
+    }
+
+    &__source {
+      overflow-wrap: anywhere;
+
+      a {
+        color: inherit;
+      }
+    }
   }
 
   code {

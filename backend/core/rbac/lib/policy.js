@@ -3,7 +3,7 @@
 const crypto = require('crypto')
 const { compileGlobs } = require('./glob')
 const { validatePolicy } = require('./validate')
-const { verbsFor } = require('./vocabulary')
+const { verbsFor, isKernelResource, GATEWAY_VERBS } = require('./vocabulary')
 
 // The one evaluator the Gateway, MCP server and Kernel share. It answers a
 // single question: does a binding give this identity a role with a rule that
@@ -18,17 +18,34 @@ const DENY_IDENTITY = 'ERR_RBAC_IDENTITY_INVALID'
 const DENY_REQUEST = 'ERR_RBAC_REQUEST_INVALID'
 const DENY_NO_RULE = 'ERR_RBAC_NO_MATCHING_RULE'
 
+// Longest resource or resourceName a request may carry. Names come from route
+// params, queries and bodies; real ones (family/brand/worker/device, an app
+// route) are far shorter, and a cap keeps every match cheap.
+const MAX_NAME_LENGTH = 512
+
 function _concrete (value) {
-  return typeof value === 'string' && value.length > 0 && !value.includes('*') && !/\s/.test(value) &&
+  return typeof value === 'string' && value.length > 0 && value.length <= MAX_NAME_LENGTH &&
+    !value.includes('*') && !/\s/.test(value) &&
     !value.startsWith('/') && !value.endsWith('/') && !value.includes('//')
 }
+
+const GATEWAY_VERB_SET = new Set(GATEWAY_VERBS)
 
 function _compileRule (rule) {
   const verbAny = rule.verbs.includes('*')
   const verbs = new Set(rule.verbs)
+  const resource = compileGlobs(rule.resources)
+  const literal = new Set(rule.resources.filter((r) => !r.includes('*')))
   return {
-    resource: compileGlobs(rule.resources),
-    verb: (v) => verbAny || verbs.has(v),
+    // Some verbs (`workers: list`, `workers: delete`) are Gateway verbs too.
+    // A wildcard written for app routes (`resources: ["*"]`, verbs
+    // [get, list, create, update, delete]) must not reach a Kernel resource
+    // through them: that takes naming the Kernel resource itself, or `*` verbs.
+    covers: (res, verb) => {
+      if (!resource(res) || !(verbAny || verbs.has(verb))) return false
+      if (!verbAny && GATEWAY_VERB_SET.has(verb) && isKernelResource(res) && !literal.has(res)) return false
+      return true
+    },
     resourceName: rule.resourceNames ? compileGlobs(rule.resourceNames) : null
   }
 }
@@ -36,7 +53,7 @@ function _compileRule (rule) {
 function _rulesMatch (compiled, request) {
   for (let i = 0; i < compiled.length; i++) {
     const r = compiled[i]
-    if (!r.resource(request.resource) || !r.verb(request.verb)) continue
+    if (!r.covers(request.resource, request.verb)) continue
     // A rule scoped to instances never covers a request that names none.
     if (r.resourceName && (request.resourceName === undefined || !r.resourceName(request.resourceName))) continue
     return i
@@ -122,7 +139,7 @@ function compilePolicy (rbac) {
     if (!identity || !IDENTITY_KINDS.includes(identity.kind) || !_concreteSubject(identity.sub)) return false
     if (!request || !_concrete(request.resource) || typeof request.verb !== 'string') return false
     for (const role of rolesFor(identity)) {
-      for (const r of roles.get(role)) if (r.resource(request.resource) && r.verb(request.verb)) return true
+      for (const r of roles.get(role)) if (r.covers(request.resource, request.verb)) return true
     }
     return false
   }

@@ -1,0 +1,55 @@
+// A site overview's list of containers. Cards hold a rack table and a row of
+// status tiles, so they stop being readable much below 480px — the track
+// floors there and the row re-wraps instead of squeezing.
+.mdk-container-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(480px, 1fr));
+  gap: 16px;
+}
+
+.mdk-container-card {
+  cursor: pointer;
+
+  &__header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  &__body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  // The slot carries no layout of its own: whatever the consumer puts here
+  // brings its own. It used to be a two-column grid, which made the two selects
+  // of a PowerCommandControls — itself a two-column grid — share a single cell
+  // and render at half width.
+  &__controls {
+    display: block;
+  }
+
+  &__metrics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  &__metric {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  &__title {
+    color: inherit;
+    text-decoration: none;
+
+    &:hover,
+    &:focus-visible {
+      text-decoration: underline;
+    }
+  }
+}

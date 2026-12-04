@@ -9,7 +9,7 @@ Context: globs: docs/**/*.md, **/README.md, backend/**/docs/**/*.md, ui/**/docs/
 
 - US English
 - Serial comma before the last item of a list: "Kernel, Workers, and Gateway", not "Kernel, Workers and Gateway". Vale flags
-  most misses with `Google.OxfordComma` ([`.vale.ini`](../../../.vale.ini)); a list of longer phrases can slip past it.
+  most misses with `Google.OxfordComma` (`.vale.ini`); a list of longer phrases can slip past it.
 - Sentence case headings (first word and proper nouns only)
 - Proper nouns for MDK components, capitalize in prose (plurals too): Gateway, Worker, Worker Plugin, Kernel
 - Present tense, direct voice (e.g. "This page walks through…", not "This page will walk through…")

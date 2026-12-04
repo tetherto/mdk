@@ -3,7 +3,7 @@
 Maintainer-facing inventory of the lint tooling that guards this monorepo's documentation. These layers:
 
 - 🚧 Project-specific IA gates 🚧: **proposed** gates defined in [`ia.md`](ia.md#qa-gates) to enforce the contract between code, the docs catalog, and the port pipeline. `ia.md` owns the roster and each gate's status. Most are still proposed: engineering decides per-gate, and maintainers absorb the upkeep manually until one lands. The live exceptions are `check:agent-ready`, an advisory (non-blocking) root-CI gate that reports on the pull request without failing it (the UI agent-readiness contract, paired with a set-monotonic `usage-proptable-baseline.json` guard, also advisory, described in [`single-source-of-truth.md`](single-source-of-truth.md#pr-workflow)), and [`check:plugin-manifest`](ia.md#checkplugin-manifest), a blocking gate that validates every app route table against the app runtime's schema. Generated-page freshness is its own layer (next bullet).
-- **Generated-page freshness** — [`npm run regenerate-docs -- --check`](single-source-of-truth.md#checking-without-changing-anything) reports when a page written by a script no longer matches its sources. The [`docs-freshness`](../../../.github/workflows/docs-freshness.yml) workflow runs it on pull requests and **blocks** when any generated page is stale, listing every stale path in the job summary.
+- **Generated-page freshness** — [`npm run regenerate-docs -- --check`](single-source-of-truth.md#checking-without-changing-anything) reports when a page written by a script no longer matches its sources. The `docs-freshness` workflow runs it on pull requests and **blocks** when any generated page is stale, listing every stale path in the job summary.
 - **General docs hygiene** — the rest of this file. Link verification, anchor validation, spelling. These guard the docs themselves, not the IA contract.
 - **Nightly table-reference check** — [`npm run check:table-refs`](#nightly-table-reference-check) confirms every `ERR_*` code or option/flag/param/key name cited in a canonical error-code or option/config table still exists in its package's source. Existence-only: it does not re-verify a table's claimed condition or default against actual guard/fallback logic.
 
@@ -185,7 +185,7 @@ prints it as a `warned [status] url` row and adds `, N warned` to the closing li
 - `401`, `403`: auth-walled but real. The server answered, so the link is not broken.
 - `429`: rate limiting is a property of the crawl, not of the link.
 - `503`: temporary unavailability. Already retried (`retryErrors`), so not evidence the link is gone. Pinned partner-contract URLs are verified
-  nightly by [`external-contract-check.yml`](../../../.github/workflows/external-contract-check.yml), which reads each contract rather than the page's
+  nightly by `external-contract-check.yml`, which reads each contract rather than the page's
   status.
 
 Link rot normally shows as `404`, which still fails. The remaining exposure is a fragment: with `checkFragments: true`, linkinator
@@ -313,7 +313,7 @@ This wraps [`docs/scripts/check-example-paths.mjs`](../../scripts/check-example-
 - `_skip_notes` — one reason per `skipFiles`/`skipPaths` pattern, under the [shared skip-list rules](#skip-lists).
 - Placeholders are dropped automatically, not via the skip list: any candidate token immediately followed by `<`, `>`, `*`, `{`, `}`, or `…` (for example `examples/run-<scenario>.js` or `` examples/run-*.js ``) is treated as unresolved template text, not a real path.
 
-**CI wiring** — [`.github/workflows/example-paths.yml`](../../../.github/workflows/example-paths.yml). Nightly only, with no PR gate. On failure the `example-paths` job comments on its `example-paths` [tracking issue](#tracking-issues), then exits non-zero so the run shows red.
+**CI wiring** — `.github/workflows/example-paths.yml`. Nightly only, with no PR gate. On failure the `example-paths` job comments on its `example-paths` [tracking issue](#tracking-issues), then exits non-zero so the run shows red.
 
 ## Nightly table-reference check
 
@@ -389,15 +389,15 @@ discipline as [`example-paths.config.json`](../../../example-paths.config.json):
   rules](#skip-lists). Typical entries are an error code the source builds from a template, so the full code never appears as a
   literal, or a code that another package throws or logs for this one.
 
-**CI wiring:** [`.github/workflows/table-refs.yml`](../../../.github/workflows/table-refs.yml). Nightly only, with no PR gate. On
+**CI wiring:** `.github/workflows/table-refs.yml`. Nightly only, with no PR gate. On
 failure the `table-refs` job comments on its `table-refs` [tracking issue](#tracking-issues) and emits a warning annotation; the
 run stays green (non-blocking).
 
 ## Prose — Vale
 
-Vale checks prose against the Tether house style: US English spelling with the shared project word list, product and proper-noun casing, and sentence-case headings. The rules live in [`tetherto/docs-template`](https://github.com/tetherto/docs-template/tree/vale) on its `vale` branch and are never copied here. The root [`.vale.ini`](../../../.vale.ini) only selects which of them apply to this repo and at what level: the alert floor is `error`, the Google, proselint and write-good packages are not loaded, and the casing and heading rules are raised from warning to error. Everything the central style reports at warning or suggestion stays silent in this repo. The file sets no `TokenIgnores` or `BlockIgnores`: Vale's Markdown parser already skips fenced code, inline code and link targets; regex ignores on top would make it lint inside them instead. Expect two things: a domain like `tether.io` in prose or link text trips the casing rule until the shared vocabulary accepts it, and an annotation on a long wrapped paragraph can land a line off from the word it names (a Vale limitation, not a config error).
+Vale checks prose against the Tether house style: US English spelling with the shared project word list, product and proper-noun casing, and sentence-case headings. The rules live in [`tetherto/docs-template`](https://github.com/tetherto/docs-template/tree/vale) on its `vale` branch and are never copied here. The root `.vale.ini` only selects which of them apply to this repo and at what level: the alert floor is `error`, the Google, proselint and write-good packages are not loaded, and the casing and heading rules are raised from warning to error. Everything the central style reports at warning or suggestion stays silent in this repo. The file sets no `TokenIgnores` or `BlockIgnores`: Vale's Markdown parser already skips fenced code, inline code and link targets; regex ignores on top would make it lint inside them instead. Expect two things: a domain like `tether.io` in prose or link text trips the casing rule until the shared vocabulary accepts it, and an annotation on a long wrapped paragraph can land a line off from the word it names (a Vale limitation, not a config error).
 
-**CI wiring** — [`.github/workflows/vale-docs.yml`](../../../.github/workflows/vale-docs.yml) calls the shared workflow in docs-template with `config_path: .vale.ini`. The shared workflow checks docs-template out beside this repo at `.tether-vale-source`, which is where the `.vale.ini` StylesPath points, and runs Vale on the changed Markdown files. Findings appear as inline annotations on the PR diff from the one `✍️ Vale prose lint (advisory)` job, and the job summary lists every finding. The job is advisory (`fail_on_error: false`): an error annotates, the job stays green, and the check must stay out of the required status checks. A missing word that is a genuine term goes into the shared vocabulary in docs-template, not into a local exception.
+**CI wiring** — `.github/workflows/vale-docs.yml` calls the shared workflow in docs-template with `config_path: .vale.ini`. The shared workflow checks docs-template out beside this repo at `.tether-vale-source`, which is where the `.vale.ini` StylesPath points, and runs Vale on the changed Markdown files. Findings appear as inline annotations on the PR diff from the one `✍️ Vale prose lint (advisory)` job, and the job summary lists every finding. The job is advisory (`fail_on_error: false`): an error annotates, the job stays green, and the check must stay out of the required status checks. A missing word that is a genuine term goes into the shared vocabulary in docs-template, not into a local exception.
 
 Locally, with the same checkout in place:
 

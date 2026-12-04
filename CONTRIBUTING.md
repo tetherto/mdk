@@ -387,7 +387,7 @@ box in the PR template to request input from the docs maintainer
 - [ ] Generated pages affected by the change are regenerated, using the command named in that file's `DO NOT EDIT` header (a Worker contract, a plugin manifest, or devkit component source each rewrite a different file)
 
 > [!NOTE]
-> The [`docs-freshness`][docs-freshness] workflow enforces this on every PR as a required check: a stale
+> The `docs-freshness` workflow enforces this on every PR as a required check: a stale
 > generated page, a skipped generator, or a broken generator all fail the run. CI only detects the drift, it never regenerates
 > for you. Run `npm run regenerate-docs` and commit the result in the same PR.
 
@@ -571,7 +571,3 @@ Happy contributing, and thanks for helping improve MDK! 🚀
 
 [renovate-release-age]: https://docs.renovatebot.com/presets-security/#securityminimumreleaseagenpm
 <!-- docs@tether.io: external link — preserve URL -->
-
-[docs-freshness]: .github/workflows/docs-freshness.yml
-<!-- docs@tether.io: docs-freshness → https://github.com/tetherto/mdk/blob/v0.15.0/.github/workflows/docs-freshness.yml -->
-<!-- mdk-monorepo: the release promotion copies this workflow to the public mirror; see RELEASING.md -->

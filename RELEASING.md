@@ -35,7 +35,7 @@ Copy this into the PR or release ticket for each release.
 - [ ] Confirm no unexpected changes in [`package-lock.json`](./package-lock.json) files
 - [ ] Regenerate the generated pages: `npm run regenerate-docs`, then commit anything it changes
 - [ ] Confirm nothing is left stale: `npm run regenerate-docs -- --check` passes. The
-      [`docs-freshness`](.github/workflows/docs-freshness.yml) workflow enforces the same check as a required status on every PR;
+      `docs-freshness` workflow enforces the same check as a required status on every PR;
       running it locally first surfaces drift before it turns the release PR red
 - [ ] Check the docs queue: `git fetch --tags upstream`, then from the release branch, in a clone with the `upstream` remote,
       run `npm run release:docs-queue -- <version>` (needs `gh` signed in; behind the Socket Firewall, prefix

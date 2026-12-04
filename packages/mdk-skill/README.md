@@ -45,7 +45,7 @@ hand-authored. It is the devkit's `dist/registry.json` split into an `index.json
 each holding its registry entry verbatim, so an agent reads only the entries it uses. [`docs/scripts/sync-ui-registry.mjs`](../../docs/scripts/sync-ui-registry.mjs)
 writes it. Regenerate it with `npm run generate:ui-registry` from the repo root, which rebuilds the devkit registry and rewrites the folder.
 Hand-edits do not survive the next run, and a stale copy tells coding agents to use component props that no longer exist. The
-[`docs-freshness`](../../.github/workflows/docs-freshness.yml) workflow watches this folder and its devkit source on PRs and
+`docs-freshness` workflow watches this folder and its devkit source on PRs and
 fails the check when it drifts. The job summary shows what differs; fix it by running `npm run generate:ui-registry` (or
 `npm run regenerate-docs`) and committing the result.
 

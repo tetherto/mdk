@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Gateway",
-    "version": "0.14.0"
+    "version": "0.15.0"
   },
   "servers": [
     {
@@ -175,7 +175,7 @@
             ]
           },
           "503": {
-            "description": "`ERR_IDENTITY_NOT_READY`: The token issuer is still starting and has no signing key yet. Retry once it is ready; a refresh from the cookie has cleared the cookie, so a browser signs in again. `ERR_AUTH_UNAVAILABLE`: The token issuer is unreachable or failed. A remote Kernel's own non-identity `ERR_*` code is passed on with the same status.",
+            "description": "`ERR_IDENTITY_LOGIN_BUSY`: Too many sign-ins are being checked right now; retry after `Retry-After` seconds. The attempt did not count as a failure. `ERR_IDENTITY_NOT_READY`: The token issuer is still starting and has no signing key yet. Retry once it is ready; a refresh from the cookie has cleared the cookie, so a browser signs in again. `ERR_AUTH_UNAVAILABLE`: The token issuer is unreachable or failed. A remote Kernel's own non-identity `ERR_*` code is passed on with the same status.",
             "content": {
               "application/json": {
                 "schema": {
@@ -184,6 +184,11 @@
               }
             },
             "x-mdk-errors": [
+              {
+                "code": "ERR_IDENTITY_LOGIN_BUSY",
+                "description": "Too many sign-ins are being checked right now; retry after `Retry-After` seconds. The attempt did not count as a failure.",
+                "fix": "Wait the `Retry-After` seconds, then retry; the attempt did not count against the username."
+              },
               {
                 "code": "ERR_IDENTITY_NOT_READY",
                 "description": "The token issuer is still starting and has no signing key yet. Retry once it is ready; a refresh from the cookie has cleared the cookie, so a browser signs in again.",
@@ -778,6 +783,12 @@
             "description": "The request carries no bearer token, or one that fails verification, such as an expired or revoked token.",
             "fix": "Sign in, and send the access token as `Authorization: Bearer <token>`.",
             "stage": "Authentication"
+          },
+          {
+            "code": "ERR_GATEWAY_ACTOR_REFUSED",
+            "description": "Just before forwarding, the issuer refused to hand the signed-in operator to the app. The Gateway forwards an operator as their token delegated to the app's service account, never as their own token, and the issuer would not delegate it: the token was revoked or expired after the Gateway verified it.",
+            "fix": "Sign in again.",
+            "stage": "Authentication"
           }
         ]
       },
@@ -945,7 +956,7 @@
         ]
       },
       "AppRuntimeNotStarted": {
-        "description": "The app runtime is not serving yet.",
+        "description": "The app runtime, or the issuer the Gateway asks before forwarding, is not available.",
         "content": {
           "application/json": {
             "schema": {
@@ -960,6 +971,12 @@
             "code": "ERR_APP_RUNTIME_UNAVAILABLE",
             "description": "The app runtime has not published its key file: it has not started yet, or it has stopped.",
             "fix": "Start the app runtime, or retry once it has started.",
+            "stage": "Forwarding"
+          },
+          {
+            "code": "ERR_GATEWAY_ACTOR_UNAVAILABLE",
+            "description": "The Gateway could not get the signed-in operator's token delegated to the app: the Kernel is unreachable, or the Gateway's authority cannot delegate. The request is not forwarded as the app alone in the operator's place.",
+            "fix": "Check that the Kernel is reachable, then retry.",
             "stage": "Forwarding"
           }
         ]

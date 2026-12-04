@@ -1,0 +1,21 @@
+{
+  "name": "coolant",
+  "version": "0.1.0",
+  "description": "MDK app: immersion tank coolant status and alarms.",
+  "routes": [
+    {
+      "id": "coolant.summary",
+      "description": "The workers the Kernel knows, with how many devices each one runs.",
+      "handler": "./controllers/summary.js",
+      "safety": "read-only",
+      "http": { "method": "GET", "path": "/api/coolant/summary" }
+    },
+    {
+      "id": "coolant.status",
+      "description": "Every tank's coolant, pump and level, with the tanks in alarm (above 55 °C or below 85% level).",
+      "handler": "./controllers/status.js",
+      "safety": "read-only",
+      "http": { "method": "GET", "path": "/api/coolant/status" }
+    }
+  ]
+}

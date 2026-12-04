@@ -35,17 +35,22 @@ function createVerifier ({ jwks, issuer = 'mdk', audience = 'mdk', clockSkewSec,
 
   /**
    * Verify an access token. A token bound to a transport key (`cnf.hrpc`) is
-   * only accepted from that key: pass the caller's key as `cnf`.
+   * only accepted from that key: pass the caller's key as `cnf`. A delegated
+   * token (`azp`, see TokenIssuer#delegate) is only accepted from the service
+   * account it was handed to, as the operator that account acts for: pass that
+   * account's name as `presenter`. Without it, as on every front door (the
+   * Gateway, the MCP server, a Kernel caller's own token), it is refused.
    * @param {string} token
-   * @param {{ cnf?: string }} [opts]
+   * @param {{ cnf?: string, presenter?: string }} [opts]
    * @returns {object} claims
    */
-  function verify (token, { cnf } = {}) {
+  function verify (token, { cnf, presenter } = {}) {
     const claims = verifyJwt(token, { keyFor, issuer, audience, clockSkewSec, now })
     if (claims.kind !== 'user' && claims.kind !== 'serviceaccount') throw _fail('ERR_IDENTITY_TOKEN_CLAIMS')
     if (typeof claims.sub !== 'string' || !claims.sub) throw _fail('ERR_IDENTITY_TOKEN_CLAIMS')
     const bound = claims.cnf && claims.cnf.hrpc
     if (bound && bound !== (typeof cnf === 'string' ? cnf.toLowerCase() : null)) throw _fail('ERR_IDENTITY_TOKEN_BINDING')
+    if (claims.azp !== undefined && (typeof claims.azp !== 'string' || claims.azp !== presenter)) throw _fail('ERR_IDENTITY_TOKEN_BINDING')
     return claims
   }
 

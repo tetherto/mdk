@@ -1,4 +1,4 @@
-@use "@primitives/styles/mixins" as *;
+@use '@primitives/styles/mixins' as *;
 
 .mdk-heatmap {
   display: grid;
@@ -39,10 +39,32 @@
     border-radius: 4px;
   }
 
+  // Discrete swatches, for a heatmap that buckets values into fixed steps.
+  // Equal shares of the width, so the row lines up with the scale labels
+  // beneath it whatever the step count.
+  &__steps {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 2px;
+    height: 8px;
+  }
+
+  &__step {
+    border-radius: 2px;
+  }
+
   &__scale {
     display: flex;
     justify-content: space-between;
     font-size: 11px;
     opacity: 0.7;
+  }
+
+  // With a mid label the three sit at the ends and the centre rather than
+  // being pushed apart by `space-between`.
+  &__mid {
+    flex: 1;
+    text-align: center;
   }
 }

@@ -165,6 +165,31 @@ export function useAgentChat(options: UseAgentChatOptions = {}): UseAgentChatRes
     [],
   )
 
+  /**
+   * The transcript was discarded under us — a sign-out, here or in another tab.
+   *
+   * The live turn is React state of its own, so without this the half-written
+   * answer stays on screen after everything behind it is gone, the stream keeps
+   * running against the old session, and an approval card is left offering a
+   * decision on a conversation that no longer exists. The abort is the part that
+   * matters: a write the model proposed must not still be approvable by whoever
+   * signs in next.
+   */
+  useEffect(
+    () =>
+      store.subscribe((state) => {
+        if (state.conversations.length > 0 || state.activeId !== null) return
+        if (liveRef.current === null && !busyRef.current) return
+        abortRef.current?.abort()
+        abortRef.current = null
+        publish(null)
+        busyRef.current = false
+        setIsBusy(false)
+        setDecidedApprovalId(null)
+      }),
+    [publish, store],
+  )
+
   useEffect(() => {
     if (typeof globalThis.addEventListener !== 'function') return
     const goOnline = () => setIsOnline(true)
@@ -293,11 +318,25 @@ export function useAgentChat(options: UseAgentChatOptions = {}): UseAgentChatRes
           // Half an answer must not read back later as the agent's full statement.
           ...(interrupted ? { interrupted: true } : {}),
         })
-        publish(null)
-        abortRef.current = null
-        busyRef.current = false
-        setIsBusy(false)
-        setDecidedApprovalId(null)
+
+        /* A later turn may already own the shared state. Discarding the
+         * transcript unlocks the composer while this turn is still unwinding —
+         * it can be several awaits deep in `createSession` — so by the time it
+         * gets here the refs and the live turn can belong to a send that
+         * started afterwards. Clearing them then wipes the new answer, unlocks
+         * the composer early and leaves Stop pointing at nothing. What streamed
+         * is still recorded above; only the shared state is left alone.
+         *
+         * Written as a condition rather than an early `return`: a `return` in a
+         * `finally` discards whatever the `try` was doing, which is a trap even
+         * where — as here — nothing is being rethrown. */
+        if (abortRef.current === controller) {
+          publish(null)
+          abortRef.current = null
+          busyRef.current = false
+          setIsBusy(false)
+          setDecidedApprovalId(null)
+        }
       }
     },
     [openStream, publish, store],

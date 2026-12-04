@@ -7,23 +7,10 @@ const WRK_TYPES = {
   Kernel: 'wrk-kernel',
   GATEWAY: 'wrk-node-http'
 }
-const LIB_TYPES = {
-  Kernel: 'core/kernel',
-  GATEWAY: 'core/gateway',
-  AVALON: 'workers/miners/avalon',
-  BITDEER: 'workers/containers/bitdeer',
-  ANTSPACE: 'workers/containers/antspace',
-  ABB: 'workers/power-meter/abb',
-  SATEC: 'workers/power-meter/satec',
-  SCHNEIDER: 'workers/power-meter/schneider',
-  SENECA: 'workers/temperature',
-  F2_POOL: 'workers/minerpools/f2pool'
-}
 
 module.exports = {
   WRK_TYPES,
   MDK_ROOT,
   MDK_STORE,
-  KERNEL_CLUSTER,
-  LIB_TYPES
+  KERNEL_CLUSTER
 }

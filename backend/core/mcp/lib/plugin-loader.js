@@ -1,10 +1,9 @@
 'use strict'
 
 const path = require('path')
-// Deep import: @tetherto/mdk-worker's index.js would pull the whole worker
-// runtime (hyperswarm) into the MCP server for a loader that only needs
-// fs/path/module.
-const { createModuleContext } = require('@tetherto/mdk-worker/lib/module-context')
+// The module-context loader app-runtime ships (fs/path/module only), so the
+// MCP server does not install the worker runtime and device kit.
+const { createModuleContext } = require('@tetherto/mdk-app-runtime/lib/module-context')
 
 function _validateManifest (manifest, pluginDir) {
   if (!manifest || typeof manifest !== 'object') {

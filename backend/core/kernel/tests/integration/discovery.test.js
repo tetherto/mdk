@@ -6,9 +6,10 @@ const createTestnet = require('hyperdht/testnet')
 const HyperswarmRPC = require('@hyperswarm/rpc')
 const Hyperswarm = require('hyperswarm')
 const { DHTListener } = require('../../lib/discovery/dht-listener')
-const WorkerRuntime = require('../../../mdk-worker/lib/worker-runtime')
-const simPlugin = require('../../../mdk-worker/tests/fixtures/sim-plugin')
+const WorkerRuntime = require('@tetherto/mdk-worker').WorkerRuntime
+const simPlugin = require('../fixtures/sim-plugin')
 const { WorkerRegistry } = require('../../lib/modules/worker-registry')
+const { DeviceMetadataStore } = require('../../lib/modules/device-metadata/store')
 const { WorkerChannel } = require('../../lib/transport/worker-channel')
 const { ACTIONS } = require('../../lib/protocol/actions')
 const { serialize, deserialize, buildResponse } = require('../../lib/protocol/envelope')
@@ -244,6 +245,7 @@ test('discovery - duplicate peer prevention', async (t) => {
 
 function fakeChannelListener ({ identity, contract, workerKeys, allowAnyWorker }) {
   const registry = new WorkerRegistry({ store: createMockStore(), capabilityStore: createMockStore() })
+  const deviceMetadata = new DeviceMetadataStore({ store: createMockStore(), registry })
   const workerChannel = {
     connect: () => ({}),
     disconnect: async () => {},
@@ -251,7 +253,7 @@ function fakeChannelListener ({ identity, contract, workerKeys, allowAnyWorker }
       ? buildResponse(env, ACTIONS.IDENTITY_RESPONSE, identity, 'w')
       : buildResponse(env, ACTIONS.CAPABILITY_RESPONSE, { contract }, 'w')
   }
-  return { registry, listener: new DHTListener({ topic: null, registry, workerChannel, workerKeys, allowAnyWorker }) }
+  return { registry, deviceMetadata, listener: new DHTListener({ topic: null, registry, deviceMetadata, workerChannel, workerKeys, allowAnyWorker }) }
 }
 
 const GOOD_CONTRACT = { metadata: { provider: 't' }, capabilities: { commands: [] } }
@@ -267,6 +269,68 @@ test('discovery - malformed capability reply terminates the half-registered work
   await listener._onWorkerKeyReceived('aa'.repeat(32))
   t.is(registry.listWorkers().length, 0)
   t.is(registry.resolveWorkerForDevice('d'), null)
+})
+
+const META_SCHEMA = { container: { type: 'string' } }
+
+test('discovery - device metadata is stored with the worker', async (t) => {
+  const { deviceMetadata, listener } = fakeChannelListener({
+    identity: { workerId: 'w', metadataSchema: META_SCHEMA, devices: [{ deviceId: 'd', metadata: { container: 'c1' } }, { deviceId: 'e' }] },
+    contract: GOOD_CONTRACT
+  })
+  t.alike(await listener._onWorkerKeyReceived('aa'.repeat(32)), { registered: true, workerId: 'w' })
+  t.alike(deviceMetadata.schemaOf('w'), META_SCHEMA)
+  t.alike(deviceMetadata.query({}), [
+    { deviceId: 'd', workerId: 'w', metadata: { container: 'c1' } },
+    { deviceId: 'e', workerId: 'w', metadata: {} }
+  ])
+})
+
+test('discovery - a worker refused for its contract leaves no metadata behind', async (t) => {
+  const { deviceMetadata, listener } = fakeChannelListener({
+    identity: { workerId: 'w', metadataSchema: META_SCHEMA, devices: [{ deviceId: 'd', metadata: { container: 'c1' } }] },
+    contract: { capabilities: {} }
+  })
+  t.is((await listener._onWorkerKeyReceived('aa'.repeat(32))).error, 'ERR_WORKER_CONTRACT_INVALID')
+  t.is(deviceMetadata.schemaOf('w'), null)
+})
+
+test('discovery - a metadata store that fails does not fail the registration', async (t) => {
+  const { registry, deviceMetadata, listener } = fakeChannelListener({
+    identity: { workerId: 'w', metadataSchema: META_SCHEMA, devices: [{ deviceId: 'd', metadata: { container: 'c1' } }] },
+    contract: GOOD_CONTRACT
+  })
+  deviceMetadata.set = async () => { throw new Error('ERR_STORE_DOWN') }
+  t.alike(await listener._onWorkerKeyReceived('aa'.repeat(32)), { registered: true, workerId: 'w' })
+  t.is(registry.resolveWorkerForDevice('d').workerId, 'w')
+})
+
+test('discovery - metadata that does not match the worker schema is not stored, and the worker still registers', async (t) => {
+  const cases = [
+    [{ metadataSchema: { container: { type: 'date' } }, devices: [{ deviceId: 'd' }] }, 'ERR_METADATA_SCHEMA_INVALID'],
+    [{ metadataSchema: META_SCHEMA, devices: [{ deviceId: 'd', metadata: { container: 1 } }] }, 'ERR_DEVICE_METADATA_INVALID'],
+    [{ devices: [{ deviceId: 'd', metadata: { container: 'c1' } }] }, 'ERR_DEVICE_METADATA_INVALID']
+  ]
+  for (const [identity, code] of cases) {
+    const { registry, deviceMetadata, listener } = fakeChannelListener({ identity: { workerId: 'w', ...identity }, contract: GOOD_CONTRACT })
+    const outcome = await listener._onWorkerKeyReceived('aa'.repeat(32))
+    t.is(outcome.registered, true)
+    t.ok(outcome.metadataError.startsWith(code) && outcome.metadataError.endsWith('(device d)') === (code !== 'ERR_METADATA_SCHEMA_INVALID'), outcome.metadataError)
+    t.is(registry.resolveWorkerForDevice('d').workerId, 'w', 'the device is routable')
+    t.alike(deviceMetadata.query({}), [{ deviceId: 'd', workerId: 'w', metadata: {} }], 'no metadata is stored')
+  }
+})
+
+test('discovery - a refresh with invalid metadata keeps what the store holds', async (t) => {
+  const identity = { workerId: 'w', metadataSchema: META_SCHEMA, devices: [{ deviceId: 'd', metadata: { container: 'c1' } }] }
+  const { deviceMetadata, listener } = fakeChannelListener({ identity, contract: GOOD_CONTRACT })
+  t.is((await listener._onWorkerKeyReceived('aa'.repeat(32))).registered, true)
+  identity.devices = [{ deviceId: 'd', metadata: { container: 2 } }]
+  await listener.refreshAll()
+  t.alike(deviceMetadata.query({})[0].metadata, { container: 'c1' })
+  identity.devices = [{ deviceId: 'd', metadata: { container: 'c2' } }]
+  await listener.refreshAll()
+  t.alike(deviceMetadata.query({})[0].metadata, { container: 'c2' }, 'valid metadata replaces it')
 })
 
 test('discovery - a registration that throws answers a fixed code, not the message', async (t) => {

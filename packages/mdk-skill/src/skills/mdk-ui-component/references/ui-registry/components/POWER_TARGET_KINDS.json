@@ -1,0 +1,1 @@
+{"name":"POWER_TARGET_KINDS","path":"src/domain/components/container/power-commands.ts","description":"What a power command acts on: a whole container, or miners picked one by one. The confirmation words each differently","tier":"advanced","public":true,"category":"misc","domainContext":"mining-operations","props":[]}

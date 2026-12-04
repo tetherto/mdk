@@ -3,6 +3,38 @@ $border-width: 0.5px;
 $transition-duration: 0.3s;
 $sidebar-collapsed-width: 65px;
 $sidebar-expanded-width: 220px;
+// The corner cut's size; AppHeader starts its bottom line this far past the
+// sidebar (--mdk-app-header-line-inset).
+$corner-cut: 14px;
+// The diagonal, in a 15px box placed at `left: 100%; top: -1px` of the sidebar.
+// It runs between the pixel centres of the two 0.5px lines it joins, which were
+// measured in a browser rather than derived:
+//
+//   `left: 100%` resolves against the *padding* box, so the box starts at the
+//   sidebar's content edge and the border sits outside it, 219.5-220 at a 220px
+//   sidebar -- centre 219.75, which is x 0.25 here.
+//
+//   The box top is one pixel above the sidebar, so the header's bottom line
+//   (71.5-72 under a 72px header) is centred at y 0.75 here.
+//
+// The short straight ends overlap each line so the mitred joins close without a
+// notch. The stroke is a hair heavier than the lines, because an anti-aliased
+// diagonal spreads its ink over more pixels and reads lighter at the same
+// width -- a hair, not half: at 1.4 it was half again as thick as the lines and
+// the corner read as a seam rather than a turn.
+$corner-path: 'M0.25 15.5L0.25 15L14 0.75L15.5 0.75';
+$corner-line-1x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 15 15'%3E%3Cpath d='#{$corner-path}' fill='none' stroke='black' stroke-width='1.1'/%3E%3C/svg%3E");
+$corner-line-2x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 15 15'%3E%3Cpath d='#{$corner-path}' fill='none' stroke='black' stroke-width='1.05'/%3E%3C/svg%3E");
+
+// The sidebar's geometry, for layouts that line up with it (AppHeader's bottom
+// line starts at the expanded width plus the corner cut).
+@layer base {
+  :root {
+    --mdk-sidebar-expanded-width: #{$sidebar-expanded-width};
+    --mdk-sidebar-collapsed-width: #{$sidebar-collapsed-width};
+    --mdk-sidebar-corner-cut: #{$corner-cut};
+  }
+}
 
 .mdk-sidebar {
   @include flex_column;
@@ -26,27 +58,47 @@ $sidebar-expanded-width: 220px;
     display: none;
   }
 
-  /* Corner decoration — extends 9px above the sidebar's top edge into
-   * the AppHeader row. The header sits at z-index 11+ so the upper
-   * half of this notch tucks behind the header's bottom border,
-   * leaving only the lower triangle visible. The result is a
-   * continuous orange L-shape from sidebar edge to header border. */
-  &::after {
+  /* Corner cut: a 14px diagonal from the sidebar's right border up to the
+   * AppHeader's bottom line, which starts 14px past the sidebar (one line with
+   * a cut corner). Two pieces:
+   *   ::after  covers the top 14px of the sidebar's own border;
+   *   ::before draws the diagonal, a line masked out of the border colour.
+   * The diagonal is a real stroke rather than a rotated border: the straight
+   * 0.5px lines are drawn one device pixel wide, so the stroke is 1px at 1x and
+   * 0.5px at 2x, and it runs between those lines' pixel centres. */
+  &::after,
+  &::before {
     content: '';
-    top: -9px;
-    right: -10px;
-    z-index: 1;
-    width: 20.5px;
-    height: 20px;
     position: absolute;
-    transform: rotate(45deg);
-    background: var(--mdk-color-surface);
-    clip-path: polygon(0 0, 100% 0, 100% 100%);
-    border-right: $border-width solid var(--mdk-sidebar-border-color, var(--mdk-color-primary));
+    z-index: 1;
     display: none;
+    pointer-events: none;
 
     @media (min-width: 768px) {
       display: block;
+    }
+  }
+
+  &::after {
+    top: 0;
+    right: -1px;
+    width: 2px;
+    // One pixel short of the cut: the diagonal's first row then sits beside the
+    // border's last visible pixel, so the line turns the corner without a notch.
+    height: $corner-cut - 1px;
+    background: var(--mdk-color-surface);
+  }
+
+  &::before {
+    top: -1px;
+    left: 100%;
+    width: $corner-cut + 1px;
+    height: $corner-cut + 1px;
+    background-color: var(--mdk-sidebar-border-color, var(--mdk-color-primary));
+    mask: $corner-line-1x no-repeat 0 0 / 100% 100%;
+
+    @media (min-resolution: 2dppx) {
+      mask-image: $corner-line-2x;
     }
   }
 

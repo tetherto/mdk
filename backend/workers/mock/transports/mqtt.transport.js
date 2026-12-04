@@ -5,10 +5,30 @@ const BaseTransport = require('./base.transport')
 class MqttTransport extends BaseTransport {
   listen (host, port) {
     const mqtt = this._require('mqtt')
-    this.client = mqtt.connect(`mqtt://${host}:${port}`)
+    this.client = mqtt.connect(`mqtt://${host}:${port}`, this._connectOptions())
+    // A refused login (bad credentials) surfaces as an 'error' event, which
+    // would otherwise crash the mock; log it and let the client retry. Every
+    // retry re-emits the same error, so log it once until the next connect.
+    let lastError = null
+    this.client.on('connect', () => { lastError = null })
+    this.client.on('error', (err) => {
+      if (err.message === lastError) return
+      lastError = err.message
+      console.error(`[mock] mqtt ${host}:${port}: ${err.message}`)
+    })
     this._cleanup = this.handlers.emitter(this.ctx, this.client, this.state)
     this.client.on('end', () => this._runCleanup())
     return this
+  }
+
+  // Log in only when the mock was given credentials; a broker without
+  // mqttCredentials takes anonymous clients.
+  _connectOptions () {
+    const { username, password } = this.ctx
+    if ((username == null) !== (password == null)) {
+      console.warn(`[mock] mqtt: ${username == null ? 'password' : 'username'} set without ${username == null ? 'username' : 'password'}; ${username == null ? 'connecting anonymously' : 'logging in without a password'}`)
+    }
+    return username != null ? { username, password } : {}
   }
 
   _runCleanup () {

@@ -3,6 +3,7 @@
 const fs = require('fs')
 const path = require('path')
 const YAML = require('yaml')
+const { isMapping } = require('./utils')
 
 const MANIFEST_FILE = 'mdk-app.yaml'
 const PLUGIN_FILE = 'mdk-plugin.json'
@@ -10,7 +11,6 @@ const PLUGIN_FILE = 'mdk-plugin.json'
 const ID_RE = /^[a-z][a-z0-9]*(\.[a-z0-9][a-z0-9-]*)+$/
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/
 
-const isMapping = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isStrings = (v) => Array.isArray(v) && v.every(s => typeof s === 'string')
 
 // Shape only: the permission vocabulary belongs to the Kernel, which enforces

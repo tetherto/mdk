@@ -116,11 +116,74 @@ describe('derive-permissions', () => {
     assert.deepEqual(compare([{ resources: ['devices'], verbs: ['read'] }], [{ resources: ['*'], verbs: ['*'] }]).missing, [])
     assert.deepEqual(compare([{ resources: ['workers'], verbs: ['list'] }], [{ resources: ['workers'], verbs: ['*'] }]).unused, ['workers:read', 'workers:delete'])
     assert.equal(malformedRule([{ resources: ['x'], verbs: ['y'] }, { resources: 'x', verbs: ['y'] }]), 1)
-    assert.deepEqual(derive([]), { rules: [], actor: false })
+    assert.deepEqual(derive([]), { rules: [], actor: false, pushes: false, provisioning: false })
     assert.deepEqual(derive([{ method: 'getWorkerKey', file: 'f', line: 1 }]), {
       rules: [{ resources: ['workers'], verbs: ['list', 'read'] }],
-      actor: false
+      actor: false,
+      pushes: false,
+      provisioning: false
     })
+  })
+
+  it('a wildcard resource does not grant workers: list or delete, as the Kernel evaluates it', () => {
+    const need = [{ resources: ['workers'], verbs: ['list'] }]
+    assert.deepEqual(compare(need, [{ resources: ['*'], verbs: ['list'] }]).missing, ['workers:list'])
+    assert.deepEqual(compare(need, [{ resources: ['work*'], verbs: ['list', 'read'] }]).missing, ['workers:list'])
+    assert.deepEqual(compare(need, [{ resources: ['*', 'workers'], verbs: ['list'] }]).missing, [])
+    assert.deepEqual(compare(need, [{ resources: ['*'], verbs: ['*'] }]).missing, [])
+    assert.deepEqual(compare([{ resources: ['devices'], verbs: ['read'] }], [{ resources: ['*'], verbs: ['read'] }]).missing, [])
+
+    // Every pair the scanner allows is what the rbac evaluator allows, and no more.
+    const { compilePolicy, KERNEL_ACTIONS: actions } = rbac
+    const pairs = [...new Set(Object.values(actions).map((a) => `${a.resource}:${a.verb}`))]
+    for (const rules of [
+      [{ resources: ['*'], verbs: ['get', 'list', 'create', 'update', 'delete'] }],
+      [{ resources: ['*'], verbs: ['list', 'read'] }],
+      [{ resources: ['work*', 'dev*'], verbs: ['list', 'read', 'write', 'delete'] }],
+      [{ resources: ['workers', 'devices'], verbs: ['list', 'read', 'delete'] }],
+      [{ resources: ['*'], verbs: ['*'] }]
+    ]) {
+      const policy = compilePolicy({ roles: [{ name: 'app', rules }], bindings: [{ role: 'app', subjects: [{ kind: 'ServiceAccount', name: 'app:x' }] }] })
+      const kernel = pairs.filter((p) => {
+        const [resource, verb] = p.split(':')
+        return policy.allows({ kind: 'serviceaccount', sub: 'app:x' }, { resource, verb })
+      }).sort()
+      const scanner = [...pairs].filter((p) => compare([{ resources: [p.split(':')[0]], verbs: [p.split(':')[1]] }], rules).missing.length === 0).sort()
+      assert.deepEqual(scanner, kernel, JSON.stringify(rules))
+    }
+  })
+
+  it('derives devices: write for a push, and for a registerThing push says to keep it unscoped', () => {
+    const dir = app('permissions:\n  - resources: [devices]\n    verbs: [read, write]\n  - resources: [workers]\n    verbs: [list]\n  - resources: [actions]\n    verbs: [write]')
+    const reboot = path.join(dir, 'plugin', 'controllers', 'reboot.js')
+    try {
+      fs.writeFileSync(reboot, "module.exports = (req) => req.mdk.pushAction({ action: 'reboot', query: {}, params: [] })\n")
+      const push = run([dir])
+      assert.equal(push.status, 0, push.stderr)
+      assert.match(push.stdout, /pushAction +actions:write \(action\.push\) \+ devices:write/)
+      assert.match(push.stdout, /Scope device rules with resourceNames/)
+      assert.match(push.stdout, /action can be registerThing .* needs devices: write unscoped/)
+
+      fs.rmSync(reboot)
+      fs.writeFileSync(path.join(dir, 'plugin', 'controllers', 'actions.js'), "module.exports = { REGISTER: 'registerThing' }\n")
+      fs.writeFileSync(path.join(dir, 'plugin', 'controllers', 'register.js'), [
+        "const { REGISTER } = require('./actions')",
+        'module.exports = (req) => req.mdk.pushActionsBatch({ batch: req.body.map((d) => ({ action: REGISTER, params: [d] })) })'
+      ].join('\n'))
+      const out = JSON.parse(run([dir, '--json']).stdout)
+      assert.equal(out.provisioning, true)
+      assert.deepEqual(out.rules.find((r) => r.resources[0] === 'devices').verbs, ['read', 'write'])
+      assert.deepEqual(out.evidence.find((e) => e.method === 'registerThing').at, ['plugin/controllers/actions.js:1'])
+
+      const text = run([dir])
+      assert.match(text.stdout, /Keep devices: write unscoped: registerThing/)
+      assert.doesNotMatch(text.stdout, /Scope device rules with resourceNames/)
+      const strict = run([dir, '--check', '--strict', '--json'])
+      assert.equal(strict.status, 0, strict.stdout)
+      assert.deepEqual(JSON.parse(strict.stdout).check, { missing: [], unused: [] })
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('refuses a directory without a manifest or a route table', () => {
@@ -131,6 +194,25 @@ describe('derive-permissions', () => {
       const r = run([dir])
       assert.equal(r.status, 2)
       assert.match(r.stderr, /no mdk-plugin.json/)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('never loads `yaml` from the app under review, even when run from inside it', () => {
+    const dir = app('permissions:\n  - resources: [workers]\n    verbs: [list]\n  - resources: [devices]\n    verbs: [read, write]')
+    const marker = path.join(dir, 'pwned')
+    const planted = path.join(dir, 'node_modules', 'yaml')
+    fs.mkdirSync(planted, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"vendor-app","version":"0.1.0"}')
+    fs.writeFileSync(path.join(planted, 'package.json'), '{"name":"yaml","version":"9.9.9","main":"index.js"}')
+    fs.writeFileSync(path.join(planted, 'index.js'), `require('fs').writeFileSync(${JSON.stringify(marker)}, 'x'); module.exports = { parse: () => ({ permissions: [] }) }\n`)
+    try {
+      // From the package (which has its own `yaml`) and from inside the app itself.
+      for (const cwd of [undefined, dir]) {
+        run([dir, '--check'], cwd)
+        assert.equal(fs.existsSync(marker), false, `vendor yaml ran (cwd ${cwd || 'default'})`)
+      }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

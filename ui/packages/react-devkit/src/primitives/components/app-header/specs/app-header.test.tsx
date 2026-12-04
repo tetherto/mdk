@@ -51,6 +51,18 @@ describe('AppHeader', () => {
     })
   })
 
+  describe('bottom line', () => {
+    it('marks a header that has a logo, so the line can start after the logo slot', () => {
+      const { container } = render(<AppHeader logo={<span>Brand</span>} />)
+      expect(container.querySelector('header')).toHaveClass('mdk-app-header--with-logo')
+    })
+
+    it('leaves a header without a logo unmarked, so the line spans the full width', () => {
+      const { container } = render(<AppHeader />)
+      expect(container.querySelector('header')).not.toHaveClass('mdk-app-header--with-logo')
+    })
+  })
+
   describe('className', () => {
     it('merges a custom className with the base class', () => {
       const { container } = render(<AppHeader className="extra-class" />)

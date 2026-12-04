@@ -1,5 +1,6 @@
 {
-  "$schema": "https://raw.githubusercontent.com/tetherto/mdk/main/backend/core/mdk-worker/mdk-contract.schema.json",
+  "$schema": "https://raw.githubusercontent.com/tetherto/mdk/v0.15.0/backend/core/mdk-worker/mdk-contract.schema.json",
+  "contractVersion": "1",
   "telemetryPollIntervalMs": 60000,
   "metadata": {
     "provider": "canaan",
@@ -28,21 +29,20 @@
       },
       {
         "name": "temperature",
-        "unit": "C",
+        "unit": "°C",
         "type": "number",
         "handler": "src/telemetry/temperature.js",
         "description": "Average chip temperature."
       },
       {
         "name": "fan_speed",
-        "unit": "RPM",
+        "unit": "rpm",
         "type": "number",
         "handler": "src/telemetry/fan-speed.js",
         "description": "Average fan speed."
       },
       {
         "name": "status",
-        "unit": "",
         "type": "string",
         "handler": "src/telemetry/status.js",
         "description": "Device status."
@@ -56,21 +56,19 @@
       },
       {
         "name": "efficiency",
-        "unit": "W/TH",
+        "unit": "J/TH",
         "type": "number",
         "handler": "src/telemetry/efficiency.js",
-        "description": "Power efficiency."
+        "description": "Power efficiency in J/TH, i.e. W per TH/s (the same quantity lib/avalon.miner.js and the react-devkit call W/TH)."
       },
       {
         "name": "power_mode",
-        "unit": "",
         "type": "string",
         "handler": "src/telemetry/power-mode.js",
         "description": "Current power mode."
       },
       {
         "name": "snap",
-        "unit": "",
         "type": "object",
         "handler": "src/telemetry/snap.js",
         "description": "Full structured snapshot (stats + config), same shape the legacy metrics pull returned."
@@ -86,12 +84,18 @@
       },
       {
         "name": "setPowerMode",
-        "description": "Changes the power mode (sleep | normal | high).",
+        "description": "Changes the power mode to sleep (soft off, no reboot), normal or high (the miner reboots into the new mode).",
         "handler": "src/commands/set-power-mode.js",
         "params": [
           {
             "name": "mode",
-            "type": "string"
+            "type": "string",
+            "required": true,
+            "enum": [
+              "sleep",
+              "normal",
+              "high"
+            ]
           }
         ],
         "verify": {
@@ -143,7 +147,7 @@
       "ERR_DEVICE_CONFIG_INVALID": "Device opts are missing address or password.",
       "ERR_MINER_UNREACHABLE": "The CGMiner API connection to the miner failed or timed out.",
       "ERR_MINER_READ_FAILED": "The miner answered but the response could not be read.",
-      "ERR_INVALID_MODE": "setPowerMode was called with a mode other than sleep, normal or high.",
+      "ERR_INVALID_MODE": "setPowerMode reached the device with a mode other than sleep, normal, or high, on a direct call that skips the mode enum check.",
       "ERR_COMMAND_ARG_INVALID": "A command argument carried a character the CGMiner API cannot encode."
     }
   }

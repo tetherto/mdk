@@ -56,15 +56,90 @@ export interface CatalogWorker extends CatalogEntry {
    * the package when it ships under another name (`mock/cgi-server.js`).
    */
   mock?: boolean | string;
+  /**
+   * Sweep interval to write into the onboarded `spec.workers[].config`, for a package
+   * whose `mdk-contract.json` declares none of its own. Every worker in the catalog
+   * today declares one, so no entry sets this — but a package that does not would
+   * otherwise be onboarded storing no telemetry, exactly as `mdk add worker` used to
+   * leave one. `catalog.test.ts` cross-checks each entry against its real contract.
+   */
+  telemetryPollIntervalMs?: number;
 }
 
 /**
- * Worker plugins offered by `mdk onboard`. Empty today — the bundled demo
- * worker was removed from the monorepo. When an entry is added, a `repoPath`
- * makes it a checkout-linked package; without one it is installed from the
- * registry (and its device config would need to be filled in by hand).
+ * Worker plugins offered by `mdk onboard`: the in-repo workers, all on the
+ * contract-first shape `mdk run` hosts (an `mdk-contract.json` at the package
+ * root). Each is linked from the checkout via `repoPath` and seeded with one
+ * mock device; `deviceOpts` mirror the worker README's `mdk.yaml` example.
  */
-export const WORKER_CATALOG: CatalogWorker[] = [];
+export const WORKER_CATALOG: CatalogWorker[] = [
+  {
+    value: '@tetherto/mdk-worker-avalon',
+    label: 'mdk-worker-avalon',
+    hint: 'Avalon A1346 miner (CGMiner TCP API), with mock',
+    repoPath: 'backend/workers/miners/avalon',
+    mock: true,
+    deviceOpts: { password: 'root', type: 'miner-av-a1346' },
+  },
+  {
+    value: '@tetherto/mdk-worker-satec',
+    label: 'mdk-worker-satec',
+    hint: 'SATEC PM180 power meter (Modbus TCP), with mock',
+    repoPath: 'backend/workers/power-meter/satec',
+    mock: true,
+    deviceOpts: { unitId: 1 },
+  },
+  {
+    value: '@tetherto/mdk-worker-abb',
+    label: 'mdk-worker-abb',
+    hint: 'ABB B23 power meter (Modbus TCP), with mock',
+    repoPath: 'backend/workers/power-meter/abb',
+    mock: true,
+    deviceOpts: { unitId: 0, model: 'b23' },
+  },
+  {
+    value: '@tetherto/mdk-worker-schneider',
+    label: 'mdk-worker-schneider',
+    hint: 'Schneider PM5340 power meter (Modbus TCP), with mock',
+    repoPath: 'backend/workers/power-meter/schneider',
+    mock: true,
+    deviceOpts: { unitId: 1, model: 'pm5340' },
+  },
+  {
+    value: '@tetherto/mdk-worker-seneca',
+    label: 'mdk-worker-seneca',
+    hint: 'Seneca Z-4RTD-2 temperature sensor (Modbus TCP), with mock',
+    repoPath: 'backend/workers/temperature/seneca',
+    mock: true,
+    deviceOpts: { unitId: 0, register: 3 },
+  },
+  {
+    value: '@tetherto/mdk-worker-antspace',
+    label: 'mdk-worker-antspace',
+    hint: 'Antspace HK3 container cooling (HTTP API), with mock',
+    repoPath: 'backend/workers/containers/antspace',
+    mock: true,
+    deviceOpts: { model: 'hk3' },
+  },
+  {
+    value: '@tetherto/mdk-worker-bitdeer',
+    label: 'mdk-worker-bitdeer',
+    hint: 'Bitdeer D40 container (embedded MQTT broker), with mock',
+    repoPath: 'backend/workers/containers/bitdeer',
+    mock: true,
+    // The device's port is the broker the Worker serves; the mock dials it as the D40.
+    deviceOpts: { containerId: 'C024_D40', model: 'm56' },
+  },
+  {
+    value: '@tetherto/mdk-worker-f2pool',
+    label: 'mdk-worker-f2pool',
+    hint: 'F2Pool account stats (HTTP API), with mock',
+    repoPath: 'backend/workers/minerpools/f2pool',
+    mock: true,
+    // The mock only accepts this secret; set F2POOL_API_SECRET for the real API.
+    deviceOpts: { accounts: ['mdk-demo'], apiSecret: 'secret-key' },
+  },
+];
 
 /**
  * Apps offered by `mdk onboard`. Each lives in its own repo and installs from
@@ -81,15 +156,35 @@ export const APP_CATALOG: CatalogApp[] = [
     mount: '/',
   },
   {
-    value: '@tetherto/mdk-app-demo',
-    label: 'mdk-app-demo',
-    hint: 'fleet summary + history across your hashrate_rt miners',
-    source: 'github:tetherto/mdk-app-demo',
+    value: '@tetherto/mdk-app-operation-center',
+    label: 'mdk-app-operation-center',
+    hint: 'container layout, power control and heatmaps for one site',
+    source: 'github:tetherto/mdk-app-operation-center',
+  },
+  {
+    value: '@tetherto/mdk-app-reporting-tool',
+    label: 'mdk-app-reporting-tool',
+    hint: 'site and fleet reports from a Gateway plugin and a dashboard UI',
+    source: 'github:tetherto/mdk-app-reporting-tool',
   },
 ];
 
 export function findCatalogWorker(pkg: string): CatalogWorker | undefined {
   return WORKER_CATALOG.find((entry) => entry.value === pkg);
+}
+
+/**
+ * The catalog worker an `mdk add` source is, judged by the source the operator
+ * gave, never by the name the installed package claims for itself: a GitHub
+ * repo can put any `name` in its package.json, `@tetherto/mdk-worker-bitdeer`
+ * included. First-party means an npm spec naming a catalog package (the
+ * registry ties that name to its owner), or the exact GitHub source a catalog
+ * entry installs from (any `#ref` aside).
+ */
+export function catalogWorkerForSource(source: { kind: 'npm' | 'github'; installSpec: string; packageName?: string }): CatalogWorker | undefined {
+  if (source.kind === 'npm') return source.packageName ? findCatalogWorker(source.packageName) : undefined;
+  const repo = (spec: string) => spec.split('#')[0]!.toLowerCase();
+  return WORKER_CATALOG.find((entry) => entry.source !== undefined && repo(entry.source) === repo(source.installSpec));
 }
 
 export function findCatalogApp(pkg: string): CatalogApp | undefined {

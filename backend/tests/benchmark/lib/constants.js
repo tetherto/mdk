@@ -61,10 +61,11 @@ const KERNEL_DEFAULTS = {
   alertRulesCount: 0
 }
 
-// Benchmark-tuned cadence/timeout knobs — faster than mdk-core's own
-// THING_CONF_DEFAULTS (backend/core/mdk/lib/worker-infra.js: 60000 /
-// 300000 / 120000 / 25 for the four keys below) so a run produces enough
-// snap cycles to measure without a real multi-minute soak. bootWorker
+// Benchmark-tuned cadence/timeout knobs, faster than the device kit's
+// defaults (backend/core/mdk-worker/lib/kit/services/snaps.service.js:
+// collectSnapsItvMs 60000, storeSnapItvMs 300000, collectSnapTimeoutMs
+// 120000, thingQueryConcurrency 25) so a run produces enough snap cycles to
+// measure without a real multi-minute soak. bootWorker
 // (lib/site.js) passes this whole object as `conf.thing`, so it's both
 // what actually boots and the input to reporting/derived math (e.g.
 // headroomRatio) — the two must stay the same object, never drift apart.
@@ -79,7 +80,7 @@ const WORKER_CONF_DEFAULTS = {
   logKeepCount: 3
 }
 
-// A Worker's per-device log cache (LogsService._logCache, backend/core/mdk)
+// A Worker's per-device log cache (LogsService._logCache, backend/core/mdk-worker/lib/kit/services/logs.service.js)
 // only gets a device's key once that device has taken its first snap
 // (creates the log) *and* the next refreshLogsCache tick has run (loads it
 // into the cache) — so the cache ramps from empty to ~deviceCount-proportional
@@ -89,9 +90,9 @@ const WORKER_CONF_DEFAULTS = {
 const WORKER_LOG_CACHE_WARMUP_MS = WORKER_CONF_DEFAULTS.collectSnapsItvMs + WORKER_CONF_DEFAULTS.refreshLogsCacheItvMs
 
 // Per-device RPC timeout the vendor-protocol layer actually waits on for a
-// live device round trip (mdk-core's Thing base class: `conf.timeout ||
+// live device round trip (the device kit's Thing base class: `conf.timeout ||
 // 10000`, sourced from thing.miner.timeout — see
-// backend/core/mdk/lib/things/thing.js). Deliberately separate from
+// backend/core/mdk-worker/lib/kit/things/thing.js). Deliberately separate from
 // WORKER_CONF_DEFAULTS.collectSnapTimeoutMs above: that one only bounds
 // SnapsService's periodic background collection cycle, never an on-demand
 // pullTelemetry()/sendCommand() call, so it's the wrong number for anything
@@ -137,10 +138,41 @@ const RUN_REPRODUCIBILITY = {
   resourceSampleIntervalMs: 250,
   readLoadConcurrency: 1000,
   readLoadDurationMs: 3000,
-  actionLoadRatePerSec: 1000,
-  actionLoadDurationMs: 3000,
   actionType: 'setPowerMode',
   actionParams: { mode: 'normal' },
+  // Site write path (runRoutineActions / runFleetAction / runCapacityRamp in
+  // lib/load.js). Models what a site does rather than flooding the Kernel:
+  //
+  // Routine commands through the Gateway at the production Gateway's own
+  // per-client limit (300 requests/min = 5/s, see GATEWAY_DEFAULTS.rateLimit),
+  // each polled until it executes: accept, execution and end-to-end latency.
+  routineActionRatePerSec: 5,
+  routineActionDurationMs: 30000,
+  // Poll interval for the routine commands in flight (one shared
+  // getCommandStatusBatch loop): short enough to see the terminal state long
+  // before the Kernel's ~5 s verification write restamps updatedAt.
+  routineActionPollMs: 20,
+  // A fleet-wide change: one command to every device at once, repeated, both
+  // as individual sendCommand calls and as sendCommandBatch per Worker.
+  fleetActionReps: 3,
+  fleetActionPollMs: 100,
+  fleetActionTimeoutMs: 120000,
+  fleetActionCooldownMs: 10000,
+  // The Kernel refuses a command.request-batch naming more device ids
+  // (ERR_PAYLOAD_DEVICE_IDS_TOO_MANY), so batches are split to this size.
+  batchMaxDeviceIds: 1000,
+  // Command ids per getCommandStatusBatch call (routine and fleet-wide polls).
+  // Not a separate Kernel limit: command.status-batch has the same 1,000-id cap
+  // as request-batch (LIMITS.commandBatch in backend/core/protocol/schemas.js,
+  // ERR_PAYLOAD_COMMAND_IDS_TOO_MANY). Half of it is the harness's own pick:
+  // the Kernel reads each status in turn, so a smaller chunk keeps any one
+  // reply short. Must stay <= 1000.
+  statusBatchMaxCommandIds: 500,
+  // Kernel accept capacity: open-loop direct sendCommand at each rate, stopping
+  // after the first step that is no longer sustainable (THRESHOLDS.capacityP99Ms).
+  capacityRampRatesPerSec: [50, 100, 200, 300, 400, 500, 600, 800, 1000],
+  capacityRampStepMs: 10000,
+  capacityRampCooldownMs: 8000,
   // Failure behaviour drills (see runFailureDrills in processes/run-process.js)
   // — real kill+restart/outage induction, run once after the steady-state
   // checklist finishes. Off by default in fast paths (the smoke test
@@ -162,11 +194,32 @@ const RUN_REPRODUCIBILITY = {
 }
 
 // Pass/fail bars evaluateThresholds() (lib/report.js) judges a run against —
-// headroom, action submit p99, steady CPU, rejects+timeouts, RSS slope.
+// headroom, action e2e p99, fleet-wide action, action accept capacity, steady
+// CPU, rejects+timeouts, RSS slope.
 const THRESHOLDS = {
   headroomGreenBelow: 0.7,
   headroomAmberBelow: 1.0,
-  actionSubmitP99Ms: 2000,
+  // Routine command through the Gateway, submit -> executed on the device
+  // (the template's "Action e2e p99" row).
+  actionE2eP99GreenMs: 500,
+  actionE2eP99AmberMs: 2000,
+  // Fleet-wide change: every device has executed it (the slower of the
+  // individual and per-Worker batch runs, worst repeat). A curtailment-style
+  // response target; set your site's own.
+  fleetActionGreenMs: 60000,
+  fleetActionAmberMs: 120000,
+  // Kernel accept capacity: the highest sustainable direct submit rate. A step
+  // is sustainable when its accept p99 stays within capacityP99Ms with nothing
+  // rejected or timed out, it actually sent at least capacityOfferedMinRatio of
+  // its commands (an event-loop stall can leave some unsent), and accepts/s kept
+  // up with at least capacityAcceptedMinRatio of the offered rate (both over
+  // the send window). See runCapacityRamp in lib/load.js. Green at >= the
+  // target (expected peak command rate x headroom: 10/s x 5 by default), amber
+  // at >= half of it.
+  capacityP99Ms: 2000,
+  capacityOfferedMinRatio: 0.95,
+  capacityAcceptedMinRatio: 0.9,
+  actionCapacityTargetPerSec: 50,
   steadyCpuPctOfOneCore: 80,
   rejectPlusTimeoutMax: 0,
   // The template's own pass/fail table defines 3 tiers here (green `0`,

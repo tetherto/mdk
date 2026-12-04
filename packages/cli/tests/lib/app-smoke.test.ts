@@ -247,6 +247,20 @@ describe('runAppSmoke mock Kernel and inputs', () => {
     expect(outcome.failures).toEqual([]);
   });
 
+  it('deep-merges the smoke config over the manifest config, as the app runtime does', async () => {
+    const merged: FixtureRoute = {
+      id: 'merged',
+      body: `
+  const { config } = require('@tetherto/mdk-gateway/plugin')
+  if (config.history.retentionDays !== 200 || config.history.sampleIntervalMs !== 1000) throw new Error('nested defaults dropped')
+  return {}`,
+    };
+    const dir = app([merged]);
+    writeFileSync(join(dir, 'mdk-app.yaml'), `${readFileSync(join(dir, 'mdk-app.yaml'), 'utf8')}config:\n  history: { retentionDays: 10, sampleIntervalMs: 1000 }\n`);
+    const outcome = await runAppSmoke(dir, { config: JSON.stringify({ config: { history: { retentionDays: 200 } } }) });
+    expect(outcome.failures).toEqual([]);
+  });
+
   it('takes --smoke-config as inline JSON, a .json file, or a module with or without setup()', async () => {
     const device: FixtureRoute = { id: 'device', path: '/d/{id}', body: 'return { id: req.params.id }' };
     const json = JSON.stringify({ requests: { device: { params: { id: 'x' } } } });

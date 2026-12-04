@@ -6,7 +6,7 @@
 
 const test = require('brittle')
 const { createRawMdkClient } = require('../../index')
-const { ACTIONS, MESSAGE_TYPES } = require('../../../kernel/lib/protocol/actions')
+const { ACTIONS, MESSAGE_TYPES } = require('@tetherto/mdk-protocol/actions')
 
 function captureTransport () {
   const t = { requests: [] }
@@ -48,6 +48,20 @@ test('getCommandStatus - COMMAND_STATUS carries the commandId, not a device', as
   t.is(env.action, ACTIONS.COMMAND_STATUS)
   t.is(env.deviceId, null)
   t.alike(env.payload, { commandId: 'cmd-1' })
+})
+
+test('sendCommandBatch - COMMAND_REQUEST_BATCH lists the devices in the payload, not the envelope', async (t) => {
+  const env = await sent(t, (c) => c.sendCommandBatch(['d1', 'd2'], 'setPowerMode', { mode: 'low' }))
+  t.is(env.action, ACTIONS.COMMAND_REQUEST_BATCH)
+  t.is(env.deviceId, null)
+  t.alike(env.payload, { deviceIds: ['d1', 'd2'], command: 'setPowerMode', params: { mode: 'low' } })
+})
+
+test('getCommandStatusBatch - COMMAND_STATUS_BATCH carries the commandIds', async (t) => {
+  const env = await sent(t, (c) => c.getCommandStatusBatch(['cmd-1', 'cmd-2']))
+  t.is(env.action, ACTIONS.COMMAND_STATUS_BATCH)
+  t.is(env.deviceId, null)
+  t.alike(env.payload, { commandIds: ['cmd-1', 'cmd-2'] })
 })
 
 test('terminateWorker - WORKER_TERMINATE carries workerId in payload', async (t) => {

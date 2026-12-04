@@ -93,6 +93,26 @@ export type MdkAppUiModule = {
   panels: MdkAppPanel[]
   /** Icons for the routes' sections. Optional, as is any section's entry. */
   sections?: MdkAppSection[]
+  /**
+   * The app's own icon, shipped in its UI bundle and rendered with no props.
+   *
+   * The MDK shell template draws it on the sidebar row that stands for the
+   * app. Ship one: a collapsed sidebar renders no label on a top-level row, so
+   * that icon is all an operator has to go on, and without it the shell falls
+   * back to its own generic glyph. The header brand is unaffected — it stays
+   * the MDK lockup with the app's `displayName`.
+   *
+   * Size it to its container (`height: 100%` or `1em`).
+   */
+  icon?: ComponentType
+  /**
+   * Content for the middle of the dashboard header, such as the app's
+   * `HeaderStatsBar`, rendered with no props. The MDK shell shows it on the
+   * app's pages, or on every page when it is the only app installed, inside the
+   * app's {@link MdkAppProvider} and an error boundary. Omit it to keep the
+   * header's middle empty.
+   */
+  header?: ComponentType
 }
 
 /**

@@ -169,19 +169,118 @@ export function runtimeOptions (args = {}, provider = {}) {
 }
 
 /**
- * Parse `--flag value` pairs. A flag with no value, or one followed by another flag, is `true`
- * rather than swallowing the next flag as its value.
+ * Every flag the CLI reads, in help order. `arg` names the value a flag takes; a flag without
+ * one is a switch. `alias` is a single-dash short form. The help text, the parser and the
+ * unknown-flag check all read this, so a flag cannot be accepted without being documented, or
+ * documented without being accepted.
+ */
+export const FLAGS = Object.freeze([
+  { section: 'model' },
+  { name: 'provider', arg: 'name', help: `qvac (default), openai-compatible, ${Object.keys(HOSTED).join(', ')}` },
+  { name: 'model', arg: 'id', help: 'model id (default qwen3-4b on qvac; required for a hosted provider)' },
+  { name: 'mode', arg: 'mode', help: 'how qvac reaches the model (default external)' },
+  { name: 'base-url', arg: 'url', help: `model endpoint (default ${DEFAULT_ENDPOINTS.model} on qvac)` },
+  { name: 'api-key', arg: 'key', help: `hosted key, read only if ${DEFAULT_API_KEY_ENV} or the preset's variable is unset` },
+  { name: 'rpm', arg: 'n', help: 'cap requests per minute against a rate-limited endpoint' },
+  { name: 'capability', arg: 'tier', help: 'small (default), mid or large for a hosted provider — never inferred' },
+  { name: 'max-steps', arg: 'n', help: 'override the capability\'s step budget' },
+  { name: 'max-output-tokens', arg: 'n', help: 'override the capability\'s token budget' },
+  { section: 'tools' },
+  { name: 'mcp-url', arg: 'url', help: 'MCP tool server; omit for plain chat' },
+  { name: 'mcp-credential', arg: 'file', help: 'service-account credential to sign in with (needs --gateway-url)' },
+  { name: 'gateway-url', arg: 'url', help: 'the Gateway the credential signs in at' },
+  { name: 'mcp-token', arg: 'token', help: `fixed access token, read only if ${MCP_TOKEN_ENV} is unset` },
+  { section: 'eval' },
+  { name: 'eval', help: 'run the eval battery instead of the REPL (needs --mcp-url)' },
+  { name: 'reps', arg: 'n', help: 'repetitions per question (default 1)' },
+  { name: 'concurrency', arg: 'n', help: 'cases run at once (default 1)' },
+  { name: 'only', arg: 'text', help: 'only case ids containing this' },
+  { name: 'tag', arg: 'tag', help: 'only cases carrying this tag' },
+  { name: 'battery', arg: 'file', help: 'question set to run instead of battery.json' },
+  { name: 'out', arg: 'file', help: 'write the JSON report here' },
+  { name: 'reap-ttl', arg: 'dur', help: `evict KV-cache entries older than this after the run (default ${DEFAULT_TTL})` },
+  { name: 'reap-dir', arg: 'path', help: 'KV-cache root, when the agent and qvac serve do not share a home' },
+  { name: 'no-reap', help: 'leave the KV cache alone' },
+  { section: 'other' },
+  { name: 'help', alias: 'h', help: 'show this and exit' }
+])
+
+const KNOWN = new Set(FLAGS.filter((f) => f.name).map((f) => f.name))
+const SWITCHES = new Set(FLAGS.filter((f) => f.name && !f.arg).map((f) => f.name))
+const ALIASES = new Map(FLAGS.filter((f) => f.alias).map((f) => [f.alias, f.name]))
+
+/**
+ * Where parseArgs puts the tokens it could not read as a flag or a flag's value. A symbol, so
+ * it never collides with a flag name and stays out of `Object.keys`.
+ */
+export const STRAY = Symbol('stray')
+
+/**
+ * The `--help` text, built from FLAGS.
+ *
+ * @returns {string}
+ */
+export function helpText () {
+  const label = (f) => `${f.alias ? `-${f.alias}, ` : ''}--${f.name}${f.arg ? ` <${f.arg}>` : ''}`
+  const width = Math.max(...FLAGS.filter((f) => f.name).map((f) => label(f).length)) + 2
+  const lines = ['', '  mdk-agent — chat with a model over MDK tools, or measure it with --eval', '', '  usage: mdk-agent [flags]']
+  for (const f of FLAGS) {
+    if (!f.name) {
+      lines.push('', `  ${f.section}`)
+      continue
+    }
+    lines.push(`    ${label(f).padEnd(width)}${f.help}`)
+  }
+  lines.push('', '  Keys and tokens are read from the environment first; see README.md.', '')
+  return lines.join('\n')
+}
+
+/**
+ * Reject flags the CLI does not read, and tokens that are not flags at all. A misspelt flag
+ * otherwise falls back to its default without a word — `--mcp-ur` starts a plain chat with no
+ * tools and looks like it worked, and so do `-mcp-url` and a dropped `--`.
+ *
+ * @param {Record<string, string|true>} args from parseArgs
+ * @throws {TypeError} naming every unknown flag, or every stray token.
+ */
+export function assertKnownFlags (args = {}) {
+  const unknown = Object.keys(args).filter((k) => !KNOWN.has(k))
+  if (unknown.length) {
+    const list = unknown.map((k) => `--${k}`).join(', ')
+    throw new TypeError(`unknown flag${unknown.length > 1 ? 's' : ''} ${list} (see --help)`)
+  }
+  const stray = args[STRAY] ?? []
+  if (stray.length) {
+    const list = stray.map((s) => `"${s}"`).join(', ')
+    throw new TypeError(`unexpected argument${stray.length > 1 ? 's' : ''} ${list} — flags start with -- (see --help)`)
+  }
+}
+
+/**
+ * Parse `--flag value` pairs. A switch, a flag with no value, or one followed by another flag
+ * is `true` rather than swallowing the next token as its value. A short alias (`-h`) counts
+ * only in flag position, so `--only -h` still filters on "-h". Anything else — a positional,
+ * a single-dash `-mcp-url` — is kept under STRAY for assertKnownFlags to reject.
  *
  * @param {string[]} argv
  * @returns {Record<string, string|true>}
  */
 export function parseArgs (argv) {
-  const out = {}
+  const out = { [STRAY]: [] }
   for (let i = 0; i < argv.length; i++) {
-    if (!argv[i].startsWith('--')) continue
-    const key = argv[i].slice(2)
+    const token = argv[i]
+    const short = token.startsWith('-') && !token.startsWith('--') ? ALIASES.get(token.slice(1)) : undefined
+    if (short) {
+      out[short] = true
+      continue
+    }
+    if (!token.startsWith('--')) {
+      out[STRAY].push(token)
+      continue
+    }
+    const key = token.slice(2)
     const next = argv[i + 1]
-    out[key] = (next == null || next.startsWith('--')) ? true : argv[++i]
+    out[key] = (SWITCHES.has(key) || next == null || next.startsWith('--')) ? true : argv[++i]
   }
   return out
 }
@@ -189,7 +288,7 @@ export function parseArgs (argv) {
 // Flags that select what runs or where output goes. Checked as a set rather than one at a
 // time: guarding them individually is how --tag was added without one and silently ran the
 // whole battery instead of the subset asked for.
-const VALUE_FLAGS = ['only', 'tag', 'out', 'battery', 'reap-ttl', 'reap-dir']
+export const VALUE_FLAGS = ['only', 'tag', 'out', 'battery', 'reap-ttl', 'reap-dir']
 
 /**
  * How long a KV-cache entry survives an eval run, in ms, or `null` when `--no-reap` asked for

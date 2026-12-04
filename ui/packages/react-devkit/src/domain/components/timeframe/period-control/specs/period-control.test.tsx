@@ -66,6 +66,21 @@ describe('PeriodControl', () => {
     expect(s.setGranularity).toHaveBeenCalledWith('week')
   })
 
+  it("lays the page's own controls after the buckets and before Reset", () => {
+    render(
+      <PeriodControl state={state()} timezone="UTC">
+        <div data-testid="miner-type" />
+      </PeriodControl>,
+    )
+
+    const buckets = screen.getByRole('group', { name: 'Buckets' })
+    const own = screen.getByTestId('miner-type')
+    const reset = screen.getByRole('button', { name: 'Reset' })
+    expect(buckets.compareDocumentPosition(own) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(own.compareDocumentPosition(reset) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(buckets).toHaveClass('mdk-control-group', 'mdk-period-control__group')
+  })
+
   it('hides the buckets when asked', () => {
     render(<PeriodControl state={state()} timezone="UTC" showGranularity={false} />)
     expect(screen.queryByRole('group', { name: 'Buckets' })).not.toBeInTheDocument()
@@ -109,13 +124,17 @@ describe('PeriodControl', () => {
       expect(day(presets[1]?.value.from)).toEqual([2026, 10, 10])
     })
 
-    it('shows a rolling day preset as that many whole days, so it matches its picker preset', () => {
-      const now = Date.UTC(2026, 9, 23, 12)
+    it('shows a rolling day preset as the whole days it queries, matching its picker preset', () => {
+      // `periodRange` starts 7d at midnight of its first day, Oct 17
       render(
         <PeriodControl
           state={state({
             period: { preset: '7d', granularity: 'day' },
-            query: { start: now - 7 * 86_400_000, end: now, granularity: 'day' },
+            query: {
+              start: Date.UTC(2026, 9, 17),
+              end: Date.UTC(2026, 9, 23, 12),
+              granularity: 'day',
+            },
           })}
           timezone="UTC"
         />,

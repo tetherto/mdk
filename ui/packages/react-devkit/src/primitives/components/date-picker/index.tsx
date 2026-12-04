@@ -1,13 +1,20 @@
 import { DayPicker } from 'react-day-picker'
 import type { DayPickerProps } from 'react-day-picker'
 import { CalendarIcon } from '@radix-ui/react-icons'
-import { format } from 'date-fns'
+import { differenceInCalendarDays, format } from 'date-fns'
 
 import { cn } from '../../utils'
 import { Button } from '../button'
 import { Dialog, DialogContent, DialogTrigger } from '../dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '../popover'
 import { forwardRef, type JSX, useEffect, useMemo, useState } from 'react'
+
+// Both pickers caption a month as "Nov 2026", in the picker's `locale` ("nov. 2026" in French):
+// react-day-picker hands the formatter its date library, which carries that locale
+const FORMATTERS: DayPickerProps['formatters'] = {
+  formatCaption: (month, options, dateLib) =>
+    dateLib ? dateLib.format(month, 'LLL yyyy') : format(month, 'LLL yyyy', options),
+}
 
 export type DatePickerProps = {
   /**
@@ -99,6 +106,7 @@ export const DatePicker = forwardRef<HTMLButtonElement, DatePickerProps>(
             onSelect={handleSelect}
             defaultMonth={selected}
             fixedWeeks
+            formatters={FORMATTERS}
             className={cn('mdk-date-picker__calendar', calendarClassName, className)}
             {...props}
           />
@@ -284,11 +292,11 @@ export const DateRangePicker = forwardRef<HTMLButtonElement, DateRangePickerProp
       return undefined
     }
 
-    // Calculate days selected
+    // Whole calendar days, both ends included: 20 to 26 Nov is 7 days whatever time of day
+    // each end carries (a preset's `to` is now, a clicked day is midnight)
     const daysSelected = useMemo(() => {
       if (!draftRange?.from || !draftRange?.to) return 0
-      const diff = draftRange.to.getTime() - draftRange.from.getTime()
-      return Math.floor(diff / (1000 * 60 * 60 * 24)) + 1
+      return differenceInCalendarDays(draftRange.to, draftRange.from) + 1
     }, [draftRange])
 
     const isRangeComplete = draftRange?.from && draftRange?.to
@@ -315,7 +323,6 @@ export const DateRangePicker = forwardRef<HTMLButtonElement, DateRangePickerProp
           className={cn('mdk-date-picker__modal', modalClassName)}
           overlayClassName="mdk-date-picker__overlay"
         >
-
           <div className="mdk-date-picker__modal-body">
             <div className="mdk-date-picker__calendar-container">
               <DayPicker
@@ -324,6 +331,8 @@ export const DateRangePicker = forwardRef<HTMLButtonElement, DateRangePickerProp
                 onSelect={handleSelect}
                 numberOfMonths={2}
                 fixedWeeks
+                showOutsideDays
+                formatters={FORMATTERS}
                 disabled={getDisabledDays()}
                 className={cn('mdk-date-picker__calendar', calendarClassName, className)}
                 {...props}
@@ -335,41 +344,46 @@ export const DateRangePicker = forwardRef<HTMLButtonElement, DateRangePickerProp
               />
             </div>
 
-            <div className="mdk-date-picker__meta">
-              {isRangeComplete && (
-                <div className="mdk-date-picker__summary">
-                  <div className="mdk-date-picker__summary-title">Selected Range</div>
-                  <div className="mdk-date-picker__summary-dates">
-                    <span className="mdk-date-picker__summary-date">
-                      {format(draftRange.from!, 'dd MMM yyyy')}
-                    </span>
-                    <span>to</span>
-                    <span className="mdk-date-picker__summary-date">
-                      {format(draftRange.to!, 'dd MMM yyyy')}
-                    </span>
+            {/* Only while there is a summary or presets to show, so an empty row takes no space */}
+            {(isRangeComplete || presetItems.length > 0) && (
+              <div className="mdk-date-picker__meta">
+                {isRangeComplete && (
+                  <div className="mdk-date-picker__summary">
+                    <div className="mdk-date-picker__summary-title">Selected Range</div>
+                    <div className="mdk-date-picker__summary-dates">
+                      <span className="mdk-date-picker__summary-date">
+                        {format(draftRange.from!, 'dd MMM yyyy')}
+                      </span>
+                      <span>to</span>
+                      <span className="mdk-date-picker__summary-date">
+                        {format(draftRange.to!, 'dd MMM yyyy')}
+                      </span>
+                    </div>
+                    <div className="mdk-date-picker__summary-count">
+                      {daysSelected} {daysSelected === 1 ? 'day' : 'days'} selected
+                    </div>
                   </div>
-                  <div className="mdk-date-picker__summary-count">{daysSelected} days selected</div>
-                </div>
-              )}
+                )}
 
-              {presetItems.length > 0 && (
-                <div className="mdk-date-picker__presets">
-                  {presetItems.map((preset) => (
-                    <Button
-                      key={preset.label}
-                      variant={isPresetActive(preset) ? 'primary' : 'secondary'}
-                      onClick={() => handlePresetClick(preset)}
-                    >
-                      {preset.label}
-                    </Button>
-                  ))}
-                </div>
-              )}
-            </div>
+                {presetItems.length > 0 && (
+                  <div className="mdk-date-picker__presets">
+                    {presetItems.map((preset) => (
+                      <Button
+                        key={preset.label}
+                        variant={isPresetActive(preset) ? 'primary' : 'secondary'}
+                        onClick={() => handlePresetClick(preset)}
+                      >
+                        {preset.label}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="mdk-date-picker__modal-footer">
-            <Button variant="secondary" onClick={handleClear}>
+            <Button variant="secondary" onClick={handleClear} disabled={!draftRange?.from}>
               Clear Selection
             </Button>
             <Button variant="primary" onClick={handleApply} disabled={!isRangeComplete}>

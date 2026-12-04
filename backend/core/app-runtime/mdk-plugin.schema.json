@@ -133,10 +133,10 @@
                 "type": "string",
                 "description": "The path under the app's mount, with `{name}` templating."
               },
-              "summary": { "type": "string" },
-              "description": { "type": "string" },
-              "tags": { "type": "array", "items": { "type": "string" } },
-              "deprecated": { "type": "boolean" },
+              "summary": { "type": "string", "description": "Short name for the operation. The API reference prints it in bold ahead of the Purpose text, or uses it as Purpose when no description is declared." },
+              "description": { "type": "string", "description": "Operation description, used as Purpose only when the route's top-level `description` is absent." },
+              "tags": { "type": "array", "items": { "type": "string" }, "description": "Copied to the OpenAPI operation's `tags`." },
+              "deprecated": { "type": "boolean", "description": "`true` marks the OpenAPI operation deprecated." },
               "parameters": {
                 "type": "array",
                 "items": {
@@ -146,7 +146,7 @@
                   "properties": {
                     "in": { "type": "string", "enum": ["path", "query", "header"] },
                     "name": { "type": "string" },
-                    "required": { "type": "boolean" },
+                    "required": { "type": "boolean", "description": "Whether the parameter must be sent. A path parameter is always emitted as required." },
                     "description": { "type": "string" },
                     "schema": { "type": "object" }
                   }

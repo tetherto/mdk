@@ -1,4 +1,5 @@
 import type { InstalledApp } from '@tetherto/mdk-ui-foundation'
+import type { ComponentType } from 'react'
 
 import type {
   AppUiLoadFailure,
@@ -118,12 +119,20 @@ export const checkAppUiModule = (app: InstalledApp, mod: unknown): MdkAppUiModul
   if (typeof ui.displayName !== 'string' || !ui.displayName) {
     throw contractError(app, 'must export a non-empty `displayName`')
   }
+  if (ui.icon !== undefined && !isComponent(ui.icon)) {
+    throw contractError(app, 'has an `icon` that is not a React component')
+  }
+  if (ui.header !== undefined && !isComponent(ui.header)) {
+    throw contractError(app, 'has a `header` that is not a React component')
+  }
   return {
     id: ui.id,
     displayName: ui.displayName,
     routes: checkRoutes(app, ui.routes),
     panels: checkPanels(app, ui.panels),
     sections: checkSections(app, ui.sections),
+    icon: ui.icon as ComponentType | undefined,
+    header: ui.header as ComponentType | undefined,
   }
 }
 

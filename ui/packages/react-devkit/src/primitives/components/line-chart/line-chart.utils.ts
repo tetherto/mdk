@@ -193,7 +193,31 @@ type BuildTooltipParams = {
   skipMinWidth?: boolean
 }
 
-export const buildTooltipHTML = ({
+/** A tooltip cell: text the caller supplied, never markup. */
+const textSpan = (text: string, style: Partial<CSSStyleDeclaration>): HTMLSpanElement => {
+  const span = document.createElement('span')
+  Object.assign(span.style, style)
+  span.textContent = text
+  return span
+}
+
+/**
+ * Builds the tooltip's DOM for the hovered point, or `null` when no visible
+ * series has a value there.
+ *
+ * Returns nodes rather than an HTML string on purpose. Every field on the way in
+ * is attacker-controlled in a real deployment — a dataset's `label` is typically
+ * a device, container or pool name read back from the fleet, and `unit` and
+ * `extraTooltipData` are no better — so interpolating them into markup made a
+ * rename anywhere in the fleet into script execution in the operator's
+ * authenticated session. `textContent` cannot produce an element, and assigning
+ * `borderColor` through CSSOM means an invalid value is dropped rather than
+ * closing the `style` attribute and opening an event handler.
+ *
+ * `buildChartTooltip` in `primitives/utils/chart-tooltip.ts` builds the Chart.js
+ * tooltip the same way; keep the two in step.
+ */
+export const buildTooltipContent = ({
   seriesData,
   seriesToDatasetMap,
   yTicksFormatter,
@@ -201,9 +225,10 @@ export const buildTooltipHTML = ({
   customLabel,
   showDateInTooltip = false,
   skipMinWidth = false,
-}: BuildTooltipParams): string => {
-  let tooltipHTML = ''
-  let extraTooltipHTML = ''
+}: BuildTooltipParams): DocumentFragment | null => {
+  const fragment = document.createDocumentFragment()
+  let rows = 0
+  let extraTooltipText = ''
 
   // The time the crosshair is on, taken from whichever series does have a point
   // there. Every other series is then read at that same time.
@@ -235,34 +260,43 @@ export const buildTooltipHTML = ({
     const valueWithUnit =
       unit && !formattedValue.includes(unit) ? `${formattedValue} ${unit}` : formattedValue
 
-    tooltipHTML += `
-      <div style="
-        display: flex;
-        justify-content: space-between;
-        font-size: 12px;
-        line-height: 16px;
-        margin-bottom: ${skipMinWidth ? 'unset' : '12px'};
-        gap: ${skipMinWidth ? '8px' : 'unset'};
-      ">
-        ${
-          showDateInTooltip && timestamp
-            ? `<span>${format(new Date(timestamp * 1000), 'MM-dd-yyyy')}</span>`
-            : ''
-        }
-        <span style="margin-right: 8px;">${label || customLabel || ''}</span>
-        <span style="color: ${borderColor}">${valueWithUnit}</span>
-      </div>
-    `
+    const row = document.createElement('div')
+    Object.assign(row.style, {
+      display: 'flex',
+      justifyContent: 'space-between',
+      fontSize: '12px',
+      lineHeight: '16px',
+      marginBottom: skipMinWidth ? 'unset' : '12px',
+      gap: skipMinWidth ? '8px' : 'unset',
+    })
 
-    if (!extraTooltipHTML && timestamp && extraTooltipData?.[timestamp]) {
+    if (showDateInTooltip && timestamp) {
+      row.appendChild(textSpan(format(new Date(timestamp * 1000), 'MM-dd-yyyy'), {}))
+    }
+
+    row.appendChild(textSpan(label || customLabel || '', { marginRight: '8px' }))
+    // Through CSSOM, so a value that is not a colour is discarded by the parser
+    // instead of ending the attribute it was being written into.
+    row.appendChild(textSpan(valueWithUnit, { color: borderColor }))
+
+    fragment.appendChild(row)
+    rows += 1
+
+    if (!extraTooltipText && timestamp && extraTooltipData?.[timestamp]) {
       const content = extraTooltipData[timestamp]
       if (content) {
-        extraTooltipHTML = content
+        extraTooltipText = content
       }
     }
   }
 
-  return _trim(tooltipHTML + extraTooltipHTML)
+  if (rows === 0) return null
+
+  // Shown as text. The field is typed `string` and has never been documented as
+  // markup, so the only reading that is safe for every caller is the literal one.
+  if (extraTooltipText) fragment.appendChild(textSpan(_trim(extraTooltipText), {}))
+
+  return fragment
 }
 
 export const getVisibleDataPointsForTimeline = (timeline: string): number =>

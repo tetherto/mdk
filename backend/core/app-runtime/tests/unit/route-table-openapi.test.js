@@ -2,7 +2,7 @@
 
 const test = require('brittle')
 const index = require('../..')
-const { routeTableToOpenApi, fastifyRoutesToOpenApi, renderReference, NOT_DECLARED } = require('../../lib/route-table-openapi')
+const { routeTableToOpenApi, fastifyRoutesToOpenApi, renderReference, toOpenApiPath, pathParams, NOT_DECLARED } = require('../../lib/route-table-openapi')
 const { normalizeRoute } = require('../../lib/plugin-loader')
 
 const table = (routes, over = {}) => ({ name: '@scope/mdk-app-demo', version: '0.2.0', routes, ...over })
@@ -357,4 +357,125 @@ test('renderReference: no arrangement of backslashes and pipes can break a row',
   }
   t.ok(row('/c').includes('`a\\\\\\|b`'), 'a backslash in front of a pipe is doubled, so it cannot consume the escape')
   t.ok(row('/a').includes('`\\\\d+`'), 'a code span is doubled too, the accepted cost of escaping the cell as a whole')
+})
+
+// `http.summary`, `http.description`, `http.tags` and `http.deprecated` are in
+// the route-table schema, so a route that uses them is documented from them
+// rather than reported as a gap or quietly shown as current.
+test('routeTableToOpenApi: the http block carries summary, description, tags and deprecated', (t) => {
+  const { document, gaps } = routeTableToOpenApi(table([{
+    id: 'demo.legacy',
+    handler: 'h.js',
+    http: {
+      method: 'GET',
+      path: '/legacy',
+      summary: 'Reads the legacy view',
+      description: 'Kept for callers that have not moved yet.',
+      tags: ['legacy'],
+      deprecated: true,
+      responses: { 200: { description: 'OK.' } }
+    }
+  }]), { appName: 'demo' })
+  const op = document.paths['/legacy'].get
+  t.is(op.summary, 'Reads the legacy view')
+  t.is(op.description, 'Kept for callers that have not moved yet.')
+  t.alike(op.tags, ['legacy'])
+  t.is(op.deprecated, true)
+  t.absent(gaps.some(g => g.field === 'description'), 'a route described under http is not a gap')
+})
+
+test('routeTableToOpenApi: the top-level description wins over the http one', (t) => {
+  const { document } = routeTableToOpenApi(table([{
+    id: 'demo.both',
+    handler: 'h.js',
+    description: 'The canonical one.',
+    http: { method: 'GET', path: '/both', description: 'The http one.', responses: { 200: { description: 'OK.' } } }
+  }]), { appName: 'demo' })
+  t.is(document.paths['/both'].get.description, 'The canonical one.')
+})
+
+// The loader's _resolveHttpFields converts the http forms only when there is no
+// explicit `schema`, so that is what the Gateway validates against. Reading
+// them the other way round would tell a client to send fields the runtime
+// rejects.
+test('routeTableToOpenApi: an explicit schema wins over the http forms, as the loader reads them', (t) => {
+  const route = {
+    id: 'demo.mixed',
+    handler: 'h.js',
+    description: 'Mixed forms.',
+    method: 'POST',
+    path: '/mixed/:id',
+    schema: {
+      params: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
+      querystring: { type: 'object', properties: { enforced: { type: 'boolean' } } },
+      body: { type: 'object', properties: { fromSchema: { type: 'number' } } }
+    },
+    http: {
+      parameters: [{ in: 'query', name: 'ignored', required: true, schema: { type: 'string' } }],
+      requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', properties: { fromHttp: { type: 'string' } } } } } },
+      responses: { 200: { description: 'OK.' } }
+    }
+  }
+  const op = routeTableToOpenApi(table([route]), { appName: 'demo' }).document.paths['/mixed/{id}'].post
+  t.alike(op.parameters.map(p => p.name).sort(), ['enforced', 'id'], 'the schema the runtime enforces is documented')
+  t.absent(op.parameters.some(p => p.name === 'ignored'), 'the http parameters the loader ignores are not documented')
+  t.alike(Object.keys(op.requestBody.content['application/json'].schema.properties), ['fromSchema'])
+
+  // With no schema, the http forms are the declaration and are converted.
+  const httpOnly = { ...route, id: 'demo.http-only', path: '/http-only/:id', schema: undefined }
+  const httpOp = routeTableToOpenApi(table([httpOnly]), { appName: 'demo' }).document.paths['/http-only/{id}'].post
+  t.ok(httpOp.parameters.some(p => p.name === 'ignored'), 'without a schema the http parameters are used')
+  t.alike(Object.keys(httpOp.requestBody.content['application/json'].schema.properties), ['fromHttp'])
+})
+
+// The summary shares a table cell with the description, so a pipe or a newline
+// in it would shift or split the row just as one in the description would.
+test('renderReference: a summary is flattened and escaped like the description', (t) => {
+  const { document, gaps } = fastifyRoutesToOpenApi([
+    { method: 'GET', url: '/piped', schema: { summary: 'Reads A | B', description: 'Also | piped.' } },
+    { method: 'GET', url: '/wrapped', schema: { summary: 'Reads\nover two lines', description: 'Fine.' } }
+  ], { title: 'Gateway', version: '1.0.0', server: '/' })
+  const md = renderReference(document, gaps, { generatedBy: 'g', source: 's', openapiFile: 'o.json' })
+  const columns = gfmCells(md.split('\n').find(l => l.startsWith('| Method'))).length
+  for (const path of ['/piped', '/wrapped']) {
+    const row = md.split('\n').find(l => l.startsWith(`| \`GET\` | \`${path}\``))
+    t.ok(row, `${path} is on one row`)
+    t.is(gfmCells(row).length, columns, `${path} keeps the column count`)
+  }
+  t.ok(md.includes('**Reads A \\| B.**'), 'the pipe in the summary is escaped')
+  t.ok(md.includes('**Reads over two lines.**'), 'the newline in the summary is flattened')
+})
+
+// OpenAPI requires every path parameter to be required; the route table does not.
+test('routeTableToOpenApi: a path parameter is emitted required, however it was declared', (t) => {
+  const route = (id, parameters) => ({
+    id,
+    handler: 'h.js',
+    description: 'Reads one.',
+    http: { method: 'GET', path: `/${id}/{deviceId}`, parameters, responses: { 200: { description: 'OK.' } } }
+  })
+  const { document } = routeTableToOpenApi(table([
+    route('omitted', [{ in: 'path', name: 'deviceId', schema: { type: 'string' } }]),
+    route('explicit-false', [{ in: 'path', name: 'deviceId', required: false, schema: { type: 'string' } }])
+  ]), { appName: 'demo' })
+  for (const id of ['omitted', 'explicit-false']) {
+    const param = document.paths[`/${id}/{deviceId}`].get.parameters.find(p => p.name === 'deviceId')
+    t.is(param.required, true, `${id}: path parameter is required`)
+    t.is(param.in, 'path')
+  }
+  // A query parameter is left as declared.
+  const { document: q } = routeTableToOpenApi(table([route('query', [
+    { in: 'path', name: 'deviceId', schema: { type: 'string' } },
+    { in: 'query', name: 'since', required: false, schema: { type: 'string' } }
+  ])]), { appName: 'demo' })
+  t.is(q.paths['/query/{deviceId}'].get.parameters.find(p => p.name === 'since').required, false, 'a query parameter keeps its own flag')
+})
+
+test('pathParams - reads both templatings in path order, with the router\'s param names', (t) => {
+  t.alike(pathParams('/sites/:site/devices/{id}'), ['site', 'id'], 'path order, not one templating then the other')
+  t.alike(pathParams('/x/:2fa/y/:a$b'), ['2fa', 'a$b'], 'a leading digit and $ are part of the name, as find-my-way reads them')
+  t.alike(pathParams('/f/:file.json/:a-b'), ['file', 'a'], '. and - end a name')
+  t.alike(pathParams('/codes::all/{id}/:id'), ['id'], ':: is a literal colon, and a name is listed once')
+  t.alike(pathParams(undefined), [], 'no path, no params')
+  t.is(toOpenApiPath('/x/:2fa/y/:a$b'), '/x/{2fa}/y/{a$b}', 'the OpenAPI path templates the same names')
 })

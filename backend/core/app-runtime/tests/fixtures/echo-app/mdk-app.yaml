@@ -5,3 +5,7 @@ permissions: []
 config:
   greeting: hello
   limit: 5
+  history:
+    retentionDays: 10
+    sampleIntervalMs: 1000
+  tags: [a, b]

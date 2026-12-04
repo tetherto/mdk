@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv } from 'vite'
 
+import { exposeBuildInfo } from './vite/build-info'
 import { mdkInstalledApps } from './vite/mdk-installed-apps'
 import { mdkSharedModules } from './vite/mdk-shared-modules'
 
@@ -35,6 +36,11 @@ export default defineConfig(({ mode }) => {
   // Set VITE_DEV_HOST (`0.0.0.0`, or one address) to publish it; unset keeps
   // the safe default of loopback only.
   const devHost = env.VITE_DEV_HOST || false
+
+  // The version, branch, commit and build time the user menu shows, as VITE_*
+  // variables (see ./vite/build-info.ts). Any the shell or the mode's .env files
+  // already set win.
+  exposeBuildInfo(appRoot, { fileEnv: env })
 
   return {
   // mdkSharedModules lends this shell's React and MDK packages to the installed

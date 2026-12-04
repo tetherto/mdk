@@ -127,4 +127,33 @@ describe('lineChart', () => {
       expect.objectContaining({ priceFormat: { type: 'price', precision: 2, minMove: 0.01 } }),
     )
   })
+
+  /**
+   * The builder is covered in `utils.test.ts`; this drives the crosshair
+   * handler the chart actually registers, so the assertion lands on the node
+   * the operator would be looking at. A dataset `label` is a device, container
+   * or pool name in a real deployment, which is what makes a fleet rename an
+   * attack on whoever hovers the chart.
+   */
+  it('renders a hostile dataset label into the tooltip as text', async () => {
+    const payload = '<img src=x onerror="globalThis.__PWNED = true">Miner 1'
+    const hostile = {
+      datasets: [{ label: payload, borderColor: '#59E8E8', data: points }],
+    }
+    const { container } = render(<LineChart data={hostile} />)
+
+    await waitFor(() => expect(chart.api.subscribeCrosshairMove).toHaveBeenCalled())
+    const onCrosshairMove = chart.api.subscribeCrosshairMove.mock.calls[0]![0] as (
+      param: unknown,
+    ) => void
+
+    onCrosshairMove({
+      seriesData: new Map([[chart.series[0], { time: points[0]!.x / 1000, value: 70 }]]),
+      point: { x: 10, y: 10 },
+    })
+
+    expect(container.querySelector('img')).toBeNull()
+    expect((globalThis as Record<string, unknown>).__PWNED).toBeUndefined()
+    expect(container.textContent).toContain(payload)
+  })
 })

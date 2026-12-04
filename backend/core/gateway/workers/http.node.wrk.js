@@ -10,21 +10,78 @@ const createLogger = require('debug')
 const debug = createLogger('store:aggr')
 const { createRuntimeClient, getOrCreateSeed, resolvePluginDir, dhtPortOpts } = require('@tetherto/mdk-app-runtime')
 const { loadPlugin } = require('@tetherto/mdk-app-runtime/lib/plugin-loader')
+const { localAuthority, remoteAuthority } = require('@tetherto/mdk-app-runtime/lib/authority')
 const { buildFastifyRoutes, errorResponse, resolveAppTimeout, resolveStreamBufferBytes } = require('./lib/plugin-adapter')
 const { createAuthRoutes } = require('./lib/auth-routes')
-const { fastifyLoggerOptions, gatewayLogger } = require('./lib/logger')
+const { fastifyLoggerOptions, createStatusProbeCheck, gatewayLogger } = require('./lib/logger')
 const { resolveSecurityOptions, trustProxyWarning, buildHostAllowlist, createHostCheck } = require('./lib/security')
 const { resolveStoreDir } = require('./lib/utils')
+const { HttpServer, resolveHost } = require('../lib/http-server')
+
+// What enforces spec.rbac at this Gateway, from its ctx: given outright
+// (ctx.authority), the in-process Kernel's own issuer and policy (ctx.kernel),
+// or a Kernel in another process (ctx.kernelKey) reached as the Gateway's
+// service account (ctx.gatewayCredential), dialing with `keyPair()`: a Kernel
+// admits this Gateway by its net facility's DHT key (gateway.pub). None: the
+// older authVerifier path.
+// Whether resolveAuthority will find something to enforce spec.rbac with,
+// without building it (it may dial a Kernel).
+function hasAuthority (ctx) {
+  return Boolean(ctx.authority || (ctx.kernel && ctx.kernel.identity && ctx.kernel.rbac) || (ctx.gatewayCredential && ctx.kernelKey))
+}
+
+/**
+ * Refuses to start a Gateway that would forward app routes with no check on
+ * the caller: apps mounted, no authority (spec.rbac) and no authVerifier.
+ * Such a Gateway used to come up anyway, with every route lacking `auth:
+ * true` open and running as the app's service account; the usual cause is a
+ * kernelKey passed without the gatewayCredential that builds the authority.
+ * `allowUnauthenticated: true` keeps that for a local test or demo.
+ */
+function assertAppsAreGuarded (apps, ctx, security) {
+  if (!apps.length || hasAuthority(ctx) || security.authVerifier || security.allowUnauthenticated) return
+  const cause = ctx.kernelKey && !ctx.gatewayCredential
+    ? ' A kernelKey was given without a gatewayCredential, so spec.rbac is not enforced.'
+    : ''
+  throw new Error(`ERR_GATEWAY_AUTH_REQUIRED: ${apps.length} app(s) are mounted but nothing checks their callers.${cause} Pass kernel, kernelKey with gatewayCredential, or authority (spec.rbac); or an authVerifier; or allowUnauthenticated: true for a local test`)
+}
+
+function resolveAuthority (ctx, keyPair) {
+  if (ctx.authority) return ctx.authority
+  if (ctx.kernel && ctx.kernel.identity && ctx.kernel.rbac) return localAuthority(ctx.kernel)
+  if (ctx.gatewayCredential && ctx.kernelKey) {
+    const { createMdkClient } = require('@tetherto/mdk-client')
+    return remoteAuthority({
+      client: createMdkClient({
+        kernelKey: ctx.kernelKey,
+        kernelKeyPair: keyPair,
+        kernelCredential: ctx.gatewayCredential,
+        ...(ctx.kernelBootstrap ? { kernelBootstrap: ctx.kernelBootstrap } : {}),
+        ...(ctx.kernelDhtHost ? { kernelDhtHost: ctx.kernelDhtHost } : {})
+      })
+    })
+  }
+  return null
+}
 
 // Publishes the key app runtimes allow-list. The directory is private to this
 // user and the file is not group/other-writable (runtimes refuse one that is),
 // and it is replaced atomically so a runtime never reads half a key.
 function writeGatewayKeyFile (file, key) {
+  writeFileAtomic(file, key, 0o644) // the umask may narrow it; never widened past 0o644
+}
+
+// The `mdk status` probe token: readable by the owner only.
+function writePrivateFile (file, content) {
+  writeFileAtomic(file, content, 0o600)
+}
+
+function writeFileAtomic (file, content, mode) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
   const tmp = `${file}.${crypto.randomBytes(8).toString('hex')}.tmp`
   try {
-    fs.writeFileSync(tmp, key, { mode: 0o644, flag: 'wx' })
-    fs.chmodSync(tmp, 0o644) // the umask may have narrowed it; never widened past 0o644
+    fs.writeFileSync(tmp, content, { mode, flag: 'wx' })
+    fs.chmodSync(tmp, mode)
     fs.renameSync(tmp, file)
   } catch (err) {
     try { fs.unlinkSync(tmp) } catch {}
@@ -90,19 +147,23 @@ class WrkServerHttp extends TetherWrkBase {
       this[`lru_${label}`] = new LRU({ max: 10000, maxAge })
     }
 
-    this.setInitFacs([
-      ['fac', '@tetherto/svc-facs-httpd', 'h0', 'h0', {
-        // Static serving is opt-in: only when common.json sets staticRootPath.
-        staticRootPath: this.conf.staticRootPath,
-        staticOn404File: 'index.html',
-        port: this.ctx.port,
-        logger: fastifyLoggerOptions(this.conf),
-        // No GET /echo: the gateway serves only what its plugins and caller declare.
-        addDefaultRoutes: false,
-        trustProxy: this._security.trustProxy,
-        bodyLimit: this._security.bodyLimit
-      }, 0]
-    ])
+    // `mdk status` sends this token to keep its probe out of the request log
+    // (workers/lib/logger.js); it is written to ctx.statusProbeTokenFile at start.
+    this._statusProbeToken = this.ctx.statusProbeTokenFile ? crypto.randomBytes(32).toString('hex') : null
+
+    // The gateway owns its Fastify server (lib/http-server.js). It serves only
+    // what its apps and caller declare: there is no default route.
+    this.httpServer = new HttpServer({
+      port: this.ctx.port,
+      host: resolveHost(this.conf, this.ctx),
+      logger: fastifyLoggerOptions(this.conf),
+      disableRequestLogging: createStatusProbeCheck(this._statusProbeToken),
+      trustProxy: this._security.trustProxy,
+      bodyLimit: this._security.bodyLimit,
+      // Static serving is opt-in: only when common.json sets staticRootPath.
+      staticRootPath: this.conf.staticRootPath,
+      staticOn404File: 'index.html'
+    })
 
     // ctx.apps (`{ name, appDir, keyFile, mount? }`) is the complete inventory
     // of a gateway's app routes. Each app runs in its own runtime process: only
@@ -112,6 +173,23 @@ class WrkServerHttp extends TetherWrkBase {
       routes: loadPlugin(resolvePluginDir(app.appDir), undefined, { handlers: false }).routes
     }))
     this._runtimeClient = null
+    assertAppsAreGuarded(this._apps, this.ctx, this._security)
+
+    // onReady callbacks from plugin contexts (plugin-gateway.js): queued until
+    // the listener is up, run at once after that.
+    this._gatewayReady = false
+    this._readyWaiters = []
+  }
+
+  /** Run `fn` once this Gateway is serving: at once if it already is. Errors are logged, never thrown. */
+  onGatewayReady (fn) {
+    if (typeof fn !== 'function') throw new Error('ERR_GATEWAY_ON_READY_INVALID: onReady takes a function')
+    if (this._gatewayReady) this._runReady(fn)
+    else this._readyWaiters.push(fn)
+  }
+
+  _runReady (fn) {
+    Promise.resolve().then(fn).catch((err) => gatewayLogger(this.conf).error({ err }, 'a plugin onReady callback failed'))
   }
 
   debugGeneric (msg) {
@@ -124,22 +202,22 @@ class WrkServerHttp extends TetherWrkBase {
       async () => {
         await this.net_r0.startRpcServer()
 
-        const httpd = this.httpd_h0
+        const httpd = this.httpServer
         const security = this._security
         const log = gatewayLogger(this.conf)
 
         // Registered before any route so their onRoute/onRequest hooks cover
         // every plugin and additional route.
-        if (security.helmet) httpd.addPlugin([require('@fastify/helmet'), security.helmet])
+        if (security.helmet) httpd.addPlugin(require('@fastify/helmet'), security.helmet)
         else log.warn('security headers (helmet) are disabled')
-        if (security.rateLimit) httpd.addPlugin([require('@fastify/rate-limit'), security.rateLimit])
+        if (security.rateLimit) httpd.addPlugin(require('@fastify/rate-limit'), security.rateLimit)
         else log.warn('rate limiting is disabled')
         const proxyWarning = trustProxyWarning(security.trustProxy)
         if (proxyWarning) log.warn(proxyWarning)
 
         const hostAllowlist = buildHostAllowlist(security.allowedHosts, {
           port: String(this.ctx.port),
-          host: httpd.opts.host || httpd.conf?.host
+          host: httpd.opts.host
         })
         if (hostAllowlist) httpd.addHook('onRequest', createHostCheck(hostAllowlist))
         else log.warn('allowedHosts contains "*": the Host check is off, so DNS rebinding is not blocked')
@@ -149,7 +227,8 @@ class WrkServerHttp extends TetherWrkBase {
         })
 
         // spec.rbac at the Gateway: sign-in routes, and a token plus a rule on every app route.
-        const authority = this.ctx.authority || null
+        const authority = resolveAuthority(this.ctx, () => this.net_r0.dht.defaultKeyPair)
+        this._authority = authority
         if (authority) {
           await authority.start()
           createAuthRoutes(authority).forEach(r => httpd.addRoute(r))
@@ -180,17 +259,26 @@ class WrkServerHttp extends TetherWrkBase {
           if (ignored.length) log.warn(`spec.rbac ignores route permissions: ${ignored.length} route(s) set them and they gate nothing (${ignored.join(', ')}); declare verb or resourceName and grant the route in spec.rbac`)
         }
 
-        if (!authority && !security.authVerifier) {
-          const closed = this._apps.flatMap(a => a.routes.filter(r => r.auth === true).map(r => r.id))
-          if (closed.length) log.warn(`no authVerifier configured: ${closed.length} auth: true route(s) answer 401 (${closed.join(', ')})`)
+        if (!authority) {
+          // Without spec.rbac only `auth: true` routes are checked; name the rest.
+          const open = this._apps.flatMap(a => a.routes.filter(r => r.auth !== true).map(r => `${a.name}/${r.id}`))
+          if (open.length) log.warn(`no spec.rbac authority: ${open.length} app route(s) without auth: true are open to any caller (${open.join(', ')})`)
+          if (!security.authVerifier) {
+            const closed = this._apps.flatMap(a => a.routes.filter(r => r.auth === true).map(r => r.id))
+            if (closed.length) log.warn(`no authVerifier configured: ${closed.length} auth: true route(s) answer 401 (${closed.join(', ')})`)
+            if (this._apps.length) log.warn('allowUnauthenticated is set: this Gateway checks no caller; never run it beyond a local test')
+          }
         }
 
-        httpd.addErrorHandler((err, request, reply) => {
+        httpd.setErrorHandler((err, request, reply) => {
           const body = errorResponse(err, request.log)
           reply.status(body.statusCode).send(body)
         })
 
-        await httpd.startServer()
+        // Before listening, so a probe that reaches this Gateway reads its token, not a previous run's.
+        if (this._statusProbeToken) writePrivateFile(this.ctx.statusProbeTokenFile, this._statusProbeToken)
+
+        await httpd.start()
 
         // The net facility's DHT client key; startGateway publishes it to the
         // trusted-keys dir as gateway.pub. App routes use appClientKey below.
@@ -205,23 +293,45 @@ class WrkServerHttp extends TetherWrkBase {
           }
         }
         this.saveStatus()
+
+        this._gatewayReady = true
+        for (const fn of this._readyWaiters.splice(0)) this._runReady(fn)
       }
     ], cb)
   }
 
   _stop (cb) {
     async.series([
+      // Stop taking requests first and let in-flight ones finish while the
+      // runtime client and authority they use are still open.
+      async () => { if (this.httpServer) await this.httpServer.close() },
       next => { super._stop(next) },
       async () => {
         const client = this._runtimeClient
         this._runtimeClient = null
         if (client) await client.close()
-        if (this.ctx.authority) await this.ctx.authority.close()
-      }
+        const authority = this._authority
+        this._authority = null
+        if (authority) await authority.close()
+      },
+      async () => { this._removeStatusProbeToken() }
     ], cb)
+  }
+
+  // A stopped Gateway leaves no token behind. Removed only while it still holds
+  // this Gateway's token: a newer Gateway on the same project may have replaced it.
+  _removeStatusProbeToken () {
+    const file = this.ctx.statusProbeTokenFile
+    if (!this._statusProbeToken || !file) return
+    try {
+      if (fs.readFileSync(file, 'utf8').trim() === this._statusProbeToken) fs.unlinkSync(file)
+    } catch {}
   }
 }
 
 module.exports = WrkServerHttp
+module.exports.resolveAuthority = resolveAuthority
+module.exports.hasAuthority = hasAuthority
+module.exports.assertAppsAreGuarded = assertAppsAreGuarded
 module.exports.writeGatewayKeyFile = writeGatewayKeyFile
 module.exports.resolveDhtOpts = resolveDhtOpts

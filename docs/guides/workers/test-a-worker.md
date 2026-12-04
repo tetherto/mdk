@@ -1,16 +1,21 @@
 ---
 title: Test a new Worker
-description: Test a third party Worker package
+description: Test a third-party Worker package
 docs@tether_slug: guides/workers/test-a-worker
+lastReviewedAt: "0.15.0"
 ---
 
-This guide is for users of third-party worker packages or such partners who have integrated their own hardware, firmware,
+This guide is for users of third-party Worker packages, and for partners who have integrated their own hardware, firmware,
 or data feed with MDK by shipping a [Worker plugin package][build-a-worker].
+
+## TL;DR
+
+- `mdk validate worker --path <worker-package-dir> --smoke` checks the package before you host it
 
 ## Overview
 
-Worker packages are the contract between the hardware and the Kernel, before relying on such a contract you will want to
-test its integration. To seed devices and register with Kernel, host the package on `WorkerRuntimeV2` in a Node.js host process by
+Worker packages are the contract between the hardware and the Kernel. Before relying on such a contract, test its
+integration. To seed devices and register with the Kernel, host the package on `WorkerRuntimeV2` in a Node.js host process by
 pointing it at the Worker plugin package's directory (see [Build a third-party Worker][build-a-worker]). This guide keeps
 the host scripts in a directory beside the package, which keeps plugin publication and plugin-only tests independent:
 
@@ -18,17 +23,21 @@ the host scripts in a directory beside the package, which keeps plugin publicati
 your-worker-repo/               # the Worker plugin package
   mdk-contract.json
   mock/server.js
-your-worker-host/               # host scripts, not a second npm package
+your-worker-host/               # host scripts and their own package.json
   index.js                      # host module: WorkerRuntimeV2, devices, lifecycle
   run-live.js                   # live Kernel registration and compatibility check
+  run-local.js                  # local-directory discovery check
+  run-dht.js                    # DHT discovery check
 ```
+
+The [Install MDK](#install-mdk) step creates `your-worker-host/` beside the package.
 
 To keep the host scripts inside the package instead, put them in a subdirectory such as `host/`, set `WORKER_DIR` to the
 package root (`path.resolve(__dirname, "..")`), and require the mock from there (`require("../mock/server")`).
 
 ## Prerequisites
 
-- Node.js `>=24` (all MDK core packages declare this `engines` constraint)
+- [Node.js][node] [>=24][node-version]
 - npm 11 [(< 12)][npm-version]
 - A completed [Worker plugin package][build-a-worker], including its bundled mock device
 - Comfort with plain async JS — no additional MDK framework knowledge is required beyond what building the package already covered
@@ -40,7 +49,8 @@ package root (`path.resolve(__dirname, "..")`), and require the mock from there 
 
 ### Check the package
 
-Run the [`mdk` CLI][cli-install] checks against the package directory before you host it. Both exit `1` on any
+Run the [`mdk` CLI][cli-install] checks against the package directory before you host it, from any folder:
+`<worker-package-dir>` is the package's path. Both exit `1` on any
 problem, so the same commands work as a CI gate:
 
 ```bash
@@ -63,12 +73,12 @@ mock. A hand-built package copies [the scaffold's smoke config][smoke-config-tem
 | `env`              | Device env the handlers see                                                                                 |
 | `pluginConfig`     | Plugin config the handlers see                                                                              |
 | `commands`         | Sample params per command name, each run against the mock. Leave out commands that reboot or disconnect a device. |
-| `teardown`         | Stops the mock. Without it, `--smoke` skips the device-stopped checks and prints a warning.                 |
+| `teardown`         | Stops the mock. Without it, `--smoke` skips the device-stopped checks, prints a warning, and never exits after the pass line, because the mock keeps the process running. In CI, always set it |
 | `offlineTelemetry` | Telemetry channels served from the Worker's own store, such as a `history` log, that keep answering once the device stops |
 
 While the mock runs, every telemetry channel must return its declared type, and every sample command must succeed. The
 param gate must reject each bounded number param just outside its range, and each command handler must itself reject
-a value below its first bounded param's `min`, since a Worker is reachable without the Kernel's gate in front of it.
+a value below the `min` of its first bounded param, since a Worker is reachable without the Kernel's gate in front of it.
 After `teardown()`, every telemetry channel and sample command must fail with an `ERR_*` error code before the deadline
 (`--timeout`, `10000` ms by default), so a stopped device never reports a stale reading. Two kinds of channel are
 exempt:
@@ -82,19 +92,26 @@ exempt:
 
 ### Install MDK
 
+Create the host folder beside the package, and run every later command from it. When `mdk create worker` scaffolded the
+package into `workers/<name>/`, create the folder in `workers/` too, so `../<name>` reaches the package, and replace
+`your-worker-repo` with `<name>` in the scripts. Runtime: a host script.
+Each script writes its Kernel's state, key included, to a fresh `vendor-worker-…-<pid>` folder under `os.tmpdir()`, so runs
+never share state.
+
 Install the packages this guide hosts and calls:
 
 ```bash
+mkdir your-worker-host && cd your-worker-host
 npm install @tetherto/mdk-worker @tetherto/mdk-core @tetherto/mdk-client @tetherto/mdk-identity
 ```
 
 > [!TIP]
 > This installs the newest published release of each package. To test against a specific release, give every package the
 > same version and [pin it exactly][versioning-before-1] with `--save-exact`, for example
-> `npm install --save-exact @tetherto/mdk-worker@0.14.0`. Without `--save-exact`, npm saves a `^` range.
+> `npm install --save-exact @tetherto/mdk-worker@0.15.0`. Without `--save-exact`, npm saves a `^` range.
 
-`@tetherto/mdk-worker` ships `WorkerRuntimeV2`. `@tetherto/mdk-core` ships `getKernel`, `startGateway` and
-`waitForDiscovery`, used to [register with a live Kernel](#register-directly-with-a-live-kernel), and exposes the local
+`@tetherto/mdk-worker` ships `WorkerRuntimeV2`. `@tetherto/mdk-core` ships `getKernel`, `waitForDiscovery`,
+and `shutdown`, used to [register with a live Kernel](#register-directly-with-a-live-kernel), and exposes the local
 discovery helpers at `@tetherto/mdk-core/lib/local-discovery`. `@tetherto/mdk-client` ships `createMdkClient` for the
 compatibility check. `@tetherto/mdk-identity` ships `generateCredential`, which creates the service-account key that
 client [signs in with](#give-the-host-script-an-identity).
@@ -145,7 +162,7 @@ ambient `opts` its handlers read from `@tetherto/mdk-worker/device`. `kernelTopi
 Worker RPC is **fail-closed**: the runtime answers only the public keys in `allowedKeys` (or added later with
 `runtime.allowKey(key)`), and `runtime.start()` throws `ERR_WORKER_ALLOWED_KEYS_REQUIRED` when there are none. The
 key to allow is the Kernel's **client** key, `kernel.getClientPublicKey()`, the one it dials Workers with. Each of the
-next three steps gets that key a different way; see [Trust and admission][trust-and-admission] for the full model.
+steps that follow gets that key a different way; see [Trust and admission][trust-and-admission] for the full model.
 
 Without a `storeDir` (or `store`), `WorkerRuntimeV2` generates a new RPC keypair on restart, and a Worker whose
 contract sets `telemetryPollIntervalMs` throws `ERR_TELEMETRY_STORE_REQUIRED`. The steps in this guide each pass a `storeDir`
@@ -153,10 +170,10 @@ under a per-run temporary directory, so every run starts with a new key. A deplo
 the same `storeDir` across restarts. The host process also owns persistence, sampling loops, retries, secrets, and shutdown.
 
 `WorkerRuntimeV2` also exposes two read accessors for the host process: `getPublicKey()` returns the runtime's RPC
-public key (used to register with Kernel, shown in the next step), and `getDeviceContext(deviceId)` returns a frozen
+public key (used to register with the Kernel, shown in the next step), and `getDeviceContext(deviceId)` returns a frozen
 `{ deviceId, config, services }` for a device that is currently `online`, or `null` otherwise. There is no
 `device` key: a directory-loaded plugin has no per-device client object for the host to reach into, since handler
-modules bind to their device privately through the ambient context (see Step 4 of Build a third-party Worker). A host
+modules bind to their device privately through the ambient context (see [the handlers step][build-a-worker-handlers] of Build a third-party Worker). A host
 process that needs to act on a live device drives it the same way a Gateway request would, through
 `runtime.handleRequest(...)`, rather than through `getDeviceContext(...).device`.
 
@@ -248,6 +265,7 @@ async function main() {
     const credential = generateCredential();
     kernel = await getKernel({
       root: ROOT,
+      keyFile: false,
       rbac: HOST_POLICY,
       serviceAccounts: [{ name: HOST_ACCOUNT, publicKey: credential.publicKey }],
     });
@@ -259,8 +277,8 @@ async function main() {
         { id: "vendor-0", opts: { host: "127.0.0.1", port: 9001 } },
       ],
     });
-    // Allow the Kernel's client key and no other, so every device call goes
-    // through the Kernel's policy check and write-command log.
+    // allowedKeys above already admits only the Kernel's client key, so every device
+    // call goes through the Kernel's policy check and write-command log.
     trustKernel(worker.runtime, kernel);
 
     await kernel.registerWorker(worker.runtime.getPublicKey());
@@ -290,9 +308,10 @@ async function main() {
     await client.connect();
     const telemetry = await withTimeout(
       client.pullTelemetry("vendor-0", "metrics"),
-      8000,
+      15000,
       "ERR_TELEMETRY_TIMEOUT",
     );
+    if (telemetry.error) throw new Error(telemetry.error);
     if (typeof telemetry.metrics?.hashrate_rt !== "number") {
       throw new Error("ERR_TELEMETRY_INVALID");
     }
@@ -313,6 +332,12 @@ main().catch((err) => {
 });
 ```
 
+Run it from `your-worker-host/`:
+
+```bash
+node run-live.js
+```
+
 Expected output:
 
 ```text
@@ -324,14 +349,14 @@ A mock that jitters its readings, as the one `mdk create worker` scaffolds does,
 `200` instead.
 
 The timeout wrapper bounds the client's wait but cannot cancel the current HRPC request. Always close the client
-during shutdown. Device-protocol cancellation is separately owned by the device client from Step 2.
+during shutdown. Device-protocol cancellation is separately owned by the [device client][build-a-worker-client] from Build a third-party Worker.
 
 #### Give the host script an identity
 
 Every request the Kernel serves, other than sign-in, must carry an access token. A client that only knows the Kernel's
 key fails on its first call with `ERR_KERNEL_TOKEN_REQUIRED: telemetry.pull needs an access token`. Admitting the
 caller's key with `kernel.allowKey()` is not enough: admission lets a key connect, and the token decides what the
-caller may do. The script does what a real host does, in three parts:
+caller may do. The script does what a real host does:
 
 1. **Create a credential.** `generateCredential()` returns a new Ed25519 key pair as `{ publicKey, privateKeyPem }`:
    the public key as 32-byte hex, which the Kernel registers, and the private key as PKCS#8 PEM, which only the client
@@ -385,8 +410,9 @@ The Kernel checks `telemetry.pull` as `devices: read` on the target device, and 
 ### Use local-directory discovery on one machine
 
 When the Worker host and Kernel are separate processes on the same machine, neither `registerWorker()` nor a DHT
-topic is needed: the Worker publishes its RPC key to a shared directory and Kernel picks it up from there. Both sides
-default that directory to `<root>/.worker-keys`, so passing the same `root` is the whole configuration.
+topic is needed: the Worker publishes its RPC key to a shared directory and the Kernel picks it up from there. Both sides
+default that directory to `<root>/.worker-keys`, so passing the same `root` is the whole configuration. Save this script as
+`your-worker-host/run-local.js`:
 
 ```js
 "use strict";
@@ -416,7 +442,7 @@ async function main() {
 
   try {
     // Kernel side: publishes its client key to <root>/.trusted-keys.
-    kernel = await getKernel({ root: ROOT, discovery: { mode: "local" } });
+    kernel = await getKernel({ root: ROOT, keyFile: false, discovery: { mode: "local" } });
 
     // Worker side: allow the Kernel's published client key and no other key in
     // the dir, and publish the Worker's own RPC key for discovery.
@@ -458,9 +484,15 @@ main().catch((err) => {
 });
 ```
 
+Run it from `your-worker-host/` with `node run-local.js`. Expected output:
+
+```text
+READY vendor-demo: vendor-0
+```
+
 The two halves are shown in one script here so it runs as a single check, but the mode exists for the split case:
 the Kernel process publishes its client key, and the Worker process waits for it (`waitForKernelKey` gives up after
-30 seconds with `ERR_KERNEL_CLIENT_KEY_NOT_FOUND`) before it starts and publishes its own key. Kernel rescans the
+30 seconds with `ERR_KERNEL_CLIENT_KEY_NOT_FOUND`) before it starts and publishes its own key. The Kernel rescans the
 worker-keys directory every four seconds on top of watching it, so a Worker whose RPC server is not yet listening is
 retried on a later scan.
 
@@ -485,8 +517,9 @@ key file is rewritten under the same name with a new key.
 For DHT discovery, generate and securely distribute one 32-byte hex topic. Admission is fail-closed in both
 directions, and nothing is shared automatically across hosts: give the Worker the Kernel's client key
 (`kernel.getClientPublicKey()`, stable across restarts of the same Kernel `root`) in `allowedKeys`, and give the
-Kernel the Worker's RPC key, in `discovery.workerKeys` at start or with `kernel.allowWorkerKey()` later. Kernel ignores
-a Worker whose key it was not given. Do **not** also call `registerWorker()`:
+Kernel the Worker's RPC key, in `discovery.workerKeys` at start or with `kernel.allowWorkerKey()` later. The Kernel ignores
+a Worker whose key it was not given. Do **not** also call `registerWorker()`. Save this script as
+`your-worker-host/run-dht.js`:
 
 ```js
 "use strict";
@@ -509,7 +542,7 @@ async function main() {
   let kernel;
 
   try {
-    kernel = await getKernel({ root: ROOT, topic });
+    kernel = await getKernel({ root: ROOT, keyFile: false, topic });
     worker = await startVendorWorker({
       workerId: "vendor-demo",
       storeDir: path.join(ROOT, "worker"),
@@ -543,10 +576,21 @@ main().catch((err) => {
 });
 ```
 
+Run it from `your-worker-host/` with `node run-dht.js`. Expected output:
+
+```text
+READY vendor-demo: vendor-0
+```
+
+The script's device points at `10.0.0.20`, a placeholder for real hardware. If nothing answers there, the first telemetry poll
+waits for its timeout, and stopping the Worker waits for that poll: the run takes about half a minute longer to exit. Use
+`127.0.0.1` to try it against the mock.
+
 For separate production processes, each process must install signal handlers and close every handle it owns. DHT
 topics enable rendezvous; they are not authentication secrets or command-authorization tokens. See the
-[discovery model][discovery-model] for how the three modes compare. A client on another host is admitted through `hrpc.whitelist` and
-[signs in](#give-the-host-script-an-identity) with its own credential, as in the live-Kernel step.
+[discovery model][discovery-model] for how the three modes compare. A client on another host is
+[admitted through `hrpc.allowlist`][trust-and-admission] and [signs in](#give-the-host-script-an-identity) with its own
+credential, as in the live-Kernel step.
 
 </Step>
 
@@ -563,7 +607,7 @@ topics enable rendezvous; they are not authentication secrets or command-authori
 | Error                             | Diagnostic and remediation                                                                                        |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `ERR_WORKER_ID_REQUIRED`          | Pass a non-empty string `workerId`                                                                                |
-| `ERR_WORKER_ALLOWED_KEYS_REQUIRED` | Thrown by `runtime.start()`: pass the Kernel's client key, and only that key, in `allowedKeys` (Steps 3–5 show where it comes from). `allowAll: true` admits every peer and is for local experiments only |
+| `ERR_WORKER_ALLOWED_KEYS_REQUIRED` | Thrown by `runtime.start()`: pass the Kernel's client key, and only that key, in `allowedKeys` (Steps 4–6 show where it comes from). `allowAll: true` admits every peer and is for local experiments only |
 | `ERR_DEVICES_REQUIRED`            | Pass a non-empty `devices` array, unless this is an intentional provisioning-first host using `allowEmptyDevices` |
 | `ERR_DEVICE_ID_MISSING`           | Every device spec needs a non-empty string `deviceId`                                                             |
 | `ERR_DEVICE_ID_DUPLICATE: <id>`   | Device IDs must be unique within one runtime                                                                      |
@@ -573,7 +617,7 @@ topics enable rendezvous; they are not authentication secrets or command-authori
 of throwing `ERR_DEVICES_REQUIRED`, then takes `registerThing` writes (a built-in command, see
 [Worker Runtime store services][worker-runtime-store]) that persist new device configs to the store. Those writes
 only take effect once the host is stopped and restarted with the provisioned set — there is no hot-add. It is off by
-default; the Antspace, Bitdeer and Seneca Workers, the ones still on `WorkerRuntime` v1, set it to `true` in their boot function.
+default.
 
 ### Startup and discovery
 
@@ -589,12 +633,12 @@ Worker). If a device is unreachable, look for it at request time instead, in the
 ### Authorization
 
 The Kernel refuses a caller in two places: at connect, by key, and on every request, by access token. A key it does not
-admit gets no reply at all, so the client times out. The per-request refusals are thrown as errors with the code in
+admit gets no reply at all, so the client's channel closes after about 9 seconds. The per-request refusals are thrown as errors with the code in
 `err.code`, so a refusal is never mistaken for an empty reply:
 
 | Error                                                         | Diagnostic and remediation                                                                                                                                              |
 | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ERR_MDK_REQUEST_TIMEOUT` on every call, sign-in included     | The client's DHT key is not on the Kernel's allowlist, so the connection is dropped without a reply. Pass a `kernelKeyPair` and admit its public key with `kernel.allowKey()`, or publish it to the trusted-keys dir |
+| `ERR_MDK_CLIENT_UNAVAILABLE: CHANNEL_CLOSED` on every call, sign-in included | The client's DHT key is not on the Kernel's allowlist, so the connection is dropped without a reply. Pass a `kernelKeyPair` and admit its public key with `kernel.allowKey()`, or publish it to the trusted-keys dir |
 | `ERR_KERNEL_TOKEN_REQUIRED: <action> needs an access token`   | The request carried no token. Pass `kernelCredential: { name, privateKey }` to `createMdkClient` ([identity](#give-the-host-script-an-identity)); admission alone grants nothing |
 | `ERR_IDENTITY_ASSERTION_INVALID: unknown service account`     | Sign-in named an account the Kernel has not registered. List it in `getKernel({ serviceAccounts })`, or run `mdk sa add <name>` against a running stack             |
 | `ERR_IDENTITY_ASSERTION_INVALID: ERR_IDENTITY_TOKEN_SIGNATURE` | The assertion is signed by a key other than the one registered under that name. Use the private key that pairs with the registered public key                          |
@@ -605,7 +649,7 @@ admit gets no reply at all, so the client times out. The per-request refusals ar
 
 | Error                              | Diagnostic and remediation                                                                                                                               |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `ERR_DEVICE_NOT_FOUND: <id>`       | The request targeted an ID not seeded in this runtime; compare it with the Kernel registry's `deviceIds` |
+| `ERR_DEVICE_NOT_FOUND`             | The request targeted an ID not seeded in this runtime; compare it with the Kernel registry's `deviceIds` |
 | `ERR_DEVICE_ID_REQUIRED: <type>`   | A named telemetry pull omitted its target device ID                                                |
 | `ERR_DEVICE_ID_REQUIRED`           | A command omitted its target device ID                                                             |
 | `ERR_UNKNOWN_QUERY_TYPE: <type>`   | Use `metrics` or the exact `name` of a telemetry entry; the entry's return `type` is not its channel name |
@@ -634,10 +678,10 @@ See the end-user experience of controlling and monitoring your device via the Wo
 ## Links
 
 [smoke-config-template]: ../../../packages/cli/templates/worker/smoke.config.js
-<!-- docs@tether.io: smoke-config-template → https://github.com/tetherto/mdk/blob/main/packages/cli/templates/worker/smoke.config.js -->
+<!-- docs@tether.io: smoke-config-template → https://github.com/tetherto/mdk/blob/v0.15.0/packages/cli/templates/worker/smoke.config.js -->
 
-[cli-validate]: ../../reference/tooling/cli.md#mdk-validate-app-name-and-mdk-validate-worker-name
-<!-- docs@tether.io: cli-validate → reference/tooling/cli#mdk-validate-app-name-and-mdk-validate-worker-name -->
+[cli-validate]: ../../reference/command-line/cli.md#mdk-validate-app-name-and-mdk-validate-worker-name
+<!-- docs@tether.io: cli-validate → reference/command-line/cli#mdk-validate-app-name-and-mdk-validate-worker-name -->
 
 [versioning-before-1]: ../../reference/versioning.md#before-10
 <!-- docs@tether.io: versioning-before-1 → reference/versioning#before-10 -->
@@ -648,54 +692,66 @@ See the end-user experience of controlling and monitoring your device via the Wo
 [cli-run-your-worker]: ../cli/run-your-worker.md
 <!-- docs@tether.io: cli-run-your-worker → guides/cli/run-your-worker -->
 
-[npm-version]: ../../reference/environment.md#why-npm-stays-below-12
-<!-- docs@tether.io: npm-version → reference/environment -->
+[node]: https://nodejs.org/
+<!-- docs@tether.io: external link — preserve URL -->
+
+[node-version]: ../../reference/setup/environment.md#nodejs-support
+<!-- docs@tether.io: node-version → reference/setup/environment#nodejs-support -->
+
+[npm-version]: ../../reference/setup/environment.md#why-npm-stays-below-12
+<!-- docs@tether.io: npm-version → reference/setup/environment#why-npm-stays-below-12 -->
 
 [build-a-worker]: build-a-worker.md
 <!-- docs@tether.io: build-a-worker → guides/workers/build-a-worker -->
 
 [build-a-worker-troubleshooting]: build-a-worker.md#troubleshooting
-<!-- docs@tether.io: build-a-worker-troubleshooting → guides/workers/build-a-worker -->
+<!-- docs@tether.io: build-a-worker-troubleshooting → guides/workers/build-a-worker#troubleshooting -->
 
 [build-a-worker-verify]: build-a-worker.md#verify-the-plugin-loads
-<!-- docs@tether.io: build-a-worker-verify → guides/workers/build-a-worker -->
+<!-- docs@tether.io: build-a-worker-verify → guides/workers/build-a-worker#verify-the-plugin-loads -->
+
+[build-a-worker-handlers]: build-a-worker.md#write-the-telemetry-and-command-handlers
+<!-- docs@tether.io: build-a-worker-handlers → guides/workers/build-a-worker#write-the-telemetry-and-command-handlers -->
+
+[build-a-worker-client]: build-a-worker.md#write-the-device-client
+<!-- docs@tether.io: build-a-worker-client → guides/workers/build-a-worker#write-the-device-client -->
 
 
 [discovery-model]: ../../../backend/workers/docs/architecture.md#discovery-model
-<!-- docs@tether.io: discovery-model → https://github.com/tetherto/mdk/blob/main/backend/workers/docs/architecture.md#discovery-model -->
+<!-- docs@tether.io: discovery-model → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/architecture.md#discovery-model -->
 
 [security-boundaries]: ../../concepts/security-boundaries.md
 <!-- docs@tether.io: security-boundaries → concepts/security-boundaries -->
 
 [trust-and-admission]: ../../../backend/core/mdk/README.md#trust-and-admission
-<!-- docs@tether.io: trust-and-admission → https://github.com/tetherto/mdk/blob/main/backend/core/mdk/README.md#trust-and-admission -->
+<!-- docs@tether.io: trust-and-admission → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md#trust-and-admission -->
 
 [client-credential]: ../../../backend/core/client/README.md#createmdkclientconfig-opts--auto-connecting-client
-<!-- docs@tether.io: client-credential → https://github.com/tetherto/mdk/blob/main/backend/core/client/README.md#createmdkclientconfig-opts--auto-connecting-client -->
+<!-- docs@tether.io: client-credential → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md#createmdkclientconfig-opts--auto-connecting-client -->
 
-[cli-access-policy]: ../../reference/tooling/cli.md#mdk-rbac
-<!-- docs@tether.io: cli-access-policy → reference/tooling/cli#mdk-rbac -->
+[cli-access-policy]: ../../reference/command-line/cli.md#mdk-rbac
+<!-- docs@tether.io: cli-access-policy → reference/command-line/cli#mdk-rbac -->
 
-[cli-service-accounts]: ../../reference/tooling/cli.md#mdk-serviceaccount
-<!-- docs@tether.io: cli-service-accounts → reference/tooling/cli#mdk-serviceaccount -->
+[cli-service-accounts]: ../../reference/command-line/cli.md#mdk-serviceaccount
+<!-- docs@tether.io: cli-service-accounts → reference/command-line/cli#mdk-serviceaccount -->
 
 [rbac-policy]: ../../../backend/core/rbac/README.md#policy
-<!-- docs@tether.io: rbac-policy → https://github.com/tetherto/mdk/blob/main/backend/core/rbac/README.md#policy -->
+<!-- docs@tether.io: rbac-policy → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/rbac/README.md#policy -->
 
 [rbac-vocabulary]: ../../../backend/core/rbac/README.md#vocabulary
-<!-- docs@tether.io: rbac-vocabulary → https://github.com/tetherto/mdk/blob/main/backend/core/rbac/README.md#vocabulary -->
+<!-- docs@tether.io: rbac-vocabulary → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/rbac/README.md#vocabulary -->
 
 [worker-runtime-store]: ../../../backend/core/mdk-worker/README.md#store-services
-<!-- docs@tether.io: worker-runtime-store → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/README.md#store-services -->
+<!-- docs@tether.io: worker-runtime-store → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#store-services -->
 
 [minimal-dashboard]: ../../tutorials/build-a-dashboard.md
 <!-- docs@tether.io: minimal-dashboard → tutorials/build-a-dashboard -->
 
 [mvp-site]: ../../../examples/mvp-site/README.md
-<!-- docs@tether.io: mvp-site → https://github.com/tetherto/mdk/blob/main/examples/mvp-site/README.md -->
+<!-- docs@tether.io: mvp-site → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/README.md -->
 
 [agent-guides]: ../agent/index.md
 <!-- docs@tether.io: agent-guides → guides/agent -->
 
-[network-requirements]: ../../reference/environment.md#requirements
-<!-- docs@tether.io: network-requirements → reference/environment#requirements -->
+[network-requirements]: ../../reference/setup/environment.md#requirements
+<!-- docs@tether.io: network-requirements → reference/setup/environment#requirements -->

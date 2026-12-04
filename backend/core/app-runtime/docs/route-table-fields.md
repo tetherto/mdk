@@ -41,14 +41,14 @@ in a table without that stamp, and fails one that declares it.
 | `routes[].http` | object | No | With `routeTableVersion` | OpenAPI 3.1 Operation subset. A table that validates converts to an OpenAPI document without loss. |
 | `routes[].http.method` | string: `GET`, `POST`, `PUT`, `DELETE`, `PATCH` | No | With `routeTableVersion` | None |
 | `routes[].http.path` | string | No | With `routeTableVersion` | The path under the app's mount, with `{name}` templating |
-| `routes[].http.summary` | string | No | With `routeTableVersion` | None |
-| `routes[].http.description` | string | No | With `routeTableVersion` | None |
-| `routes[].http.tags` | array | No | With `routeTableVersion` | None |
-| `routes[].http.deprecated` | boolean | No | With `routeTableVersion` | None |
+| `routes[].http.summary` | string | No | With `routeTableVersion` | Short name for the operation. The API reference prints it in bold ahead of the Purpose text, or uses it as Purpose when no description is declared. |
+| `routes[].http.description` | string | No | With `routeTableVersion` | Operation description, used as Purpose only when the route's top-level `description` is absent |
+| `routes[].http.tags` | array | No | With `routeTableVersion` | Copied to the OpenAPI operation's `tags` |
+| `routes[].http.deprecated` | boolean | No | With `routeTableVersion` | `true` marks the OpenAPI operation deprecated |
 | `routes[].http.parameters` | array | No | With `routeTableVersion` | None |
 | `routes[].http.parameters[].in` | string: `path`, `query`, `header` | Yes | With `routeTableVersion` | None |
 | `routes[].http.parameters[].name` | string | Yes | With `routeTableVersion` | None |
-| `routes[].http.parameters[].required` | boolean | No | With `routeTableVersion` | None |
+| `routes[].http.parameters[].required` | boolean | No | With `routeTableVersion` | Whether the parameter must be sent. A path parameter is always emitted as required. |
 | `routes[].http.parameters[].description` | string | No | With `routeTableVersion` | None |
 | `routes[].http.parameters[].schema` | object | No | With `routeTableVersion` | None |
 | `routes[].http.requestBody` | object | No | With `routeTableVersion` | None |

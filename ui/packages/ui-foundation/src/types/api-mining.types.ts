@@ -88,3 +88,20 @@ export class MdkFetchError extends Error {
     this.body = body
   }
 }
+
+/**
+ * Thrown by {@link mdkFetchParsed} when a route answers 2xx with a body its
+ * `parse` rejects: the app and its UI disagree on the contract. `cause` is what
+ * `parse` threw (a `ZodError`, say).
+ *
+ * @category api
+ */
+export class MdkParseError extends Error {
+  url: string
+
+  constructor(url: string, cause: unknown) {
+    super(`${url} answered with a body that does not match the contract.`, { cause })
+    this.name = 'MdkParseError'
+    this.url = url
+  }
+}

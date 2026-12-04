@@ -12,7 +12,8 @@ import {
   updateJson,
   type StackFileUpdate,
 } from './scaffold.js';
-import { deviceId, deviceSerial, MOCK_PORT_BASE } from './spec.js';
+import { deviceId, MOCK_PORT_BASE } from './spec.js';
+import { seedDeviceOpts } from './worker-example-config.js';
 import { NAME_RE, parseOrg } from './names.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -92,6 +93,10 @@ function nextMockPort(doc: Document): number {
 export interface StackFileResult {
   update: StackFileUpdate;
   port: number;
+  /** Keys the package's example config contributed to `devices[].opts`, if any. */
+  deviceOptKeys?: string[];
+  /** Those keys were written with their values emptied — see `seedDeviceOpts`. */
+  deviceOptsBlanked?: boolean;
 }
 
 /**
@@ -100,14 +105,32 @@ export interface StackFileResult {
  * so the entry is runnable immediately; without, the device options are the
  * operator's to fill in. No-ops (`'exists'`) when this worker is listed already;
  * `'name-taken'` when the name belongs to a worker running another package.
+ *
+ * `telemetryPollIntervalMs` is written into the config when given, for a package
+ * whose contract sets no interval of its own; left out, the entry is what it has
+ * always been and the contract's value (or no collector at all) governs.
+ *
+ * `exampleConfig` is the package's own example device config, when one could be
+ * read; `seedDeviceOpts` decides what of it reaches the file. Without it the
+ * entry is byte-for-byte what it has always been, which is what keeps
+ * `mdk create worker` unchanged.
  */
 export function addWorkerToStackFile(
   parentDir: string,
   name: string,
   relPackage: string,
-  { mock = true }: { mock?: boolean | string } = {},
+  {
+    mock = true,
+    telemetryPollIntervalMs,
+    exampleConfig,
+  }: {
+    mock?: boolean | string;
+    telemetryPollIntervalMs?: number;
+    exampleConfig?: Record<string, unknown>;
+  } = {},
 ): StackFileResult {
   let port = MOCK_PORT_BASE;
+  let seed = seedDeviceOpts(undefined, { name, port, mock: !!mock });
   const update = appendToStackList(
     parentDir,
     'workers',
@@ -115,22 +138,32 @@ export function addWorkerToStackFile(
     (entry) => entry.get('name') === name && entry.get('package') === relPackage,
     (doc) => {
       port = nextMockPort(doc);
-      // Flow-style opts to match the compact form the scaffold documents. The
-      // device identity is derived from the (project-unique) worker name: the
+      // The device identity is derived from the (project-unique) worker name: the
       // Kernel registers device ids globally, so a shared `dev-0` would leave the
       // second worker silently unregistered.
-      const opts = doc.createNode(mock ? { host: '127.0.0.1', port, serial: deviceSerial(name) } : {});
-      (opts as unknown as { flow: boolean }).flow = true;
+      seed = seedDeviceOpts(exampleConfig, { name, port, mock: !!mock });
+      // Flow style only while the map stays short, to match the compact form the
+      // scaffold documents; a seeded config of six keys reads better as a block.
+      const opts = doc.createNode(seed.opts);
+      if (seed.flow) (opts as unknown as { flow: boolean }).flow = true;
       const worker = doc.createNode({
         name,
         package: relPackage,
-        config: { ...(mock ? { mock } : {}), devices: [{ id: deviceId(name) }] },
+        config: {
+          ...(mock ? { mock } : {}),
+          ...(telemetryPollIntervalMs !== undefined ? { telemetryPollIntervalMs } : {}),
+          devices: [{ id: deviceId(name) }],
+        },
       }) as YAMLMap;
       worker.setIn(['config', 'devices', 0, 'opts'], opts);
       return worker;
     },
   );
-  return { update, port };
+  return {
+    update,
+    port,
+    ...(seed.keys.length ? { deviceOptKeys: seed.keys, deviceOptsBlanked: seed.blanked } : {}),
+  };
 }
 
 /**

@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-worker-antspace",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "private": true,
   "description": "Container Antspace",
   "keywords": [
@@ -23,14 +23,12 @@
   },
   "dependencies": {
     "async": "3.2.6",
-    "@bitfinex/bfx-facs-http": "^1.1.0"
+    "@tetherto/mdk-worker": "^0.15.0",
+    "@tetherto/mdk-worker-mock": "^0.15.0"
   },
   "devDependencies": {
-    "@bitfinex/lib-js-util-promise": "^1.1.0",
     "brittle": "3.18.0",
-    "fastify": "5.12.7",
-    "@bitfinex/lint-js": "^1.0.0",
-    "yargs": "17.7.2"
+    "@bitfinex/lint-js": "^1.0.0"
   },
   "overrides": {
     "brace-expansion": "5.0.9"

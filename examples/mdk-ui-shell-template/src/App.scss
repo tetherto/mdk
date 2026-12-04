@@ -1,6 +1,6 @@
 @layer app {
   .mdk-ui-shell-root {
-    --mdk-app-header-height: 75px;
+    --mdk-app-header-height: 72px;
 
     display: grid;
     grid-template-rows: auto 1fr;
@@ -11,6 +11,14 @@
      * any inner content overflowing horizontally. */
     height: 100vh;
     overflow: clip;
+
+    /* The header's bottom line starts at the sidebar's corner cut. With the
+     * sidebar collapsed the line follows it in. */
+    &:has(.mdk-sidebar:not(.mdk-sidebar--expanded)) {
+      --mdk-app-header-line-inset: calc(
+        var(--mdk-sidebar-collapsed-width, 65px) + var(--mdk-sidebar-corner-cut, 14px)
+      );
+    }
   }
 
   .mdk-ui-shell-content {
@@ -26,6 +34,37 @@
 
   .mdk-ui-shell-loader {
     padding: 2rem;
+  }
+
+  /* An app's header content (e.g. its stats bar) sits against the actions, as
+   * in the Lite header design, rather than right after the brand. */
+  .mdk-ui-shell-root .mdk-app-header__main {
+    justify-content: flex-end;
+  }
+
+  /* The header brand: the MDK lockup, then the app's name. */
+  .mdk-ui-shell-brand {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    min-width: 0;
+    min-height: 32px;
+
+    &__lockup {
+      flex: 0 0 auto;
+      color: var(--mdk-color-primary, #f7931a);
+    }
+
+    &__name {
+      min-width: 0;
+      overflow: hidden;
+      font-size: 0.875rem;
+      font-weight: 700;
+      line-height: 1.25rem;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      color: var(--mdk-color-white, #ffffff);
+    }
   }
 
   .mdk-ui-shell-outlet {
@@ -275,6 +314,12 @@
       text-transform: uppercase;
       color: var(--mdk-color-primary);
     }
+  }
+
+  /* The user menu footer's tooltip: branch, full commit and build time. */
+  .mdk-ui-shell-build-info {
+    white-space: nowrap;
+    text-align: left;
   }
 
   .mdk-ui-shell-tz-dialog {

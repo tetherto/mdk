@@ -148,14 +148,14 @@ const agg = await mdkClient.pullAggregate({
   ops: {
     total: { op: 'sum', src: 'metrics.<channel-1>' },
     mean: { op: 'avg', src: 'metrics.<channel-1>' },
-    byContainer: { op: 'group_sum', src: 'metrics.<channel-1>', group: 'info.container' }
+    byContainer: { op: 'group_sum', src: 'metrics.<channel-1>', group: 'metadata.container' }
   }
 })
 // agg.ops.total, agg.ops.mean, agg.ops.byContainer, agg.deviceCount, agg.errors
 ```
 
-`src` and `group` are `metrics.<channel>`, `deviceId` or `info.<label>` (the labels the operator gave the device in
-`mdk.yaml` under `config.devices[].info`). An op the metric's declared type cannot support (`avg` on a string) is
+`src` and `group` are `metrics.<channel>`, `deviceId` or `metadata.<field>` (the labels the operator gave the device in
+`mdk.yaml` under `config.devices[].metadata`, declared in the Worker's `config.metadata`). An op the metric's declared type cannot support (`avg` on a string) is
 refused with `ERR_AGGREGATE_OP_TYPE`.
 
 Both reads need `devices: read` on every device of the listed Workers, beside `workers: list` (`mdk-app.yaml`

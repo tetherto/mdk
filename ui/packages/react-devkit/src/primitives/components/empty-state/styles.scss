@@ -1,7 +1,7 @@
 @use '../../styles/mixins' as *;
 .mdk-empty-state {
   @include flex_column_center;
-  
+
   text-align: center;
 
   --mdk-empty-state-description-color: var(--mdk-color-gray-400);
@@ -36,7 +36,7 @@
 
   &__image {
     @include flex_center;
-    
+
     line-height: 1;
     color: var(--mdk-color-gray-400);
   }
@@ -45,5 +45,28 @@
     font-family: var(--font-mono);
     color: var(--mdk-empty-state-description-color);
     line-height: 1.5;
+  }
+
+  &__action {
+    @include flex_center;
+
+    margin-top: 4px;
+    font-family: var(--font-mono);
+  }
+
+  /* A small image beside the description, the action under them, all to the left */
+  &--inline {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    justify-items: start;
+    gap: 6px;
+    padding: 0;
+    text-align: left;
+
+    .mdk-empty-state__action {
+      grid-column: 1 / -1;
+      margin-top: 0;
+    }
   }
 }

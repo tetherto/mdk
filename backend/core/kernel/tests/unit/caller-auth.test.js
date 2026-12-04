@@ -20,7 +20,7 @@ test('caller-auth - empty or missing allowlist admits nobody', (t) => {
 test('caller-auth - invalid keys, and entries with roles, are refused', (t) => {
   t.exception(() => parseAllowlist(['nothex']), /ERR_KERNEL_CALLER_KEY_INVALID/)
   t.exception(() => parseAllowlist([{ key: K1, roles: ['read'] }]), /ERR_KERNEL_CALLER_ROLES_UNSUPPORTED/)
-  t.exception(() => parseAllowlist('x'), /ERR_KERNEL_WHITELIST_INVALID/)
+  t.exception(() => parseAllowlist('x'), /ERR_KERNEL_ALLOWLIST_INVALID/)
   t.is(normalizeKey(Buffer.from(K1, 'hex')), K1)
   t.is(normalizeKey(K1.toUpperCase()), K1)
 })

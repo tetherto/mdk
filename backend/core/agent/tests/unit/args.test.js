@@ -1,8 +1,9 @@
 import test from 'brittle'
-import { parseArgs, evalOptions, resolveProviderArgs, runtimeOptions, describeProvider, mcpOptions, DEFAULT_API_KEY_ENV, MCP_TOKEN_ENV } from '../../src/args.js'
+import { parseArgs, assertKnownFlags, helpText, FLAGS, VALUE_FLAGS, STRAY, evalOptions, resolveProviderArgs, runtimeOptions, describeProvider, mcpOptions, DEFAULT_API_KEY_ENV, MCP_TOKEN_ENV } from '../../src/args.js'
 import { PROVIDER } from '../../src/provider.js'
 import { CAPABILITY_LIMITS } from '../../src/constants.js'
 import { CAPABILITY } from '../../src/tools.js'
+import { readFileSync } from 'node:fs'
 
 const DAY_MS = 24 * 36e5
 
@@ -20,7 +21,11 @@ test('parseArgs reads values and does not swallow the next flag', (t) => {
   t.alike(parseArgs(['--tag', '--reps', '2']), { tag: true, reps: '2' }, 'a flag is never another flag\'s value')
   t.alike(parseArgs(['--tag']), { tag: true }, 'a trailing flag has no value')
   t.alike(parseArgs([]), {})
-  t.alike(parseArgs(['stray', '--only', 'rank-']), { only: 'rank-' }, 'positional arguments are ignored')
+  t.alike(parseArgs(['stray', '--only', 'rank-']), { only: 'rank-' }, 'a positional is not a flag')
+  t.alike(parseArgs(['stray', '--only', 'rank-'])[STRAY], ['stray'], 'but it is kept, to be rejected')
+  t.alike(parseArgs(['--eval', 'mcp-url', 'x']), { eval: true }, 'a switch never takes a value')
+  t.alike(parseArgs(['-h']), { help: true }, '-h is --help in flag position')
+  t.alike(parseArgs(['--only', '-h']), { only: '-h' }, 'but a value when it follows a value flag')
 })
 
 // A flag whose value is missing parses as `true`. Falling back to null instead of rejecting it
@@ -330,4 +335,38 @@ test('mcpOptions names the sign-in flag that is missing or in conflict', (t) => 
   t.ok(/--gateway-url needs --mcp-credential/.test(rejection(() => mcpOptions({ 'mcp-url': MCP, 'gateway-url': GATEWAY }, {}))))
   t.ok(/mutually exclusive/.test(rejection(() => mcpOptions({ 'mcp-url': MCP, 'mcp-credential': CRED, 'gateway-url': GATEWAY }, { [MCP_TOKEN_ENV]: 'tok' }))))
   t.ok(/--mcp-url needs a value/.test(rejection(() => mcpOptions({ 'mcp-url': true }, {}))), 'a bare --mcp-url')
+})
+
+// A misspelt flag fell back to its default without a word: `--mcp-ur` started a plain chat
+// with no tools and looked like it had worked.
+test('an unknown flag is rejected, naming it', (t) => {
+  t.execution(() => assertKnownFlags(parseArgs(['--model', 'qwen3-4b', '--mcp-url', 'x', '--eval', '--no-reap'])))
+  t.is(rejection(() => assertKnownFlags(parseArgs(['--mcp-ur', 'x']))), 'unknown flag --mcp-ur (see --help)')
+  t.is(rejection(() => assertKnownFlags({ foo: true, bar: '1' })), 'unknown flags --foo, --bar (see --help)')
+})
+
+// One dash or none never reached the unknown-flag check: parseArgs skipped the token, so
+// `-mcp-url x` started a plain chat exactly as `--mcp-ur x` used to.
+test('a token that is not a flag is rejected, naming it', (t) => {
+  t.is(rejection(() => assertKnownFlags(parseArgs(['-mcp-url', 'http://x', '--model', 'qwen3-4b']))), 'unexpected arguments "-mcp-url", "http://x" — flags start with -- (see --help)')
+  t.is(rejection(() => assertKnownFlags(parseArgs(['mcp-url', 'http://x']))), 'unexpected arguments "mcp-url", "http://x" — flags start with -- (see --help)')
+  t.is(rejection(() => assertKnownFlags(parseArgs(['--eval', 'stray']))), 'unexpected argument "stray" — flags start with -- (see --help)')
+  t.ok(/unknown flag --mcp-url=/.test(rejection(() => assertKnownFlags(parseArgs(['--mcp-url=http://x'])))), 'the = form')
+})
+
+// Scans only these two files, the only ones that read CLI flags, and only quoted literals —
+// hence VALUE_FLAGS, read by name in a loop, is checked separately.
+test('every flag the CLI reads is known and in --help', (t) => {
+  const read = new Set(VALUE_FLAGS)
+  for (const file of ['../../src/args.js', '../../bin/mdk-agent.js']) {
+    const src = readFileSync(new URL(file, import.meta.url), 'utf8')
+    for (const m of src.matchAll(/(?:value|positiveInteger)\(args, '([a-z-]+)'\)|args\['([a-z-]+)'\]|(?<![\w/])args\.([a-z]+)\b|hasOwn\(args, '([a-z-]+)'\)/g)) {
+      read.add(m.slice(1).find(Boolean))
+    }
+  }
+  const known = FLAGS.filter((f) => f.name).map((f) => f.name)
+  for (const name of read) t.ok(known.includes(name), `--${name} is in FLAGS`)
+  const help = helpText()
+  for (const name of known) t.ok(help.includes(`--${name}`), `--${name} is in the help text`)
+  for (const f of FLAGS.filter((f) => f.alias)) t.ok(help.includes(`-${f.alias}, --${f.name}`), `-${f.alias} is in the help text`)
 })

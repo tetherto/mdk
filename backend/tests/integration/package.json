@@ -1,0 +1,29 @@
+{
+  "name": "@tetherto/mdk-integration-tests",
+  "version": "0.15.0",
+  "description": "Cross-package integration tests: the Kernel, Worker runtime, client, lifecycle helpers, Gateway and app runtimes running together over a test DHT",
+  "private": true,
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "lint": "bfx-lint-js .",
+    "lint:fix": "bfx-lint-js . --fix",
+    "test": "npm run lint && npm run test:integration",
+    "test:integration": "NODE_ENV=test brittle tests/*.test.js"
+  },
+  "devDependencies": {
+    "@hyperswarm/rpc": "3.5.1",
+    "@tetherto/mdk-app-runtime": "^0.15.0",
+    "@tetherto/mdk-client": "^0.15.0",
+    "@tetherto/mdk-core": "^0.15.0",
+    "@tetherto/mdk-identity": "^0.15.0",
+    "@tetherto/mdk-kernel": "^0.15.0",
+    "@tetherto/mdk-protocol": "^0.15.0",
+    "@tetherto/mdk-worker": "^0.15.0",
+    "brittle": "3.18.0",
+    "hyperdht": "6.34.1",
+    "@bitfinex/lint-js": "^1.0.0"
+  }
+}

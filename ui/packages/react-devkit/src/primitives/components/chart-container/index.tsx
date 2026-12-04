@@ -3,6 +3,7 @@ import { getChartLegendItemStyles } from '../../utils/chart-options'
 import { cn } from '../../utils'
 import { MinMaxAvg } from '../min-max-avg'
 import type { MinMaxAvgValues } from '../min-max-avg/types'
+import { ErrorCard } from '../error-card'
 import { Loader } from '../loader'
 import { RadioCard, RadioGroup } from '../radio'
 
@@ -29,6 +30,8 @@ export type RangeSelectorProps = {
 }
 
 export type HighlightedValueProps = {
+  /** Names the value, shown small above it, e.g. "Average" */
+  label?: string
   /** The primary value to display */
   value: string | number
   /** Unit suffix */
@@ -75,6 +78,12 @@ export type ChartContainerProps = {
   loading?: boolean
   /** Replaces the default `<Loader>` in the loading overlay */
   loader?: ReactNode
+  /**
+   * Hides the chart and says why it could not load: a string shows as an `ErrorCard`
+   * titled "Could not load", any other element as it is. Loading wins over it, and it
+   * wins over `empty`.
+   */
+  error?: ReactNode
   /** Hides the chart and shows `emptyMessage` */
   empty?: boolean
   /**
@@ -101,7 +110,7 @@ export type ChartContainerProps = {
 
 /**
  * Standard chrome for charts: title, optional highlighted value, legend with
- * toggle, range selector (radio cards), loading / empty states, and a footer
+ * toggle, range selector (radio cards), loading / error / empty states, and a footer
  * for min/max/avg stats.
  *
  * @category charts
@@ -133,6 +142,7 @@ export const ChartContainer = forwardRef<HTMLDivElement, ChartContainerProps>(
       rangeSelector,
       loading,
       loader,
+      error,
       empty,
       emptyMessage = 'No data available',
       minMaxAvg,
@@ -157,7 +167,9 @@ export const ChartContainer = forwardRef<HTMLDivElement, ChartContainerProps>(
     const hasHeaderRow1 = header ?? title ?? hasHeaderRight
     const hasLegendRow = legendData && legendData.length > 0
 
-    const isContentVisible = !empty && !loading
+    const hasError = !loading && error !== undefined && error !== null && error !== false
+    const isEmptyShown = !loading && !hasError && !!empty
+    const isContentVisible = !empty && !loading && !hasError
     const hasBuiltInFooter = (minMaxAvg || timeRange) && isContentVisible
     const hasMinMaxAvgContent = minMaxAvg && (minMaxAvg.min || minMaxAvg.max || minMaxAvg.avg)
     const useCombinedPanel = hasLegendRow && hasMinMaxAvgContent && isContentVisible
@@ -210,6 +222,11 @@ export const ChartContainer = forwardRef<HTMLDivElement, ChartContainerProps>(
           // oxlint-disable-next-line react/forbid-dom-props -- forwards highlightedValue.style from the consumer
           style={highlightedValue.style}
         >
+          {highlightedValue.label && (
+            <span className="mdk-chart-container__highlighted-value__label">
+              {highlightedValue.label}
+            </span>
+          )}
           <span className="mdk-chart-container__highlighted-value__number">
             {highlightedValue.value}
           </span>
@@ -227,7 +244,12 @@ export const ChartContainer = forwardRef<HTMLDivElement, ChartContainerProps>(
         {loading && (
           <div className="mdk-chart-container__loading-overlay">{loader ?? <Loader />}</div>
         )}
-        {empty && !loading && <div className="mdk-chart-container__empty">{emptyMessage}</div>}
+        {hasError && (
+          <div className="mdk-chart-container__error">
+            {typeof error === 'string' ? <ErrorCard title="Could not load" error={error} /> : error}
+          </div>
+        )}
+        {isEmptyShown && <div className="mdk-chart-container__empty">{emptyMessage}</div>}
         {isContentVisible && children}
       </div>
     )

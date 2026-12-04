@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-worker",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "MDK Worker Runtime — hosts a Worker Plugin's devices behind one HRPC channel to the Kernel",
   "main": "index.js",
   "keywords": [
@@ -18,18 +18,24 @@
     "lint": "bfx-lint-js .",
     "lint:fix": "bfx-lint-js . --fix",
     "test": "npm run lint && npm run test:unit && npm run test:integration",
-    "test:unit": "NODE_ENV=test brittle tests/unit/*.test.js",
+    "test:unit": "NODE_ENV=test brittle tests/unit/*.test.js tests/unit/kit/*.test.js",
     "test:integration": "NODE_ENV=test brittle tests/integration/*.test.js",
     "test:coverage": "NODE_ENV=test brittle --coverage 'tests/**/*.test.js'"
   },
   "dependencies": {
-    "@hyperswarm/rpc": "3.5.0",
-    "@tetherto/hp-svc-facs-store": "^1.0.0",
-    "@tetherto/mdk-kernel": "^0.14.0",
-    "@tetherto/mdk-stats": "^0.14.0",
-    "debug": "4.4.3",
+    "@hyperswarm/rpc": "3.5.1",
+    "@tetherto/hp-svc-facs-store": "2.0.2",
+    "@tetherto/mdk-protocol": "^0.15.0",
+    "@tetherto/mdk-stats": "^0.15.0",
+    "debug": "4.4.1",
     "hyperdht": "6.34.1",
-    "hyperswarm": "4.17.2"
+    "hyperswarm": "4.17.2",
+    "async": "3.2.6",
+    "uuid": "14.0.0",
+    "@bitfinex/lib-js-util-base": "2.1.0",
+    "@bitfinex/lib-js-util-promise": "1.1.0",
+    "cron-parser": "5.10.2",
+    "mingo": "6.7.2"
   },
   "devDependencies": {
     "brittle": "3.18.0",
@@ -53,11 +59,13 @@
   "exports": {
     ".": "./index.js",
     "./device": "./device.js",
+    "./kit": "./lib/kit/index.js",
+    "./testing": "./lib/testing.js",
     "./sweep-memo": "./lib/sweep-memo.js",
     "./lib/module-context": "./lib/module-context.js",
-    "./lib/schema-subset": "./lib/schema-subset.js",
     "./lib/worker-runtime": "./lib/worker-runtime.js",
     "./mdk-contract.schema.json": "./mdk-contract.schema.json",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./lib/schema-subset": "./lib/schema-subset.js"
   }
 }

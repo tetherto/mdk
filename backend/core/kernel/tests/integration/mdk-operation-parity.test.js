@@ -14,8 +14,8 @@
  */
 
 const test = require('brittle')
-const WorkerRuntime = require('../../../mdk-worker/lib/worker-runtime')
-const { mergeBuiltinCommands } = require('../../../mdk-worker/lib/service-builtins')
+const WorkerRuntime = require('@tetherto/mdk-worker').WorkerRuntime
+const { mergeBuiltinCommands } = require('@tetherto/mdk-worker/testing')
 const parityPlugin = require('../fixtures/parity-plugin')
 const { WorkerRegistry } = require('../../lib/modules/worker-registry')
 const { CommandStateMachine } = require('../../lib/modules/command-state-machine')
@@ -173,8 +173,11 @@ async function telemetryPull (deviceId, query) {
  * Maps old Kernel pushAction / applyThings calls.
  * Returns: done event on SUCCESS, raw result object on REJECTED.
  */
+// `deviceId` 'worker' sends the command Worker-scoped (no device), as the
+// Kernel's ActionCaller does for registerThing, forgetThings and saveSettings.
 async function commandDispatch (command, params, deviceId) {
-  deviceId = deviceId || 'wm001'
+  const workerScoped = deviceId === 'worker'
+  deviceId = workerScoped ? null : (deviceId || 'wm001')
   const runtime = await createRuntime()
   const channel = makeInProcessChannel(runtime)
   const { registry } = await registeredReadyRegistry(channel)
@@ -191,7 +194,7 @@ async function commandDispatch (command, params, deviceId) {
     type: MESSAGE_TYPES.REQUEST,
     sender: 'test:parity',
     deviceId,
-    payload: { command, params: params || {} }
+    payload: { command, params: params || {}, ...(workerScoped ? { scope: 'worker', workerId: 'wm-rack-1' } : {}) }
   }))
   if (dispatchResult.status === 'REJECTED') return dispatchResult
   return doneP
@@ -373,7 +376,7 @@ test('parity[command] setupPools → ACTION_TYPES.SETUP_POOLS: configures mining
   t.is(done.result.method, 'setupPools', 'correct method dispatched')
 })
 
-test('parity[command] setPowerPct — whitelisted action: sets power percentage', async (t) => {
+test('parity[command] setPowerPct — allowlisted action: sets power percentage', async (t) => {
   const done = await commandDispatch('setPowerPct', { pct: 80 })
   t.is(done.state, 'SUCCESS', 'setPowerPct succeeded')
   t.is(done.result.method, 'setPowerPct', 'correct method dispatched')
@@ -406,7 +409,7 @@ test('parity[command] rackReboot → ACTION_TYPES.RACK_REBOOT: restarts the enti
   t.is(done.result, 1, 'rack reboot returns success')
 })
 
-test('parity[command] downloadLogs → whitelisted action: hardware log download now in contract', async (t) => {
+test('parity[command] downloadLogs → allowlisted action: hardware log download now in contract', async (t) => {
   // Old gap-3 fix: downloadLogs declared in the contract so Kernel accepts it
   const done = await commandDispatch('downloadLogs', {})
   t.is(done.state, 'SUCCESS', 'downloadLogs accepted — no longer rejected as unknown command')
@@ -421,10 +424,16 @@ test('parity[command] downloadLogs → whitelisted action: hardware log download
 // Old Kernel ACTION_TYPES (thing management) + RPC_METHODS (write ops)
 
 test('parity[command] registerThing → ACTION_TYPES.REGISTER_THING: adds new miner to worker', async (t) => {
-  const done = await commandDispatch('registerThing', {
+  const params = {
     info: { serialNum: 'WM003', model: 'M56S' },
     opts: { address: '192.168.1.12', port: 4028 }
-  })
+  }
+  // Worker-wide: refused addressed to a device, which the Kernel authorizes for that device alone.
+  const refused = await commandDispatch('registerThing', params, 'wm001')
+  t.is(refused.state, 'FAILED', 'registerThing addressed to a device is refused')
+  t.ok(String(refused.error).startsWith('ERR_COMMAND_WORKER_SCOPE_REQUIRED'), refused.error)
+
+  const done = await commandDispatch('registerThing', params, 'worker')
   t.is(done.state, 'SUCCESS', 'registerThing succeeded')
   t.ok(done.result.id, 'new device id returned')
   t.is(done.result.type, 'miner-wm-m56s', 'device type correct')
@@ -445,7 +454,10 @@ test('parity[command] forgetThings → ACTION_TYPES.FORGET_THINGS: removes devic
 })
 
 test('parity[command] saveSettings → old saveWrkSettings: persists worker configuration', async (t) => {
-  const done = await commandDispatch('saveSettings', { pollingIntervalMs: 10000 }, 'wm001')
+  const refused = await commandDispatch('saveSettings', { pollingIntervalMs: 10000 }, 'wm001')
+  t.is(refused.state, 'FAILED', 'saveSettings addressed to a device is refused')
+
+  const done = await commandDispatch('saveSettings', { pollingIntervalMs: 10000 }, 'worker')
   t.is(done.state, 'SUCCESS', 'saveSettings succeeded')
   t.ok(done.result, 'result present')
 })

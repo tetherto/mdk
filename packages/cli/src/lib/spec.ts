@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { isIP } from 'node:net';
-import { isAbsolute, resolve } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { findCatalogApp, findCatalogWorker, type CatalogWorker } from './catalog.js';
 import { DEFAULT_HOST } from './ports.js';
@@ -28,6 +28,7 @@ export interface WorkerInstance {
   name: string;
   package: string;
   port: number;
+  /** Resolved by `loadStackSpec` from `spec.workers[].config` — see `resolveEnvValue`. */
   config: Record<string, unknown>;
   /** Resolved by `loadStackSpec` from `spec.workers[].env` — see `resolveEnvValue`. */
   env?: Record<string, string>;
@@ -85,12 +86,15 @@ export interface DhtSpec {
    * a `bootstrap` list.
    */
   host?: string;
-  /** UDP port of the generated bootstrap (default 49737). */
+  /** UDP port of the generated bootstrap (default 31737). */
   port: number;
 }
 
 export const DEFAULT_DHT_HOST = '127.0.0.1';
-export const DEFAULT_DHT_PORT = 49737;
+// Off HyperDHT's own default (49737), which QVAC and other HyperDHT apps bind
+// first; see DEFAULT_PORT in mdk-core's lib/dht-bootstrap.js.
+export const DEFAULT_DHT_PORT = 31737;
+export const HYPERDHT_DEFAULT_PORT = 49737;
 
 export interface StackSpec {
   apiVersion: string;
@@ -134,17 +138,21 @@ export function isLocalPackagePath(pkg: string): boolean {
   return pkg.startsWith('.') || isAbsolute(pkg);
 }
 
-const ENV_REF_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+/** `${NAME}`, or `$${NAME}` (group 1 set) for the literal text `${NAME}`. */
+const ENV_REF_RE = /(\$?)\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 
 /**
  * Resolves one string from `mdk.yaml` (`spec.workers[].env`, and every string in
- * `spec.gateway.config` / `spec.apps[].config`): `${NAME}` is
- * replaced with `process.env.NAME`, else the project's `.env`, falling back to
- * the literal text when the variable is unset — enough to keep secrets out of
- * mdk.yaml without a templating engine.
+ * `spec.gateway.config` / `spec.workers[].config` / `spec.apps[].config`): `${NAME}` is
+ * replaced with `process.env.NAME`, else the project's `.env` — enough to keep
+ * secrets out of mdk.yaml without a templating engine. A NAME set in neither is
+ * left as written here; `loadStackSpec` refuses it first (`findMissingEnvRef`). `$${NAME}` is the escape: it becomes the
+ * literal `${NAME}`, for a plugin that expands the text itself.
  */
 function resolveEnvValue(value: string, vars: Record<string, string | undefined>): string {
-  return value.replace(ENV_REF_RE, (match, name: string) => vars[name] ?? match);
+  return value.replace(ENV_REF_RE, (match, escape: string, name: string) =>
+    escape ? match.slice(1) : (vars[name] ?? match),
+  );
 }
 
 /**
@@ -153,7 +161,42 @@ function resolveEnvValue(value: string, vars: Record<string, string | undefined>
  * a missing variable into a guessable value.
  */
 export function unresolvedEnvRef(value: string): string | undefined {
-  return value.match(new RegExp(ENV_REF_RE.source))?.[1];
+  for (const [, escape, name] of value.matchAll(ENV_REF_RE)) {
+    if (!escape) return name;
+  }
+  return undefined;
+}
+
+/**
+ * The first `${NAME}` written in `value` (as it appears in mdk.yaml, before
+ * `resolveEnvDeep`) whose NAME is unset in `vars`, with its path below `at`, e.g.
+ * `at.devices[0].password`. Checked on the written text, so a supplied value that
+ * itself contains `${...}` is never taken for a missing variable. An escaped
+ * `$${NAME}` is a literal, never a reference.
+ */
+function findMissingEnvRef(
+  value: unknown,
+  vars: Record<string, string | undefined>,
+  at: string,
+): { name: string; path: string } | undefined {
+  if (typeof value === 'string') {
+    for (const [, escape, name] of value.matchAll(ENV_REF_RE)) {
+      if (!escape && vars[name] === undefined) return { name, path: at };
+    }
+    return undefined;
+  }
+  if (Array.isArray(value)) {
+    for (const [i, item] of value.entries()) {
+      const found = findMissingEnvRef(item, vars, `${at}[${i}]`);
+      if (found) return found;
+    }
+  } else if (value !== null && typeof value === 'object') {
+    for (const [key, item] of Object.entries(value)) {
+      const found = findMissingEnvRef(item, vars, `${at}.${key}`);
+      if (found) return found;
+    }
+  }
+  return undefined;
 }
 
 /** `resolveEnvValue` applied to every string inside a config block. */
@@ -187,6 +230,29 @@ export function deviceSerial(workerName: string): string {
 }
 
 /**
+ * The seed device's `opts` for a package whose own device shape we do not know:
+ * a loopback address, the mock port it was given, and a serial derived from the
+ * worker name. It is what the bundled template's mock reads, and the fallback
+ * whenever a package's example config cannot be used
+ * (see `seedDeviceOpts` in worker-example-config.ts).
+ *
+ * One definition because three places render it: the `mdk.yaml` entry
+ * (`addWorkerToStackFile`), the snippet `mdk create worker` prints when it
+ * could not write the file, and onboarding's catalog config below.
+ */
+export function placeholderDeviceOpts(workerName: string, port: number): Record<string, unknown> {
+  return { host: DEFAULT_HOST, port, serial: deviceSerial(workerName) };
+}
+
+/** `{ a: 1, b: two }` — the compact one-line form the scaffold's printed snippet uses. */
+export function formatFlowOpts(opts: Record<string, unknown>): string {
+  const body = Object.entries(opts)
+    .map(([key, value]) => `${key}: ${value === null ? 'null' : String(value)}`)
+    .join(', ');
+  return `{ ${body} }`;
+}
+
+/**
  * Config block for one selected worker.
  *
  * Worker config is plugin-defined and otherwise opaque to the CLI, so this can
@@ -206,13 +272,17 @@ function workerConfig(
   return {
     ...(entry.config ?? {}),
     ...(entry.mock ? { mock: true } : {}),
+    // Only for a catalog package whose contract sets no interval: without one the
+    // Worker polls nothing and `snapshot`/`aggregate` reads have no store to answer
+    // from. A contract that sets its own is left to govern.
+    ...(entry.telemetryPollIntervalMs !== undefined
+      ? { telemetryPollIntervalMs: entry.telemetryPollIntervalMs }
+      : {}),
     devices: [
       {
         id: deviceId(name),
         opts: {
-          host: DEFAULT_HOST,
-          port: mockPort,
-          serial: deviceSerial(name),
+          ...placeholderDeviceOpts(name, mockPort),
           ...entry.deviceOpts,
         },
       },
@@ -305,6 +375,29 @@ export function buildStackSpec(answers: StackAnswers): StackSpec {
 /** File name of the declarative stack spec, relative to a project directory. */
 export const STACK_FILE = 'mdk.yaml';
 
+let stackFile: string | undefined;
+
+/**
+ * Points this process at another spec than `<projectDir>/mdk.yaml` (`mdk run|status|stop --file`). Its runtime state
+ * goes under `.mdk/stacks/<name>/`, so a second stack in one project shares no store, key or lock with the first.
+ */
+export function useStackFile(file: string | undefined): void {
+  stackFile = file === undefined ? undefined : resolve(file);
+}
+
+/** The spec this process reads: the `--file` one, else `<projectDir>/mdk.yaml`. */
+export function stackFilePath(projectDir: string): string {
+  return stackFile ?? resolve(projectDir, STACK_FILE);
+}
+
+/** The stack's runtime-state root: `<projectDir>/.mdk`, or `.mdk/stacks/<name>` for a `--file` spec. */
+export function stackStateDir(projectDir: string): string {
+  const root = resolve(projectDir, '.mdk');
+  return !stackFile || stackFile === resolve(projectDir, STACK_FILE)
+    ? root
+    : join(root, 'stacks', basename(stackFile).replace(/\.ya?ml$/i, ''));
+}
+
 class StackSpecError extends Error {}
 
 function fail(message: string): never {
@@ -349,7 +442,7 @@ function assertUniqueIdentities(file: string, workers: WorkerInstance[]): void {
 }
 
 /**
- * Reads and validates `<projectDir>/mdk.yaml` into a `StackSpec`.
+ * Reads and validates `<projectDir>/mdk.yaml` (or the `--file` spec) into a `StackSpec`.
  *
  * Throws a `StackSpecError` with an actionable message (pointing at
  * `mdk onboard`) when the file is missing, unparseable, or structurally
@@ -357,9 +450,9 @@ function assertUniqueIdentities(file: string, workers: WorkerInstance[]): void {
  * `config` blocks stay opaque (plugin-defined).
  */
 export function loadStackSpec(projectDir: string): StackSpec {
-  const file = resolve(projectDir, STACK_FILE);
+  const file = stackFilePath(projectDir);
   if (!existsSync(file)) {
-    fail(`No ${STACK_FILE} found in ${resolve(projectDir)}.\nRun \`mdk onboard\` to create one.`);
+    fail(stackFile ? `No spec file at ${file}.` : `No ${STACK_FILE} found in ${resolve(projectDir)}.\nRun \`mdk onboard\` to create one.`);
   }
   const doc = readStackDocument(file);
 
@@ -396,7 +489,23 @@ export function loadStackSpec(projectDir: string): StackSpec {
   }
   // The process environment wins over the project's `.env`, as with dotenv.
   const vars: Record<string, string | undefined> = { ...readProjectEnv(resolve(projectDir)), ...process.env };
-  const gatewayConfig = resolveEnvDeep(g.config ?? {}, vars) as Record<string, unknown>;
+  /**
+   * `resolveEnvDeep` over one block of mdk.yaml, refusing a `${NAME}` that neither
+   * the environment nor `.env` sets: left as text, it would reach a device or a
+   * plugin as a guessable password or client secret.
+   */
+  const resolveBlock = (value: unknown, at: string): unknown => {
+    const missing = findMissingEnvRef(value, vars, at);
+    if (missing) {
+      fail(
+        `${file}: \`${missing.path}\` references \${${missing.name}}, which is not set. ` +
+          `Set ${missing.name} in the environment or the project's .env, ` +
+          `or write $\${${missing.name}} if the plugin expects the text \${${missing.name}} itself.`,
+      );
+    }
+    return resolveEnvDeep(value, vars);
+  };
+  const gatewayConfig = resolveBlock(g.config ?? {}, 'spec.gateway.config') as Record<string, unknown>;
 
   const metadata = (doc.metadata ?? {}) as Record<string, unknown>;
   const name = typeof metadata.name === 'string' ? metadata.name : 'mdk-stack';
@@ -451,17 +560,19 @@ export function loadStackSpec(projectDir: string): StackSpec {
           fail(`${file}: \`spec.workers[${i}].package\` must be a non-empty string.`);
         }
         const rawEnv = w.env as Record<string, unknown> | undefined;
-        const env: Record<string, string> = {};
+        const stringEnv: Record<string, string> = {};
         if (rawEnv && typeof rawEnv === 'object') {
           for (const [key, value] of Object.entries(rawEnv)) {
-            if (typeof value === 'string') env[key] = resolveEnvValue(value, vars);
+            if (typeof value === 'string') stringEnv[key] = value;
           }
         }
+        const env = resolveBlock(stringEnv, `spec.workers[${i}].env`) as Record<string, string>;
         return {
           name: w.name as string,
           package: w.package as string,
           port: typeof w.port === 'number' ? (w.port as number) : 0,
-          config: (w.config ?? {}) as Record<string, unknown>,
+          // Device passwords live here, and plugins send them straight to the device.
+          config: resolveBlock(w.config ?? {}, `spec.workers[${i}].config`) as Record<string, unknown>,
           env,
         };
       })
@@ -498,7 +609,7 @@ export function loadStackSpec(projectDir: string): StackSpec {
     return {
       name: a.name,
       package: a.package,
-      config: resolveEnvDeep(a.config ?? {}, vars) as Record<string, unknown>,
+      config: resolveBlock(a.config ?? {}, `spec.apps[${i}].config`) as Record<string, unknown>,
       ...(typeof a.mount === 'string' ? { mount: a.mount } : {}),
       ...(typeof a.serviceAccount === 'string' ? { serviceAccount: a.serviceAccount } : {}),
       ...(typeof a.permissionsDigest === 'string' ? { permissionsDigest: a.permissionsDigest } : {}),
@@ -551,7 +662,7 @@ function readStackDocument(file: string): Record<string, unknown> {
  * the CLI can still reach a Kernel to fix them.
  */
 export function loadStackDht(projectDir: string): DhtSpec | undefined {
-  const file = resolve(projectDir, STACK_FILE);
+  const file = stackFilePath(projectDir);
   if (!existsSync(file)) return undefined;
   const spec = readStackDocument(file).spec;
   const network = spec && typeof spec === 'object' ? (spec as Record<string, unknown>).network : undefined;

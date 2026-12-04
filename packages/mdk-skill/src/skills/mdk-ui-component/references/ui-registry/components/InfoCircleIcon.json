@@ -1,0 +1,1 @@
+{"name":"InfoCircleIcon","path":"src/primitives/components/icons/info-circle-icon.tsx","description":"An \"i\" in a circle, drawn as a line. `CoreAlert` uses it for the info and accent types","tier":"advanced","public":true,"category":"misc","domainContext":"generic","props":[]}

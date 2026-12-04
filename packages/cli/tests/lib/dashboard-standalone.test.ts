@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanupTmpDirs, makeTmpDir } from '../helpers.js';
@@ -44,11 +44,12 @@ const fetchTemplateMock = vi.hoisted(() =>
 );
 vi.mock('../../src/lib/fetch-template.js', () => ({ fetchTemplate: fetchTemplateMock }));
 
-const { createDashboard, defaultTemplateRef } = await import('../../src/lib/dashboard.js');
+const { createDashboard, defaultTemplateRef, TEMPLATE_DIR_ENV } = await import('../../src/lib/dashboard.js');
 
 afterEach(() => {
   cleanupTmpDirs();
   vi.clearAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe('createDashboard (standalone / GitHub template)', () => {
@@ -109,5 +110,93 @@ describe('createDashboard (standalone / GitHub template)', () => {
       expect(result.ok).toBe(false);
       expect(result.message).not.toContain('--ref main');
     }
+  });
+});
+
+describe(`createDashboard (standalone / ${TEMPLATE_DIR_ENV})`, () => {
+  it('copies the template from the env dir instead of fetching it', async () => {
+    const templateDir = makeTmpDir();
+    writeFileSync(
+      join(templateDir, 'package.json'),
+      JSON.stringify({ name: 'mdk-ui-shell-template', dependencies: { '@tetherto/mdk-ui-core': 'file:../x' } }),
+    );
+    mkdirSync(join(templateDir, 'node_modules'));
+    vi.stubEnv(TEMPLATE_DIR_ENV, templateDir);
+
+    const result = await createDashboard({ name: 'demo-dashboard', parentDir: makeTmpDir() });
+
+    expect(result.ok).toBe(true);
+    expect(result.source).toBe('dir');
+    expect(fetchTemplateMock).not.toHaveBeenCalled();
+    expect(existsSync(join(result.appPath!, 'node_modules'))).toBe(false);
+    const pkg = JSON.parse(readFileSync(join(result.appPath!, 'package.json'), 'utf8'));
+    expect(pkg.dependencies['@tetherto/mdk-ui-core']).not.toMatch(/^file:/);
+  });
+
+  it('names the env var when the dir cannot be copied', async () => {
+    vi.stubEnv(TEMPLATE_DIR_ENV, join(makeTmpDir(), 'missing'));
+    const result = await createDashboard({ name: 'demo-dashboard', parentDir: makeTmpDir() });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain(TEMPLATE_DIR_ENV);
+  });
+
+  it('keeps an existing dashboard under --force when the dir is missing', async () => {
+    const parentDir = makeTmpDir();
+    const existing = join(parentDir, 'apps', 'dashboard');
+    mkdirSync(existing, { recursive: true });
+    writeFileSync(join(existing, 'keep.txt'), 'mine');
+    vi.stubEnv(TEMPLATE_DIR_ENV, join(makeTmpDir(), 'missing'));
+
+    const result = await createDashboard({ name: 'demo-dashboard', parentDir, force: true });
+
+    expect(result.ok).toBe(false);
+    expect(result.detail).toMatch(/template directory not found/);
+    expect(readFileSync(join(existing, 'keep.txt'), 'utf8')).toBe('mine');
+  });
+
+  it('keeps an existing dashboard under --force when the dir has no package.json', async () => {
+    const parentDir = makeTmpDir();
+    const existing = join(parentDir, 'apps', 'dashboard');
+    mkdirSync(existing, { recursive: true });
+    writeFileSync(join(existing, 'keep.txt'), 'mine');
+    vi.stubEnv(TEMPLATE_DIR_ENV, makeTmpDir());
+
+    const result = await createDashboard({ name: 'demo-dashboard', parentDir, force: true });
+
+    expect(result.ok).toBe(false);
+    expect(result.detail).toMatch(/has no package.json/);
+    expect(readFileSync(join(existing, 'keep.txt'), 'utf8')).toBe('mine');
+  });
+
+  it('restores an existing dashboard under --force when finalizing the copy fails', async () => {
+    const parentDir = makeTmpDir();
+    const existing = join(parentDir, 'apps', 'dashboard');
+    mkdirSync(existing, { recursive: true });
+    writeFileSync(join(existing, 'keep.txt'), 'mine');
+    const templateDir = makeTmpDir();
+    writeFileSync(join(templateDir, 'package.json'), '{ not json');
+    vi.stubEnv(TEMPLATE_DIR_ENV, templateDir);
+
+    const result = await createDashboard({ name: 'demo-dashboard', parentDir, force: true });
+
+    expect(result.ok).toBe(false);
+    expect(readFileSync(join(existing, 'keep.txt'), 'utf8')).toBe('mine');
+    expect(readdirSync(join(parentDir, 'apps'))).toEqual(['dashboard']);
+  });
+
+  it('replaces an existing dashboard under --force and leaves no backup', async () => {
+    const parentDir = makeTmpDir();
+    const existing = join(parentDir, 'apps', 'dashboard');
+    mkdirSync(existing, { recursive: true });
+    writeFileSync(join(existing, 'keep.txt'), 'mine');
+    const templateDir = makeTmpDir();
+    writeFileSync(join(templateDir, 'package.json'), JSON.stringify({ name: 'mdk-ui-shell-template' }));
+    vi.stubEnv(TEMPLATE_DIR_ENV, templateDir);
+
+    const result = await createDashboard({ name: 'demo-dashboard', parentDir, force: true });
+
+    expect(result.ok).toBe(true);
+    expect(existsSync(join(existing, 'keep.txt'))).toBe(false);
+    expect(readdirSync(join(parentDir, 'apps'))).toEqual(['dashboard']);
   });
 });

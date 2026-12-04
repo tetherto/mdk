@@ -22,10 +22,8 @@ const E2E_TYPES = [
   { mockType: 'D40_S19xp', model: 's19xp' }
 ]
 
-test('package exports plugin, boot and Bitdeer', (t) => {
+test('package exports the Bitdeer device class', (t) => {
   const pkg = require('../../index.js')
-  t.ok(pkg.plugin && pkg.plugin.contract, 'plugin with contract')
-  t.is(typeof pkg.startBitdeerWorker, 'function', 'startBitdeerWorker is function')
   t.is(pkg.Bitdeer, Bitdeer, 'Bitdeer exported')
 })
 

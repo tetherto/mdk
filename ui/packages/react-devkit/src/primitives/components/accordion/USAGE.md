@@ -13,7 +13,7 @@ Collapsible panel with a title trigger and animated content area. Exports both a
 | `isOpened` | Optional | `boolean` | `false` | Whether the panel starts expanded |
 | `isRow` | Optional | `boolean` | `false` | Lays out the content area as a flex row instead of column |
 | `noBorder` | Optional | `boolean` | `false` | Removes the bottom border from the trigger |
-| `onValueChange` | Optional | `((value: string \| string[]) => void)` | - | Fired when the open/close state changes |
+| `onValueChange` | Optional | `(value: string \| string[]) => void` | - | Fired when the open/close state changes |
 | `showToggleIcon` | Optional | `boolean` | `true` | Shows/hides the expand/collapse chevron icon |
 | `solidBackground` | Optional | `boolean` | `false` | Applies a solid background to the accordion container |
 | `title` | Optional | `string` | `""` | Header label shown in the trigger button |

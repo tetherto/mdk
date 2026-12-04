@@ -55,10 +55,13 @@ async function setup (t) {
   await auth.identity.upsertServiceAccount({ name: 'app:sentinel', publicKey: sentinel.publicKey })
   const auditor = generateCredential()
   await auth.identity.upsertServiceAccount({ name: 'app:auditor', publicKey: auditor.publicKey })
+  const outsider = generateCredential()
+  await auth.identity.upsertServiceAccount({ name: 'app:outsider', publicKey: outsider.publicKey })
   const tokens = {
     tuner: await auth.token(),
     sentinel: await mintToken(auth.identity, { name: 'app:sentinel', privateKey: sentinel.privateKeyPem }),
-    auditor: await mintToken(auth.identity, { name: 'app:auditor', privateKey: auditor.privateKeyPem })
+    auditor: await mintToken(auth.identity, { name: 'app:auditor', privateKey: auditor.privateKeyPem }),
+    outsider: await mintToken(auth.identity, { name: 'app:outsider', privateKey: outsider.privateKeyPem })
   }
   const decisions = []
   auth.authorizer.on('decision', (d) => decisions.push(d))
@@ -120,6 +123,16 @@ test('a worker- or rack-scoped command is checked for every device the worker ow
   t.absent((await ask('tuner', ACTIONS.COMMAND_REQUEST, { payload: { command: 'reboot', scope: 'worker', workerId: 'nobody' } })).allowed, 'no devices: unscoped rules only')
 })
 
+test('a command to a list of devices is allowed only when every device is', async (t) => {
+  const { ask } = await setup(t)
+  const batch = (deviceIds) => ask('tuner', ACTIONS.COMMAND_REQUEST_BATCH, { payload: { command: 'reboot', deviceIds } })
+  t.ok((await batch(['AM-001', 'AM-101'])).allowed)
+  const refused = await batch(['AM-001', 'AV-001'])
+  t.absent(refused.allowed)
+  t.is(refused.error, 'ERR_KERNEL_ACTION_FORBIDDEN: app:tuner may not write devices miner/avalon/avalon-a/AV-001')
+  t.absent((await batch(['AM-001', 'ghost'])).allowed, 'an unknown device: unscoped rules only')
+})
+
 test('a worker-level telemetry read is checked for every device of every listed worker', async (t) => {
   const { ask } = await setup(t)
   const read = (who, workers, type = 'snapshot') => ask(who, ACTIONS.TELEMETRY_PULL, { payload: { query: { type, workers } } })
@@ -134,12 +147,40 @@ test('a worker-level telemetry read is checked for every device of every listed 
   t.ok((await read('auditor', ['antminer-a', 'nobody'])).allowed)
 })
 
+test('a worker-level telemetry read resolves each listed worker once', async (t) => {
+  const { auth } = await setup(t)
+  let lookups = 0
+  const devicesOf = registry.devicesOf
+  registry.devicesOf = (workerId) => { lookups++; return devicesOf(workerId) }
+  t.teardown(() => { registry.devicesOf = devicesOf })
+  const envelope = { action: ACTIONS.TELEMETRY_PULL, payload: { query: { type: 'snapshot', workers: ['antminer-a', 'antminer-a', 'antminer-b', 'antminer-a'] } } }
+  const names = await auth.authorizer._names({ name: 'device' }, envelope)
+  t.alike(names, ['miner/antminer/antminer-a/AM-001', 'miner/antminer/antminer-a/AM-002', 'miner/antminer/antminer-b/AM-101'])
+  t.is(lookups, 2, 'a repeated worker is not looked up again')
+})
+
+test('an oversized or repeated query.workers is refused before authorization', async (t) => {
+  const { validateFull } = require('../../lib/protocol/envelope')
+  const env = (workers) => build({ action: ACTIONS.TELEMETRY_PULL, type: MESSAGE_TYPES.REQUEST, sender: 'x', payload: { query: { type: 'snapshot', workers } } })
+  t.ok(validateFull(env(['antminer-a'])).valid)
+  t.ok(validateFull(env(Array.from({ length: 1001 }, (_, i) => `w-${i}`))).error.startsWith('ERR_PAYLOAD_WORKER_IDS_TOO_MANY'))
+  t.ok(validateFull(env(['antminer-a', 'antminer-a'])).error.startsWith('ERR_PAYLOAD_WORKER_ID_DUPLICATE'))
+})
+
 test('command status and cancel are checked against the command target', async (t) => {
   const { ask } = await setup(t)
   t.ok((await ask('sentinel', ACTIONS.COMMAND_STATUS, { payload: { commandId: 'cmd-dev' } })).allowed)
   t.absent((await ask('sentinel', ACTIONS.COMMAND_CANCEL, { payload: { commandId: 'cmd-dev' } })).allowed, 'cancel is a write')
   t.ok((await ask('tuner', ACTIONS.COMMAND_CANCEL, { payload: { commandId: 'cmd-worker' } })).allowed)
   t.absent((await ask('tuner', ACTIONS.COMMAND_STATUS, { payload: { commandId: 'gone' } })).allowed)
+})
+
+test('a status read of many commands is checked against every command target', async (t) => {
+  const { ask } = await setup(t)
+  const read = (who, commandIds) => ask(who, ACTIONS.COMMAND_STATUS_BATCH, { payload: { commandIds } })
+  t.ok((await read('sentinel', ['cmd-dev', 'cmd-worker'])).allowed)
+  t.absent((await read('sentinel', ['cmd-dev', 'gone'])).allowed, 'an unknown command: unscoped rules only')
+  t.ok((await read('auditor', ['cmd-dev', 'gone'])).allowed)
 })
 
 test('worker rules by family/brand/worker; unscoped actions', async (t) => {
@@ -160,6 +201,24 @@ test('worker reads (the RPC key in worker.list) by family/brand/worker', async (
   t.absent(auth.authorizer.canReadWorker(sentinel, 'odd/worker'), 'an id that cannot be a name segment')
   t.absent(auth.authorizer.canReadWorker({ kind: 'serviceaccount', sub: 'app:tuner' }, 'avalon-a'), 'list is not read')
   t.absent(auth.authorizer.canReadWorker(sentinel, 'avalon-a', { kind: 'user', sub: 'bob' }), 'the operator must be allowed too')
+})
+
+test('device.query needs some device read rule up front; each device it returns is checked by family/brand/worker/device', async (t) => {
+  const { auth, ask, decisions } = await setup(t)
+  t.ok((await ask('sentinel', ACTIONS.DEVICE_QUERY, { payload: {} })).allowed, 'a scoped reader may query')
+  t.ok((await ask('tuner', ACTIONS.DEVICE_QUERY, { payload: {} })).allowed)
+  t.ok((await ask('auditor', ACTIONS.DEVICE_QUERY, { payload: {} })).allowed, 'an unscoped reader may query')
+  const outsider = await ask('outsider', ACTIONS.DEVICE_QUERY, { payload: {} })
+  t.absent(outsider.allowed, 'no device read rule at all')
+  t.is(outsider.error, 'ERR_KERNEL_ACTION_FORBIDDEN: app:outsider may not read devices')
+  t.alike([decisions.at(-1).allowed, decisions.at(-1).resource], [false, 'devices'], 'the decision log says deny')
+
+  const sentinel = { kind: 'serviceaccount', sub: 'app:sentinel' }
+  t.ok(auth.authorizer.canReadDevice(sentinel, 'AM-001'))
+  t.absent(auth.authorizer.canReadDevice(sentinel, 'AM-101'), 'antminer-b is out of scope')
+  t.absent(auth.authorizer.canReadDevice(sentinel, 'NR-1'), 'unnamed: unscoped rules only')
+  t.ok(auth.authorizer.canReadDevice({ kind: 'serviceaccount', sub: 'app:auditor' }, 'NR-1'), 'an unscoped read rule')
+  t.absent(auth.authorizer.canReadDevice(sentinel, 'AM-001', { kind: 'user', sub: 'bob' }), 'the operator must be allowed too')
 })
 
 test('tokens: required, verified, bound to the caller', async (t) => {
@@ -210,19 +269,26 @@ async function setupActors (t) {
   t.teardown(() => auth.close())
   const sentinel = generateCredential()
   await auth.identity.upsertServiceAccount({ name: 'app:sentinel', publicKey: sentinel.publicKey })
-  for (const name of ['alice', 'bob']) await auth.identity.upsertUser({ name, password: PASSWORD })
+  for (const name of ['alice', 'bob', 'carol']) await auth.identity.upsertUser({ name, password: PASSWORD })
   const login = async (username) => (await auth.identity.login({ username, password: PASSWORD })).accessToken
   const tokens = {
     tuner: await auth.token(),
     sentinel: await mintToken(auth.identity, { name: 'app:sentinel', privateKey: sentinel.privateKeyPem }),
     alice: await login('alice'),
-    bob: await login('bob')
+    bob: await login('bob'),
+    carol: await login('carol')
   }
+  const APPS = { tuner: 'app:tuner', sentinel: 'app:sentinel' }
+  // What a Gateway forwards for an operator: their token, delegated to the app.
+  const delegated = async (user, app) => (await auth.identity.delegate({ token: tokens[user], to: APPS[app] })).accessToken
   const decisions = []
   auth.authorizer.on('decision', (d) => decisions.push(d))
-  const ask = (who, actor, action, { deviceId, payload } = {}) =>
-    auth.authorizer.authorize(build({ action, type: MESSAGE_TYPES.REQUEST, sender: 'x', deviceId, payload, auth: tokens[who], actor: tokens[actor] || actor }), { publicKey: 'ab'.repeat(32) })
-  return { auth, tokens, ask, decisions, login }
+  // `actor`: a user's name (delegated to `who`) or a raw token.
+  const ask = async (who, actor, action, { deviceId, payload } = {}) => {
+    const actorToken = ['alice', 'bob', 'carol'].includes(actor) ? await delegated(actor, who) : actor
+    return auth.authorizer.authorize(build({ action, type: MESSAGE_TYPES.REQUEST, sender: 'x', deviceId, payload, auth: tokens[who], actor: actorToken }), { publicKey: 'ab'.repeat(32) })
+  }
+  return { auth, tokens, ask, decisions, login, delegated }
 }
 
 test('actor: allowed only when both the app and the operator are', async (t) => {
@@ -246,11 +312,21 @@ test('actor: allowed only when both the app and the operator are', async (t) => 
 
   t.ok((await ask('sentinel', 'bob', ACTIONS.TELEMETRY_PULL, { deviceId: 'AM-002' })).allowed)
   t.absent((await ask('sentinel', 'bob', ACTIONS.TELEMETRY_PULL, { deviceId: 'AM-101' })).allowed)
+
+  t.ok((await ask('tuner', 'bob', ACTIONS.DEVICE_QUERY, { payload: {} })).allowed, 'a scoped operator may query')
+  const carol = await ask('tuner', 'carol', ACTIONS.DEVICE_QUERY, { payload: {} })
+  t.is(carol.error, 'ERR_KERNEL_ACTION_FORBIDDEN: carol (via app:tuner) may not read devices', 'an operator with no device read rule')
 })
 
-test('actor: only a current, unbound user token from this issuer', async (t) => {
-  const { auth, tokens, ask } = await setupActors(t)
+test('actor: only a current user token from this issuer, delegated to the calling app', async (t) => {
+  const { auth, tokens, ask, delegated } = await setupActors(t)
   const pull = { deviceId: 'AM-001' }
+
+  t.is((await ask('tuner', tokens.alice, ACTIONS.STATE_PULL, pull)).error, 'ERR_KERNEL_ACTOR_INVALID: ERR_IDENTITY_TOKEN_CLAIMS', 'the operator\'s own access token is refused')
+  t.is((await ask('tuner', await delegated('alice', 'sentinel'), ACTIONS.STATE_PULL, pull)).error, 'ERR_KERNEL_ACTOR_INVALID: ERR_IDENTITY_TOKEN_BINDING', 'a token delegated to another app is refused')
+  const aliceForTuner = await delegated('alice', 'tuner')
+  t.is((await auth.authorizer.authorize(build({ action: ACTIONS.STATE_PULL, type: MESSAGE_TYPES.REQUEST, sender: 'x', deviceId: 'AM-001', auth: aliceForTuner }), { publicKey: 'ab'.repeat(32) })).error,
+    'ERR_KERNEL_TOKEN_INVALID: ERR_IDENTITY_TOKEN_BINDING', 'a delegated token is never a caller\'s own token')
 
   t.is((await ask('tuner', tokens.sentinel, ACTIONS.STATE_PULL, pull)).error, 'ERR_KERNEL_ACTOR_INVALID: ERR_IDENTITY_TOKEN_CLAIMS', 'a service account is no operator')
   const assertion = createAssertion({ name: auth.credential.name, privateKey: auth.credential.privateKey })
@@ -258,8 +334,9 @@ test('actor: only a current, unbound user token from this issuer', async (t) => 
   t.ok((await ask('tuner', bound, ACTIONS.STATE_PULL, pull)).error.startsWith('ERR_KERNEL_ACTOR_INVALID'), 'nor is a bound token')
   t.ok((await ask('tuner', 'x.y.z', ACTIONS.STATE_PULL, pull)).error.startsWith('ERR_KERNEL_ACTOR_INVALID'))
 
+  t.ok((await ask('tuner', aliceForTuner, ACTIONS.STATE_PULL, pull)).allowed)
   await auth.identity.upsertUser({ name: 'alice', password: 'a-brand-new-password' })
-  t.is((await ask('tuner', 'alice', ACTIONS.STATE_PULL, pull)).error, 'ERR_KERNEL_ACTOR_INVALID: ERR_IDENTITY_TOKEN_REVOKED', 'revoked with the password change')
+  t.is((await ask('tuner', aliceForTuner, ACTIONS.STATE_PULL, pull)).error, 'ERR_KERNEL_ACTOR_INVALID: ERR_IDENTITY_TOKEN_REVOKED', 'revoked with the password change')
 
   const alone = await auth.authorizer.authorize(build({ action: ACTIONS.STATE_PULL, type: MESSAGE_TYPES.REQUEST, sender: 'x', deviceId: 'AM-001', actor: tokens.bob }), { publicKey: 'ab'.repeat(32) })
   t.ok(alone.error.startsWith('ERR_KERNEL_TOKEN_REQUIRED'), 'an operator token is never enough on its own')

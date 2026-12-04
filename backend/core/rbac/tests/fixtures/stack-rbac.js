@@ -14,7 +14,7 @@ module.exports = () => ({
     { name: 'admin', rules: [{ resources: ['*'], verbs: ['*'] }] }
   ],
   bindings: [
-    { role: 'admin', subjects: [{ kind: 'User', name: 'ankit@example.com' }] },
+    { role: 'admin', subjects: [{ kind: 'User', name: 'qa-user@example.com' }] },
     { role: 'viewer', subjects: [{ kind: 'Group', name: 'ops-team' }] },
     { role: 'rack3-tech', subjects: [{ kind: 'User', name: 'tech@example.com' }] },
     { role: 'fleet-operator', subjects: [{ kind: 'ServiceAccount', name: 'operator-agent' }] },

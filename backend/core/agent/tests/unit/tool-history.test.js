@@ -13,7 +13,7 @@ const toolFixture = ({ name, answers, readOnlyHint }) => ({
     [AGENT_META_KEY]: {
       enabled: true,
       answers,
-      useWhen: [`${name} question`],
+      useWhen: [`${name} question`, `${name} lookup`],
       returns: 'a result',
       minCapability: CAPABILITY.SMALL,
       contract: TOOL_CONTRACT_VERSION
@@ -22,12 +22,20 @@ const toolFixture = ({ name, answers, readOnlyHint }) => ({
 })
 
 const { admitted: TOOLS } = admitTools([
-  toolFixture({ name: 'get_site_overview', answers: 'How the site is doing.', readOnlyHint: true })
+  toolFixture({ name: 'summarize_site', answers: 'How the site is doing.', readOnlyHint: true })
 ])
 const { admitted: WRITE_TOOLS } = admitTools([
   toolFixture({ name: 'act_device', answers: 'Acts on a device.', readOnlyHint: false })
 ])
-const MCP = { callTool: async () => ({ text: '{"miners":15}', isError: false }) }
+const MCP = { callTool: async () => ({ text: '{"summary":"15 miners.","totals":{"miners":15}}', isError: false }) }
+
+// Both fixtures were once rejected by admission (a name off the verb_entity shape, one useWhen
+// short), so these tests ran with no tools; the loop now refuses a tool it was not given, which
+// is what surfaced it. Asserted so it cannot happen silently again.
+test('the tool-history fixtures are actually admitted', (t) => {
+  t.alike(TOOLS.map((x) => x.name), ['summarize_site'])
+  t.alike(WRITE_TOOLS.map((x) => x.name), ['act_device'])
+})
 
 // Emits each text in turn, one per step, so a test can script a tool call followed by an answer.
 function scriptedModel (texts) {
@@ -84,7 +92,7 @@ const assistantText = (history) => {
 // The KV cache keys on the conversation, so a rewritten assistant turn misses it and the
 // whole conversation is re-prefilled. Re-serializing the same call is enough to break it:
 // `{"tool": "x", "args": {}}` and `{"tool":"x","args":{}}` are different keys.
-const SPACED_CALL = '{"tool": "get_site_overview", "args": {}}'
+const SPACED_CALL = '{"tool": "summarize_site", "args": {}}'
 
 test('a tool call is replayed to the model exactly as it was emitted', async (t) => {
   const history = await historyOnFinalStep([SPACED_CALL, '15 miners.'])
@@ -104,7 +112,7 @@ test('a rejected tool call is also replayed exactly as emitted', async (t) => {
 test('trailing braces the parser tolerates are replayed too, and the loop still resolves', async (t) => {
   // extractJsonObject deliberately accepts `{...}}}}`; replaying it verbatim means the model
   // sees its own malformed output. Pin that the turn still completes.
-  const messy = '{"tool": "get_site_overview", "args": {}}}}'
+  const messy = '{"tool": "summarize_site", "args": {}}}}'
   const history = await historyOnFinalStep([messy, '15 miners.'])
   t.is(assistantText(history), messy)
 })
@@ -146,7 +154,7 @@ test('the turn hands back the tool call and its result for the session to keep',
 
   t.alike(kept.map((m) => m.role), ['assistant', 'user'], 'the call, then what it answered')
   t.is(kept[0].content, SPACED_CALL, 'the call is kept verbatim, as the model emitted it')
-  t.ok(kept[1].content.includes('get_site_overview'), 'the result names the tool it came from')
+  t.ok(kept[1].content.includes('summarize_site'), 'the result names the tool it came from')
   t.ok(kept[1].content.includes('{"miners":15}'), 'and carries what the tool said')
 })
 

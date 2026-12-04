@@ -13,8 +13,8 @@ Top-bar buttons designed to live in the `actions` slot of `<AppHeader>`:
 | `className` | Optional | `string` | - | Additional class names |
 | `counts` | Optional | `AlarmsBellButtonCounts` | `{}` | Severity-bucketed alarm counts rendered in the stacked badge |
 | `label` | Optional | `string` | `"Active alarms"` | Accessible label. Defaults to "Active alarms" |
-| `onClick` | Optional | `((event: React.MouseEvent<HTMLButtonElement, MouseEvent>) => void)` | - | Click handler — typically opens an alerts panel or routes to /alerts |
-| `onSeverityClick` | Optional | `((severity: AlarmSeverity, event: React.MouseEvent<HTMLButtonElement, MouseEvent>) => void)` | - | Click handler for an individual severity count. When provided, each badge row becomes its own button so an operator can jump straight to the alerts page filtered by that severity (e.g. `/alerts?severity=critical`). When omitted, the counts render as plain (non-interactive) text |
+| `onClick` | Optional | `(event: React.MouseEvent<HTMLButtonElement, MouseEvent>) => void` | - | Click handler — typically opens an alerts panel or routes to /alerts |
+| `onSeverityClick` | Optional | `(severity: AlarmSeverity, event: React.MouseEvent<HTMLButtonElement, MouseEvent>) => void` | - | Click handler for an individual severity count. When provided, each badge row becomes its own button so an operator can jump straight to the alerts page filtered by that severity (e.g. `/alerts?severity=critical`). When omitted, the counts render as plain (non-interactive) text |
 
 ### `ProfileMenu` props
 
@@ -22,7 +22,10 @@ Top-bar buttons designed to live in the `actions` slot of `<AppHeader>`:
 |------|--------|----------------|---------|-------------|
 | `items` | Required | `ProfileMenuItem[]` | - | Items rendered in the dropdown, top-to-bottom |
 | `className` | Optional | `string` | - | Additional class names |
+| `footer` | Optional | `React.ReactNode` | - | Optional content rendered at the bottom of the dropdown, under a separator (e.g. the app's version and build). Choosing it runs nothing |
+| `footerDetails` | Optional | `React.ReactNode` | - | Optional detail shown in a tooltip beside the footer (e.g. branch, commit and build time). With it, the footer joins the menu's arrow-key order, so keyboard users can reach it and read the tooltip; choosing it keeps the menu open |
 | `icon` | Optional | `React.ReactNode` | `<UserAvatarIcon />` | Override the trigger icon — defaults to the user-avatar icon |
+| `identity` | Optional | `ProfileMenuIdentity` | - | Signed-in identity rendered as the menu's first row: the avatar icon, then the name, email and role lines. It is information only, so it is not a menu item and takes no focus. Wins over `user` when both are given |
 | `label` | Optional | `string` | `"Profile menu"` | Accessible label for the trigger button |
 | `user` | Optional | `React.ReactNode` | - | Optional user label rendered at the top of the dropdown (e.g. an email) |
 
@@ -44,6 +47,16 @@ Top-bar buttons designed to live in the `actions` slot of `<AppHeader>`:
 | `description` | Optional | `React.ReactNode` | - | Optional secondary line under the label (e.g. "Current: Europe/Podgorica") |
 | `disabled` | Optional | `boolean` | - | Disable the menu item |
 | `icon` | Optional | `React.ReactNode` | - | Optional leading icon |
+| `overline` | Optional | `React.ReactNode` | - | Optional small line above the label, naming what the label shows (e.g. "Timezone" over "America/Campo_Grande"). The label is then the emphasised line |
+
+### `ProfileMenuIdentity`
+
+| Field | Status | Type / Options | Default | Description |
+|------|--------|----------------|---------|-------------|
+| `icon` | Optional | `React.ReactNode` | `<UserAvatarIcon />` | Override the row's leading icon |
+| `name` | Optional | `React.ReactNode` | - | Display name, shown first in the muted colour |
+| `primary` | Optional | `React.ReactNode` | - | The emphasised line, e.g. the signed-in email or login |
+| `role` | Optional | `React.ReactNode` | - | Role label, shown last in the muted colour |
 <!-- END GENERATED: props -->
 
 ## `AlarmsBellButton`
@@ -88,6 +101,29 @@ import { ProfileMenu, authStore } from '@tetherto/mdk-react-devkit'
       danger: true,
     },
   ]}
+/>
+```
+
+`footer` adds a line under the items, behind a separator, such as the app's version; `footerDetails` shows more in a
+tooltip on hover or keyboard focus. The [shell template's user menu](../../../../../../../examples/mdk-ui-shell-template/src/components/UserMenu.tsx)
+uses both for its build version:
+
+```tsx
+<ProfileMenu
+  user={currentUserEmail}
+  footer={<span>v0.15.0 · 1a2b3c4</span>}
+  footerDetails={<div>Branch: main · Built: 2026-11-23T10:00:00Z</div>}
+  items={items}
+/>
+```
+
+`identity` puts the signed-in name, a primary line such as the email, and the role in the menu's first row, in place of
+`user`. An item's `overline` adds a small line above its label, as in the shell template's timezone item:
+
+```tsx
+<ProfileMenu
+  identity={{ name: 'Operator', primary: currentUserEmail, role: 'Admin' }}
+  items={[{ overline: 'Timezone', label: timezone, onSelect: openTimezoneDialog }]}
 />
 ```
 

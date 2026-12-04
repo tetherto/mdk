@@ -11,6 +11,7 @@
 const path = require('path')
 const debug = require('debug')('mdk:example:sealminer-adapter')
 const { WorkerRuntimeV2 } = require('@tetherto/mdk-worker')
+const { MINER_METADATA_SCHEMA } = require('./miner-metadata')
 
 const PKG_DIR = path.dirname(require.resolve('sealminer-mdk-worker/package.json'))
 
@@ -23,7 +24,7 @@ const PKG_DIR = path.dirname(require.resolve('sealminer-mdk-worker/package.json'
  *   dhtHost      interface the Worker's DHT node binds
  *   series       A2 | A3 | A4 — declared rather than inferred from the model
  *   seedDevices  static device list from config/devices.json:
- *                [{ info: { serialNum }, opts: { address, port, series } }]
+ *                [{ info: { serialNum }, metadata?: { container, pdu, socket }, opts: { address, port, series } }]
  */
 async function startSealminerWorker (opts) {
   if (!opts || !opts.workerId) throw new Error('ERR_WORKER_ID_REQUIRED')
@@ -31,7 +32,8 @@ async function startSealminerWorker (opts) {
 
   const devices = (opts.seedDevices || []).map((seed) => ({
     deviceId: seed.info?.serialNum || seed.id,
-    config: { ...(opts.series ? { series: opts.series } : {}), ...seed.opts }
+    config: { ...(opts.series ? { series: opts.series } : {}), ...seed.opts },
+    metadata: seed.metadata
   }))
 
   const runtime = new WorkerRuntimeV2(PKG_DIR, {
@@ -42,6 +44,7 @@ async function startSealminerWorker (opts) {
     storeDir: opts.storeDir,
     allowedKeys: opts.allowedKeys || [],
     allowAll: opts.allowAll === true,
+    metadataSchema: MINER_METADATA_SCHEMA,
     devices
   })
 

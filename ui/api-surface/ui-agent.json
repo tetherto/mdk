@@ -104,6 +104,10 @@
         "kind": "type"
       },
       {
+        "name": "ConversationStoreApi",
+        "kind": "type"
+      },
+      {
         "name": "ConversationStoreOptions",
         "kind": "type"
       },
@@ -316,6 +320,10 @@
         "kind": "function"
       },
       {
+        "name": "SessionSource",
+        "kind": "type"
+      },
+      {
         "name": "STREAM_IDLE_TIMEOUT_MS",
         "kind": "const"
       },
@@ -503,6 +511,10 @@
       },
       {
         "name": "ConversationStore",
+        "kind": "type"
+      },
+      {
+        "name": "ConversationStoreApi",
         "kind": "type"
       },
       {
@@ -696,6 +708,10 @@
       {
         "name": "reduceTurn",
         "kind": "function"
+      },
+      {
+        "name": "SessionSource",
+        "kind": "type"
       },
       {
         "name": "STREAM_IDLE_TIMEOUT_MS",

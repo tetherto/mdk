@@ -24,7 +24,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { HISTORY, listRepoLinkFiles, mapProse } from '../../docs/scripts/lib/repo-links.mjs'
 import { EXIT_PREREQUISITE } from '../../docs/scripts/sync-ui-registry.mjs'
 import { runChecks } from './check.mjs'
 import {
@@ -36,26 +35,14 @@ import {
   listAppManifests,
   listManifests,
   lockDirs,
+  pinFile,
   regenerateLock,
+  repoLinkFiles,
   rootVersion,
   writeManifest,
 } from './lib.mjs'
 
 const TAG_URL = 'https://github.com/tetherto/mdk/releases/tag/v'
-
-// A link into this repository's tree on main or on any release tag: the URL family REPO_URL names in
-// docs/scripts/lib/repo-links.mjs. Other repositories, release pages and refs containing a slash
-// (release/x.y.z) never match. The ref must end the URL or meet / # ? ) ] a quote, a backtick, > or
-// whitespace, or sentence punctuation followed by whitespace, so a branch such as mainline is not moved.
-const REPO_LINK = /(https:\/\/github\.com\/tetherto\/mdk\/(?:blob|tree)\/|https:\/\/raw\.githubusercontent\.com\/tetherto\/mdk\/)(?:main|v\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)(?=[/#?)\]\s"'`>]|[.,;:](?:\s|$)|$)/gm
-
-// Pure: every link into this repository's tree, pinned to v<version>.
-export function pinRepoLinks(text, version) {
-  return text.replace(REPO_LINK, `$1v${version}`)
-}
-
-// Tracked files carrying a link pinRepoLinks may move: the ones the link check reads, minus changelogs.
-const repoLinkFiles = () => listRepoLinkFiles({ cwd: REPO_ROOT, exclude: HISTORY.flatMap((p) => [p, `${p}/**`]) })
 
 // Pure: README release links from `from` to `to`.
 export function bumpReadme(text, from, to) {
@@ -106,8 +93,7 @@ function main() {
   for (const file of repoLinkFiles()) {
     const abs = path.join(REPO_ROOT, file)
     const text = fs.readFileSync(abs, 'utf8')
-    const pin = (part) => pinRepoLinks(part, version)
-    const next = file.endsWith('.md') ? mapProse(text, pin) : pin(text)
+    const next = pinFile(file, text, version)
     if (next === text) continue
     edited.add(file)
     pinned++

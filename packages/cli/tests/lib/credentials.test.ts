@@ -75,3 +75,27 @@ describe('service-account credentials', () => {
     expect(readCredential(dir, 'app:ops-center')).not.toBeNull();
   });
 });
+
+describe('credential rotation', () => {
+  it('writes the new key through a fresh 0600 file, never through a wider existing one or a symlink', async () => {
+    const { chmodSync, existsSync, lstatSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } = await import('node:fs');
+    const { dirname, join } = await import('node:path');
+    const dir = makeTmpDir();
+    const first = createAgentCredential(dir, 'ops-agent');
+    chmodSync(first.file, 0o644); // as if an older version left it readable
+    const rotated = rotateCredential(dir, 'ops-agent');
+    expect(rotated.publicKey).not.toBe(first.publicKey);
+    expect(mode(rotated.file)).toBe(0o600);
+    expect(readdirSync(dirname(rotated.file)).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+
+    // A symlink at the credential path is replaced, not written through.
+    const victim = join(dir, 'victim.txt');
+    writeFileSync(victim, 'untouched');
+    unlinkSync(rotated.file);
+    symlinkSync(victim, rotated.file);
+    rotateCredential(dir, 'ops-agent');
+    expect(readFileSync(victim, 'utf8')).toBe('untouched');
+    expect(lstatSync(rotated.file).isSymbolicLink()).toBe(false);
+    expect(existsSync(rotated.file)).toBe(true);
+  });
+});

@@ -27,7 +27,7 @@ const {
 const { DEFAULT_WORKER_TYPE, DEFAULT_MODEL, ALERT_INDUCTION, WORKER_CONF_DEFAULTS, WORKER_LOG_CACHE_WARMUP_MS, MINER_DEVICE_TIMEOUT_MS, DEFAULT_THING_RTD_CONCURRENCY, KERNEL_DEFAULTS, GATEWAY_DEFAULTS, RUN_REPRODUCIBILITY, THRESHOLDS } = require('../lib/constants')
 const { ResourceSampler, dirSizeBytes } = require('../lib/metrics')
 const { LatencyRecorder } = require('../lib/latency')
-const { assertTelemetry, assertCommand, errorCode, mapWithConcurrency, measureCycleHeadroom, runReadLoad, runActionLoad, measureDeviceBaseline, pollAlerts, pollAlertsViaGateway } = require('../lib/load')
+const { assertTelemetry, assertCommand, errorCode, mapWithConcurrency, measureCycleHeadroom, runReadLoad, runRoutineActions, interleaveByWorker, runFleetAction, runCapacityRamp, measureDeviceBaseline, pollAlerts, pollAlertsViaGateway } = require('../lib/load')
 const { writeReport } = require('../lib/report')
 
 const RESULTS_DIR = path.join(__dirname, '..', 'results')
@@ -407,7 +407,9 @@ async function runChecklist ({ client, devicePlan, workerDeviceMap, allDeviceIds
   // queueing masquerade as ordinary read latency.
   const readLoadRecorder = new LatencyRecorder('readLoadSaturation')
   const statusRecorder = new LatencyRecorder('status')
-  const actionSubmitRecorder = new LatencyRecorder('actionSubmit')
+  const routineAcceptRecorder = new LatencyRecorder('routineActionAccept')
+  const actionExecRecorder = new LatencyRecorder('actionExec')
+  const actionE2eRecorder = new LatencyRecorder('actionE2e')
   const gatewayRequestRecorder = new LatencyRecorder('gatewayRequest')
   const gatewayTelemetrySingleRecorder = new LatencyRecorder('gatewayTelemetrySingle')
   const gatewayActionSubmitRecorder = new LatencyRecorder('gatewayActionSubmit')
@@ -442,7 +444,7 @@ async function runChecklist ({ client, devicePlan, workerDeviceMap, allDeviceIds
       return assertTelemetry(await res.json())
     })
   }
-  // Same operation as actionSubmitRecorder below (client.sendCommand), but
+  // Same operation as the capacity ramp below (client.sendCommand), but
   // through the Gateway (fleet.device.action route) — the "Client → Gateway
   // → Kernel accept" boundary the write-path template row asks for. Uses
   // the harness's own configured action/params so it's the same real write
@@ -479,12 +481,66 @@ async function runChecklist ({ client, devicePlan, workerDeviceMap, allDeviceIds
     recorder: readLoadRecorder
   })
 
-  const actionLoad = await runActionLoad({
+  // --- Site write path (see RUN_REPRODUCIBILITY / THRESHOLDS in lib/constants.js) ---
+  // Routine commands through the Gateway at a realistic rate, each followed to
+  // execution: the template's accept / execution / end-to-end rows.
+  const routineActions = await runRoutineActions({
+    client,
+    // 150 commands at the defaults: interleaved so every Worker (and device family)
+    // gets its share of the routine p99 sample, instead of the first Worker taking all of them.
+    deviceIds: interleaveByWorker(Object.values(workerDeviceMap)),
+    submit: async (id) => {
+      const res = await fetch(`http://127.0.0.1:${gatewayPort}${GATEWAY_DEFAULTS.deviceActionPath(id)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(await authHeaders(gatewayAuth)) },
+        body: JSON.stringify({ action: rr.actionType, params: rr.actionParams })
+      })
+      if (!res.ok) throw new Error(`ERR_GATEWAY_DEVICE_ACTION_FAILED: status ${res.status}`)
+      return res.json()
+    },
+    ratePerSec: rr.routineActionRatePerSec,
+    durationMs: rr.routineActionDurationMs,
+    pollMs: rr.routineActionPollMs,
+    statusBatchMax: rr.statusBatchMaxCommandIds,
+    acceptRecorder: routineAcceptRecorder,
+    execRecorder: actionExecRecorder,
+    e2eRecorder: actionE2eRecorder
+  })
+
+  // A fleet-wide change: every device once, as individual commands and as
+  // per-Worker batches, repeated. Judged on the slowest run.
+  const fleetActions = []
+  const workerGroups = Object.values(workerDeviceMap)
+  for (let rep = 1; rep <= rr.fleetActionReps; rep++) {
+    for (const mode of ['individual', 'batch']) {
+      const run = await runFleetAction({
+        client,
+        deviceIds: allDeviceIds,
+        groups: workerGroups,
+        mode,
+        actionType: rr.actionType,
+        actionParams: rr.actionParams,
+        batchMax: rr.batchMaxDeviceIds,
+        statusBatchMax: rr.statusBatchMaxCommandIds,
+        pollMs: rr.fleetActionPollMs,
+        timeoutMs: rr.fleetActionTimeoutMs
+      })
+      fleetActions.push({ rep, ...run })
+      if (rr.fleetActionCooldownMs) await new Promise((resolve) => setTimeout(resolve, rr.fleetActionCooldownMs))
+    }
+  }
+
+  // Kernel accept capacity as a number, not a flood: ramp the direct submit
+  // rate until a step is no longer sustainable.
+  const actionCapacity = await runCapacityRamp({
     client,
     deviceIds: allDeviceIds,
-    durationMs: rr.actionLoadDurationMs,
-    ratePerSec: rr.actionLoadRatePerSec,
-    recorder: actionSubmitRecorder,
+    rates: rr.capacityRampRatesPerSec,
+    stepMs: rr.capacityRampStepMs,
+    cooldownMs: rr.capacityRampCooldownMs,
+    p99BarMs: THRESHOLDS.capacityP99Ms,
+    offeredMinRatio: THRESHOLDS.capacityOfferedMinRatio,
+    acceptedMinRatio: THRESHOLDS.capacityAcceptedMinRatio,
     actionType: rr.actionType,
     actionParams: rr.actionParams
   })
@@ -559,7 +615,9 @@ async function runChecklist ({ client, devicePlan, workerDeviceMap, allDeviceIds
     cycleHeadroomWorst: { workerId: worstWorkerId, ...cycleHeadroomWorst },
     headroomRatio,
     throughput,
-    actionLoad,
+    routineActions,
+    fleetActions,
+    actionCapacity,
     alerts,
     latencies: {
       telemetrySingle: telemetrySingleRecorder.summary(),
@@ -569,7 +627,12 @@ async function runChecklist ({ client, devicePlan, workerDeviceMap, allDeviceIds
       // in renderThroughput and for anyone diffing the raw JSON.
       readLoadSaturation: readLoadRecorder.summary(),
       status: statusRecorder.summary(),
-      actionSubmit: actionSubmitRecorder.summary(),
+      // Direct submit latency at the highest sustainable rate the capacity ramp
+      // found (the first step's, if none was sustainable).
+      actionSubmit: actionCapacity.capacityLatency,
+      routineActionAccept: routineAcceptRecorder.summary(),
+      actionExec: actionExecRecorder.summary(),
+      actionE2e: actionE2eRecorder.summary(),
       gatewayRequest: gatewayRequestRecorder.summary(),
       gatewayTelemetrySingle: gatewayTelemetrySingleRecorder.summary(),
       gatewayActionSubmit: gatewayActionSubmitRecorder.summary(),

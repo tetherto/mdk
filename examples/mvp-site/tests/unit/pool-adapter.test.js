@@ -20,7 +20,9 @@ const { startPoolPluginWorker } = require('../../backend/pool-adapter')
 const LOOPBACK = '127.0.0.1'
 
 test('lib/mdk-compat maps the workers\' monorepo paths onto the workspace packages', (t) => {
-  t.is(require('@tetherto/mdk/backend/core/mdk'), require('@tetherto/mdk-core'))
+  const core = require('@tetherto/mdk/backend/core/mdk')
+  t.is(core.getKernel, require('@tetherto/mdk-core').getKernel)
+  t.is(core.PoolService, require('@tetherto/mdk-worker/kit').PoolService)
   t.is(require('@tetherto/mdk/backend/core/mdk-worker'), require('@tetherto/mdk-worker'))
   t.is(require('@tetherto/mdk/backend/core/kernel/lib/protocol/actions'), require('@tetherto/mdk-kernel/protocol/actions'))
   t.is(require('@tetherto/mdk/backend/core/kernel/lib/protocol/envelope'), require('@tetherto/mdk-kernel/protocol/envelope'))

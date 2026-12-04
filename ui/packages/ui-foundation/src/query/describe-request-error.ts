@@ -1,4 +1,4 @@
-import { MdkFetchError } from '../types/api-mining.types.js'
+import { MdkFetchError, MdkParseError } from '../types/api-mining.types.js'
 
 // The Gateway answered, but nothing serves this route: the app's runtime is not
 // running, or the route is not in its plugin/mdk-plugin.json.
@@ -29,7 +29,8 @@ export type DescribeRequestErrorOptions = {
  * A one-line, operator-facing reason a request to `url` failed. An app's own
  * `ERR_` message wins; otherwise the HTTP status says whether nothing serves
  * the route (404), the Gateway refused it (401/403) or nothing answered (5xx).
- * Any other error gives its own message.
+ * A body that doesn't match the contract ({@link MdkParseError}) says so. Any
+ * other error gives its own message.
  *
  * @example
  * ```ts
@@ -57,6 +58,9 @@ export const describeRequestError = (
       const reason = `${url} is not reachable (HTTP ${error.status}): the Gateway or the app's runtime is not answering.`
       return unreachableHint === undefined ? reason : `${reason} ${unreachableHint}`
     }
+  }
+  if (error instanceof MdkParseError) {
+    return `${url} answered with a body that does not match the contract.`
   }
   return error instanceof Error ? error.message : String(error)
 }

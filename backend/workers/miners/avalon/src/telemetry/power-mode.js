@@ -1,6 +1,6 @@
 'use strict'
 
-const { POWER_MODE } = require('@tetherto/mdk-core').constants
+const { POWER_MODE } = require('@tetherto/mdk-worker/kit').constants
 const read = require('../read')
 
 module.exports = async (params) => {

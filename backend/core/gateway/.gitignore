@@ -21,3 +21,4 @@ tests/integration/status/*
 tests/integration/store/*
 coverage
 .scannerwork
+.nyc_output

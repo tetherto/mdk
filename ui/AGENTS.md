@@ -18,7 +18,7 @@ next level of detail:
    the exhaustive per-package surface map.
 4. **Export contract** — [`packages/react-devkit/AGENT_READY.md`](packages/react-devkit/AGENT_READY.md).
    Every public export must satisfy this: tier system, required JSDoc tags,
-   paste-ready templates, and the full error catalogue.
+   paste-ready templates, and the full error catalog.
 5. **Operator agent chat** —
    [`packages/ui-agent/README.md`](packages/ui-agent/README.md). `<CoPilot />`
    is a one-line drop-in, but it needs a gateway carrying the agent app and
@@ -102,7 +102,7 @@ the single source for this rule.
 
 0. **Bootstrap an app** (skip if you already have one) — copy
    [`examples/mdk-ui-shell-template/`](../examples/mdk-ui-shell-template/README.md),
-   or run [`mdk create dashboard`](../packages/cli/README.md) to get the same
+   or run [`mdk create dashboard`](../docs/reference/command-line/cli.md#mdk-create-dashboard-name) to get the same
    template alongside a running backend stack.
 1. **Intent → component** — intersect `registry.json`'s `indexes`
    (`componentsByDomain`, `componentsByKernelCapability`,
@@ -126,7 +126,7 @@ npm run fullcheck
 ```
 
 If `check:agent-ready` reports a NEW violation, the error message names the
-file, the rule, and the one-line fix. The full catalogue lives in
+file, the rule, and the one-line fix. The full catalog lives in
 [`packages/react-devkit/AGENT_READY.md`](packages/react-devkit/AGENT_READY.md).
 
 This runs as an advisory (non-blocking) check in root CI too — the **🤖

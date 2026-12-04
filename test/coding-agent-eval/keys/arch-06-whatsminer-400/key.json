@@ -1,0 +1,23 @@
+{
+  "status": "green",
+  "supportedUpToDevices": 2200,
+  "kernels": [
+    1,
+    1
+  ],
+  "gateways": [
+    1,
+    1
+  ],
+  "workers": {
+    "Whatsminer": {
+      "family": "miner",
+      "devices": 400,
+      "processes": [
+        1,
+        2
+      ]
+    }
+  },
+  "unsupported": []
+}

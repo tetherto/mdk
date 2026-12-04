@@ -24,10 +24,10 @@ export function registerSession(program: Command): void {
     )
     .option('-d, --dir <path>', 'Project directory containing mdk.yaml', '.')
     .option('--password-stdin', 'Read the password from stdin')
-    .addHelpText('after', examples('mdk login ankit@example.com', 'echo "$PW" | mdk login ci-bot --password-stdin'))
+    .addHelpText('after', examples('mdk login qa-user@example.com', 'echo "$PW" | mdk login ci-bot --password-stdin'))
     .action(async (username: string, o: { dir: string; passwordStdin?: boolean }) => {
       try {
-        const res = await login(o.dir, username, await readPassword(!!o.passwordStdin));
+        const res = await login(o.dir, username, await readPassword(!!o.passwordStdin, { confirm: false }));
         if (!res.ok) return fail(res.message ?? 'sign-in failed');
         process.stdout.write(`${tick} Signed in as ${theme.label(username)} ${theme.muted(`(until ${new Date(res.expiresAt!).toISOString()})`)}\n`);
       } catch (error) {

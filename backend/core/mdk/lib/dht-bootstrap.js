@@ -18,7 +18,11 @@ const net = require('net')
 const path = require('path')
 const debug = require('debug')('mdk:dht-bootstrap')
 
-const DEFAULT_PORT = 49737
+// Not 49737: that is HyperDHT's own default, which every HyperDHT app (QVAC,
+// Pear, Keet) binds first, and a bootstrap cannot fall back from its port.
+// 31737 sits below the OS ephemeral ranges (Linux 32768+, macOS 49152+), so the
+// kernel never hands it to some other socket either.
+const DEFAULT_PORT = 31737
 
 // Where the process that runs the Kernel (`mdk run` or `mdk run kernel`)
 // publishes the stack's resolved DHT settings, relative to the
@@ -190,7 +194,7 @@ function dhtFromProject (projectDir) {
  * @param {object} [opts]
  * @param {string} [opts.host]     - IPv4 address the bootstrap is reached at and advertised as
  *                                   (default `127.0.0.1`; the machine's LAN or container address otherwise)
- * @param {number} [opts.port]     - UDP port of the bootstrap node (default 49737)
+ * @param {number} [opts.port]     - UDP port of the bootstrap node (default 31737)
  * @param {string} [opts.bindHost] - Interface to bind when it differs from `host` (default `host`)
  * @param {number} [opts.nodes]    - Persistent nodes to run alongside it (default 2)
  * @returns {Promise<{ bootstrap: string[], host: string, port: number, close: Function }>}

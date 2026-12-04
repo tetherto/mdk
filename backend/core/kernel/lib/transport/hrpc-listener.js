@@ -6,12 +6,12 @@ const HyperswarmRPC = require('@hyperswarm/rpc')
 const DHT = require('hyperdht')
 const { dhtPortOpts } = require('../dht-port')
 const { serialize, deserialize } = require('../protocol/envelope')
-const { routeEnvelope } = require('./envelope-router')
-const { parseAllowlist, normalizeKey } = require('./caller-auth')
+const { routeEnvelope, publicErrorMessage } = require('./envelope-router')
+const { parseAllowlist, normalizeKey, ROLES_UNSUPPORTED } = require('./caller-auth')
 
 /**
  * Kernel HRPC listener. Admission is fail-closed: only public keys on the
- * allowlist (`whitelist`, or added at runtime with allowKey()) may connect,
+ * allowlist (`allowlist`, or added at runtime with allowKey()) may connect,
  * and an empty allowlist admits nobody. There is no way to admit every peer.
  * Admission grants nothing else: every request is authorized by its access
  * token against spec.rbac (the authorizer).
@@ -22,12 +22,14 @@ class HRPCListener {
     this.dispatcher = opts.dispatcher
     this.telemetryCollector = opts.telemetryCollector
     this.registry = opts.registry
+    this.deviceMetadata = opts.deviceMetadata
     this.actionManager = opts.actionManager
     this.rbac = opts.rbac || null
     this.identity = opts.identity || null
     this.authorizer = opts.authorizer || null
-    if (opts.allowAll !== undefined) throw new Error('ERR_KERNEL_ALLOW_ALL_REMOVED: admit callers by key (whitelist, allowKey)')
-    this._allowed = parseAllowlist(opts.whitelist)
+    if (opts.allowAll !== undefined) throw new Error('ERR_KERNEL_ALLOW_ALL_REMOVED: admit callers by key (allowlist, allowKey)')
+    if (opts.whitelist !== undefined) throw new Error('ERR_KERNEL_WHITELIST_RENAMED: whitelist is now allowlist')
+    this._allowed = parseAllowlist(opts.allowlist)
     this.store = opts.store || null
     this.bootstrap = opts.bootstrap || null
     // Interface the DHT node binds (hyperdht `host`); default all interfaces.
@@ -68,8 +70,8 @@ class HRPCListener {
         const result = await this.handleEnvelope(envelope, caller)
         return serialize(result || {})
       } catch (err) {
-        debug('request error: %s', err.message)
-        return serialize({ error: err.message })
+        debug('request error: %s', err && err.message)
+        return serialize({ error: publicErrorMessage(err) })
       }
     })
 
@@ -103,9 +105,13 @@ class HRPCListener {
 
   /**
    * Admit a caller at runtime: it may connect; its token decides the rest.
+   * Roles are refused, as they are in the `allowlist` config.
    * @param {string|Buffer} key - caller public key
+   * @param {string[]} [roles] - refused; accepted only so a pre-0.13 call fails loudly instead of dropping them
+   * @returns {string} the normalized hex key
    */
-  allowKey (key) {
+  allowKey (key, roles) {
+    if (roles !== undefined) throw new Error(ROLES_UNSUPPORTED)
     const hex = normalizeKey(key)
     this._allowed.add(hex)
     debug('caller allowed: %s...', hex.slice(0, 16))
@@ -163,6 +169,7 @@ class HRPCListener {
       dispatcher: this.dispatcher,
       telemetryCollector: this.telemetryCollector,
       registry: this.registry,
+      deviceMetadata: this.deviceMetadata,
       actionManager: this.actionManager,
       rbac: this.rbac,
       identity: this.identity,
@@ -181,4 +188,4 @@ class HRPCListener {
   }
 }
 
-module.exports = { HRPCListener }
+module.exports = { HRPCListener, publicErrorMessage }

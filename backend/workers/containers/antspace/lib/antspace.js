@@ -1,6 +1,6 @@
 'use strict'
 
-const { Container } = require('@tetherto/mdk-core')
+const { Container } = require('@tetherto/mdk-worker/kit')
 
 class Antspace extends Container {
   constructor ({ client, ...opts }) {

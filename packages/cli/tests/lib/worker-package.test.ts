@@ -1,4 +1,5 @@
 import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { validateWorker } from '../../src/lib/worker-package.js';
@@ -110,5 +111,31 @@ describe('validateWorker', () => {
     const dir = worker();
     writeFileSync(join(dir, 'src', 'telemetry', 'power.js'), 'module.exports = (\n');
     expect(validateWorker(dir).errors[0]).toMatch(/^mdk-contract\.json: telemetry\.power handler does not compile: /);
+  });
+});
+
+describe('worker template setPowerMode', () => {
+  type Param = { name: string; required?: boolean; enum?: unknown[] };
+  const mdkWorker = createRequire(import.meta.url)('@tetherto/mdk-worker') as {
+    loadContract: (dir: string) => { publishedContract: { capabilities: { commands: { name: string; params: Param[] }[] } } };
+    validateParams: (declared: Param[], params: Record<string, unknown>) => string | null;
+  };
+  const params = (): Param[] =>
+    mdkWorker.loadContract(worker()).publishedContract.capabilities.commands.find((c) => c.name === 'setPowerMode')!.params;
+
+  it('publishes the mode enum, including the low alias the handler maps to eco', () => {
+    const mode = params().find((p) => p.name === 'mode')!;
+    expect(mode.enum).toEqual(['eco', 'normal', 'high', 'low']);
+    expect(mode.required).toBe(true);
+  });
+
+  it('accepts every declared mode and rejects anything else before the handler runs', () => {
+    const declared = params();
+    for (const mode of declared.find((p) => p.name === 'mode')!.enum ?? []) {
+      expect(mdkWorker.validateParams(declared, { mode })).toBeNull();
+    }
+    expect(mdkWorker.validateParams(declared, { mode: 'turbo' })).toBe('ERR_PARAM_ENUM: mode');
+    expect(mdkWorker.validateParams(declared, { mode: 'sleep' })).toBe('ERR_PARAM_ENUM: mode');
+    expect(mdkWorker.validateParams(declared, {})).toBe('ERR_PARAM_REQUIRED: mode');
   });
 });

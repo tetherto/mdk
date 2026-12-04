@@ -2,14 +2,14 @@
 
 Maintainer-facing inventory of the lint tooling that guards this monorepo's documentation. These layers:
 
-- 🚧 Project-specific IA gates 🚧: **proposed** gates defined in [`ia.md`](ia.md#qa-gates) to enforce the contract between code, the docs catalogue, and the port pipeline. `ia.md` owns the roster and each gate's status. Most are still proposed: engineering decides per-gate, and maintainers absorb the upkeep manually until one lands. The live exceptions are `check:agent-ready`, an advisory (non-blocking) root-CI gate that reports on the pull request without failing it (the UI agent-readiness contract, paired with a set-monotonic `usage-proptable-baseline.json` guard, also advisory, described in [`single-source-of-truth.md`](single-source-of-truth.md#pr-workflow)), and [`check:plugin-manifest`](ia.md#checkplugin-manifest), a blocking gate that validates every app route table against the app runtime's schema. Generated-page freshness is its own layer (next bullet).
-- **Generated-page freshness** — [`npm run regenerate-docs -- --check`](single-source-of-truth.md#checking-without-changing-anything) reports when a page written by a script no longer matches its sources. The `docs-freshness` workflow runs it on pull requests and **blocks** when any generated page is stale, listing every stale path in the job summary.
+- 🚧 Project-specific IA gates 🚧: **proposed** gates defined in [`ia.md`](ia.md#qa-gates) to enforce the contract between code, the docs catalog, and the port pipeline. `ia.md` owns the roster and each gate's status. Most are still proposed: engineering decides per-gate, and maintainers absorb the upkeep manually until one lands. The live exceptions are `check:agent-ready`, an advisory (non-blocking) root-CI gate that reports on the pull request without failing it (the UI agent-readiness contract, paired with a set-monotonic `usage-proptable-baseline.json` guard, also advisory, described in [`single-source-of-truth.md`](single-source-of-truth.md#pr-workflow)), and [`check:plugin-manifest`](ia.md#checkplugin-manifest), a blocking gate that validates every app route table against the app runtime's schema. Generated-page freshness is its own layer (next bullet).
+- **Generated-page freshness** — [`npm run regenerate-docs -- --check`](single-source-of-truth.md#checking-without-changing-anything) reports when a page written by a script no longer matches its sources. The [`docs-freshness`](../../../.github/workflows/docs-freshness.yml) workflow runs it on pull requests and **blocks** when any generated page is stale, listing every stale path in the job summary.
 - **General docs hygiene** — the rest of this file. Link verification, anchor validation, spelling. These guard the docs themselves, not the IA contract.
 - **Nightly table-reference check** — [`npm run check:table-refs`](#nightly-table-reference-check) confirms every `ERR_*` code or option/flag/param/key name cited in a canonical error-code or option/config table still exists in its package's source. Existence-only: it does not re-verify a table's claimed condition or default against actual guard/fallback logic.
 
 ## Nightly check conventions
 
-The nightly checks on this page, and the [external contract check](single-source-of-truth.md#supported-workers-catalogue),
+The nightly checks on this page, and the [external contract check](single-source-of-truth.md#supported-workers-catalog),
 share these rules. Each check's section says only where it differs.
 
 ### Tracking issues
@@ -65,6 +65,12 @@ prints as `file -> target`, with the kind of link and its line where the table s
 A target resolves when it is a tracked file, or a folder some tracked file lives under. A link to a folder needs no `README.md`
 inside it.
 
+A comment link in a published package must also stay inside that package's folder, because the package ships only that folder.
+The package is the one whose `package.json` sits nearest above the source file, and a `private` package is exempt. The CLI's
+scaffolding templates ship inside the CLI package, so their own `package.json` files are ignored and their sources are checked as the
+CLI's. A link that resolves but leaves the package fails as `file -> target (comment, line N): outside the published
+package <name>, …` and names the release-pinned URL to use instead.
+
 A fragment must be a heading of the Markdown file it lands on: GitHub's id for an ATX (`#`) heading, or an `<a name>` or `<a id>`
 anchor. A fragment on a folder is checked against that folder's `README.md`, and a folder without one cannot carry a fragment. A
 fragment on any other file, such as a line anchor on source, is left alone. A line anchor (`#L3`, `#L3-L9`) is valid on a Markdown
@@ -111,7 +117,8 @@ resolved against the local tree with the same path and fragment rules.
 
 The ref must be `main` or the tag of the root [`package.json`](../../../package.json) version (`v<version>`).
 [`npm run release:bump`](../../../RELEASING.md#release-checklist) pins every such link to the release tag before that tag exists,
-which is why only an offline check can validate them at release time. Changelogs are history and keep the tag they were written
+which is why only an offline check can validate them at release time. `release:check` with a version, run by `release:bump` and
+by CI on a `release/x.y.z` branch, fails on any of these links the bump would still move. Changelogs are history and keep the tag they were written
 at: [`CHANGELOG.md`](../../../CHANGELOG.md) and the [changelog archive](../changelog-archive/2026-archive.md) are neither pinned
 nor ref-checked; their paths are still resolved.
 
@@ -131,8 +138,11 @@ Test files, the release scripts, and the scripts under [`docs/scripts/`](../../s
 are fixtures or templates. The bump and the check read that exclusion list from the same module. In Markdown the bump also leaves
 fenced code and code spans as written, as the check does, so a URL shown as a sample of the convention keeps its `main`.
 
-**Link form.** House style is relative links everywhere; the public URL belongs only in the routing comment. There is no gate on
-this. Review carries it, and the sweep is one command, worth running at release prep:
+**Link form.** House style is relative links everywhere; the public URL belongs only in the routing comment. Exception: a code
+comment that leaves its published package uses the release-pinned URL; the [in-repo check](#in-repo-links) enforces it. Shipped
+Markdown keeps relative links: a package whose `prepack` runs [`pack-links.mjs`](../../scripts/pack-links.mjs) pins the ones
+whose target it does not ship, in the tarball only. Otherwise there is no gate. Review carries it, and the sweep is one command,
+worth running at release prep:
 
 ```sh
 git grep -nE '\]\(https://github\.com/tetherto/mdk/(blob|tree)/|^\[[^]]+\]:\s*https://github\.com/tetherto/mdk/(blob|tree)/' -- '*.md'
@@ -175,7 +185,7 @@ prints it as a `warned [status] url` row and adds `, N warned` to the closing li
 - `401`, `403`: auth-walled but real. The server answered, so the link is not broken.
 - `429`: rate limiting is a property of the crawl, not of the link.
 - `503`: temporary unavailability. Already retried (`retryErrors`), so not evidence the link is gone. Pinned partner-contract URLs are verified
-  nightly by `external-contract-check.yml`, which reads each contract rather than the page's
+  nightly by [`external-contract-check.yml`](../../../.github/workflows/external-contract-check.yml), which reads each contract rather than the page's
   status.
 
 Link rot normally shows as `404`, which still fails. The remaining exposure is a fragment: with `checkFragments: true`, linkinator
@@ -218,11 +228,6 @@ SFW_UNKNOWN_HOST_ACTION=warn npm run link-check   # scoped to this one command
 
 `npm run link-check -- --offline` makes no request at all, so it runs behind any firewall.
 
-### Repo name
-
-Markdown here is promoted to the public `mdk` repo, so [`docs/scripts/link-check.mjs`](../../scripts/link-check.mjs) also fails on any tracked `.md`
-line naming this repo, code blocks included. Write sample paths as `/path/to/mdk/...` and say "this repo" in prose.
-
 ### What a run reports, and the hollow-sweep guard
 
 Findings and one closing line go to stderr, online or `--offline`, on both CI jobs. In GitHub Actions the closing line is also on the
@@ -243,7 +248,7 @@ link-check: <N> files resolved offline (<N> broken), no external links fetched
 
 **A run that ends without the closing `link-check:` line was cut short.** Its absence is a failed run, not a clean one.
 
-The run fails on any broken link in either half, on a [repo-name](#repo-name) hit, and on a hollow sweep. A hollow sweep is a run
+The run fails on any broken link in either half and on a hollow sweep. A hollow sweep is a run
 that could not have found anything: a full sweep that extracted no external URL from the tree, a linkinator report with no rows,
 a generated page that came back `SKIPPED` because a `skip` entry matched linkinator's own local server, or a full sweep in
 which every URL was skipped. A scoped run whose files carry only skipped URLs is not hollow. Each prints a `link-check -> …` row naming the possible causes, and fails whatever linkinator's own exit
@@ -278,7 +283,7 @@ installed in the runner. Both jobs check out full history, which brings the rele
 - Computes the added and modified `.md` files in the diff (`git diff --diff-filter=ACMR …`, which drops deleted files) and passes that list to
   `npm run link-check -- <files...>`, which fetches only the external URLs those files carry. An argument that is not a tracked file carrying links is
   ignored with a warning and never narrows the sweep, so a stray flag cannot collapse the check to nothing.
-- **The in-repo half and the repo-name scan always run in full**, whatever the diff. A heading rename that breaks an inbound anchor in an untouched
+- **The in-repo half always runs in full**, whatever the diff. A heading rename that breaks an inbound anchor in an untouched
   page fails the PR that renames it, and a PR that only deletes pages still runs this half (`npm run link-check -- --offline`).
 - A failure fails the check. No issue is opened; that is the nightly's job.
 - If the PR changes the config, anything under [`docs/scripts/`](../../scripts/), or the workflow itself, it falls back to a **full**
@@ -300,14 +305,15 @@ This wraps [`docs/scripts/check-example-paths.mjs`](../../scripts/check-example-
 
 **Resolve-relative-then-root.** A candidate path is checked two ways: relative to the directory of the Markdown file that names it, then relative to the repo root. A miss on both is a finding. This matters because a package can document its own bundled examples using a path that's only correct relative to the package itself — e.g. a hypothetical `backend/workers/miners/<vendor>/USAGE.md` naming a script in its own `examples/` subdirectory (say a `run-runtime-parity.js` file) by joining just those two segments: a root-relative miss (the repo root has no such top-level directory), a file-relative hit (the package's own `examples/` subdirectory does contain it).
 
-**Skip policy — [`example-paths.config.json`](../../../example-paths.config.json) at repo root**, mirroring [`linkinator.config.json`](../../../linkinator.config.json)'s shape:
+**Skip policy: [`example-paths.config.json`](../../../example-paths.config.json) at repo root**, mirroring
+[`linkinator.config.json`](../../../linkinator.config.json)'s shape:
 
 - `skipFiles` — whole Markdown files excluded from scanning (glob patterns): historical records (`docs/reference/changelog-archive/**`, [`CHANGELOG.md`](../../../CHANGELOG.md)) that correctly name paths as they existed at the time they were written, not as they exist today.
 - `skipPaths` — specific `examples/...` paths excluded wherever named: tutorial output the reader builds from scratch (`examples/minimal-dashboard`, built by [`docs/tutorials/build-a-dashboard.md`](../../tutorials/build-a-dashboard.md)) and gitignored runtime state created on first run (`examples/mvp-site/.site-data`).
 - `_skip_notes` — one reason per `skipFiles`/`skipPaths` pattern, under the [shared skip-list rules](#skip-lists).
 - Placeholders are dropped automatically, not via the skip list: any candidate token immediately followed by `<`, `>`, `*`, `{`, `}`, or `…` (for example `examples/run-<scenario>.js` or `` examples/run-*.js ``) is treated as unresolved template text, not a real path.
 
-**CI wiring** — `.github/workflows/example-paths.yml`. Nightly only, with no PR gate. On failure the `example-paths` job comments on its `example-paths` [tracking issue](#tracking-issues), then exits non-zero so the run shows red.
+**CI wiring** — [`.github/workflows/example-paths.yml`](../../../.github/workflows/example-paths.yml). Nightly only, with no PR gate. On failure the `example-paths` job comments on its `example-paths` [tracking issue](#tracking-issues), then exits non-zero so the run shows red.
 
 ## Nightly table-reference check
 
@@ -317,43 +323,81 @@ To hand run ahead of the nightly, from the repo root:
 npm run check:table-refs
 ```
 
-This wraps [`docs/scripts/check-table-refs.mjs`](../../scripts/check-table-refs.mjs), a plain Node script with no new dependency — same shape as `check:example-paths` above.
+This wraps [`docs/scripts/check-table-refs.mjs`](../../scripts/check-table-refs.mjs), a plain Node script with no new dependency,
+the same shape as `check:example-paths` above.
 
-**What it checks — existence-only.** The `apply-tables.md` initiative reformatted error-code and option/config tables across package READMEs into two canonical shapes; review during that work caught real bugs (a wrong trigger condition, a claimed default that doesn't exist in code) that a single pass missed. This check is a cheap, mechanical guard against that class of bug: it confirms a table's cited `ERR_*` code or `opts.`/`conf.`/`--flag` name still appears **somewhere** in its package's source. It does **not** verify that a table's claimed condition or default matches the actual guard/fallback logic — that requires source-reading, which is what caught the original bugs, and is not reliably mechanizable. A clean run means "nothing was renamed or removed out from under the docs," not "every table is factually correct."
+**What it checks: existence only.** It confirms that each `ERR_*` code or `opts.`/`conf.`/`--flag` name a table cites still
+appears **somewhere** in its package's source. It does **not** verify that a table's claimed condition or default matches the
+actual guard or fallback logic: that needs a reader to check the source, and is not reliably mechanizable. A clean run means
+"nothing was renamed or removed out from under the docs," not "every table is factually correct."
 
-**Table auto-detection — index 1, not "does the word appear anywhere."** A candidate table is a line starting with `|` immediately followed by a GFM separator row (`|---|---|...`, tight or padded). The header's **second cell** (index 1) classifies it: `Fires when` → error table, `Status` → option/flag/param/key table (the first-column header name — `Option`/`Flag`/`Param`/`Key` — doesn't matter). This excludes real, unrelated tables in this repo that also contain the word `Status` elsewhere in their header — root [`README.md`](../../../README.md)'s `Example | Use it for | Status` (index 2), and a wide capacity-metrics table with `Status` last — with no file allowlist or skip-list entry needed.
+**Table auto-detection: header position, not "does the word appear anywhere."** A candidate table is a line starting with `|`
+immediately followed by a GFM separator row (`|---|---|...`, tight or padded). The header classifies it: a first cell `Code`, or a
+**second cell** (index 1) `Fires when`, makes an error table, whatever the other column holds (an HTTP error table has
+`Code | Status`). Otherwise a second cell `Status` makes an option/flag/param/key table, whatever the first-column header
+(`Option`, `Flag`, `Param`, or `Key`). This excludes real, unrelated tables in this repo that also contain the word `Status`
+elsewhere in their header, such as root [`README.md`](../../../README.md)'s `Example | Use it for | Status` (index 2) and a wide
+capacity-metrics table with `Status` last, with no file allowlist or skip-list entry needed.
 
 **Identifier extraction, per row's first cell:**
 
-- Error tables: every `ERR_[A-Z0-9_]+`-shaped token. A row with none (e.g. `packages/cli/README.md`'s exit-code table, which reuses the `Fires when` header with bare integers) is silently skipped — checking whether a literal digit exists in source is noise, not a finding.
-- Option/flag/param/key tables, split on `,` for multi-alias cells: a long flag (`--max-steps`, `--output <fmt>`) is checked by its hyphenated body (`max-steps`, `output`), a single-letter short flag (`-o`) is discarded (too little signal), a dotted path (`conf.ocean.apiUrl`) is checked by its last segment only (`apiUrl`), and a bare identifier (`kind`) is checked as-is.
+- Error tables: every `ERR_[A-Z0-9_]+`-shaped token. A wildcard code such as `ERR_TANK_*_INVALID` is kept whole, and its `*`
+  matches one or more code characters, so the row passes only if the package throws a code that fits. A row with no such token
+  (e.g. `packages/cli/README.md`'s exit-code table, which reuses the `Fires when` header with bare integers) is silently skipped:
+  checking whether a literal digit exists in source is noise, not a finding.
+- Option/flag/param/key tables, split on `,` for multi-alias cells: a long flag (`--max-steps`, `--output <fmt>`) is checked by
+  its hyphenated body (`max-steps`, `output`), a single-letter short flag (`-o`) is discarded (too little signal), a dotted path
+  (`conf.ocean.apiUrl`) is checked by its last segment only (`apiUrl`), and a bare identifier (`kind`) is checked as-is.
 
-**Same-package-only search scope.** Per finding candidate, the check walks up from the README's directory to the nearest `package.json` (falling back to the repo root's own), then searches only that package's tracked, non-Markdown source (`git ls-files`, excluding `node_modules/`, `dist/`, `package-lock.json`) for a plain substring match of the identifier. This matches the repo's own rule that error/option tables live in the throwing package's own README — a repo-wide search would hide a genuinely stale reference inside a package whose own source no longer has it, just because the string happens to appear somewhere else in the monorepo.
+**Same-package-only search scope.** Per finding candidate, the check walks up from the README's directory to the nearest
+`package.json` (falling back to the repo root's own), then searches that package's tracked source (`git ls-files`) for the
+identifier as a whole token, so `ERR_FOO` does not match inside `ERR_FOO_BAR`. Source excludes Markdown, `node_modules/`, `dist/`,
+`package-lock.json`, tests (`tests/`, `test/`, `__tests__/`, `*.test.*`, `*.spec.*`), and any `openapi.json`, judged relative to
+the package directory, so a package whose own directory is named `test` or `tests` keeps its source. This matches the repo's own
+rule that error and option tables live in the throwing package's own README: a repo-wide search would hide a stale reference
+inside a package whose own source no longer has it, just because the string appears somewhere else in the monorepo.
 
-**Known, accepted limitation.** A very short or common leaf name (`port`, `env`, `mode`) will almost always find some match in a real package. This check's value concentrates on distinctive names and codes — it's a backstop against the highest-confidence staleness (a renamed or removed identifier), not a guarantee that every cited name is meaningfully checked.
+**Known, accepted limitation.** A very short or common leaf name (`port`, `env`, `mode`) will almost always find some match in a
+real package. This check's value concentrates on distinctive names and codes: it's a backstop against the highest-confidence
+staleness (a renamed or removed identifier), not a guarantee that every cited name is meaningfully checked.
 
-**Sharper version of that limitation: `Prop | Status` tables in `ui/packages/react-devkit`.** These USAGE.md prop tables use the same `Status`-at-index-1 header shape as backend option tables, so they're in scope by the same rule. But `react-devkit` is one npm package spanning dozens of components, so a common prop name (`onChange`, `disabled`, `value`, `label`) recurs throughout the package regardless of whether it still exists on the *specific* component the table describes. The check still runs here but rarely catches a stale prop rename; treat this table family as in-scope-but-weak, not equivalent coverage to backend error/option tables.
+**Sharper version of that limitation: `Prop | Status` tables in `ui/packages/react-devkit`.** These USAGE.md prop tables use the
+same `Status`-at-index-1 header shape as backend option tables, so they're in scope by the same rule. But `react-devkit` is one
+npm package spanning dozens of components, so a common prop name (`onChange`, `disabled`, `value`, `label`) recurs throughout the
+package regardless of whether it still exists on the *specific* component the table describes. The check still runs here but
+rarely catches a stale prop rename; treat this table family as in-scope-but-weak, not equivalent coverage to backend error/option
+tables.
 
-**Known weakness: presence is not emission.** The checker tests whether the code appears anywhere in the package, not whether the
-package emits it. The search covers every tracked non-Markdown file, so a code passes when the package only mentions it: in a test
-file, in a comparison such as `err.code !== 'ERR_X'`, in a status map, or in a generated file such as `openapi.json`. A row for a
-code that another package owns is therefore flagged only when the README's own package never names that code. The check does not
-enforce the rule that an error row lives in the package that throws it, so confirm the emit site by reading the source when adding
-or reviewing a row.
+**Known weakness: presence is not emission.** The checker tests whether the code appears in the package's source, not whether the
+package emits it. A mention in a test file or an `openapi.json` is not evidence: a test can name a code the package no longer
+throws, and an OpenAPI spec describes errors without throwing them (the generator copies the Gateway's shared error codes into
+every app's file). A row whose code is mentioned only in those files has no evidence, so it is reported. A code the source only
+mentions still passes: in a comparison such as `err.code !== 'ERR_X'`, in a status map, in a JSON schema description, or in a mock
+server. A row for a code that another package owns is therefore flagged only when the README's own package never names that code,
+so confirm the emit site by reading the source when adding or reviewing a row. A code the source builds from a template
+(`` `ERR_X_${name}_INVALID` ``), or that another package logs for this one, is flagged on a correct row; give it a
+`skipIdentifiers` entry whose note names the template or the emitting file.
 
-**Skip policy — [`table-refs.config.json`](../../../table-refs.config.json) at repo root**, same shape and enforcement discipline as [`example-paths.config.json`](../../../example-paths.config.json):
+**Skip policy: [`table-refs.config.json`](../../../table-refs.config.json) at repo root.** It has the same shape and enforcement
+discipline as [`example-paths.config.json`](../../../example-paths.config.json):
 
-- `skipFiles` — whole Markdown files excluded from scanning (glob patterns).
-- `skipIdentifiers` — `{ "file": "<relative md path>", "identifier": "<string>" }` pairs, scoped to one file rather than a bare global identifier list, so a short common string that's a false positive in one file doesn't blind the checker to every file at once.
-- `_skip_notes` — one reason per entry, keyed by the glob string or `"<file>::<identifier>"`, under the [shared skip-list rules](#skip-lists). Typical entries are a wildcard row, or an error code that source builds from a template, so the full code never appears as a literal.
+- `skipFiles`: whole Markdown files excluded from scanning (glob patterns).
+- `skipIdentifiers`: `{ "file": "<relative md path>", "identifier": "<string>" }` pairs, scoped to one file rather than a bare
+  global identifier list, so a short common string that's a false positive in one file doesn't blind the checker to every file at
+  once. An entry that matches no table row in its file fails the run, so a row that moves or is removed takes its entry with it.
+- `_skip_notes`: one reason per entry, keyed by the glob string or `"<file>::<identifier>"`, under the [shared skip-list
+  rules](#skip-lists). Typical entries are an error code the source builds from a template, so the full code never appears as a
+  literal, or a code that another package throws or logs for this one.
 
-**CI wiring** — `.github/workflows/table-refs.yml`. Nightly only, with no PR gate. On failure the `table-refs` job comments on its `table-refs` [tracking issue](#tracking-issues) and emits a warning annotation; the run stays green (non-blocking).
+**CI wiring:** [`.github/workflows/table-refs.yml`](../../../.github/workflows/table-refs.yml). Nightly only, with no PR gate. On
+failure the `table-refs` job comments on its `table-refs` [tracking issue](#tracking-issues) and emits a warning annotation; the
+run stays green (non-blocking).
 
 ## Prose — Vale
 
-Vale checks prose against the Tether house style: US English spelling with the shared project word list, product and proper-noun casing, and sentence-case headings. The rules live in [`tetherto/docs-template`](https://github.com/tetherto/docs-template/tree/vale) on its `vale` branch and are never copied here. The root `.vale.ini` only selects which of them apply to this repo and at what level: the alert floor is `error`, the Google, proselint and write-good packages are not loaded, and the casing and heading rules are raised from warning to error. Everything the central style reports at warning or suggestion stays silent in this repo. The file sets no `TokenIgnores` or `BlockIgnores`: Vale's Markdown parser already skips fenced code, inline code and link targets; regex ignores on top would make it lint inside them instead. Expect two things: a domain like `tether.io` in prose or link text trips the casing rule until the shared vocabulary accepts it, and an annotation on a long wrapped paragraph can land a line off from the word it names (a Vale limitation, not a config error).
+Vale checks prose against the Tether house style: US English spelling with the shared project word list, product and proper-noun casing, and sentence-case headings. The rules live in [`tetherto/docs-template`](https://github.com/tetherto/docs-template/tree/vale) on its `vale` branch and are never copied here. The root [`.vale.ini`](../../../.vale.ini) only selects which of them apply to this repo and at what level: the alert floor is `error`, the Google, proselint and write-good packages are not loaded, and the casing and heading rules are raised from warning to error. Everything the central style reports at warning or suggestion stays silent in this repo. The file sets no `TokenIgnores` or `BlockIgnores`: Vale's Markdown parser already skips fenced code, inline code and link targets; regex ignores on top would make it lint inside them instead. Expect two things: a domain like `tether.io` in prose or link text trips the casing rule until the shared vocabulary accepts it, and an annotation on a long wrapped paragraph can land a line off from the word it names (a Vale limitation, not a config error).
 
-**CI wiring** — `.github/workflows/vale-docs.yml` calls the shared workflow in docs-template with `config_path: .vale.ini`. The shared workflow checks docs-template out beside this repo at `.tether-vale-source`, which is where the `.vale.ini` StylesPath points, and runs Vale on the changed Markdown files. Findings appear as inline annotations on the PR diff from the one `✍️ Vale prose lint (advisory)` job, and the job summary lists every finding. The job is advisory (`fail_on_error: false`): an error annotates, the job stays green, and the check must stay out of the required status checks. A missing word that is a genuine term goes into the shared vocabulary in docs-template, not into a local exception.
+**CI wiring** — [`.github/workflows/vale-docs.yml`](../../../.github/workflows/vale-docs.yml) calls the shared workflow in docs-template with `config_path: .vale.ini`. The shared workflow checks docs-template out beside this repo at `.tether-vale-source`, which is where the `.vale.ini` StylesPath points, and runs Vale on the changed Markdown files. Findings appear as inline annotations on the PR diff from the one `✍️ Vale prose lint (advisory)` job, and the job summary lists every finding. The job is advisory (`fail_on_error: false`): an error annotates, the job stays green, and the check must stay out of the required status checks. A missing word that is a genuine term goes into the shared vocabulary in docs-template, not into a local exception.
 
 Locally, with the same checkout in place:
 
@@ -395,7 +439,25 @@ resolved by the port pipeline but invisible to `MD053`, so those carry an inline
 `> [!WARNING]` is deliberate. CommonMark and the port pipeline both read the blank line as separating two blockquotes, so satisfying the rule means inserting a separator that changes
 nothing on GitHub and ships to the site as a stray `{/* */}`. Write adjacent alerts with a blank line between them.
 
+## Banned keywords — gitleaks
+
+This tree is promoted to the public `mdk` repo, so no tracked file may name this repo, code blocks included. Write sample
+paths as `/path/to/mdk/...` and say "this repo" in prose.
+
+The `banned-keywords.yml` workflow enforces that, and any other term that must not reach the public repo. It runs a pinned,
+checksum-verified [gitleaks](https://github.com/gitleaks/gitleaks) over every tracked file and fails on any match, redacted in
+its output.
+
+- **It is a release gate.** It runs on every push to a `release/**` branch, so a banned term is caught before that branch is
+  promoted to the public repo. It also runs on pull requests opened from a branch in this repo, which is how to test a
+  ruleset change before it merges. It is skipped wherever its ruleset is not readable: the public mirror and pull requests
+  from forks.
+- **The ruleset is not in the tree.** It is a gitleaks config held in the private `BANNED_KEYWORDS` Actions variable, so the
+  list never reaches the public mirror. To add or change a term, ask a repository admin to edit the variable. Never write the
+  terms in docs, code comments, or issues.
+- There is no skip list in the tree: an exception belongs in the ruleset's own allowlist.
+
 ## See also
 
-- [`ia.md`](ia.md#qa-gates) — the proposed IA-specific lint gates that would enforce contract / catalogue / port-signal correctness if adopted by engineering.
+- [`ia.md`](ia.md#qa-gates) — the proposed IA-specific lint gates that would enforce contract / catalog / port-signal correctness if adopted by engineering.
 - [`single-source-of-truth.md`](single-source-of-truth.md) — the link-routing comment vocabulary that `check:port-signals` reads, plus UI manifest generation workflow.

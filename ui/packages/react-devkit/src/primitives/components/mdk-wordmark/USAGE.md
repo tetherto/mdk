@@ -12,6 +12,7 @@ sign-in pages, or anywhere else the brand should appear.
 | `className` | Optional | `string` | - | Optional class hook on the outer `<svg>` |
 | `size` | Optional | `"sm" \| "md" \| "lg"` | `"md"` | Visual size of the wordmark. `sm` ≈ 24px tall, `md` ≈ 32px, `lg` ≈ 64px |
 | `title` | Optional | `string` | `"MDK"` | Accessible label |
+| `variant` | Optional | `"text" \| "lockup"` | `"text"` | `text` draws the MDK letters; `lockup` draws the boxed MDK mark with "tether." under it, the brand used in app headers. Lockup heights: `sm` 20px, `md` 28px, `lg` 56px |
 <!-- END GENERATED: props -->
 
 ## When to use
@@ -26,4 +27,7 @@ sign-in pages, or anywhere else the brand should appear.
 import { MdkWordmark } from "@tetherto/mdk-react-devkit/primitives";
 
 <MdkWordmark size="md" />;
+
+// The boxed lockup used in app headers
+<MdkWordmark variant="lockup" size="md" />;
 ```

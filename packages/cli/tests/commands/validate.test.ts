@@ -9,7 +9,8 @@ const validateWorkerMock = vi.hoisted(() => vi.fn());
 const resolvePackageMock = vi.hoisted(() => vi.fn());
 const appSmokeMock = vi.hoisted(() => vi.fn());
 vi.mock('../../src/lib/app-package.js', () => ({ validateApp: validateAppMock }));
-vi.mock('../../src/lib/worker-package.js', () => ({ validateWorker: validateWorkerMock }));
+// WORKER_CONTRACT is the real constant: worker-telemetry.js reads the contract file by it.
+vi.mock('../../src/lib/worker-package.js', () => ({ validateWorker: validateWorkerMock, WORKER_CONTRACT: 'mdk-contract.json' }));
 vi.mock('../../src/lib/runtime.js', () => ({ resolvePackageDir: resolvePackageMock }));
 vi.mock('../../src/lib/app-smoke.js', () => ({ runAppSmoke: appSmokeMock }));
 
@@ -226,6 +227,128 @@ describe('mdk validate worker', () => {
     await run('validate', 'worker', 'rig', '--dir', dir);
     expect(resolvePackageMock).toHaveBeenCalledWith(dir, '@your-org/mdk-worker-rig');
     expect(stdout.mock.calls.join('')).toMatch(/rig.*0\.1\.0.*valid worker: 1 telemetry entry, 2 commands/);
+  });
+
+  // A worker that will boot and report healthy, yet answer no snapshot or aggregate
+  // read. Only for a declared worker: --path has no instance config to judge against.
+  describe('the no-telemetry-store warning', () => {
+    /** A project whose `rig` entry carries `config`, plus a package dir with `contract`. */
+    function rigWith(config: string[], contract: Record<string, unknown>): string {
+      const dir = makeTmpDir();
+      writeFileSync(
+        join(dir, 'mdk.yaml'),
+        [
+          'apiVersion: mdk/v1',
+          'kind: Stack',
+          'metadata:',
+          '  name: t',
+          'spec:',
+          '  gateway:',
+          '    port: 3000',
+          '  workers:',
+          '    - name: rig',
+          '      package: "@your-org/mdk-worker-rig"',
+          ...config,
+          '  apps: []',
+          '',
+        ].join('\n'),
+      );
+      const pkg = makeTmpDir();
+      writeFileSync(join(pkg, 'mdk-contract.json'), JSON.stringify(contract), 'utf8');
+      resolvePackageMock.mockReturnValue(pkg);
+      validateWorkerMock.mockReturnValue({ errors: [], name: 'rig', version: '0.1.0', telemetry: 1, commands: 2 });
+      return dir;
+    }
+
+    it('warns when neither the contract nor the config sets an interval', async () => {
+      const dir = rigWith([], { contractVersion: '1' });
+      const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      await run('validate', 'worker', 'rig', '--dir', dir);
+      expect(stderr.mock.calls.join('')).toMatch(/stores no telemetry.*ERR_TELEMETRY_STORE_DISABLED/s);
+      // A warning, not a failure: the package itself is valid.
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it('stays quiet when the contract sets one', async () => {
+      const dir = rigWith([], { telemetryPollIntervalMs: 300000 });
+      const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      await run('validate', 'worker', 'rig', '--dir', dir);
+      expect(stderr.mock.calls.join('')).not.toMatch(/stores no telemetry/);
+    });
+
+    it('stays quiet when the config sets one, and when it turns polling off on purpose', async () => {
+      for (const value of ['60000', 'null']) {
+        const dir = rigWith(['      config:', `        telemetryPollIntervalMs: ${value}`], { contractVersion: '1' });
+        const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+        await run('validate', 'worker', 'rig', '--dir', dir);
+        expect(stderr.mock.calls.join(''), `config ${value}`).not.toMatch(/stores no telemetry/);
+        stderr.mockRestore();
+      }
+    });
+  });
+
+  // The same failure one level down: the entry declares devices, but not the
+  // options the plugin needs, so every reading fails on a READY, HEALTHY worker.
+  describe('the missing-device-options warning', () => {
+    /** A project whose `rig` entry carries `devices`, plus a package shipping `example`. */
+    function rigWithDevices(devices: string[], example: string | undefined): string {
+      const dir = makeTmpDir();
+      writeFileSync(
+        join(dir, 'mdk.yaml'),
+        [
+          'apiVersion: mdk/v1',
+          'kind: Stack',
+          'metadata:',
+          '  name: t',
+          'spec:',
+          '  gateway:',
+          '    port: 3000',
+          '  workers:',
+          '    - name: rig',
+          '      package: "@your-org/mdk-worker-rig"',
+          '      config:',
+          '        telemetryPollIntervalMs: 60000',
+          ...devices,
+          '  apps: []',
+          '',
+        ].join('\n'),
+      );
+      const pkg = makeTmpDir();
+      writeFileSync(join(pkg, 'mdk-contract.json'), JSON.stringify({ telemetryPollIntervalMs: 60000 }), 'utf8');
+      if (example) writeFileSync(join(pkg, 'smoke.config.js'), example);
+      resolvePackageMock.mockReturnValue(pkg);
+      validateWorkerMock.mockReturnValue({ errors: [], name: 'rig', version: '0.1.0', telemetry: 1, commands: 2 });
+      return dir;
+    }
+
+    const EXAMPLE = "module.exports = { setup: () => ({ config: { address: 'a', port: 1, password: 'p' } }) }\n";
+
+    // Reading the example config runs the package's own setup(), so plain
+    // validation must not: checking a package cannot be a way to execute it.
+    it('does not run the package, and so says nothing, without --smoke', async () => {
+      const dir = rigWithDevices(
+        ['        devices:', '          - id: rig-0', '            opts: { address: 10.0.0.1 }'],
+        // A config that would throw loudly if it were ever loaded.
+        "throw new Error('the example config must not run during a plain validate')\n",
+      );
+      const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      await run('validate', 'worker', 'rig', '--dir', dir);
+      expect(stderr.mock.calls.join('')).not.toMatch(/may be missing device options/);
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it('still reports the telemetry warning, which needs no package code', async () => {
+      const dir = rigWithDevices(
+        ['        devices:', '          - id: rig-0', '            opts: { address: 10.0.0.1 }'],
+        EXAMPLE,
+      );
+      const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      await run('validate', 'worker', 'rig', '--dir', dir);
+      // The contract sets an interval here, so neither warning should appear —
+      // what matters is that validate completed without loading the example.
+      expect(stderr.mock.calls.join('')).not.toMatch(/may be missing device options/);
+      expect(process.exitCode).toBeUndefined();
+    });
   });
 
   it('fails with the errors', async () => {

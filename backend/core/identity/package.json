@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-identity",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "MDK identity: the token issuer (users, service accounts, rotating refresh tokens) and JWT verification for the Gateway, MCP server and Kernel",
   "main": "index.js",
   "keywords": [
@@ -22,8 +22,8 @@
   },
   "devDependencies": {
     "brittle": "3.18.0",
-    "corestore": "^7.13.0",
-    "hyperbee": "^2.27.3",
+    "corestore": "7.16.1",
+    "hyperbee": "2.27.3",
     "@bitfinex/lint-js": "^1.0.0"
   },
   "repository": {

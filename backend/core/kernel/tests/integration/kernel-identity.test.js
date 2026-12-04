@@ -39,13 +39,13 @@ async function call (kernel, action, payload) {
 
 test('kernel-identity - users sign in over the protocol; tokens verify from the JWKS', async (t) => {
   const kernel = await boot(createTmpDir(t))
-  t.ok((await call(kernel, ACTIONS.IDENTITY_USER_UPSERT, { name: 'ankit', email: 'ankit@example.com', password: PASSWORD })).created)
-  const tokens = await call(kernel, ACTIONS.AUTH_LOGIN, { username: 'ankit', password: PASSWORD })
+  t.ok((await call(kernel, ACTIONS.IDENTITY_USER_UPSERT, { name: 'qa-user', email: 'qa-user@example.com', password: PASSWORD })).created)
+  const tokens = await call(kernel, ACTIONS.AUTH_LOGIN, { username: 'qa-user', password: PASSWORD })
   t.ok(tokens.accessToken)
-  t.is(kernel.verifyToken(tokens.accessToken).email, 'ankit@example.com')
+  t.is(kernel.verifyToken(tokens.accessToken).email, 'qa-user@example.com')
 
   const jwks = await call(kernel, ACTIONS.AUTH_JWKS, {})
-  t.is(createVerifier({ jwks }).verify(tokens.accessToken).sub, 'ankit', 'another process verifies with the published keys')
+  t.is(createVerifier({ jwks }).verify(tokens.accessToken).sub, 'qa-user', 'another process verifies with the published keys')
 
   const refreshed = await call(kernel, ACTIONS.AUTH_REFRESH, { refreshToken: tokens.refreshToken })
   t.ok(refreshed.accessToken)

@@ -1,0 +1,1 @@
+{"name":"NO_METRIC","path":"src/domain/utils/container-heat.ts","description":"Shown where a socket has no reading to colour — an em dash rather than a zero, which would claim a measurement that was never taken","tier":"advanced","public":true,"category":"misc","domainContext":"mining-operations","props":[]}

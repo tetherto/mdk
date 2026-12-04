@@ -5,7 +5,7 @@ import { useParams, useRoutes } from 'react-router'
 
 import { PageLayout } from '../components/PageLayout'
 import NotFound from '../pages/NotFound'
-import { toRouterPath } from './paths'
+import { toRouterPath } from '@tetherto/mdk-ui-foundation'
 
 const AppRoutes = ({ routes }: { routes: MdkAppRoute[] }) =>
   useRoutes([

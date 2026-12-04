@@ -1,83 +1,25 @@
 import { forwardRef, type MouseEventHandler, useState } from 'react'
 import { cn } from '../../utils'
+import { CheckMarkIcon } from '../icons/check-mark-icon'
+import { CloseIcon } from '../icons/close-icon'
+import { ErrorCircleIcon } from '../icons/error-circle-icon'
+import { InfoCircleIcon } from '../icons/info-circle-icon'
+import { WarningTriangleIcon } from '../icons/warning-triangle-icon'
 
 const icons: Record<AlertType, React.ReactNode> = {
-  success: (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M20 6 9 17l-5-5" />
-    </svg>
-  ),
-  info: (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <circle cx="12" cy="12" r="10" />
-      <path d="M12 16v-4M12 8h.01" />
-    </svg>
-  ),
-  warning: (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-      <path d="M12 9v4M12 17h.01" />
-    </svg>
-  ),
-  error: (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <circle cx="12" cy="12" r="10" />
-      <path d="m15 9-6 6M9 9l6 6" />
-    </svg>
-  ),
+  success: <CheckMarkIcon />,
+  info: <InfoCircleIcon />,
+  warning: <WarningTriangleIcon />,
+  accent: <InfoCircleIcon />,
+  error: <ErrorCircleIcon />,
 }
 
-const CloseIcon = () => (
-  <svg
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth={2}
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    aria-hidden="true"
-  >
-    <path d="M18 6 6 18M6 6l12 12" />
-  </svg>
-)
-
-export type AlertType = 'success' | 'info' | 'warning' | 'error'
+export type AlertType = 'success' | 'info' | 'warning' | 'error' | 'accent'
 
 export type AlertProps = {
   /**
-   * Controls the color scheme and default icon
+   * Controls the color scheme and default icon. `accent` is the brand orange, for a banner
+   * that draws the eye without meaning success, a warning or an error (a live data feed, say)
    * @default 'info'
    */
   type?: AlertType
@@ -102,6 +44,11 @@ export type AlertProps = {
   showIcon?: boolean
   /** Custom icon (used when showIcon is true) */
   icon?: React.ReactNode
+  /**
+   * Icon width and height in px. Without it the icon is 16px, or 20px when there is a
+   * `description`
+   */
+  iconSize?: number
   /**
    * Shows an ✕ button; clicking it hides the alert
    * @default false
@@ -148,6 +95,7 @@ const Alert = forwardRef<HTMLDivElement, AlertProps>(
       description,
       showIcon = false,
       icon,
+      iconSize,
       closable = false,
       onClose,
       banner = false,
@@ -183,7 +131,19 @@ const Alert = forwardRef<HTMLDivElement, AlertProps>(
         style={style}
         {...props}
       >
-        {showIcon && <span className="mdk-alert__icon">{icon ?? icons[type]}</span>}
+        {showIcon && (
+          <span
+            className="mdk-alert__icon"
+            // oxlint-disable-next-line react/forbid-dom-props -- iconSize is a runtime prop
+            style={
+              iconSize === undefined
+                ? undefined
+                : ({ '--mdk-alert-icon-size': `${iconSize}px` } as React.CSSProperties)
+            }
+          >
+            {icon ?? icons[type]}
+          </span>
+        )}
 
         <div className="mdk-alert__content">
           {title && <div className="mdk-alert__title">{title}</div>}

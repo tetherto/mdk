@@ -1,12 +1,12 @@
 // Pure helpers for comparing backend/workers/external-workers.json (the registry of
-// partner-maintained Workers the catalogue lists) against the git-pinned Worker dependencies
+// partner-maintained Workers the catalog lists) against the git-pinned Worker dependencies
 // of examples/mvp-site/package.json. No I/O: callers pass the parsed registry and the
 // dependencies object, so the same code runs in a unit test and against the real files.
 //
 // Two findings are possible:
 //   missing  a Worker the example pins from GitHub but the registry does not list, so the
-//            catalogue would omit a Worker the repo itself runs
-//   stale    both pin the same repository at different commits, so the catalogue describes a
+//            catalog would omit a Worker the repo itself runs
+//   stale    both pin the same repository at different commits, so the catalog describes a
 //            different contract than the example installs
 // A registry entry the example does not pin is not a finding: the example is a demo, not the
 // superset of every partner Worker.

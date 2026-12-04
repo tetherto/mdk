@@ -1,12 +1,12 @@
 # @tetherto/mdk-worker-satec
 
-MDK Worker for SATEC power meters. Reads 3-phase electrical measurements via Modbus TCP. Supports the PM180 model.
+MDK Worker for SATEC power meters. Reads 3-phase electrical measurements via Modbus TCP.
 
 ## Supported models
 
-| `model` value | Model |
-|--------|-------|
-| `pm180` | SATEC PM180 |
+| `model` value | Model       |
+| ------------- | ----------- |
+| `pm180`       | SATEC PM180 |
 
 ## Install
 
@@ -41,7 +41,7 @@ spec:
             opts: { address: 127.0.0.1, port: 15020, unitId: 1 }
 ```
 
-In your own Node.js process, point `WorkerRuntimeV2` at the package directory with the same device list:
+In your own Node.js process, point `WorkerRuntimeV2` at the package directory, here with one real device:
 
 ```js
 const path = require('path')
@@ -82,13 +82,13 @@ const { SatecPowerMeter } = require('@tetherto/mdk-worker-satec')
 
 `devices[].opts` in `mdk.yaml`, or each device's `config` in the host:
 
-| Field               | Required | Description                                                                  |
-| ------------------- | -------- | ---------------------------------------------------------------------------- |
-| `address`           | Yes      | Meter IPv4 address or hostname. `host` is accepted as an alias               |
-| `port`              | Yes      | Modbus TCP port, `502` on a real meter                                       |
-| `unitId`            | Yes      | Modbus unit ID of the meter on the bus                                       |
-| `timeout`           | No       | Modbus read timeout in milliseconds. Defaults to `10000`                     |
-| `collectSnapsItvMs` | No       | Interval the 15-minute power average is sized for. Defaults to `60000`       |
+| Field               | Required | Description                                                      |
+| ------------------- | -------- | ---------------------------------------------------------------- |
+| `address`           | Yes      | Meter IPv4 address or hostname. `host` is accepted as an alias   |
+| `port`              | Yes      | Modbus TCP port, `502` on a real meter  |
+| `unitId`            | Yes      | Modbus unit ID of the meter on the bus  |
+| `timeout`           | No       | Modbus read timeout in milliseconds. Defaults to `10000` |
+| `collectSnapsItvMs` | No       | Interval the 15-minute power average is sized for. Defaults to `60000` |
 
 `collectSnapsItvMs` can also sit in the worker-level `config` block, where every device reads it.
 
@@ -101,14 +101,14 @@ Modbus TCP on port 502 (configurable).
 One Modbus read serves every channel of a poll sweep. A meter that cannot be read fails the channel with an error
 code instead of returning a stale value, which is what the runtime's `health` channel reports on.
 
-| Field          | Unit | Description                                                              |
-| -------------- | ---- | ------------------------------------------------------------------------ |
-| `voltage`      | V    | Average phase-to-phase voltage                                           |
-| `current`      | A    | Average phase current                                                    |
-| `active_power` | W    | Real import power                                                        |
-| `power_factor` |      | Average phase power factor (0 to 1)                                      |
-| `frequency`    | Hz   | Always `0`: the PM180 register map read by this Worker has no frequency  |
-| `snap`         |      | Full structured snapshot (stats and config), the legacy metrics shape    |
+| Field          | Unit  | Description                                                              |
+| -------------- | ----- | ------------------------------------------------------------------------ |
+| `voltage`      | V     | Average phase-to-phase voltage                                           |
+| `current`      | A     | Average phase current                                                    |
+| `active_power` | W     | Real import power                                                        |
+| `power_factor` | ratio | Average phase power factor (0 to 1)                                      |
+| `frequency`    | Hz    | Always `0`: the PM180 register map read by this Worker has no frequency  |
+| `snap`         |       | Full structured snapshot (stats and config), the legacy metrics shape    |
 
 The Worker Runtime polls every field above every 30 s (`telemetryPollIntervalMs` in `mdk-contract.json`) and stores the series,
 so a fleet read through `mdkClient.pullSnapshot()` or `mdkClient.pullAggregate()` costs no device call. An operator overrides the
@@ -120,14 +120,18 @@ interval per instance in `mdk.yaml` under `spec.workers[].config` (`null` turns 
 
 ## Errors
 
-| Code                        | Fires when                                                        | Fix                                                        |
-| --------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------- |
-| `ERR_DEVICE_CONFIG_INVALID` | A device is declared without `address`, `port` or `unitId`        | Complete the device options                                |
-| `ERR_METER_UNREACHABLE`     | The Modbus TCP connection fails or times out                      | Check the meter's power, address, port and network path    |
-| `ERR_METER_READ_FAILED`     | The meter answers but the register read is invalid or incomplete. The detail after the code is `ERR_DATA_INVALID` for a frame that is not a Buffer, or `ERR_DATA_INSUFFICIENT` for one under 38 bytes. | Check `unitId` and the meter model                         |
+| Code                        | Fires when                 | Fix                                    |
+| --------------------------- | -------------------------- | -------------------------------------- |
+| `ERR_DEVICE_CONFIG_INVALID` | A device is declared without `address`, `port` or `unitId` | Complete the device options                                |
+| `ERR_METER_UNREACHABLE`     | The Modbus TCP connection fails or times out. A register read that returns something other than a Buffer also reports this code; the detail is a JavaScript error, not an `ERR_` code. | Check the meter's power, address, port, and network path. If the detail is not an `ERR_` code, check `unitId` and the meter model |
+| `ERR_METER_READ_FAILED`     | The meter answers but the register read is invalid or incomplete. The detail after the code is `ERR_DATA_INSUFFICIENT` for a frame under 38 bytes. | Check `unitId` and the meter model  |
+
+A failed read becomes `ERR_METER_READ_FAILED` only when its detail contains `ERR_DATA_`, `ERR_ADDRESS`,
+`ERR_MODBUS_RESPONSE`, or `ERR_READ_VALUES`. Any other failure, including a JavaScript error while decoding, becomes
+`ERR_METER_UNREACHABLE`, so that code doesn't always mean the network is at fault.
 
 The Worker always passes a Modbus client, so `ERR_NO_CLIENT` reaches only a host that builds a device class from
-[`index.js`](index.js) itself. That host meets the two detail codes without the `ERR_METER_READ_FAILED` prefix.
+[`index.js`](index.js) itself. That host meets `ERR_DATA_INSUFFICIENT` without the `ERR_METER_READ_FAILED` prefix.
 
 ## Mock server
 

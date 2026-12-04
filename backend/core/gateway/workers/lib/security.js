@@ -95,8 +95,14 @@ function resolveSecurityOptions (conf = {}, ctx = {}) {
   const rateLimit = _pick('rateLimit', conf, ctx)
   const helmet = _pick('helmet', conf, ctx)
 
+  // A Gateway that mounts apps with neither an authority nor an authVerifier
+  // checks no caller at all, and refuses to start unless this is set (a local
+  // test or demo). The CLI's 'true' string counts.
+  const allowUnauthenticated = _pick('allowUnauthenticated', conf, ctx)
+
   return {
     authVerifier: authVerifier || null,
+    allowUnauthenticated: allowUnauthenticated === true || allowUnauthenticated === 'true',
     allowedHosts: allowedHosts || [],
     hostCheckActive,
     trustProxy: _trustProxy(_pick('trustProxy', conf, ctx)),

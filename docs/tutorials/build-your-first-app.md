@@ -1,8 +1,8 @@
 ---
 title: Build your first app with a UI
-description: "[⏱️ ~15 min] From an npm install to your own MDK app, with its page in the MDK dashboard, reading a mock miner"
+description: "[⏱️ ~10 min] From an npm install to your own MDK app, with its page in the MDK dashboard, reading a mock miner"
 docs@tether_slug: tutorials/build-your-first-app
-lastReviewedAt: "0.14.0"
+lastReviewedAt: "0.15.0"
 ---
 
 > [!NOTE]
@@ -37,20 +37,14 @@ my-site/
 
 ## Prerequisites
 
-- Node.js `>=24`
+- [Node.js][node] [>=24][node-version]
 - npm 11 ([below 12][npm-below-12])
 - Network access to npm and to GitHub, where the dashboard template is fetched from
 - `jq`, to read the access token out of the sign-in response
 - macOS or Linux, with a bash or zsh shell
-- About 2 GB of free disk space
-- Ports `3847` (Gateway), `49737` (the private DHT bootstrap) and `3030` (dashboard) free. `mdk run` fails if the Gateway port is
+- About 2 GB of free disk space, and about 15 minutes: the dashboard's install and the app's starter UI build are the longest waits
+- Ports `3847` (Gateway), `31737` (the private DHT bootstrap), and `3030` (dashboard) free. `mdk run` fails if the Gateway port is
   taken, so stop any stack still running from an earlier demo first. The dashboard moves to another port on its own.
-
-## Time
-
-The commands themselves take a few minutes on a fast connection with an empty npm cache; the longest waits are the dashboard's
-install and the app's starter UI build. A slower machine or network takes several times longer and still fits in 15 minutes with
-time to read each step. A second project skips the first part.
 
 <Steps>
 
@@ -83,7 +77,7 @@ metadata:
   name: my-site
 spec:
   network:
-    dht: { host: 127.0.0.1, port: 49737 }
+    dht: { host: 127.0.0.1, port: 31737 }
   kernel: { port: 3848 }
   gateway: { port: 3847 }
   workers: []
@@ -91,13 +85,17 @@ spec:
 YAML
 ```
 
+> Run every later command from `~/my-site`, in a second terminal too; step 5 says where it differs. Runtime: `mdk run`. Everything
+> but the global CLI lives there, with the stack's state in `.mdk` and the Kernel key in `.mdk/kernel.key`, so delete the folder to
+> start over.
+
 > [!TIP]
-> `mdk onboard` writes the same file interactively, including `spec.network.dht`, and can add Workers, apps and the dashboard for you.
+> `mdk onboard` writes the same file interactively, including `spec.network.dht`, and can add Workers, apps, and the dashboard for you.
 > It needs an interactive terminal.
 
 `spec.network.dht` keeps the stack on a private bootstrap on loopback, so it needs no internet access. Drop it and every
 component joins the public HyperDHT, which needs outbound UDP to `*.hyperdht.org`. Loopback is one of several shapes the
-[local and air-gapped profile][private-dht] covers, with an isolated LAN and Docker among the others.
+[local and air-gapped profile][private-dht] covers, with an isolated LAN among the others.
 
 </Step>
 
@@ -119,7 +117,7 @@ This writes `workers/rig/`, a Worker Plugin with one mock device, adds it to `md
 mdk create app ops
 ```
 
-This writes `apps/ops/` with a route table, a `summary` controller and a starter UI, adds it to `mdk.yaml` under `spec.apps`, and builds
+This writes `apps/ops/` with a route table, a `summary` controller, and a starter UI, adds it to `mdk.yaml` under `spec.apps`, and builds
 the UI into `apps/ops/ui/`.
 
 Expected output includes:
@@ -165,7 +163,7 @@ mdk run
 step 3.2 is already in place, so it reports `app ops grant already in place`. Without the admin binding `mdk run` refuses to boot a
 Kernel nobody could administer.
 
-`mdk run` boots the Kernel, the `rig` Worker with its mock miner, the `ops` app, and the Gateway in one process. Expected output ends with:
+`mdk run` boots the Kernel, the `rig` Worker with its mock miner, the `ops` app, and the Gateway with one command; the app runs in its own process. Expected output ends with:
 
 ```text
 ✔ gateway listening on http://localhost:3847
@@ -250,11 +248,13 @@ Reload the `ops` page in the browser to see the change. `npm run dev:ui` rebuild
 
 Press Ctrl+C in both terminals. `mdk run` stops every component it started.
 
-To reset the stack's state, delete `~/my-site/.mdk/`. To remove the project, delete `~/my-site/`.
+To reset the stack's state, delete `~/my-site/.mdk/`. That removes the operator too, so run `mdk user add … --admin` again
+after the next `mdk run`. To remove the project, delete `~/my-site/`.
 
 ## Next steps
 
 - [Add your own route][cli-apps]: extend `apps/ops/plugin/` and read live telemetry from the Worker
+- [Ship an app from your own repository][build-an-app]: declare its Kernel access, write its routes and UI, then publish it and request a listing
 - [Install a demo app][demo-apps]: run a ready-made app beside the one you built
 - [Study the reporting app][reporting-app]: one package with a Gateway plugin and a dashboard UI
 - [Connect your own hardware][build-a-worker]: turn the scaffolded Worker into one for a real device
@@ -264,14 +264,14 @@ To reset the stack's state, delete `~/my-site/.mdk/`. To remove the project, del
 [architecture]: ../concepts/architecture.md
 <!-- docs@tether.io: architecture → concepts/architecture -->
 
-[npm-below-12]: ../reference/environment.md#why-npm-stays-below-12
-<!-- docs@tether.io: npm-below-12 → reference/environment#why-npm-stays-below-12 -->
+[npm-below-12]: ../reference/setup/environment.md#why-npm-stays-below-12
+<!-- docs@tether.io: npm-below-12 → reference/setup/environment#why-npm-stays-below-12 -->
 
 [cli-apps]: ../guides/gateway/apps.md
 <!-- docs@tether.io: cli-apps → guides/gateway/apps -->
 
-[demo-apps]: ../reference/supported-apps.md#availability
-<!-- docs@tether.io: demo-apps → reference/supported-apps#availability -->
+[demo-apps]: ../reference/apps/supported-apps.md#availability
+<!-- docs@tether.io: demo-apps → reference/apps/supported-apps#availability -->
 
 [reporting-app]: https://github.com/tetherto/mdk-app-reporting-tool
 <!-- docs@tether.io: reporting-app → https://github.com/tetherto/mdk-app-reporting-tool -->
@@ -279,8 +279,8 @@ To reset the stack's state, delete `~/my-site/.mdk/`. To remove the project, del
 [cli-install]: ../guides/cli/install.md
 <!-- docs@tether.io: cli-install → guides/cli/run-with-npm -->
 
-[mdk-yaml]: ../reference/mdk-yaml.md
-<!-- docs@tether.io: mdk-yaml → reference/mdk-yaml -->
+[mdk-yaml]: ../reference/setup/mdk-yaml.md
+<!-- docs@tether.io: mdk-yaml → reference/setup/mdk-yaml -->
 
 [private-dht]: ../guides/deployment/private-dht.md
 <!-- docs@tether.io: private-dht → guides/deployment/private-dht -->
@@ -296,3 +296,12 @@ To reset the stack's state, delete `~/my-site/.mdk/`. To remove the project, del
 
 [build-a-dashboard]: build-a-dashboard.md
 <!-- docs@tether.io: build-a-dashboard → tutorials/build-a-dashboard -->
+
+[build-an-app]: ../guides/apps/build-an-app.md
+<!-- docs@tether.io: build-an-app → guides/apps/build-an-app -->
+
+[node]: https://nodejs.org/
+<!-- docs@tether.io: external link — preserve URL -->
+
+[node-version]: ../reference/setup/environment.md#nodejs-support
+<!-- docs@tether.io: node-version → reference/setup/environment#nodejs-support -->

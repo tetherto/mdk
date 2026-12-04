@@ -15,10 +15,10 @@ backend/workers/
 ├── temperature/     # Sensors — seneca
 ├── mock/            # Shared mock transport helpers
 ├── docs/            # This tree — architecture, install, contract guides
-└── scripts/         # Cross-package install / mock / catalogue utilities
+└── scripts/         # Cross-package install / mock / catalog utilities
 ```
 
-Each family directory holds one package per vendor. Related docs: [supported-workers.md](./supported-workers.md), [catalogue.json](./catalogue.json), [workers-manifest.yaml](./workers-manifest.yaml).
+Each family directory holds one package per vendor. Related docs: [`supported-workers.md`](./supported-workers.md), [`catalog.json`](./catalog.json), [`workers-manifest.yaml`](./workers-manifest.yaml).
 
 ## Package shape
 
@@ -43,10 +43,10 @@ directory, instantiates its handler modules once per device, and routes Kernel a
 handler.
 
 > [!CAUTION]
-> The Antspace, Bitdeer and Seneca Workers still ship the older shape: `plugin/index.js` with `connect()`, booted by
-> `plugin/boot.js` on `WorkerRuntime` v1 with `createWorkerInfra`. That injected `services` surface and its built-ins
-> (`registerThing`, logs, comments, …) are the deprecated [store services surface](../../core/mdk-worker/README.md#store-services).
-> A new Worker is a [directory-loaded package on `WorkerRuntimeV2`](../../../docs/guides/workers/build-a-worker.md) instead.
+> The module-exporting shape (`plugin/index.js` with `connect()` on `WorkerRuntime` v1)
+> and its injected `services` built-ins (`registerThing`, logs, comments, …) are the deprecated
+> [store services surface](../../core/mdk-worker/README.md#store-services). No first-party Worker ships it. A new Worker
+> is a [directory-loaded package on `WorkerRuntimeV2`](../../../docs/guides/workers/build-a-worker.md) instead.
 
 ## Runtime workflow
 
@@ -74,7 +74,7 @@ handler(params) → vendor API → response envelope
 
 How the Kernel obtains a Worker's RPC public key is determined by the [deployment topology](../../../docs/concepts/deployment-topologies.md). Once a Worker is connected, each runs the same identity → capability → Ready sequence, then carries the same MDK Protocol envelopes (`command.request`, `telemetry.pull`, …) over the same Hyperswarm RPC transport. Only **how** Kernel first learns the key differs, the transport itself never changes: HRPC runs its own HyperDHT node in every mode, and that node needs outbound UDP to its bootstrap nodes (public by default vs. pass a private DHT network to every component, as in the [local and air-gapped profile](../../../docs/guides/deployment/private-dht.md)).
 
-A directory-loaded Worker package has no boot function: `mdk run` or your own host constructs `WorkerRuntimeV2` on it. Only the older Antspace, Bitdeer and Seneca packages ship a `start<Family>Worker()` boot helper. [`deployment-topologies.md`](../../../docs/concepts/deployment-topologies.md) has the diagrams and trade-offs; [`test-a-worker.md`](../../../docs/guides/workers/test-a-worker.md) has a runnable host script for each mode.
+A directory-loaded Worker package has no boot function: `mdk run` or your own host constructs `WorkerRuntimeV2` on it. [`deployment-topologies.md`](../../../docs/concepts/deployment-topologies.md) has the diagrams and trade-offs; [`test-a-worker.md`](../../../docs/guides/workers/test-a-worker.md) has a runnable host script for each mode.
 
 ### Single-process mode
 

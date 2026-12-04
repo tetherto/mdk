@@ -317,7 +317,10 @@ export async function runAppSmoke(appDir: string, opts: { config?: string; timeo
     createMdkClient(config: object, opts: object): object;
   };
   const loader = require('@tetherto/mdk-app-runtime/lib/plugin-loader') as PluginLoader;
-  const { resolvePluginDir } = require('@tetherto/mdk-app-runtime') as { resolvePluginDir(dir: string): string };
+  const { resolvePluginDir, deepMerge } = require('@tetherto/mdk-app-runtime') as {
+    resolvePluginDir(dir: string): string;
+    deepMerge(base: Record<string, unknown>, override: Record<string, unknown>): Record<string, unknown>;
+  };
 
   const manifest = parseYaml(readFileSync(join(appDir, APP_MANIFEST), 'utf8')) as Record<string, unknown>;
   const permissions = Array.isArray(manifest.permissions) ? manifest.permissions : [];
@@ -331,9 +334,9 @@ export async function runAppSmoke(appDir: string, opts: { config?: string; timeo
       { transport: kernel.transport, tokenSource: { getToken: async () => 'smoke-token', reset: () => {} } },
     );
     const quiet = () => {};
+    // Deep-merged by the app runtime's own deepMerge: a nested override keeps its siblings.
     const config = Object.freeze({
-      ...(isMapping(manifest.config) ? manifest.config : {}),
-      ...(spec.config ?? {}),
+      ...deepMerge(isMapping(manifest.config) ? manifest.config : {}, spec.config ?? {}),
       dataDir: null,
       mdkClient,
     });

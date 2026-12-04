@@ -97,4 +97,18 @@
       height: auto !important;
     }
   }
+
+  // Over the empty ring once the legend hides every slice
+  &__all-hidden {
+    @include flex_center;
+
+    position: absolute;
+    inset: 0;
+    padding: 25%;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    text-align: center;
+    color: hsl(210 40% 98% / 0.6);
+    pointer-events: none;
+  }
 }

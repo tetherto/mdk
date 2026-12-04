@@ -4,8 +4,9 @@ import { configureHelp, examples } from './lib/help.js';
 import { registerOnboard } from './commands/onboard.js';
 import { registerCreate } from './commands/create.js';
 import { registerAdd } from './commands/add.js';
+import { registerRemove } from './commands/remove.js';
 import { registerValidate } from './commands/validate.js';
-import { registerRun } from './commands/run.js';
+import { registerRestart, registerRun, registerStop } from './commands/run.js';
 import { registerStatus } from './commands/inspect.js';
 import { registerRbac } from './commands/rbac.js';
 import { registerUser } from './commands/user.js';
@@ -20,8 +21,11 @@ const HELP_GROUPS: Record<string, string> = {
   onboard: 'Set up:',
   create: 'Build:',
   add: 'Build:',
+  remove: 'Build:',
   validate: 'Build:',
   run: 'Run:',
+  stop: 'Run:',
+  restart: 'Run:',
   status: 'Run:',
   rbac: 'Auth:',
   user: 'Auth:',
@@ -36,7 +40,7 @@ const HELP_GROUPS: Record<string, string> = {
 /**
  * Builds the full `mdk` command tree. Every command reads `mdk <verb> [noun]`.
  *
- * `onboard`, `create`, `add`, `validate`, `run`, `status`, `rbac`, `user`, `sa`,
+ * `onboard`, `create`, `add`, `remove`, `validate`, `run`, `stop`, `restart`, `status`, `rbac`, `user`, `sa`,
  * `login`, `logout`, `whoami`, `skill add` and `version` are implemented.
  */
 export function buildProgram(): Command {
@@ -56,8 +60,11 @@ export function buildProgram(): Command {
   registerOnboard(program);
   registerCreate(program);
   registerAdd(program);
+  registerRemove(program);
   registerValidate(program);
   registerRun(program);
+  registerStop(program);
+  registerRestart(program);
   registerStatus(program);
   registerRbac(program);
   registerUser(program);

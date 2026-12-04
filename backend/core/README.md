@@ -4,47 +4,68 @@ Core infrastructure packages for MDK. These packages form the coordination layer
 
 ## Packages
 
-| Package | npm name | Description |
-|---------|----------|-------------|
+| Package                         | npm name               | Description                            |
+| ------------------------------- | ---------------------- | -------------------------------------- |
 | [`kernel/`](./kernel/README.md) | `@tetherto/mdk-kernel` | Orchestration Kernel — DHT discovery, command dispatch, telemetry, health monitoring, and the token issuer |
-| [`mdk/`](./mdk/README.md) | `@tetherto/mdk-core` | Bootstrap utilities: `getKernel()`, `startGateway()`, `waitForDiscovery()`, plus the injectable services runtime-hosted Workers use |
-| [`mdk-worker/`](./mdk-worker/README.md) | `@tetherto/mdk-worker` | Worker Runtime: hosts a Worker Plugin's devices behind one HRPC channel to Kernel |
-| [`stats/`](./stats/README.md) | `@tetherto/mdk-stats` | Telemetry aggregation ops (`applyStats`, `tallyStats`, `mergeStats`, `groupBy`): the Worker Runtime aggregates with them, the Kernel merges Worker results with them, and mdk-core's `StatsService` and stats templates use them |
+| [`mdk/`](./mdk/README.md)       | `@tetherto/mdk-core`   | Lifecycle: `getKernel()`, `startGateway()`, `waitForDiscovery()`, `startServices()` and a private HyperDHT bootstrap |
+| [`mdk-worker/`](./mdk-worker/README.md) | `@tetherto/mdk-worker` | Worker Runtime: hosts a Worker Plugin's devices behind one HRPC channel to Kernel; `/kit` holds the device classes, store-backed services and `HttpClient` |
+| [`stats/`](./stats/README.md) | `@tetherto/mdk-stats` | Telemetry aggregation ops (`applyStats`, `tallyStats`, `mergeStats`, `groupBy`): the Worker Runtime aggregates with them, the Kernel merges Worker results with them, and the device kit's `StatsService` and the Worker plugins' stats templates use them |
 | [`gateway/`](./gateway/README.md) | `@tetherto/mdk-gateway` | HTTP router — signs callers in, checks each app route against `spec.rbac`, forwards to the app's runtime |
 | [`app-runtime/`](./app-runtime/README.md) | `@tetherto/mdk-app-runtime` | Runs one app's controllers in its own process and serves them to the Gateway over HRPC |
 | [`mcp/`](./mcp/README.md) | `@tetherto/mdk-mcp` | Standalone MCP server that exposes app routes and native tools to AI agents |
+| [`protocol/`](./protocol/README.md) | `@tetherto/mdk-protocol` | MDK Protocol: message envelope, action set, payload and parameter validators, command states, device metadata rules; no dependencies |
 | [`client/`](./client/README.md) | `@tetherto/mdk-client` | Protocol client — the HRPC transport apps, the Gateway and the MCP server use to reach Kernel |
 | [`identity/`](./identity/README.md) | `@tetherto/mdk-identity` | Token issuer and JWT verification: users, service accounts, rotating refresh tokens |
-| [`rbac/`](./rbac/README.md) | `@tetherto/mdk-rbac` | Policy library: validates `spec.rbac` from `mdk.yaml` and judges callers at the Gateway, MCP server and Kernel |
-| [`agent/`](./agent/README.md) | `@tetherto/mdk-agent` | Operator agent: a headless loop over a local model, using MDK tools over MCP (workspace-private) |
+| [`rbac/`](./rbac/README.md) | `@tetherto/mdk-rbac` | Policy library: validates `spec.rbac` from `mdk.yaml` and judges callers at the Gateway, MCP server, and Kernel |
+| [`agent/`](./agent/README.md) | `@tetherto/mdk-agent` | Operator agent: a headless loop over a local model, using MDK tools over MCP |
 
 The end-to-end runnable example is [`examples/mvp-site/`](../../examples/mvp-site/README.md) at the repository root.
 
 ## Dependency graph
 
+Runtime dependencies between the core packages (devDependencies left out):
+
 ```text
-@tetherto/mdk-gateway
-  └── @tetherto/mdk-client   (HRPC to Kernel)
-  └── @tetherto/mdk-core     (bootstrap helpers)
-        └── @tetherto/mdk-kernel  (kernel)
-  └── @tetherto/mdk-app-runtime  (forwarding client, plugin loader)
+@tetherto/mdk-core            (lifecycle: start the Kernel and Gateway, generate stacks)
+  └── @tetherto/mdk-kernel
+  └── @tetherto/mdk-gateway
 
-@tetherto/mdk-app-runtime     (runs one app's handlers; no Gateway dependency)
-  └── @tetherto/mdk-worker    (module-context, to isolate an app's own require()s)
+@tetherto/mdk-kernel          (orchestration Kernel)
+  └── @tetherto/mdk-protocol
+  └── @tetherto/mdk-identity
+  └── @tetherto/mdk-rbac
+  └── @tetherto/mdk-stats
 
-@tetherto/mdk-mcp              (standalone MCP server — a separate process, not a Gateway dependency)
-  └── @tetherto/mdk-gateway   (workers/lib/plugin-loader + plugin-gateway, to load an app's routes as tools)
-  └── @tetherto/mdk-worker    (module-context, to isolate a plugin's own require()s)
+@tetherto/mdk-gateway         (HTTP router)
+  └── @tetherto/mdk-app-runtime  (forwarding client, plugin loader, authority)
+  └── @tetherto/mdk-client       (the remote authority's connection to the Kernel)
+  └── @tetherto/mdk-rbac
 
-@tetherto/mdk-worker          (Worker Runtime, hosts a plugin's devices behind one HRPC channel)
+@tetherto/mdk-mcp             (standalone MCP server, a separate process)
+  └── @tetherto/mdk-app-runtime  (plugin loader, module context, forwarding helpers, authority)
+  └── @tetherto/mdk-client
+  └── @tetherto/mdk-rbac
+
+@tetherto/mdk-app-runtime     (runs one app's handlers)
+  └── @tetherto/mdk-client
+  └── @tetherto/mdk-identity
+  └── @tetherto/mdk-rbac
+
+@tetherto/mdk-client          (HRPC client to the Kernel)
+  └── @tetherto/mdk-protocol
+  └── @tetherto/mdk-identity
+
+@tetherto/mdk-worker          (Worker Runtime and device kit)
+  └── @tetherto/mdk-protocol
+  └── @tetherto/mdk-stats
 ```
 
-The Gateway itself has no MCP capability or dependency of its own — `@tetherto/mdk-mcp` depends on it, not the other way
-around, so an app's routes can be read and converted into tools by the standalone MCP process (`mdk run mcp`)
-without the Gateway knowing MCP exists.
+`@tetherto/mdk-protocol`, `@tetherto/mdk-identity`, `@tetherto/mdk-rbac` and `@tetherto/mdk-stats` depend on no other MDK package.
+Neither the Gateway nor the MCP server depends on the other: both reach an app through `@tetherto/mdk-app-runtime`, so the
+standalone MCP process (`mdk run mcp`) converts an app's routes into tools without installing the Gateway.
 
-Workers are a separate dependency tree ([`backend/workers/`](../workers/README.md)). They import `@tetherto/mdk-worker` for the runtime and do not import
-from `core/` directly otherwise, except for the MDK Protocol constants shared through `@tetherto/mdk-kernel`.
+Workers are a separate dependency tree ([`backend/workers/`](../workers/README.md)). They import `@tetherto/mdk-worker` for the
+runtime and `@tetherto/mdk-worker/kit` for device classes, and do not import from `core/` directly otherwise.
 
 ## Shared conventions
 
@@ -59,7 +80,7 @@ All packages in `core/` follow these rules:
 ## Running tests
 
 > [!NOTE]
-> Needs npm 11 [(< 12)](../../docs/reference/environment.md#why-npm-stays-below-12); `npm install` from the repo root
+> Needs npm 11 [(< 12)](../../docs/reference/setup/environment.md#why-npm-stays-below-12); `npm install` from the repo root
 > installs every package.
 
 Each package has its own test suite. Run from the package root:

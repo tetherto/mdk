@@ -15,7 +15,7 @@ const installScaffoldMock = vi.hoisted(() =>
 vi.mock('../../src/lib/npm.js', () => ({
   installScaffold: installScaffoldMock,
   installDeps: () => ({ ok: false, message: 'install skipped in tests' }),
-  npmBin: () => 'npm',
+  npmCommand: (args: string[]) => ['npm', args],
   npmNeedsShell: () => false,
 }));
 
@@ -47,6 +47,24 @@ describe('createApp', () => {
     const result = createApp({ name: 'Bad Name', parentDir: makeTmpDir() });
     expect(result.ok).toBe(false);
     expect(result.message).toMatch(/Invalid app name/);
+  });
+
+  it('takes the manifest id from --id, and rejects one that is not reverse-DNS', () => {
+    const result = createApp({ name: 'ops', id: 'io.your-org.ops', parentDir: makeTmpDir() });
+    expect(parse(readFileSync(join(result.appPath!, 'mdk-app.yaml'), 'utf8')).id).toBe('io.your-org.ops');
+    expect(validateApp(result.appPath!).warnings.join('\n')).not.toContain('placeholder');
+
+    expect(createApp({ name: 'ops', id: 'Example Ops', parentDir: makeTmpDir() })).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/Invalid app id "Example Ops"/),
+    });
+  });
+
+  it('warns while the manifest keeps the com.example placeholder id', () => {
+    const result = createApp({ name: 'ops', parentDir: makeTmpDir() });
+    expect(validateApp(result.appPath!).warnings).toContain(
+      'mdk-app.yaml: "id" com.example.ops is the scaffold placeholder; set your own reverse-DNS id (mdk create app --id) before publishing',
+    );
   });
 
   it('scaffolds the bundled template and sets both manifests', () => {
@@ -90,7 +108,7 @@ describe('createApp', () => {
 
     const summarySrc = readFileSync(join(pluginPath, 'controllers', 'summary.js'), 'utf8');
     expect(summarySrc).toContain("require('../lib/client')");
-    expect(summarySrc).toMatch(/async function summary\s*\(\s*req\s*\)/);
+    expect(summarySrc).toMatch(/async function summary\s*\(\s*_?req\s*\)/);
     expect(summarySrc).not.toMatch(/\bservices\b/);
     expect(summarySrc).not.toMatch(/\{\s*mdkClient\s*\}\s*=\s*services/);
 

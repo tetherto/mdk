@@ -19,8 +19,9 @@ monorepo.
 9. Open a Pull Request.
 
 For a full verification before pushing, `npm run fullcheck` runs build,
-lint, typecheck, format, `check:agent-ready` on the devkit, and
-`test:coverage` in one go.
+lint, typecheck, format, `check:packaging`, `check:html-sinks`,
+`check:agent-ready` on the devkit, `check:api-surface`, and `test:coverage`
+in one go.
 
 ## Commit convention
 
@@ -81,7 +82,7 @@ npm run lint                             # oxlint
 npm run lint:fix
 npm run typecheck                        # tsc --noEmit
 npm run check                            # lint + format + typecheck
-npm run fullcheck                        # build + lint + typecheck + format + check:agent-ready + coverage
+npm run fullcheck                        # build + lint + typecheck + format + check:packaging + check:html-sinks + check:agent-ready + check:api-surface + test:coverage
 npm run check:agent-ready --workspace @tetherto/mdk-react-devkit  # devkit contract only
 
 # Clean
@@ -258,7 +259,7 @@ thresholds or any test fails.
 **Reports** — after `npm run test:coverage`, HTML reports land under
 `<package>/coverage/index.html` (e.g.
 `open packages/react-devkit/coverage/index.html`). The LCOV report is also
-emitted and CI uploads it as an artefact for the coverage dashboards.
+emitted and CI uploads it as an artifact for the coverage dashboards.
 
 **Workflow** — write tests alongside new code and aim for the thresholds on
 new code (CI refuses regressions). For a bug fix, add a failing test that

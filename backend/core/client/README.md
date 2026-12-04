@@ -16,11 +16,13 @@ command attempt in its [write-command log](../kernel/README.md#write-command-log
 ## When to use which client path
 
 Use [`createMdkClient`](#createmdkclientconfig-opts--auto-connecting-client) for an app or any other consumer
-talking to Kernel: device commands, status queries and telemetry pulls. Use
+talking to Kernel: device commands, status queries, and telemetry pulls. Use
 [`createRawMdkClient`](#createrawmdkclientopts--client) when you need explicit lifecycle control.
 
 Provision devices on a running Worker (`registerThing`, `updateThing`, `forgetThings`) through the Kernel's governed
-[write actions](#write-action-methods): `pushAction` with the Worker's `workerId` in `params[0]`. Read a device's history
+[write actions](#write-action-methods): `pushAction` with the Worker's `workerId` in `params[0]`. Only a Worker whose host
+injects a [`provisioning` service](../mdk-worker/README.md#store-services) serves these. A Worker on `WorkerRuntimeV2` has a
+fixed device list, so its devices are declared in `mdk.yaml`. Read a device's history
 (`logs`, `historical_logs`) with [`pullTelemetry`](#pulltelemetrydeviceid-querytype--promiseobject), which the Kernel routes to
 the Worker that owns the device and which answers for that device; read a Worker's own records (its thing list, a `stat-*`
 series) with [`pullWorkerQuery`](#pullworkerquery-workers-type-params---promise-workers-errors-), which the Kernel checks
@@ -32,7 +34,7 @@ on every device of the Worker.
 
 ## Prerequisites
 
-- Node.js >= 24. `@tetherto/mdk-client` ships as a Node.js package; no Python, Go, or other-language client exists yet
+- Node.js [>= 24](../../../docs/reference/setup/environment.md#nodejs-support). `@tetherto/mdk-client` ships as a Node.js package; no Python, Go, or other-language client exists yet
 
 ## Install
 
@@ -40,8 +42,8 @@ on every device of the Worker.
 npm install @tetherto/mdk-client
 ```
 
-Deep imports are closed: the package's `exports` map in [`package.json`](./package.json) lists every importable subpath, and
-anything outside it fails to resolve with `ERR_PACKAGE_PATH_NOT_EXPORTED`.
+Deep imports are closed: the package reference lists [every importable subpath](../../../docs/reference/setup/packages.md#export-subpaths) from the `exports` map in
+[`package.json`](./package.json), and anything outside it fails to resolve with `ERR_PACKAGE_PATH_NOT_EXPORTED`.
 
 ## Usage
 
@@ -101,8 +103,10 @@ throws, with the code as `err.code`: `ERR_KERNEL_TOKEN_REQUIRED` (no credential 
 retried) or `ERR_KERNEL_ACTION_FORBIDDEN` (no rule allows it). A refusal never comes back as a reply, so `res.workers || []`
 cannot mistake "may not" for "there are none".
 
-`client.withActor(accessToken)` returns the same Kernel actions acting for an operator: each request carries the operator's
-access token in `envelope.actor` beside the client's own, and the Kernel allows it only when `spec.rbac` allows both. It is
+`client.withActor(actorToken)` returns the same Kernel actions acting for an operator: each request carries `actorToken` in
+`envelope.actor` beside the client's own token, and the Kernel allows it only when `spec.rbac` allows both. `actorToken` must
+be the operator's token delegated to this client's service account (`delegateToken`, `auth.delegate`): the Kernel refuses
+the operator's own access token there, and one delegated to another service account. It is
 synchronous on both client forms, shares the connection, and has no `connect`, `close` or way to read the token back. An app
 runtime hands it to controllers as `req.mdk` (see [`@tetherto/mdk-app-runtime`](../app-runtime/README.md)), so app code
 rarely calls it directly.
@@ -174,8 +178,10 @@ brand segment of its RBAC name.
 
 ```js
 const { workers } = await client.listWorkers()
-// workers: [{ workerId, state, deviceIds, healthState, rpcKey, deviceFamily, brand }]
+// workers: [{ workerId, state, deviceIds, healthState, rpcKey, deviceFamily, brand, metadataSchema }]
 ```
+
+`metadataSchema` is the device metadata shape the Worker declared (its `mdk.yaml` `config.metadata`), or `null`.
 
 #### `waitForWorkers(opts?)` → `Promise<worker[]>`
 
@@ -199,6 +205,27 @@ Throws `ERR_MDK_WAIT_DEVICE_TIMEOUT` on timeout.
 | `workerId`   | Optional | `string` | `null`  | Restrict the match to this Worker |
 | `timeoutMs`  | Optional | `number` | `30000` | Overall timeout                   |
 | `intervalMs` | Optional | `number` | `1000`  | Poll interval                     |
+
+#### `queryDevices({ query?, fields?, limit? })` → `Promise<{ devices }>`
+
+Query the device metadata the Workers declared, which the Kernel keeps. `query` is a mingo filter and `fields`
+a mingo projection over `{ deviceId, workerId, metadata }`; `deviceId` is always kept. Devices come back in `deviceId`
+order, and only the ones this caller may `devices: read`; a caller with no `devices: read` rule at all is refused with
+`ERR_KERNEL_ACTION_FORBIDDEN`. An unsafe operator or a `limit` outside 1 to 10000 comes back as
+`{ error: 'ERR_QUERY_INVALID: …' }`, and a malformed payload as an [`ERR_PAYLOAD_*`](../protocol/README.md#errors) code. The [Kernel's device metadata](../kernel/README.md#device-metadata) section has the
+schema rules.
+
+```js
+const { devices } = await client.queryDevices({
+  query: { 'metadata.container': 'container-1' },
+  fields: { 'metadata.socket': 1 }
+})
+// devices: [{ deviceId: 'miner-1-1-1', metadata: { socket: 1 } }, ...]
+// a batch takes at most 1000 devices and refuses an empty list, so send the matches in slices
+for (let i = 0; i < devices.length; i += 1000) {
+  await client.sendCommandBatch(devices.slice(i, i + 1000).map((d) => d.deviceId), 'reboot')
+}
+```
 
 #### `getCapabilities(deviceId)` → `Promise<{ capabilities }>`
 
@@ -261,7 +288,7 @@ const series = await client.pullSnapshot({ workers: ['wm-rack-1'], metrics: ['ha
 | `metrics` | No       | `string[]` | Metric names to return; all when omitted |
 | `from`    | No       | `number`   | Start of a range (ms); switches each metric from `{ value }` to `{ points }` |
 | `to`      | No       | `number`   | End of the range (ms), default now |
-| `granularity` | No       | `string \| number` | One reading per step (`'5s'`, `'1m'`, `'1h'`, `'1d'` or ms), the stored reading nearest to each step |
+| `granularity` | No       | `string \| number` | One reading per step (`'5s'`, `'1m'`, `'1h'`, `'1d'`, or a whole number of ms, at least 1), the stored reading nearest to each step. A range over 100000 steps is refused with `ERR_GRANULARITY_TOO_FINE` |
 
 A point the Worker's retention rolled up carries `n`, the readings it stands for; raw points have no `n`. A Worker
 whose config sets `telemetryArchive: true` keeps the raw points it rolled up: `pullTelemetry(deviceId, { type: 'archive' })`
@@ -275,8 +302,9 @@ Run an op spec over the latest stored point of every device on the listed Worker
 Worker validates the spec against its own contract and computes a partial; Kernel merges the partials and tallies, so
 an `avg` is the fleet average, not an average of averages. `ops` is keyed by result name:
 `{ op, src?, group?, filter?: { src, eq }, srcs?, objOps?, nestedOps? }`, where `src` and `group` are
-`metrics.<declared name>`, `info.<label>` (the device's `info` block from `mdk.yaml` `config.devices[].info`, such as
-`info.container`) or `deviceId`. `deviceCount` is the number of devices whose stored
+`metrics.<declared name>`, `metadata.<field>` (a label the operator gives the device in `mdk.yaml`
+`config.devices[].metadata`, declared in the Worker's `config.metadata`, such as `metadata.container`) or `deviceId`; see
+the [Worker Runtime's device metadata](../mdk-worker/README.md#device-metadata). `deviceCount` is the number of devices whose stored
 point holds a reading; a Worker whose partial is missing or malformed is reported under `errors` as
 `ERR_AGGREGATE_PARTIAL_MISSING` or `ERR_AGGREGATE_PARTIAL_INVALID` and left out, as is one that could not answer
 ([fleet-read errors](#fleet-read-errors)), and when no Worker answered `ops` is `{}` rather than a tally of nothing. Both reads need `devices` `read` on every device of
@@ -387,6 +415,48 @@ const res = await client.getCommandStatus(commandId)
 // res.verification — { state: 'VERIFIED', telemetry: 'power_mode', expected: 'low', observed: 'low', at: 1792158359941 }
 ```
 
+#### `sendCommandBatch(deviceIds, command, params?)` → `Promise<object>`
+
+Send one command to each device in `deviceIds` (distinct, at most 1000) in one request. Kernel admits each device as its own
+`sendCommand`: each one is validated, logged in the write-command log, queued and verified separately, and one device's rejection does
+not stop the others. Authorization covers the whole list: the request is refused unless the caller may write every listed device.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `status` | `string` | `'QUEUED'` when every device was accepted, `'PARTIAL'` when some were, `'REJECTED'` when none were |
+| `queued` | `number` | Devices accepted |
+| `rejected` | `number` | Devices rejected |
+| `results` | `object[]` | One `{ deviceId, commandId, status, error? }` per device, in request order; `commandId` is `null` when rejected |
+
+```js
+const res = await client.sendCommandBatch(['wm-001', 'wm-002', 'wm-003'], 'setPowerMode', { mode: 'low' })
+// res.status  — 'PARTIAL'
+// res.queued  — 2
+// res.results — [{ deviceId: 'wm-001', commandId: 'a3f7...', status: 'QUEUED' }, ..., { deviceId: 'wm-003', commandId: null, status: 'REJECTED', error: 'ERR_DEVICE_NOT_FOUND' }]
+```
+
+#### `getCommandStatusBatch(commandIds)` → `Promise<object>`
+
+Read many commands' states in one request: [`getCommandStatus`](#getcommandstatuscommandid--promiseobject) for each id (distinct, 1 to
+1000), plus totals. An empty list is refused with `ERR_PAYLOAD_COMMAND_IDS_REQUIRED` rather than answered as settled.
+An unknown or expired id answers `{ status: 'REJECTED', error: 'ERR_COMMAND_NOT_FOUND' }` in its place.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `commands` | `object[]` | One `getCommandStatus` result per id, in request order |
+| `counts` | `object` | How many commands are in each status, for example `{ SUCCESS: 2, FAILED: 1 }` |
+| `verification` | `object` | How many commands are in each `verification.state`, for example `{ VERIFIED: 2, PENDING: 1 }` |
+| `settled` | `boolean` | `true` once no command can change status; verification can still be `PENDING` |
+
+```js
+const { results } = await client.sendCommandBatch(deviceIds, 'setPowerMode', { mode: 'low' })
+const ids = results.filter((r) => r.commandId).map((r) => r.commandId)
+const res = await client.getCommandStatusBatch(ids)
+// res.settled      — true
+// res.counts       — { SUCCESS: 3 }
+// res.verification — { VERIFIED: 3 }
+```
+
 #### `getCommandLog({ start?, end?, limit? })` → `Promise<{ entries }>`
 
 Read the Kernel's [write-command log](../kernel/README.md#write-command-log), newest first: every `command.request` attempt with
@@ -433,6 +503,7 @@ These call the Kernel's [token issuer](../identity/README.md). Each sign-in reso
 | `serviceAccountToken(assertion, { bind })` | `auth.token`  | Service-account sign-in; tokens bind to this client's key unless `bind: false`  |
 | `logout(refreshToken)`     | `auth.logout`  | Ends the session: `{ revoked }`                     |
 | `getJwks()`                | `auth.jwks`    | The issuer's public keys for verifying access tokens: `{ keys }` |
+| `delegateToken(token, to)` | `auth.delegate` | Trade an operator's access token for a short-lived one only the service account `to` (`app:<name>`) may present, as the actor (see `withActor`): `{ tokenType, accessToken, expiresIn }` |
 
 ### Identity administration methods
 
@@ -451,10 +522,12 @@ The list calls need `identities: read`; every other call here needs `identities:
 ### Write-action methods
 
 The write-action methods wrap the `action.*` protocol envelope set and call through to the Kernel's `ActionManager`. They bypass the Gateway auth
-layer — the caller is responsible for its own access control.
+layer, so the caller is responsible for its own access control. A Kernel error, such as `ERR_ACTION_ID_NOT_FOUND` from
+`getAction` on an unknown `id`, resolves as `{ error }`; only the `ERR_KERNEL_*` authorization refusals throw.
 
 > [!NOTE]
-> [React hook equivalents are available](../../../docs/concepts/control-plane.md#developer-surfaces).
+> MDK ships no React hooks for actions: a UI calls the HTTP routes an app exposes for them, as
+> [developer surfaces](../../../docs/concepts/control-plane.md#developer-surfaces) describes.
 
 #### `pushAction(opts)` → `Promise<object>`
 
@@ -480,7 +553,9 @@ Query staged actions with MongoDB-style filter expressions. `opts`: `{ queries, 
 #### `voteAction(opts)` → `Promise<1>`
 
 Cast an approve or reject vote on a staged action. `opts`: `{ id, voter, approve }`. Kernel checks the voter's `devices: write` rule on
-every device of the stored action before recording the vote.
+every device of the stored action before recording the vote. Resolves `1` once the vote is recorded, or `{ error }`:
+`ERR_ACTION_ID_NOT_FOUND` when no action with that `id` is still open for votes (it never existed, or is already approved
+or denied), and `ERR_VOTER_EXISTS` when this voter has already voted on it.
 
 #### `cancelActionsBatch(opts)` → `Promise<object[]>`
 
@@ -490,14 +565,15 @@ Cancel one or more staged actions by ids. `opts`: `{ ids, voter }`.
 
 These are the codes the client raises itself. A code in a reply's `error` or `errors`, or a Kernel refusal the client throws
 (such as `ERR_KERNEL_ACTION_FORBIDDEN`), comes from the [Kernel](../kernel/README.md#errors) or the
-[Worker Runtime](../mdk-worker/README.md#errors).
+[Worker Runtime](../mdk-worker/README.md#errors). A refused envelope, payload, or command parameter (`ERR_ENVELOPE_*`,
+`ERR_PAYLOAD_*`, `ERR_PARAM_*`) comes from [`@tetherto/mdk-protocol`](../protocol/README.md).
 
 | Code                         | Fires when                          | Fix                          |
 | ---------------------------- | ----------------------------------- | ---------------------------- |
 | `ERR_MDK_CLIENT_UNAVAILABLE` | `createMdkClient`'s `config.kernelKey` is missing, connecting failed, or a request could not reach the Kernel | Supply `config.kernelKey` (or `opts.transport`), or check Kernel connectivity |
 | `ERR_MDK_CLIENT_TRANSPORT_REQUIRED` | `createRawMdkClient` called with neither `opts.hrpc` nor `opts.transport` | Pass one of them |
 | `ERR_MDK_CLIENT_HRPC_KEY_REQUIRED` | `createRawMdkClient({ hrpc: {...} })` called without `hrpc.key` | Pass the Kernel's public key as `hrpc.key` |
-| `ERR_MDK_CLIENT_ACTOR_REQUIRED` | `withActor()` is called without an access token string | Pass the operator's access token |
+| `ERR_MDK_CLIENT_ACTOR_REQUIRED` | `withActor()` is called without a token string | Pass the operator's token delegated to this client's service account |
 | `ERR_MDK_CLIENT_NO_SUCH_METHOD` | A `createMdkClient` call names a property that isn't an own method of the raw client (inherited members such as `constructor` or `toString` included) | Check the method name |
 | `ERR_HRPC_NOT_CONNECTED` | A `createRawMdkClient` client's request-issuing method (not e.g. `close()`) is called before `connect()` has run, or after `close()` | Call `connect()` first |
 | `ERR_MDK_REQUEST_TIMEOUT` | A request got no reply within its timeout (default `30000` ms, `opts.timeout` / `hrpc.timeout`, or a per-call `{ timeout }`) | Check the peer's reachability, or raise the timeout for slow calls |

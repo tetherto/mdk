@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { mdkDir } from './runtime.js';
 import type { StackSpec } from './spec.js';
@@ -81,9 +82,23 @@ function write(file: string, name: string): Credential {
   const { publicKey, privateKeyPem } = mdkIdentity().generateCredential();
   const createdAt = new Date().toISOString();
   const body: CredentialFile = { name, publicKey, privateKeyPem, createdAt };
-  // Written fresh (no `wx`): rotation replaces the file in place.
-  writeFileSync(file, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600 });
-  chmodSync(file, 0o600);
+  // Rotation replaces the file. The new private key goes into a fresh file
+  // created exclusively with mode 0600 and is renamed over the old one, so it is
+  // never readable through an existing file's wider mode, not even until a
+  // chmod, and a symlink at the path is replaced rather than written through.
+  const tmp = `${file}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+  try {
+    writeFileSync(tmp, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, file);
+  } catch (error) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // nothing left to clean up
+    }
+    throw error;
+  }
   return { name, kind: name.startsWith('app:') ? 'app' : 'agent', publicKey, createdAt, file };
 }
 

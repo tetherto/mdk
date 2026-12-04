@@ -13,27 +13,27 @@
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
-    width: 2.8125rem; /* 45px */
-    height: 2.8125rem;
+    width: 2.5rem; /* 40px */
+    height: 2.5rem;
     padding: 0.5rem;
-    background: color-mix(in srgb, var(--mdk-color-primary, #f7931a) 20%, transparent);
+    background: color-mix(in srgb, var(--mdk-color-primary) 20%, transparent);
     border: none;
-    color: var(--mdk-color-text-primary, #f5f5f0);
+    color: var(--mdk-color-text-primary);
     cursor: pointer;
     clip-path: polygon(
-      11px 0,
+      10px 0,
       100% 0,
-      100% calc(100% - 11px),
-      calc(100% - 11px) 100%,
+      100% calc(100% - 10px),
+      calc(100% - 10px) 100%,
       0 100%,
-      0 11px
+      0 10px
     );
     transition: color 120ms ease, background 120ms ease;
 
     &:hover,
     &:focus-visible {
-      color: var(--mdk-color-text-primary, #f5f5f0);
-      background: color-mix(in srgb, var(--mdk-color-primary, #f7931a) 32%, transparent);
+      color: var(--mdk-color-text-primary);
+      background: color-mix(in srgb, var(--mdk-color-primary) 32%, transparent);
       outline: none;
     }
 
@@ -51,8 +51,8 @@
         height: 0;
         z-index: 1;
         border-style: solid;
-        border-width: 0 0 8px 8px;
-        border-color: transparent transparent rgb(23, 19, 15) transparent;
+        border-width: 0 0 10px 10px;
+        border-color: transparent transparent var(--mdk-color-background-dark) transparent;
       }
     }
   }
@@ -62,7 +62,7 @@
     position: relative;
     display: inline-flex;
     align-items: center;
-    background-color: color-mix(in srgb, var(--mdk-color-primary, #f7931a) 20%, transparent);
+    background-color: color-mix(in srgb, var(--mdk-color-primary) 20%, transparent);
     transition: background-color 120ms ease;
 
     /* Top-left cut. */
@@ -75,12 +75,12 @@
       height: 0;
       z-index: 1;
       border-style: solid;
-      border-width: 8px 8px 0 0;
-      border-color: rgb(23, 19, 15) transparent transparent transparent;
+      border-width: 10px 10px 0 0;
+      border-color: var(--mdk-color-background-dark) transparent transparent transparent;
     }
 
     &:hover {
-      background-color: color-mix(in srgb, var(--mdk-color-primary, #f7931a) 32%, transparent);
+      background-color: color-mix(in srgb, var(--mdk-color-primary) 32%, transparent);
     }
   }
 
@@ -88,9 +88,9 @@
     /* Transparent icon tile — background and cut live on the group.
      * Extra left padding reserves space for the severity badge column. */
     width: auto;
-    min-width: 2.8125rem;
+    min-width: 2.5rem;
     max-width: max-content;
-    height: 2.8125rem;
+    height: 2.5rem;
     padding: 0.5rem 0rem 0.5rem 1.75rem;
     background: transparent;
     clip-path: none;
@@ -103,8 +103,8 @@
     }
 
     .mdk-header-action-button__icon {
-      height: 45px;
-      width: 45px;
+      height: 40px;
+      width: 40px;
     }
 
     /* Severity numbers — absolutely positioned to the left of the icon tile. */
@@ -117,15 +117,16 @@
       display: flex;
       flex-direction: column;
       align-items: flex-start;
-      gap: 0.05rem;
+      /* Three 10px rows and 1px gaps (32px) leave 4px above and below in the
+       * 40px tile, clear of the corner cuts. */
+      gap: 1px;
       font-family: var(--font-mono);
       font-size: 0.5625rem;
       font-weight: 800;
-      line-height: 1;
       font-variant-numeric: tabular-nums;
       letter-spacing: 0.025em;
       pointer-events: none;
-      line-height: 14px;
+      line-height: 10px;
 
       &-row {
         background: transparent;
@@ -163,17 +164,85 @@
   .mdk-profile-menu {
     /* Full BTC orange fill — the "active" action tile. */
     &__trigger {
-      width: 2.8125rem;
+      width: 2.5rem;
       min-width: 0;
-      height: 2.8125rem;
-      background: var(--mdk-color-primary, #f7931a);
-      color: #11100f;
+      height: 2.5rem;
+      background: var(--mdk-color-primary);
+      color: var(--mdk-color-dark-black);
 
       &:hover,
       &:focus-visible {
-        background: var(--mdk-color-primary, #f7931a);
-        color: #11100f;
+        background: var(--mdk-color-primary);
+        color: var(--mdk-color-dark-black);
       }
+    }
+
+    /* The dropdown panel, as the design's Account Menu: 280px on the warm
+     * near-black, a white 20% border, a white 10% line between rows. */
+    &__content.mdk-dropdown-menu__content {
+      width: 280px;
+      max-width: calc(100vw - 16px);
+      padding: 0;
+      background-color: var(--mdk-profile-menu-bg, #171307);
+      border: 1px solid var(--mdk-color-white-2);
+    }
+
+    &__content .mdk-dropdown-menu__label,
+    &__content .mdk-dropdown-menu__item:not(:last-child),
+    &__content .mdk-dropdown-menu__separator {
+      border-bottom-color: var(--mdk-color-white-transparent);
+    }
+
+    &__content .mdk-dropdown-menu__separator {
+      margin: 0;
+    }
+
+    /* First row: who is signed in. Not a menu item. */
+    &__identity.mdk-dropdown-menu__label {
+      display: flex;
+      align-items: center;
+      gap: 0.625rem;
+      padding: 0.75rem 0.875rem;
+      font-size: 0.875rem;
+      font-weight: 400;
+      line-height: normal;
+      letter-spacing: 0;
+    }
+
+    &__identity-icon {
+      flex: 0 0 auto;
+      display: inline-grid;
+      place-items: center;
+      width: 1rem;
+      height: 1rem;
+      color: var(--mdk-profile-menu-muted-color, rgb(255 255 255 / 50%));
+
+      svg {
+        width: 1rem;
+        height: 1rem;
+      }
+    }
+
+    &__identity-lines {
+      display: flex;
+      flex-direction: column;
+      gap: 0.125rem;
+      min-width: 0;
+    }
+
+    &__identity-primary {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 0.875rem;
+      font-weight: 500;
+      color: var(--mdk-profile-menu-strong-color, rgb(255 255 255 / 90%));
+    }
+
+    &__identity-name,
+    &__identity-role {
+      font-size: 0.75rem;
+      color: var(--mdk-profile-menu-muted-color, rgb(255 255 255 / 50%));
     }
 
     &__user {
@@ -181,31 +250,58 @@
       flex-direction: column;
       gap: 0.125rem;
       padding: 0.5rem 0.625rem 0.625rem;
-      color: var(--mdk-color-text-primary, #f5f5f0);
+      color: var(--mdk-color-text-primary);
 
       &-email { font-weight: 700; }
 
       &-role {
         font-size: 0.8125rem;
-        color: rgba(255, 255, 255, 0.5);
+        color: var(--mdk-color-text-disabled);
       }
     }
 
-    &__item {
+    &__item.mdk-dropdown-menu__item {
       display: flex;
-      align-items: flex-start;
+      align-items: center;
       gap: 0.625rem;
+      min-height: 2.25rem;
+      padding: 0.625rem 0.875rem;
+      font-size: 0.875rem;
+      line-height: normal;
+      letter-spacing: 0;
+      color: var(--mdk-profile-menu-item-color, rgb(255 255 255 / 70%));
 
-      &--two-line { align-items: flex-start; }
-      &--danger   { color: var(--mdk-color-danger, #ff5a5a); }
+      &[data-highlighted],
+      &:hover {
+        background-color: var(--mdk-color-primary-10);
+      }
     }
+
+    /* A single-line action (e.g. Sign Out) is a fixed 36px row. */
+    &__item.mdk-dropdown-menu__item:not(.mdk-profile-menu__item--two-line) {
+      padding-block: 0;
+    }
+
+    &__item.mdk-profile-menu__item--danger { color: var(--mdk-color-danger); }
 
     &__item-icon {
       flex: 0 0 auto;
       display: inline-grid;
       place-items: center;
-      width: 1.25rem;
+      width: 1rem;
+      height: 1rem;
       color: currentColor;
+
+      svg {
+        width: 1rem;
+        height: 1rem;
+      }
+    }
+
+    /* With an overline the row reads like the identity row: a muted icon and
+     * caption, and the value in the emphasised colour. */
+    &__item--with-overline .mdk-profile-menu__item-icon {
+      color: var(--mdk-profile-menu-muted-color, rgb(255 255 255 / 50%));
     }
 
     &__item-body {
@@ -215,14 +311,52 @@
       min-width: 0;
     }
 
+    &__item-overline {
+      font-size: 0.75rem;
+      color: var(--mdk-profile-menu-muted-color, rgb(255 255 255 / 50%));
+    }
+
     &__item-label {
-      font-weight: 500;
+      font-weight: 400;
       color: currentColor;
     }
 
+    &__item--with-overline .mdk-profile-menu__item-label {
+      color: var(--mdk-profile-menu-strong-color, rgb(255 255 255 / 90%));
+    }
+
     &__item-description {
-      font-size: 0.8125rem;
-      color: rgba(255, 255, 255, 0.5);
+      font-size: 0.75rem;
+      color: var(--mdk-profile-menu-muted-color, rgb(255 255 255 / 50%));
+    }
+
+    /* Last line, e.g. the app version: quieter than the items. */
+    &__footer {
+      display: flex;
+      align-items: center;
+      padding: 0.5rem 0.875rem;
+      font-size: 0.6875rem;
+      line-height: normal;
+      color: var(--mdk-profile-menu-footer-color, rgb(255 255 255 / 40%));
+
+      /* With details it is a menu item for keyboard reach, but keeps the
+       * footer's quiet look; only the highlight shows where focus is. */
+      &.mdk-profile-menu__footer--with-details {
+        min-height: 0;
+        padding: 0.5rem 0.875rem;
+        font-size: 0.6875rem;
+        line-height: normal;
+        letter-spacing: 0;
+        color: var(--mdk-profile-menu-footer-color, rgb(255 255 255 / 40%));
+        cursor: help;
+      }
     }
   }
+}
+
+/* The tooltip's default 250px cap would cut a full commit SHA. Unlayered and
+ * qualified by the tooltip's own class, because the tooltip's styles are
+ * unlayered and a rule in `@layer mdk` could not override them. */
+.mdk-tooltip__content.mdk-profile-menu__footer-tooltip {
+  max-width: none;
 }

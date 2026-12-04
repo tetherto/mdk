@@ -12,7 +12,7 @@ composable parts for full control, or `SimplePopover` for the common case.
 | `trigger` | Required | `React.ReactNode` | - | Element that triggers the popover |
 | `align` | Optional | `"center" \| "start" \| "end"` | `"center"` | Alignment of the popover |
 | `className` | Optional | `string` | - | Additional class for content |
-| `onOpenChange` | Optional | `((open: boolean) => void)` | - | Callback when open state changes |
+| `onOpenChange` | Optional | `(open: boolean) => void` | - | Callback when open state changes |
 | `open` | Optional | `boolean` | - | Controlled open state |
 | `showArrow` | Optional | `boolean` | `false` | Whether to show the arrow |
 | `showClose` | Optional | `boolean` | `false` | Whether to show a close button |

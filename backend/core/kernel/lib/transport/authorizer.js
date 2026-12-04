@@ -11,16 +11,19 @@ const { identityFromClaims } = require('@tetherto/mdk-identity')
  *   1. Sign-in actions (auth.*) pass: the issuer authenticates them itself.
  *   2. Every other action needs an access token in `envelope.auth`, issued by
  *      this Kernel and, when bound, bound to the caller's transport key.
- *   3. With `envelope.actor`, the operator's access token (an app acting for the
- *      user its Gateway route authenticated) must be a current user token from
- *      this issuer, bound to no transport key.
+ *   3. With `envelope.actor` (an app acting for the user its Gateway route
+ *      authenticated), the operator's token must be a current, delegated user
+ *      token from this issuer (auth.delegate), handed to the very service
+ *      account that sent `envelope.auth`. The operator's own access token is
+ *      refused there: it is never meant to reach an app.
  *   4. The token's identity, and the operator's, is evaluated against the
  *      spec.rbac in force; both must be allowed. Each is evaluated as the
  *      action's resource and verb (KERNEL_ACTIONS) for each instance it touches:
  *      a device as family/brand/worker/device, a worker as family/brand/worker.
  *      A command scoped to a worker or rack, or a telemetry read listing
- *      workers, is checked for every device each worker owns; a command
- *      referenced by id is checked against its target.
+ *      workers, is checked for every device each worker owns; a command sent
+ *      to a list of devices is checked for each, and allowed only when all
+ *      are; a command referenced by id (or a list of them) against its target.
  *
  * Anything that cannot be resolved (an unknown device, a worker not ready yet)
  * is evaluated without an instance name, so a rule scoped by resourceNames
@@ -71,22 +74,41 @@ class KernelAuthorizer extends EventEmitter {
     return names.length ? names : [undefined]
   }
 
+  /** The devices a command targets, by name; [undefined] when it is unknown. */
+  async _commandDevices (commandId) {
+    const state = this.stateMachine && commandId ? await this.stateMachine.getState(commandId) : null
+    if (!state) return [undefined]
+    return state.scope === 'worker' || state.scope === 'rack' ? this._workerDevices(state.workerId) : [this._deviceName(state.deviceId)]
+  }
+
   async _names (spec, envelope) {
     const p = envelope.payload || {}
     switch (spec.name) {
       case 'device':
         if (envelope.action === 'command.request' && (p.scope === 'worker' || p.scope === 'rack')) return this._workerDevices(p.workerId)
+        if (envelope.action === 'command.request-batch') return p.deviceIds.map((deviceId) => this._deviceName(deviceId))
         if (envelope.action === 'telemetry.pull' && !envelope.deviceId && Array.isArray(p.query && p.query.workers)) {
-          return p.query.workers.flatMap((workerId) => this._workerDevices(workerId))
+          // The protocol caps the list and refuses a repeat in it
+          // (ERR_PAYLOAD_WORKER_ID_DUPLICATE); de-duplicate here too, so a repeated
+          // Worker never multiplies the policy checks below.
+          return [...new Set([...new Set(p.query.workers)].flatMap((workerId) => this._workerDevices(workerId)))]
         }
         return [this._deviceName(envelope.deviceId)]
       case 'command': {
-        const state = this.stateMachine && p.commandId ? await this.stateMachine.getState(p.commandId) : null
-        if (!state) return [undefined]
-        return state.scope === 'worker' || state.scope === 'rack' ? this._workerDevices(state.workerId) : [this._deviceName(state.deviceId)]
+        if (envelope.action === 'command.status-batch') {
+          const names = []
+          for (const commandId of p.commandIds) names.push(...await this._commandDevices(commandId))
+          return names.length ? names : [undefined]
+        }
+        return this._commandDevices(p.commandId)
       }
       case 'worker':
         return [this._workerName(p.workerId)]
+      case 'each':
+        // No instance up front: _refusal only asks for some rule that covers
+        // the resource, and the route checks each device it would answer with
+        // (canReadDevice), leaving out the ones it may not read.
+        return []
       default:
         return [undefined]
     }
@@ -110,7 +132,14 @@ class KernelAuthorizer extends EventEmitter {
   }
 
   // The first instance `identity` may not act on, as a refusal; null when it may act on all.
+  // An `each` action names no instance: it needs a rule for the resource and verb, scoped or not.
   _refusal (policy, identity, spec, names) {
+    if (spec.name === 'each') {
+      const request = { resource: spec.resource, verb: spec.verb }
+      if (policy.allowsSome(identity, request)) return null
+      const d = policy.evaluate(identity, request)
+      return { reason: d.reason, policyVersion: d.policyVersion, resource: spec.resource, target: spec.resource }
+    }
     for (const resourceName of names) {
       const request = { resource: spec.resource, verb: spec.verb, ...(resourceName ? { resourceName } : {}) }
       const d = policy.evaluate(identity, request)
@@ -127,12 +156,15 @@ class KernelAuthorizer extends EventEmitter {
     return null
   }
 
-  // The operator a caller acts for: a user's access token from this issuer,
-  // current, and bound to no transport key (a service account's token, or one
-  // bound to another caller, never stands in for an operator).
-  _actor (token) {
-    const claims = this.identity.verify(token)
-    if (claims.kind !== 'user' || claims.cnf) throw Object.assign(new Error('not a user token'), { code: 'ERR_IDENTITY_TOKEN_CLAIMS' })
+  // The operator a caller acts for: a user token from this issuer, current,
+  // delegated (auth.delegate) to exactly the caller's identity, and bound to no
+  // transport key. The operator's own access token, a service account's, or one
+  // delegated to another app never stands in for an operator.
+  _actor (token, identity) {
+    const claims = this.identity.verify(token, { presenter: identity.sub })
+    if (claims.kind !== 'user' || claims.cnf || claims.azp !== identity.sub) {
+      throw Object.assign(new Error('not a user token delegated to this caller'), { code: 'ERR_IDENTITY_TOKEN_CLAIMS' })
+    }
     return identityFromClaims(claims)
   }
 
@@ -162,7 +194,7 @@ class KernelAuthorizer extends EventEmitter {
     let actor = null
     if (envelope.actor) {
       try {
-        actor = this._actor(envelope.actor)
+        actor = this._actor(envelope.actor, identity)
       } catch (err) {
         return this._decide(identity, envelope, { allowed: false, reason: 'bad-actor', error: `ERR_KERNEL_ACTOR_INVALID: ${err.code || err.message}` })
       }
@@ -195,6 +227,14 @@ class KernelAuthorizer extends EventEmitter {
   canWriteDevice (identity, deviceId, actor) {
     const resourceName = this._deviceName(deviceId)
     const request = { resource: 'devices', verb: 'write', ...(resourceName ? { resourceName } : {}) }
+    const policy = this.rbac.current()
+    return policy.allows(identity, request) && (!actor || policy.allows(actor, request))
+  }
+
+  /** Whether `identity` (and the operator it acts for, if any) may read the device. */
+  canReadDevice (identity, deviceId, actor) {
+    const resourceName = this._deviceName(deviceId)
+    const request = { resource: 'devices', verb: 'read', ...(resourceName ? { resourceName } : {}) }
     const policy = this.rbac.current()
     return policy.allows(identity, request) && (!actor || policy.allows(actor, request))
   }

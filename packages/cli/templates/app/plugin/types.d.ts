@@ -13,6 +13,10 @@ export type AppRequest = {
   query: Record<string, string | string[] | undefined>
   body?: unknown
   headers: Record<string, string | string[] | undefined>
+  /** The identity the Gateway verified; `{}` on a route with no auth. */
+  _info: { kind?: string; sub?: string; email?: string; groups?: string[] }
+  /** The Kernel client for this request: the app's client, acting for the signed-in user when there is one. */
+  mdk: typeof import('./lib/client')
 }
 
 /** What `GET /api/<name>/summary` returns (`controllers/summary.js`). */

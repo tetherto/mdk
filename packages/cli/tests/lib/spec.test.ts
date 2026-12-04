@@ -21,8 +21,23 @@ import {
   isLocalPackagePath,
   loadStackSpec,
   shortName,
+  stackFilePath,
+  stackStateDir,
+  useStackFile,
 } from '../../src/lib/spec.js';
 import { cleanupTmpDirs, makeTmpDir } from '../helpers.js';
+
+describe('useStackFile', () => {
+  afterEach(() => useStackFile(undefined));
+
+  it('keeps mdk.yaml state in .mdk, and gives any other spec its own .mdk/stacks/<name>', () => {
+    expect([stackFilePath('/p'), stackStateDir('/p')]).toEqual(['/p/mdk.yaml', '/p/.mdk']);
+    useStackFile('/p/mdk.yaml');
+    expect(stackStateDir('/p')).toBe('/p/.mdk');
+    useStackFile('/p/dev/mock-site.yaml');
+    expect([stackFilePath('/p'), stackStateDir('/p')]).toEqual(['/p/dev/mock-site.yaml', '/p/.mdk/stacks/mock-site']);
+  });
+});
 
 afterEach(() => cleanupTmpDirs());
 
@@ -253,12 +268,12 @@ describe('loadStackSpec — spec.network.dht', () => {
 
   it('is absent unless set, and leaves host unset unless given', () => {
     expect(load([]).spec).not.toHaveProperty('network');
-    expect(load(['  network:', '    dht: {}']).spec.network).toEqual({ dht: { port: 49737 } });
+    expect(load(['  network:', '    dht: {}']).spec.network).toEqual({ dht: { port: 31737 } });
     expect(load(['  network:', '    dht:', '      host: 10.0.0.7', '      bootstrap: [10.0.0.5:49737]']).spec.network).toEqual({
-      dht: { host: '10.0.0.7', port: 49737, bootstrap: ['10.0.0.5:49737'] },
+      dht: { host: '10.0.0.7', port: 31737, bootstrap: ['10.0.0.5:49737'] },
     });
     expect(load(['  network:', '    dht:', '      bootstrap: [10.0.0.5:49737]']).spec.network).toEqual({
-      dht: { port: 49737, bootstrap: ['10.0.0.5:49737'] },
+      dht: { port: 31737, bootstrap: ['10.0.0.5:49737'] },
     });
   });
 
@@ -287,7 +302,7 @@ describe('loadStackSpec', () => {
     expect(() => loadStackSpec(dir)).toThrow(/No mdk\.yaml found/);
   });
 
-  it('resolves ${VAR} in a worker env from the process environment, and ignores non-string values', () => {
+  it('resolves ${VAR} in a worker env from the process environment, ignores non-string values, and refuses an unset one', () => {
     process.env.MDK_TEST_TOKEN = 's3cret';
     delete process.env.MDK_TEST_UNSET;
     try {
@@ -305,18 +320,18 @@ describe('loadStackSpec', () => {
           '      package: ./workers/a',
           '      env:',
           '        TOKEN: ${MDK_TEST_TOKEN}',
-          '        MISSING: ${MDK_TEST_UNSET}',
           '        PLAIN: literal',
           '        COUNT: 5',
         ].join('\n'),
       );
-      // The secret stays out of mdk.yaml; an unset variable is left as written so the
-      // problem is visible in the worker, not silently blank.
-      expect(loadStackSpec(dir).spec.workers[0]?.env).toEqual({
-        TOKEN: 's3cret',
-        MISSING: '${MDK_TEST_UNSET}',
-        PLAIN: 'literal',
-      });
+      expect(loadStackSpec(dir).spec.workers[0]?.env).toEqual({ TOKEN: 's3cret', PLAIN: 'literal' });
+
+      writeSpec(
+        dir,
+        ['kind: Stack', 'apiVersion: mdk/v1', 'spec:', '  gateway:', '    port: 3847', '  workers:', '    - name: a',
+          '      package: ./workers/a', '      env:', '        MISSING: ${MDK_TEST_UNSET}'].join('\n'),
+      );
+      expect(() => loadStackSpec(dir)).toThrow(/`spec\.workers\[0\]\.env\.MISSING` references \$\{MDK_TEST_UNSET\}, which is not set/);
     } finally {
       delete process.env.MDK_TEST_TOKEN;
     }
@@ -651,7 +666,7 @@ describe('loadStackSpec security', () => {
     }
   });
 
-  it('resolves ${VAR} in gateway and app config from the environment, then the project .env', () => {
+  it('resolves ${VAR} in gateway and app config from the environment, then the project .env, and refuses an unset one', () => {
     const dir = makeTmpDir();
     writeFileSync(join(dir, '.env'), "MDK_AUTH_SECRET='from-file'\nMDK_SHADOWED=file\n", 'utf8');
     vi.stubEnv('MDK_SHADOWED', 'process');
@@ -659,13 +674,85 @@ describe('loadStackSpec security', () => {
       dir,
       'apiVersion: mdk/v1\nkind: Stack\nspec:\n  gateway:\n    port: 3847\n' +
         '    config: { common: "${MDK_SHADOWED}" }\n' +
-        '  apps:\n    - name: p\n      package: p\n      config: { google: { secret: "${MDK_AUTH_SECRET}", list: ["${MDK_UNSET_X}"] } }\n',
+        '  apps:\n    - name: p\n      package: p\n      config: { google: { secret: "${MDK_AUTH_SECRET}", list: ["${MDK_SHADOWED}"] } }\n',
     );
     const spec = loadStackSpec(dir);
     expect(spec.spec.gateway.config).toEqual({ common: 'process' });
     expect(spec.spec.apps[0].config).toEqual({
-      google: { secret: 'from-file', list: ['${MDK_UNSET_X}'] },
+      google: { secret: 'from-file', list: ['process'] },
     });
+
+    // An unset variable would reach the plugin as its client secret: refused, in either block.
+    vi.stubEnv('MDK_UNSET_X', undefined);
+    writeSpec(
+      dir,
+      'apiVersion: mdk/v1\nkind: Stack\nspec:\n  gateway:\n    port: 3847\n' +
+        '  apps:\n    - name: p\n      package: p\n      config: { google: { list: ["ok", "${MDK_UNSET_X}"] } }\n',
+    );
+    expect(() => loadStackSpec(dir)).toThrow(/`spec\.apps\[0\]\.config\.google\.list\[1\]` references \$\{MDK_UNSET_X\}/);
+    writeSpec(dir, 'apiVersion: mdk/v1\nkind: Stack\nspec:\n  gateway:\n    port: 3847\n    config: { s: "${MDK_UNSET_X}" }\n');
+    expect(() => loadStackSpec(dir)).toThrow(/`spec\.gateway\.config\.s` references \$\{MDK_UNSET_X\}/);
+    vi.unstubAllEnvs();
+  });
+
+  it('resolves ${VAR} in worker config, so a device password can come from the project .env', () => {
+    const dir = makeTmpDir();
+    writeFileSync(join(dir, '.env'), 'MDK_TEST_MINER_PW=s3cret\n', 'utf8');
+    writeSpec(
+      dir,
+      `${base}  workers:\n    - name: av\n      package: ./w\n      config:\n        devices:\n` +
+        '          - { id: m1, address: 10.0.0.1, password: "${MDK_TEST_MINER_PW}" }\n',
+    );
+    expect(loadStackSpec(dir).spec.workers[0]?.config).toEqual({
+      devices: [{ id: 'm1', address: '10.0.0.1', password: 's3cret' }],
+    });
+  });
+
+  it('keeps a supplied worker config value that itself contains ${...}', () => {
+    const dir = makeTmpDir();
+    writeFileSync(join(dir, '.env'), "MDK_TEST_MINER_PW='ab${word}#cd'\n", 'utf8');
+    vi.stubEnv('MDK_TEST_MINER_PW_ENV', 'x${other}y');
+    writeSpec(
+      dir,
+      `${base}  workers:\n    - name: av\n      package: ./w\n      config:\n        devices:\n` +
+        '          - { id: m1, password: "${MDK_TEST_MINER_PW}", token: "${MDK_TEST_MINER_PW_ENV}" }\n',
+    );
+    expect(loadStackSpec(dir).spec.workers[0]?.config).toEqual({
+      devices: [{ id: 'm1', password: 'ab${word}#cd', token: 'x${other}y' }],
+    });
+    vi.unstubAllEnvs();
+  });
+
+  it('reads $${VAR} as the literal ${VAR}, in worker config and the other resolved blocks', () => {
+    const dir = makeTmpDir();
+    vi.stubEnv('MDK_TEST_ESCAPED', undefined);
+    writeFileSync(join(dir, '.env'), 'MDK_TEST_SET=v\n', 'utf8');
+    writeSpec(
+      dir,
+      'apiVersion: mdk/v1\nkind: Stack\nspec:\n  gateway:\n    port: 3847\n' +
+        '    config: { tpl: "$${MDK_TEST_SET}" }\n' +
+        '  workers:\n    - name: av\n      package: ./w\n' +
+        '      env: { T: "$${MDK_TEST_SET}" }\n' +
+        '      config: { pattern: "rack-$${MDK_TEST_ESCAPED}-${MDK_TEST_SET}" }\n',
+    );
+    const spec = loadStackSpec(dir);
+    expect(spec.spec.workers[0]?.config).toEqual({ pattern: 'rack-${MDK_TEST_ESCAPED}-v' });
+    expect(spec.spec.workers[0]?.env).toEqual({ T: '${MDK_TEST_SET}' });
+    expect(spec.spec.gateway.config).toEqual({ tpl: '${MDK_TEST_SET}' });
+    vi.unstubAllEnvs();
+  });
+
+  it('refuses a ${VAR} left unset in worker config, naming the variable and its path', () => {
+    const dir = makeTmpDir();
+    vi.stubEnv('MDK_TEST_MINER_PW_UNSET', undefined);
+    writeSpec(
+      dir,
+      `${base}  workers:\n    - name: ok\n      package: ./w\n    - name: av\n      package: ./w\n      config:\n        devices:\n` +
+        '          - { id: m1, address: 10.0.0.1, password: "${MDK_TEST_MINER_PW_UNSET}" }\n',
+    );
+    expect(() => loadStackSpec(dir)).toThrow(
+      /`spec\.workers\[1\]\.config\.devices\[0\]\.password` references \$\{MDK_TEST_MINER_PW_UNSET\}, which is not set.*write \$\$\{MDK_TEST_MINER_PW_UNSET\}/,
+    );
     vi.unstubAllEnvs();
   });
 

@@ -14,7 +14,7 @@ operate.
 
 ## Pick your hardware
 
-The authoritative model list for every Worker is the generated [Supported Workers catalogue][catalogue-containers]. Covered so far:
+The authoritative model list for every Worker is the generated [Supported Workers catalog][catalog-containers]. Covered so far:
 
 - [Run a Bitdeer Worker][run-bitdeer]
 - [Run an Antspace Worker][run-antspace]
@@ -23,7 +23,7 @@ The authoritative model list for every Worker is the generated [Supported Worker
 
 Every guide assumes:
 
-- [Node.js][node] >=24 (LTS)
+- [Node.js][node] [>=24][node-version]
 - npm 11 [(< 12)][npm-version]
 - Dependencies installed (`npm run setup` from the repo root)
 - Commands are run from the repo root
@@ -40,33 +40,30 @@ For the mock or development path:
 
 For the deployment path:
 
-- A Node.js service or script in your deployment that runs the MDK Worker and registers devices
+- `mdk run`, or a Node.js service or script in your deployment, that runs the MDK Worker with its device list
 - A supported container system reachable from the machine or container running the Worker
-- The Worker's README for the exact `registerThing` options
+- The Worker's README for its device options
 
 ## Next steps
 
-- Browse the [Supported Workers catalogue][supported-workers]
+- Browse the [Supported Workers catalog][supported-workers]
 - New to the moving parts? Read [terminology][terminology] (Kernel, Worker, manager, thing, mock)
-- If an example does not start or a mock port is busy, use [miner troubleshooting][troubleshooting], the same HRPC and DHT checks apply
+- If an example does not start or a mock port is busy, use [Worker troubleshooting][troubleshooting], the same HRPC and DHT checks apply
 - Drive the registered device from a dashboard: [run a mining site end to end][get-started]
 
 ## Links
 
-[node]: https://nodejs.org/
-<!-- docs@tether.io: external link — preserve URL -->
-
-[npm-version]: ../../reference/environment.md#why-npm-stays-below-12
-<!-- docs@tether.io: npm-version → reference/environment -->
+[npm-version]: ../../reference/setup/environment.md#why-npm-stays-below-12
+<!-- docs@tether.io: npm-version → reference/setup/environment -->
 
 [terminology]: ../../reference/glossary.md
 <!-- docs@tether.io: terminology → reference/glossary -->
 
-[catalogue-containers]: ../../../backend/workers/docs/supported-workers.md
-<!-- docs@tether.io: catalogue-containers → reference/supported-workers -->
+[catalog-containers]: ../../../backend/workers/docs/supported-workers.md
+<!-- docs@tether.io: catalog-containers → reference/workers/supported-workers -->
 
-[supported-workers]: ../../reference/supported-workers.md
-<!-- docs@tether.io: supported-workers → reference/supported-workers -->
+[supported-workers]: ../../reference/workers/supported-workers.md
+<!-- docs@tether.io: supported-workers → reference/workers/supported-workers -->
 
 [run-bitdeer]: run-bitdeer-worker.md
 <!-- docs@tether.io: run-bitdeer → guides/containers/run-bitdeer-worker -->
@@ -82,3 +79,9 @@ For the deployment path:
 
 [private-dht]: ../deployment/private-dht.md
 <!-- docs@tether.io: private-dht → guides/deployment/private-dht -->
+
+[node]: https://nodejs.org/
+<!-- docs@tether.io: external link — preserve URL -->
+
+[node-version]: ../../reference/setup/environment.md#nodejs-support
+<!-- docs@tether.io: node-version → reference/setup/environment#nodejs-support -->

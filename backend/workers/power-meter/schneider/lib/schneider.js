@@ -1,6 +1,6 @@
 'use strict'
 
-const { PowerMeter } = require('@tetherto/mdk-core')
+const { PowerMeter } = require('@tetherto/mdk-worker/kit')
 const { PROTOCOL } = require('@tetherto/svc-facs-modbus/lib/constants')
 
 class SchneiderPowerMeter extends PowerMeter {

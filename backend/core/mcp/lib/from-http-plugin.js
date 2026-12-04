@@ -7,6 +7,8 @@ const { routeAccess, routeRequest } = require('@tetherto/mdk-rbac')
 // LLM can't push an unbounded string into a route handler.
 const DEFAULT_MAX_STRING_LENGTH = 16384
 
+const _nonEmpty = (s) => typeof s === 'string' && s.trim() !== ''
+
 function _zodString (schema) {
   if (Array.isArray(schema.enum)) return z.enum(schema.enum)
   let str = z.string().max(schema.maxLength !== undefined ? schema.maxLength : DEFAULT_MAX_STRING_LENGTH)
@@ -194,7 +196,8 @@ function generateToolsFromGatewayPlugin (plugin, opts = {}) {
 
     return {
       id: toolId,
-      description: route.description || plugin.manifest.description,
+      // A blank description counts as none, as in the API reference generator and `mdk validate app`.
+      description: _nonEmpty(route.description) ? route.description : plugin.manifest.description,
       schema: shape,
       annotations: _annotationsFromSafety(route.safety),
       auth,

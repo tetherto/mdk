@@ -1,13 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { bumpReadme, pinRepoLinks } from '../scripts/release/bump.mjs'
-import { SCAFFOLD_APP_VERSION, applyAppBump, applyBump, assertSemver, findBadPins } from '../scripts/release/lib.mjs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+
+import { bumpReadme } from '../scripts/release/bump.mjs'
+import {
+  SCAFFOLD_APP_VERSION, applyAppBump, applyBump, assertSemver, findBadPins, listUnpinned, pinFile, pinRepoLinks, repoLinkFiles
+} from '../scripts/release/lib.mjs'
 
 const manifest = () => ({
   name: '@tetherto/mdk-gateway',
   version: '0.12.1',
-  dependencies: { '@tetherto/mdk-rbac': '^0.12.1', '@tetherto/svc-facs-httpd': '^2.0.0', fastify: '^5.0.0' },
+  dependencies: { '@tetherto/mdk-rbac': '^0.12.1', '@tetherto/tether-wrk-base': '^2.0.0', fastify: '^5.0.0' },
   devDependencies: { '@tetherto/mdk-core': '^0.12.1' },
   peerDependencies: { '@tetherto/mdk-client': 'file:../client' },
 })
@@ -23,7 +30,7 @@ test('applyBump moves the version and every internal pin, in all dependency fiel
 test('applyBump leaves external, file: and non-@tetherto/mdk- ranges alone', () => {
   const json = manifest()
   applyBump(json, '0.12.2')
-  assert.equal(json.dependencies['@tetherto/svc-facs-httpd'], '^2.0.0')
+  assert.equal(json.dependencies['@tetherto/tether-wrk-base'], '^2.0.0')
   assert.equal(json.dependencies.fastify, '^5.0.0')
   assert.equal(json.peerDependencies['@tetherto/mdk-client'], 'file:../client')
 })
@@ -113,7 +120,6 @@ test('pinRepoLinks moves main and an earlier tag to the release tag, for blob, t
 test('pinRepoLinks leaves other repositories, release pages and slash refs alone', () => {
   const text = [
     'https://github.com/tetherto/mdk-docs/blob/main/README.md',
-    'https://github.com/tetherto/mdk-prv/blob/main/README.md',
     'https://github.com/demo/demo-worker/tree/main',
     'https://github.com/tetherto/mdk/releases/tag/v0.13.1',
     'https://github.com/tetherto/mdk/blob/release/0.14.0/backend/README.md',
@@ -139,4 +145,41 @@ test('pinRepoLinks pins a pre-release tag too', () => {
     pinRepoLinks('https://github.com/tetherto/mdk/blob/v1.0.0-rc.1/x.md', '1.0.0'),
     'https://github.com/tetherto/mdk/blob/v1.0.0/x.md',
   )
+})
+
+test('pinFile pins prose and non-Markdown links, leaves Markdown samples on main, and moves a pre-release to the release', () => {
+  const link = 'https://github.com/tetherto/mdk/blob/main/docs/a.md'
+  const samples = ['`' + link + '`', '```', link, '```'].join('\n')
+  assert.equal(pinFile('docs/x.md', samples, '0.15.0'), samples, 'a code span and fenced code keep their sample main')
+  assert.notEqual(pinFile('docs/x.md', `[a](${link})\n${samples}`, '0.15.0'), `[a](${link})\n${samples}`)
+  const rc = ` * [a](${link.replace('/main/', '/v0.15.0-rc.1/')})`
+  assert.notEqual(pinFile('src/a.ts', rc, '0.15.0'), rc, 'a pre-release of the version is not the version')
+})
+
+// A throwaway git repo holding a root manifest and `files` (path -> content), all tracked.
+function repo (t, files) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'release-links-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const all = { 'package.json': JSON.stringify({ name: 'root', version: '0.15.0', private: true }, null, 2) + '\n', ...files }
+  for (const [f, text] of Object.entries(all)) {
+    mkdirSync(path.join(dir, path.dirname(f)), { recursive: true })
+    writeFileSync(path.join(dir, f), text)
+  }
+  execFileSync('git', ['init', '-q'], { cwd: dir })
+  execFileSync('git', ['add', '.'], { cwd: dir })
+  return dir
+}
+
+const MAIN_LINK = 'https://github.com/tetherto/mdk/blob/main/docs/a.md\n'
+
+test('repoLinkFiles never lists a changelog; listUnpinned lists the files the bump would still change', (t) => {
+  const dir = repo(t, {
+    'docs/a.md': MAIN_LINK,
+    'src/a.ts': MAIN_LINK,
+    'src/pinned.ts': pinFile('src/pinned.ts', MAIN_LINK, '0.15.0'),
+    'CHANGELOG.md': MAIN_LINK,
+    'docs/reference/changelog-archive/2026-archive.md': MAIN_LINK
+  })
+  assert.deepEqual(repoLinkFiles(dir).sort(), ['docs/a.md', 'src/a.ts', 'src/pinned.ts'])
+  assert.deepEqual(listUnpinned('0.15.0', dir).sort(), ['docs/a.md', 'src/a.ts'])
 })

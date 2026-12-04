@@ -2,7 +2,7 @@
 
 const { test } = require('brittle')
 const AntspaceHydro = require('../../lib/antspace.hydro')
-const { RUNNING_STATUS } = require('../../../../../core/mdk').constants
+const { RUNNING_STATUS } = require('@tetherto/mdk-worker/kit').constants
 
 function createMockFetch (systemData = {}, minerInfo = {}) {
   return {

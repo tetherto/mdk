@@ -18,8 +18,9 @@ import { Checkbox } from '../checkbox'
 import { Pagination } from '../pagination'
 import { Spinner } from '../spinner'
 import { EmptyTableBody, SkeletonTableBody, TableBody } from './data-table-body'
+import { getTableMinWidth, UNSET_COLUMN_SIZES } from './data-table-column-width'
 import { TableHeader } from './data-table-header'
-import { columnIds } from './data-table.constants'
+import { BUILT_IN_COLUMN_WIDTH, columnIds } from './data-table.constants'
 import type {
   DataTableColumnDef,
   DataTableExpandedState,
@@ -266,7 +267,8 @@ export const DataTable = <I = unknown,>({
                   icon={row.getIsExpanded() ? <MinusIcon /> : <PlusIcon />}
                 />
               ),
-              maxSize: 50,
+              size: BUILT_IN_COLUMN_WIDTH,
+              maxSize: BUILT_IN_COLUMN_WIDTH,
             }),
           ]
         : []),
@@ -305,7 +307,8 @@ export const DataTable = <I = unknown,>({
                   />
                 </div>
               ),
-              maxSize: 50,
+              size: BUILT_IN_COLUMN_WIDTH,
+              maxSize: BUILT_IN_COLUMN_WIDTH,
             }),
           ]
         : []),
@@ -319,6 +322,11 @@ export const DataTable = <I = unknown,>({
     data,
     columns,
     getRowId,
+    // TanStack merges its default sizes (150px, 20px min) into every column
+    // def. Clearing them keeps `columnDef.size` / `minSize` to what the caller
+    // set, so only those columns get a width and the rest size to their
+    // content. `getSize()` still falls back to the defaults on its own.
+    defaultColumn: UNSET_COLUMN_SIZES,
 
     // Pagination
     ...(enablePagination ? { onPaginationChange: handlePaginationChange } : {}),
@@ -384,9 +392,9 @@ export const DataTable = <I = unknown,>({
               'mdk-table__element--width-full': fullWidth,
               'mdk-table__element--bordered': bordered,
             })}
-            // oxlint-disable-next-line react/forbid-dom-props -- min width from the table's computed column sizes
+            // oxlint-disable-next-line react/forbid-dom-props -- min width from the columns that set a size
             style={{
-              minWidth: tableBackend.getCenterTotalSize(),
+              minWidth: getTableMinWidth(tableBackend),
             }}
           >
             {(hasData || loading) && <TableHeader table={tableBackend} />}

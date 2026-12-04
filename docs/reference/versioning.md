@@ -33,8 +33,7 @@ From `1.0.0`, the version is `MAJOR.MINOR.PATCH`:
 | `MINOR` | Adds a public interface or capability, or deprecates an existing one, without breaking existing use | Upgrade freely; plan migrations off anything deprecated |
 | `PATCH` | Fixes a bug or a security issue without changing a public interface                                 | Upgrade freely                                          |
 
-Pre-release versions (`1.0.0-rc.1`, `2.0.0-rc.1`) carry no compatibility promise between one another. A release candidate or a MAJOR
-release ships only when no documentation debt remains, as the [release checklist][releasing] enforces.
+Pre-release versions (`1.0.0-rc.1`, `2.0.0-rc.1`) carry no compatibility promise between one another.
 
 ### Before 1.0
 
@@ -52,7 +51,7 @@ The compatibility promise covers these interfaces of the publishable packages th
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | Package entry points               | Every export reachable from a package's `exports` or `main` entry, and its documented arguments and return shape |
 | Gateway HTTP API                   | Documented routes, methods, request fields, response fields, and status codes ([Gateway guide][gateway]) |
-| MDK Protocol                       | The [message envelope][protocol], the action catalogue, and each action's payload                       |
+| MDK Protocol                       | The [message envelope][protocol], the action catalog, and each action's payload                       |
 | Worker contract                    | [`mdk-contract.schema.json`][contract-schema] for a given `contractVersion`                             |
 | Stack manifest (`mdk.yaml`)        | Fields under a given `apiVersion` (`mdk/v1`)                                                            |
 | App manifest (`mdk-app.yaml`)      | The [manifest fields][app-manifest] and the route table (`mdk-plugin.json`)                             |
@@ -157,22 +156,22 @@ because npm versions can't be replaced.
 <!-- docs@tether.io: external link — preserve URL -->
 
 [changelog]: ../../CHANGELOG.md
-<!-- docs@tether.io: changelog → https://github.com/tetherto/mdk/blob/main/CHANGELOG.md -->
+<!-- docs@tether.io: changelog → https://github.com/tetherto/mdk/blob/v0.15.0/CHANGELOG.md -->
 
 [releasing]: ../../RELEASING.md
-<!-- docs@tether.io: releasing → https://github.com/tetherto/mdk/blob/main/RELEASING.md -->
+<!-- docs@tether.io: releasing → https://github.com/tetherto/mdk/blob/v0.15.0/RELEASING.md -->
 
 [security]: ../../SECURITY.md
-<!-- docs@tether.io: security → https://github.com/tetherto/mdk/blob/main/SECURITY.md -->
+<!-- docs@tether.io: security → https://github.com/tetherto/mdk/blob/v0.15.0/SECURITY.md -->
 
-[packages]: packages.md
-<!-- docs@tether.io: packages → reference/packages -->
+[packages]: setup/packages.md
+<!-- docs@tether.io: packages → reference/setup/packages -->
 
-[environment]: environment.md
-<!-- docs@tether.io: environment → reference/environment -->
+[environment]: setup/environment.md
+<!-- docs@tether.io: environment → reference/setup/environment -->
 
-[protocol]: protocol/messages.md#envelope
-<!-- docs@tether.io: protocol → reference/protocol/messages -->
+[protocol]: api/protocol-messages.md#envelope
+<!-- docs@tether.io: protocol → reference/api/protocol-messages -->
 
 [gateway]: ../guides/gateway/index.md
 <!-- docs@tether.io: gateway → guides/gateway -->
@@ -181,22 +180,22 @@ because npm versions can't be replaced.
 <!-- docs@tether.io: app-manifest → guides/gateway/apps -->
 
 [contract-schema]: ../../backend/core/mdk-worker/mdk-contract.schema.json
-<!-- docs@tether.io: contract-schema → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/mdk-contract.schema.json -->
+<!-- docs@tether.io: contract-schema → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/mdk-contract.schema.json -->
 
 [external-workers]: ../../backend/workers/external-workers.json
-<!-- docs@tether.io: external-workers → https://github.com/tetherto/mdk/blob/main/backend/workers/external-workers.json -->
+<!-- docs@tether.io: external-workers → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/external-workers.json -->
 
 [cli]: ../../packages/cli/README.md
-<!-- docs@tether.io: cli → https://github.com/tetherto/mdk/blob/main/packages/cli/README.md -->
+<!-- docs@tether.io: cli → https://github.com/tetherto/mdk/blob/v0.15.0/packages/cli/README.md -->
 
 [mcp]: ../../backend/core/mcp/README.md
-<!-- docs@tether.io: mcp → https://github.com/tetherto/mdk/blob/main/backend/core/mcp/README.md -->
+<!-- docs@tether.io: mcp → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mcp/README.md -->
 
 [app-runtime]: ../../backend/core/app-runtime/README.md
-<!-- docs@tether.io: app-runtime → https://github.com/tetherto/mdk/blob/main/backend/core/app-runtime/README.md -->
+<!-- docs@tether.io: app-runtime → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/app-runtime/README.md -->
 
-[supported-apps]: supported-apps.md
-<!-- docs@tether.io: supported-apps → reference/supported-apps -->
+[supported-apps]: apps/supported-apps.md
+<!-- docs@tether.io: supported-apps → reference/apps/supported-apps -->
 
 [agent]: ../../backend/core/agent/README.md
-<!-- docs@tether.io: agent → https://github.com/tetherto/mdk/blob/main/backend/core/agent/README.md -->
+<!-- docs@tether.io: agent → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/agent/README.md -->

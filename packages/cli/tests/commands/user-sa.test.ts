@@ -50,23 +50,29 @@ afterEach(() => {
   process.exitCode = undefined;
 });
 
-const USER = { name: 'ankit', groups: ['ops'], disabled: false, hasPassword: true, createdAt: 't', updatedAt: 't' };
+const USER = { name: 'qa-user', groups: ['ops'], disabled: false, hasPassword: true, createdAt: 't', updatedAt: 't' };
 
 describe('readPassword', () => {
   it('reads stdin without its trailing newline', async () => {
-    expect(await readPassword(true, Readable.from(['correct horse ', 'battery\n']))).toBe('correct horse battery');
+    expect(await readPassword(true, { stdin: Readable.from(['correct horse ', 'battery\n']) })).toBe('correct horse battery');
   });
 
   it('prompts twice on a terminal, and refuses mismatches, cancels and no terminal', async () => {
     prompts.answers = ['pw-one-is-long', 'pw-one-is-long'];
-    expect(await readPassword(false, process.stdin, true)).toBe('pw-one-is-long');
+    expect(await readPassword(false, { interactive: true })).toBe('pw-one-is-long');
     prompts.answers = ['a-long-password', 'b-long-password'];
-    await expect(readPassword(false, process.stdin, true)).rejects.toThrow(/do not match/);
+    await expect(readPassword(false, { interactive: true })).rejects.toThrow(/do not match/);
     prompts.answers = [Symbol.for('cancel')];
-    await expect(readPassword(false, process.stdin, true)).rejects.toThrow(/Cancelled/);
+    await expect(readPassword(false, { interactive: true })).rejects.toThrow(/Cancelled/);
     prompts.answers = ['x', Symbol.for('cancel')];
-    await expect(readPassword(false, process.stdin, true)).rejects.toThrow(/Cancelled/);
-    await expect(readPassword(false, process.stdin, false)).rejects.toThrow(/--password-stdin/);
+    await expect(readPassword(false, { interactive: true })).rejects.toThrow(/Cancelled/);
+    await expect(readPassword(false, { interactive: false })).rejects.toThrow(/--password-stdin/);
+  });
+
+  it('prompts once on a terminal when not confirming', async () => {
+    prompts.answers = ['pw-one-is-long', 'never-asked'];
+    expect(await readPassword(false, { confirm: false, interactive: true })).toBe('pw-one-is-long');
+    expect(prompts.answers).toEqual(['never-asked']);
   });
 });
 
@@ -76,18 +82,18 @@ describe('mdk user', () => {
     prompts.answers = ['correct horse battery', 'correct horse battery'];
     tty();
     lib.addUser.mockResolvedValue({ ok: true, value: { created: true, user: USER, binding: { roleCreated: true, bound: true }, applied: { ok: true, local: { version: 'v1' } } } });
-    await run('user', 'add', 'ankit', '--admin', '--group', 'ops', '--group', 'sre', '--email', 'a@b.c', '--dir', 'proj');
-    expect(lib.addUser).toHaveBeenCalledWith('proj', { name: 'ankit', email: 'a@b.c', groups: ['ops', 'sre'], password: 'correct horse battery', admin: true });
-    expect(io.out()).toMatch(/Created user ankit[\s\S]*added role admin[\s\S]*bound ankit to admin[\s\S]*enforces v1/);
+    await run('user', 'add', 'qa-user', '--admin', '--group', 'ops', '--group', 'sre', '--email', 'a@b.c', '--dir', 'proj');
+    expect(lib.addUser).toHaveBeenCalledWith('proj', { name: 'qa-user', email: 'a@b.c', groups: ['ops', 'sre'], password: 'correct horse battery', admin: true });
+    expect(io.out()).toMatch(/Created user qa-user[\s\S]*added role admin[\s\S]*bound qa-user to admin[\s\S]*enforces v1/);
     expect(process.exitCode).toBeUndefined();
   });
 
   it('add --no-password sends none; an update says Updated; a failure exits 1 with its errors', async () => {
     const io = capture();
     lib.addUser.mockResolvedValueOnce({ ok: true, value: { created: false, user: USER, binding: { roleCreated: false, bound: false } } });
-    await run('user', 'add', 'ankit', '--no-password', '--admin');
+    await run('user', 'add', 'qa-user', '--no-password', '--admin');
     expect(lib.addUser.mock.calls[0][1].password).toBeUndefined();
-    expect(io.out()).toMatch(/Updated user ankit[\s\S]*already bound/);
+    expect(io.out()).toMatch(/Updated user qa-user[\s\S]*already bound/);
 
     lib.addUser.mockResolvedValueOnce({ ok: false, message: 'the Kernel refused', errors: ['e1'] });
     await run('user', 'add', 'x', '--no-password');
@@ -100,7 +106,7 @@ describe('mdk user', () => {
     lib.setPassword.mockImplementation(() => { throw new Error('ERR_IDENTITY_PASSWORD_WEAK: a password needs at least 12 characters'); });
     tty();
     prompts.answers = ['short', 'short'];
-    await run('user', 'passwd', 'ankit');
+    await run('user', 'passwd', 'qa-user');
     expect(io.err()).toMatch(/ERR_IDENTITY_PASSWORD_WEAK/);
     expect(process.exitCode).toBe(1);
   });
@@ -110,14 +116,14 @@ describe('mdk user', () => {
     lib.setPassword.mockResolvedValue({ ok: true, value: { created: false, user: USER } });
     tty();
     prompts.answers = ['correct horse battery', 'correct horse battery'];
-    await run('user', 'passwd', 'ankit');
-    expect(io.out()).toMatch(/Password set for ankit/);
+    await run('user', 'passwd', 'qa-user');
+    expect(io.out()).toMatch(/Password set for qa-user/);
 
     lib.setDisabled.mockResolvedValue({ ok: true, value: { created: false, user: USER } });
-    await run('user', 'disable', 'ankit');
-    await run('user', 'enable', 'ankit');
+    await run('user', 'disable', 'qa-user');
+    await run('user', 'enable', 'qa-user');
     expect(lib.setDisabled.mock.calls.map((c) => c[2])).toEqual([true, false]);
-    expect(io.out()).toMatch(/Disabled ankit[\s\S]*Enabled ankit/);
+    expect(io.out()).toMatch(/Disabled qa-user[\s\S]*Enabled qa-user/);
 
     process.exitCode = undefined;
     lib.setDisabled.mockResolvedValueOnce({ ok: false, message: 'No user named "ghost-user".' });
@@ -128,8 +134,8 @@ describe('mdk user', () => {
     process.exitCode = undefined;
 
     lib.removeUser.mockResolvedValueOnce({ ok: true, value: { deleted: true } });
-    await run('user', 'remove', 'ankit');
-    expect(io.out()).toMatch(/Removed user ankit/);
+    await run('user', 'remove', 'qa-user');
+    expect(io.out()).toMatch(/Removed user qa-user/);
     lib.removeUser.mockResolvedValueOnce({ ok: true, value: { deleted: false } });
     await run('user', 'remove', 'ghost');
     expect(io.err()).toMatch(/No user named "ghost"/);
@@ -142,7 +148,7 @@ describe('mdk user', () => {
     const io = capture();
     lib.listUsers.mockResolvedValue({ ok: true, value: { users: [USER, { ...USER, name: 'off', email: 'o@b.c', groups: [], disabled: true, hasPassword: false }] } });
     await run('user', 'list');
-    expect(io.out()).toMatch(/ankit .*\[ops\]/);
+    expect(io.out()).toMatch(/qa-user .*\[ops\]/);
     expect(io.out()).toMatch(/off <o@b\.c>.*disabled.*no password/);
     await run('-o', 'json', 'user', 'list');
     expect(io.out()).toContain('"hasPassword": true');

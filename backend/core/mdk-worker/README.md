@@ -1,9 +1,8 @@
 # @tetherto/mdk-worker
 
 `WorkerRuntime` hosts a Worker Plugin's devices behind one HRPC channel to Kernel. Every
-Worker package in this monorepo (miners, containers, power meters, temperature, minerpools, …) constructs a
-`WorkerRuntime` from its own boot function; see [Workers](../../workers/README.md) for the plugin side of that
-contract.
+Worker package in this monorepo (miners, containers, power meters, temperature, minerpools, …) is a directory that
+`WorkerRuntimeV2` loads; [Workers](../../workers/README.md) covers the plugin side of that contract.
 
 ## What this package exports
 
@@ -11,8 +10,8 @@ contract.
 const { WorkerRuntime, WorkerRuntimeV2, loadPlugin, loadContract, validateContract, validateParams, createInstance, createModuleContext } = require('@tetherto/mdk-worker')
 ```
 
-Deep imports are closed: the package's `exports` map in [`package.json`](./package.json) lists every importable subpath, and
-anything outside it fails to resolve with `ERR_PACKAGE_PATH_NOT_EXPORTED`.
+Deep imports are closed: the package reference lists [every importable subpath](../../../docs/reference/setup/packages.md#export-subpaths) from the `exports` map in
+[`package.json`](./package.json), and anything outside it fails to resolve with `ERR_PACKAGE_PATH_NOT_EXPORTED`.
 
 - `WorkerRuntime`: starts the Hyperswarm RPC server, dispatches MDK Protocol actions to per-device handlers, and
   persists the DHT/RPC keypair. It creates `opts.storeDir` owner-only (mode `0700`) and writes any file-backed seed
@@ -20,8 +19,8 @@ anything outside it fails to resolve with `ERR_PACKAGE_PATH_NOT_EXPORTED`.
   [telemetry collector](#telemetry-collector) and keeps its series under `opts.telemetryStoreDir`
 - `loadPlugin`: loads a plugin object (`mdk-contract.json`, handlers, ...) from a directory
 - `validateContract`: [validates a parsed contract](#contract-validation) against the vendored schema
-- `validateParams`: checks command parameters against a contract's `params`. It re-exports the Kernel's implementation from
-  `@tetherto/mdk-kernel/protocol/params`, so a Worker runtime and Kernel accept exactly the same payloads
+- `validateParams`: checks command parameters against a contract's `params`. It re-exports `validateParams` from
+  `@tetherto/mdk-protocol/params`, the same check the Kernel runs, so a Worker runtime and Kernel accept exactly the same payloads
 - `loadContract`, `createInstance`, `createModuleContext` — the loader internals `loadPlugin` composes
 - `@tetherto/mdk-worker/sweep-memo`: a factory that memoizes one device read for the length of a single
   poll sweep. Call it inside your own module, then wrap each read:
@@ -39,6 +38,7 @@ anything outside it fails to resolve with `ERR_PACKAGE_PATH_NOT_EXPORTED`.
   device response but `path` cannot merge them into one contract entry.
 - `WorkerRuntimeV2` is the directory-loaded runtime a new Worker package builds on, which
   [Build a third-party Worker](../../../docs/guides/workers/build-a-worker.md) walks through
+- `@tetherto/mdk-worker/kit` holds the device-domain building blocks: the [device kit](#device-kit-tethertomdk-workerkit)
 
 ## Contract validation
 
@@ -64,19 +64,16 @@ else the schema requires is an error at both tiers: a wrong JSON type, a missing
 or a value outside an allowed set.
 
 `semantic: false` runs schema conformance alone, skipping duplicate-name, parameter-bound consistency, default-range and
-handler-file checks. The catalogue generator uses this mode. `dir` is the package directory used to resolve handler paths
+handler-file checks. The catalog generator uses this mode. `dir` is the package directory used to resolve handler paths
 when semantic checks are enabled; without it, only the handler-file checks are skipped.
 
 ## Store services
 
 > [!CAUTION]
 > **Deprecated.** Store services are the legacy thing/adapter Worker surface: `opts.services`, the built-ins in this
-> section, `ctx.services` in handlers, and the `@tetherto/mdk-core` layer behind them
-> ([`createWorkerInfra`](../mdk/lib/worker-infra.js), the `*Service` classes, and the `Thing` base classes the in-repo
-> device drivers extend). Nothing is removed, because in-repo Workers depend on it: for example, the Antspace Worker runs
-> on `createWorkerInfra` and its store services, the Avalon device driver extends a `Thing` base class, and F2Pool's
-> exported pool manager (`F2_POOL`) is built on `PoolService`. Build a new Worker as a directory-loaded package on
-> `WorkerRuntimeV2` with no `services`, the shape
+> section and `ctx.services` in handlers. Nothing in MDK builds the `services` object: a host that injects one
+> constructs it itself, for example from the [device kit](#device-kit-tethertomdk-workerkit) services. Build a new Worker
+> as a directory-loaded package on `WorkerRuntimeV2` with no `services`, the shape
 > [Build a third-party Worker](../../../docs/guides/workers/build-a-worker.md) walks through.
 >
 > MDK has no `WorkerRuntimeV2` equivalent yet for:
@@ -103,7 +100,7 @@ Each entry activates only when its named service exists on `opts.services`:
 | `provisioning` | `thing_config`, `list`, `count`, `config` | `registerThing`, `updateThing`, `forgetThings` | `getThingConf`, `listDevices`, `listDeviceIds`, `registerThing`, `updateThing`, `forgetThings` |
 | `stats`      | `stats` | — | `aggrStats(deviceIds, opts)` |
 | `comments`   | — | `saveComment`, `editComment`, `deleteComment` | `saveThingComment`, `editThingComment`, `deleteThingComment` |
-| `actions`    | `write.calls.request` (wired directly in `WorkerRuntime.handleRequest`, not through the builtin tables) | — | `getWriteCalls(payload)` |
+| `actions`    | `write.calls.request` (wired directly in `WorkerRuntime.handleRequest`, not through the builtin tables) | — | `getWriteCalls(payload)`, answering only [allowlisted actions](#write-action-allowlist) |
 | `pool`       | `ext_data` (scheduler-driven pool Workers) | — | `getWrkExtData({query})`           |
 | `snaps`      | used only inside the `list` builtin, for `params.status` snapshot enrichment | — | `getLast(deviceId)` |
 
@@ -113,13 +110,13 @@ present. Otherwise a plugin telemetry channel of the same name answers, in the p
 table; with no such channel, the Worker answers [`ERR_UNKNOWN_QUERY_TYPE`, or `ERR_DEVICE_ID_REQUIRED`](#errors) when no
 device is addressed. Workers the MDK boots with `runtime: 'v2'` get no store services.
 
-| Builtin                                                             | A read addressed to one device returns                                                              |
-|---------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------|
+| Builtin                        | A read addressed to one device returns                           |
+|--------------------------------|------------------------------------------------------------------|
 | `logs` and `logs_multi` (`thing-5m`), `historical_logs`, `stats`, `thing_config`, `list` | The addressed device only; `tag`, `deviceIds`, `thingId` and `query` in params cannot widen it |
-| `logs` and `logs_multi` (`stat-*`, or a key in `tailLogKeys`)       | The tag's shared log: for `stat-*`, the aggregate series over every device carrying the tag; for a `tailLogKeys` key, whatever its writer put there. For a tag the device lacks, `logs` is refused with `ERR_LOG_TAG_FORBIDDEN` and `logs_multi` returns no entries |
-| `thing_config` with `requestType: 'poolConfig'`                     | The Worker's pool config, with secret-named fields (such as `password` or `apiKey`) redacted |
-| `count`, `config`, `settings`, `ext_data`                           | Worker-level facts, whichever device is addressed                                                   |
-| Not a builtin: `list` without `provisioning` (the runtime's own list) | Every device on the Worker, as `{ deviceId, status }`                                             |
+| `logs` and `logs_multi` (`stat-*`, or a key in `tailLogKeys`) | The tag's shared log: for `stat-*`, the aggregate series over every device carrying the tag; for a `tailLogKeys` key, whatever its writer put there. For a tag the device lacks, `logs` is refused with [`ERR_LOG_TAG_FORBIDDEN`](#kit-errors) and `logs_multi` returns no entries |
+| `thing_config` with `requestType: 'poolConfig'`  | The Worker's pool config, with secret-named fields (such as `password` or `apiKey`) redacted |
+| `count`, `config`, `settings`, `ext_data`  | Worker-level facts, whichever device is addressed  |
+| Not a builtin: `list` without `provisioning` (the runtime's own list) | Every device on the Worker, as `{ deviceId, status }` |
 
 Only grant `devices: read` on a Worker's device to a caller who may see that Worker's records. Only grant
 `devices: write` on a device to a caller who may read every tag's shared log on that Worker: the tag check reads the
@@ -145,15 +142,170 @@ a fresh host boots with zero devices, takes `registerThing` writes to populate t
 provisioned set on its next restart. See [Build a third-party Worker](../../../docs/guides/workers/build-a-worker.md)'s
 troubleshooting section for the constructor-level error (`ERR_DEVICES_REQUIRED`).
 
-The Antspace, Bitdeer and Seneca Workers wire this surface through
-[`createWorkerInfra`](../mdk/lib/worker-infra.js), which builds the `store`, `services`, and provisioning-first
-`devices` list a `WorkerRuntime` needs, then hands the constructed `services` object straight to
-`new WorkerRuntime(plugin, { ..., services, allowEmptyDevices: true })`. Reading
-[`containers/antspace/plugin/boot.js`](../../workers/containers/antspace/plugin/boot.js) alongside this
-section is the fastest way to see the whole surface exercised end to end. The Avalon, ABB, SATEC, Schneider and
-F2Pool Workers, like the partner-maintained Whatsminer, Antminer and Ocean Workers listed in
-[`backend/workers/external-workers.json`](../../workers/external-workers.json), are directory-loaded packages hosted
-on `WorkerRuntimeV2` with no `services`.
+The device kit ships no `provisioning` service, so a host that serves `registerThing` brings its own. No first-party
+Worker uses this surface. The Avalon,
+Antspace, Bitdeer, ABB, SATEC, Schneider, Seneca and F2Pool Workers, like the partner-maintained Whatsminer, Antminer
+and Ocean Workers listed in [`backend/workers/external-workers.json`](../../workers/external-workers.json), are
+directory-loaded packages hosted on `WorkerRuntimeV2` with no `services`.
+
+### Write action allowlist
+
+The kit's [`ActionsService`](lib/kit/services/actions.service.js) is the `actions` service. It answers
+`write.calls.request` only for actions on its allowlist, each with the number of votes the action needs:
+
+```js
+const { ActionsService } = require('@tetherto/mdk-worker/kit')
+
+const actions = new ActionsService({ listDevices, validateWriteAction })
+actions.allowlistActions([['reboot', 1], ['setPowerMode', 2]]) // [action, reqVotes] pairs
+actions.delistActions(['setPowerMode'])                          // take actions off the allowlist
+```
+
+| Option                        | Default        | Description                                                              |
+| ----------------------------- | -------------- | ------------------------------------------------------------------------ |
+| `listDevices`                 | `() => []`     | Returns the Worker's devices; the push's `query` filters them            |
+| `validateWriteAction`         | Accepts all    | `async (device, action, params)` check run on each matched device; one that throws drops every call from this Worker, which the push lists in its `errors` |
+| `maxParallelWriteValidations` | `5`            | How many devices are validated at once                                   |
+
+An action not on the allowlist answers with no calls, so the Kernel leaves that Worker out of the push without an error.
+For an allowlisted action, each matched device that passes `validateWriteAction` becomes one call, and the reply carries
+the action's `reqVotes`. A rack action (`rackActionId` set) skips the device match and `validateWriteAction` and answers
+one call for that rack. Other Workers' calls go ahead whatever this Worker answers; the push fails with
+`ERR_KERNEL_ACTION_CALLS_EMPTY` only when no Worker answers with a call.
+
+## Device kit (`@tetherto/mdk-worker/kit`)
+
+`@tetherto/mdk-worker/kit` holds the device-domain building blocks a Worker package may use. A directory-loaded Worker needs
+none of them; the in-repo Workers use them for device drivers and templates.
+
+```js
+const { Miner, HttpClient, PoolService, libStats } = require('@tetherto/mdk-worker/kit')
+```
+
+| Export                              | What it is                                                  |
+| ----------------------------------- | ----------------------------------------------------------- |
+| `Thing`, `Miner`, `Container`, `PowerMeter`, `Sensor` | Device base classes with their action validators |
+| `constants` | Device constants (statuses, power modes, log and stat keys, ...) |
+| `templates.alerts`, `templates.stats` | Base alert and stats templates a Worker's own templates extend |
+| `LogsService`, `LogHistoryService`, `SettingsService`, `CommentsService`, `AlertsService`, `StatsService`, `SnapsService`, `ActionsService` | Store-backed services, the implementations a host can inject as [store services](#store-services) |
+| `PoolService`, `poolUtils.constants`, `poolUtils.time` | HTTP-polling pool Worker base and its helpers |
+| `HttpClient`, `HttpError` | HTTP client on Node's native `fetch` |
+| `libStats` | [`@tetherto/mdk-stats`](../stats/README.md), the telemetry aggregation ops |
+| `utils` | Snapshot, log, filter and secret-redaction helpers |
+
+`new HttpClient({ baseUrl, timeout })` exposes `get`, `post`, `put`, `patch`, `delete` and `head`, each
+`(path, { qs, headers, body, encoding, timeout, signal })` resolving to `{ body, headers }`. `encoding: 'json'` sends and
+parses JSON. A non-2xx response rejects with `HttpError`, which carries `status`, `statusText`, `headers` and the parsed
+body as `response`.
+
+`LogsService` and `SnapsService` take a `conf` object that sets the store's sampling and retention. The keys that decide
+disk growth:
+
+| Key                 | Default  | Effect                                                           |
+| ------------------- | -------- | ---------------------------------------------------------------- |
+| `storeSnapItvMs`    | `300000` | How often one snapshot per device is appended to its `thing-5m-<deviceId>` log |
+| `collectSnapsItvMs` | `60000`  | How often the Worker polls its devices |
+| `logRotateMaxLength` | Unset; rotation disabled | Rotate when the segment's Hypercore length reaches this threshold; this is not an exact count of telemetry samples |
+| `logKeepCount`      | `3` | Retention parameter used to select older segments for unlinking; it does not enable rotation |
+
+Setting `logKeepCount` alone leaves rotation disabled. Measure retained disk usage under the site's actual sampling rate and
+workload rather than treating these settings as a byte limit.
+
+### Caller input
+
+The kit services treat everything arriving over RPC as untrusted:
+
+- **Secrets are redacted.** `utils.redactSecrets` returns `password`, `pass`, `passwd`, `apiKey`, `token`, `secret`,
+  `privateKey`, `seed`, `mnemonic` (and keys ending in `Password`, `Secret`, `Token`, ...) as `'[REDACTED]'`, and
+  `utils.stripRedacted` drops a `'[REDACTED]'` value sent back in an update, so it never overwrites a stored credential.
+- **Credentials do not follow a repointed device.** An `updateThing` that changes `opts.address`, `opts.host` or
+  `opts.port` drops the stored secret-named opts, unless the same update supplies new ones.
+- **Device ids are checked before they are stored.** `registerThing` refuses an `id` that is not a string of 1–128
+  characters free of control characters (`ERR_THING_ID_INVALID`) and a `code` that is not a string
+  (`ERR_THING_CODE_INVALID`). `buildValidatedRuntimeDevices()` reports an older stored record whose id the runtime
+  would refuse under `rejected` instead of failing the whole device list.
+- **Queries are allowlisted.** `utils.applyFilters` accepts `$eq $ne $in $nin $exists $gt $gte $lt $lte $and $or $nor $not
+  $elemMatch $all $size` and `$regex`. A `$regex` is a literal search, not a pattern: every regex metacharacter is matched
+  as itself, except an optional leading `^` (starts with) and trailing `$` (ends with); it is capped at 256 characters and
+  `$options` may only be `i`. `$where`, `$expr` and every other operator, paths under `opts.*` and secret-named paths are
+  refused with `ERR_QUERY_*`.
+- **Log reads are bounded.** `offset` must be an integer in `0..logMaxHeight`, `limit` is capped at `conf.logMaxLimit`
+  (default 10000) and defaults to that cap when omitted, and `tailLog` opens only the `thing-5m` log of the addressed
+  device and `stat-*` logs (plus keys in `conf.tailLogKeys`). A device-scoped stat read may only use that device's tags.
+- **Comments need an author.** `saveThingComment`/`editThingComment`/`deleteThingComment(req, ctx)` take the user from the
+  authenticated `ctx.user` when the transport supplies one (a different `req.user` is refused), else from `req.user`. Only
+  the author may edit or delete. `requireAuthenticatedUser: true` refuses calls without `ctx.user`. The runtime's
+  comment commands pass the caller the Kernel authenticated (`requesterId` on the command) as `ctx.user` and drop the
+  `user` param; a command with no forwarded requester (an older Kernel, an in-process dispatch) falls back to `user`.
+- **Worker-wide commands are Worker-scoped.** The Kernel authorizes a device-addressed command for that device alone, so
+  `registerThing` and `saveSettings` addressed to a device are refused with `ERR_COMMAND_WORKER_SCOPE_REQUIRED`, and
+  `forgetThings` addressed to a device forgets that device only, whatever `query` it carries.
+- **Responses are capped.** `HttpClient` refuses a response body larger than `maxBytes` (16 MiB by default, per client or
+  per request; `0` lifts the cap) with `ERR_HTTP_RESPONSE_TOO_LARGE`. A `'raw'` body is the caller's stream and is not
+  capped.
+
+### Kit errors
+
+| Code                        | Fires when                    | Fix                                 |
+| --------------------------- | ----------------------------- | ----------------------------------- |
+| `ERR_ALERTS_LOGS_REQUIRED`  | AlertsService is constructed without a `logs` instance | Pass the logs service in the AlertsService constructor options |
+| `ERR_BEE_LOG_META_NOTFOUND` | A log key is rotated but has no meta record to advance | Initialize the log meta before rotating, or rotate only known log keys |
+| `ERR_COMMENT_ACCESS_DENIED` | A comment edit or delete is requested by a user who is not the comment's author, or the comment has no author | Perform the edit or delete as the user who created the comment |
+| `ERR_COMMENT_USER_INVALID`  | The authenticated `ctx.user` is set and is not a non-empty string | Pass the user's name as `ctx.user` |
+| `ERR_COMMENT_USER_MISMATCH` | `req.user` differs from the authenticated `ctx.user` | Drop `req.user`; the authenticated identity is used |
+| `ERR_COMMENT_USER_REQUIRED` | A comment call carries no user | Pass `ctx.user` (or `req.user`) |
+| `ERR_COMMENT_USER_UNAUTHENTICATED` | `requireAuthenticatedUser` is set and no `ctx.user` is passed | Forward the authenticated identity as `ctx.user` |
+| `ERR_CRON_UNSUPPORTED` | A cron expression's minute and hour fields do not map to a supported interval | Use a `*/n` minute, `*/n` hour, or `0 0` daily form |
+| `ERR_END_INVALID` | A DB range read's `end` is missing, `0`, not a number, or negative | Pass a positive millisecond timestamp as `end` |
+| `ERR_ENTRIES_INVALID` | Settings are saved with an entries argument that is not an object | Pass an object of key/value settings entries |
+| `ERR_HIST_LOG_NOTFOUND` | A history log is read but does not parse to an array of entries | Check that the log key holds valid history entries |
+| `ERR_HTTP` | An `HttpClient` request gets a non-2xx response; it rejects with `HttpError`, whose message is `ERR_HTTP: <status> - <statusText>` | Read `status` and the parsed body on `response`, and fix the request or the device |
+| `ERR_HTTP_RESPONSE_TOO_LARGE` | An `HttpClient` response body declares or streams more than `maxBytes` | Ask the device or pool for less, or raise `maxBytes` for that client or request |
+| `ERR_HTTP_URL_INVALID` | An `HttpClient` request resolves to a URL that is not `http://` or `https://` | Set `baseUrl` to an `http(s)` URL, or pass a full `http(s)` URL as the path |
+| `ERR_INFO_HISTORY_LOG_NOTFOUND` | An `info` historical-logs request finds no `thing-history-log` time log | Confirm info-history logging is enabled and the log exists |
+| `ERR_INFO_HISTORY_LOG_TYPE_INVALID` | A historical-logs request omits `logType` | Set `logType` to `alerts` or `info` |
+| `ERR_INVALID_ARG_TYPE` | Miner pool pre-processing is given a `pools` value that is not an array | Pass pools as an array |
+| `ERR_INVALID_GROUP_RANGE_FORMAT` | A group-range string does not match the `<number><H\|D\|W\|M>` pattern | Use a range like `1H`, `1D`, `1W` or `1M` |
+| `ERR_KEY_INVALID` | A Worker external-data request has a query with no `key` | Include a `key` in the query |
+| `ERR_LOGS_META_LOGS_REQUIRED` | LogsService is constructed without a `metaLogs` store | Pass a `metaLogs` store in the constructor options |
+| `ERR_LOGS_STORE_REQUIRED` | LogsService is constructed without a `store` | Pass a `store` in the constructor options |
+| `ERR_LOG_HISTORY_LOGS_REQUIRED` | LogHistoryService is constructed without a `logs` instance | Pass the logs service in the constructor options |
+| `ERR_LOG_KEY_INVALID` | A `tailLog` key is malformed or not a `thing-5m` / `stat-*` / `conf.tailLogKeys` log | Use an allowed log key |
+| `ERR_LOG_KEY_NOTFOUND` | `tailLog` is called without `req.key` | Provide the log `key` in the request |
+| `ERR_LOG_LIMIT_INVALID` | A log read's `limit` is not a non-negative integer | Pass an integer `limit` |
+| `ERR_LOG_NOTFOUND` | A requested time log is absent. This covers the `alerts` historical log and any `tailLog` `key`-`tag` log. | Confirm the log key exists and data has been written to it |
+| `ERR_LOG_OFFSET_INVALID` | A log read's `offset` is not an integer in `0..logMaxHeight` | Pass an integer offset within the retained rotations |
+| `ERR_LOG_START_INVALID` / `ERR_LOG_END_INVALID` | A log read's `start`/`end` is not a finite timestamp | Pass millisecond timestamps |
+| `ERR_LOG_TAG_FORBIDDEN` | A `tailLog` tag is not a provisioned device (`thing-5m`) or not one of the addressed device's tags | Read only the addressed device's logs |
+| `ERR_LOG_TAG_INVALID` | `tailLog` is called without `req.tag`, or with a tag that is not 1 to 160 letters, digits, `_`, `.`, `:`, or `-` | Provide a valid log `tag` in the request |
+| `ERR_NO_IMPL` | An abstract Thing or Container method is called on a class that has not overridden it | Implement the method on the concrete device class |
+| `ERR_OFFSET_INVALID` / `ERR_LIMIT_INVALID` | A PoolService read's `offset`/`limit` is not a non-negative integer | Pass integers |
+| `ERR_PROC_RACK_UNDEFINED` | PoolService is constructed with a context that has no `rack` | Pass `ctx.rack` when constructing the pool service |
+| `ERR_QUERY_FIELDS_INVALID` | A caller projection is not an object, or one of its values is not `0`, `1`, `true`, or `false` | Pass `{ field: 1 }` or `{ field: 0 }` |
+| `ERR_QUERY_INVALID` | A Worker external-data request has no `query`, or a caller filter is not an object | Include a `query` object in the request |
+| `ERR_QUERY_OFFSET_INVALID` / `ERR_QUERY_LIMIT_INVALID` | `offset`/`limit` is not a non-negative integer | Pass integers |
+| `ERR_QUERY_OPERATOR_FORBIDDEN` | A caller filter uses an operator outside the allowlist (`$where`, `$expr`, ...) | Use the allowlisted operators |
+| `ERR_QUERY_PATH_FORBIDDEN` | A caller filter or sort names an `opts.*` path other than `opts.address` and `opts.port`, a secret-named field, or a prototype key; or a projection names a prototype key | Filter on `info.*`, `tags`, `type`, `id`, `code`, `opts.address`, or `opts.port` |
+| `ERR_QUERY_PATH_INVALID` | A filter or sort path is not a string, is empty, or is over 256 characters | Correct or shorten the path |
+| `ERR_QUERY_REGEX_INVALID` | A `$regex` is not a string, is over 256 characters, or has `$options` other than `i` | Send the literal text to search for, with optional `^` / `$` |
+| `ERR_QUERY_SORT_INVALID` | A caller sort is not an object, or one of its directions is not `1` or `-1` | Pass `{ field: 1 }` or `{ field: -1 }` |
+| `ERR_QUERY_TOO_COMPLEX` | A caller filter is deeper than 8 levels or has more than 500 nodes | Simplify the filter |
+| `ERR_SETTINGS_DB_REQUIRED` | SettingsService is constructed without a `settingsDb` | Pass a `settingsDb` in the constructor options |
+| `ERR_SET_LED_ENABLED_INVALID` | A miner `setLED` action is given a non-boolean `enabled` | Pass `enabled` as a boolean |
+| `ERR_SNAPS_COLLECT_SNAP_REQUIRED` | SnapsService is constructed without a `collectSnap` function | Pass a `collectSnap` function in the constructor options |
+| `ERR_SNAPS_LOGS_REQUIRED` | SnapsService is constructed without a `logs` instance | Pass the logs service in the constructor options |
+| `ERR_START_INVALID` | A DB range read's `start` is missing, `0`, not a number, or negative | Pass a positive millisecond timestamp as `start` |
+| `ERR_STATS_LOGS_REQUIRED` | StatsService is constructed without a `logs` instance | Pass the logs service in the constructor options |
+| `ERR_SWITCH_CONTAINER_ENABLED_INVALID` | A container `switchContainer` action is given a non-boolean `enabled` | Pass `enabled` as a boolean |
+| `ERR_SWITCH_COOLING_SYSTEM_ENABLED_INVALID` | A `switchCoolingSystem` action is given a non-boolean `enabled` | Pass `enabled` as a boolean |
+| `ERR_SWITCH_SOCKET_ARGS_INVALID` | A `switchSocket` action's first argument is not an array of tuples | Pass socket instructions as an array |
+| `ERR_SWITCH_SOCKET_ENABLED_INVALID` | A `switchSocket` tuple's `enabled` is not a boolean | Pass the tuple's `enabled` as a boolean |
+| `ERR_SWITCH_SOCKET_PDU_INDEX_INVALID` | A `switchSocket` tuple's PDU index is not a string | Pass the PDU index as a string |
+| `ERR_SWITCH_SOCKET_SOCKET_INDEX_INVALID` | A `switchSocket` tuple's socket index is not a string | Pass the socket index as a string |
+| `ERR_THING_COMMENTS_NOTFOUND` | A comment edit or delete runs on a thing that has no comments | Add a comment before editing or deleting one |
+| `ERR_THING_COMMENT_NOTFOUND` | A comment edit or delete targets an `id` or `ts` that no comment on the thing matches, or gives neither `id` nor `ts` | Reference an existing comment `id` or `ts` |
+| `ERR_TIME_RANGE_INVALID` / `ERR_TIME_RANGE_TOO_LARGE` | A pool time range is non-numeric or spans more than 9000 buckets | Narrow the range |
+| `ERR_UNKNOWN_OPERATION` | Numeric aggregation is asked for an operation other than `avg` or `sum` | Use `avg` or `sum` |
 
 ## Caller allowlist
 
@@ -185,7 +337,7 @@ await runtime.start()
 
 | Option        | Default | Description                                                              |
 | ------------- | ------- | ------------------------------------------------------------------------ |
-| `allowedKeys` | `[]`    | Hex/Buffer public keys allowed to call. `start()` throws `ERR_WORKER_ALLOWED_KEYS_REQUIRED` when empty |
+| `allowedKeys` | `[]`    | Hex/Buffer public keys allowed to call. `start()` throws [`ERR_WORKER_ALLOWED_KEYS_REQUIRED`](#errors) when empty |
 | `allowAll`    | `false` | Admit every DHT peer that learns the Worker key. Development only; logs a warning at start |
 | `bootstrap`   | HyperDHT public bootstrap | Bootstrap nodes for the Worker's HyperDHT node; pass the same list to every component on a private DHT network |
 | `dhtHost`     | All interfaces | Interface the Worker's DHT node binds, such as `127.0.0.1` ([private DHT](../../../docs/guides/deployment/private-dht.md)) |
@@ -195,8 +347,7 @@ so every command reaches a device through the Kernel's checks and its
 [write-command log](../kernel/README.md#write-command-log). `@tetherto/mdk-core` and `mdk run` wire exactly that for local
 stacks: `trustKernel(runtime, kernel)` in-process, `trustKeysFromDir(runtime, dir)` (only `kernel.pub`) across processes (see
 the [mdk-core README](../mdk/README.md#trust-and-admission)). The [site security blueprint](../../../docs/guides/security/index.md#step-3-isolate-workers-and-devices) explains who gets access and what that access allows.
-Every in-repo Worker boot function forwards `allowedKeys` /
-`allowAll` to the runtime.
+The `SERVICE=worker` boot in `@tetherto/mdk-core` forwards `allowedKeys` / `allowAll` to the runtime.
 
 ## Device health channel
 
@@ -208,7 +359,7 @@ answers `telemetry.pull` `{ query: { type: 'health' } }` for each device with wh
 | ---------------- | ------------------------------------------------------------------------------- |
 | `reachable`      | `true` when any telemetry channel answered on the last poll, `false` when none did or the device is offline, `null` before the first poll |
 | `lastSuccessAt`  | Time (ms) of the last poll a channel answered, or `null`                        |
-| `lastError`      | The last channel error code (`ERR_TELEMETRY_FAILED`, `ERR_DEVICE_UNAVAILABLE: <id>`, or the handler's `ERR_*`), kept after the device recovers |
+| `lastError`      | The last channel error code ([`ERR_TELEMETRY_FAILED`](#errors), [`ERR_DEVICE_UNAVAILABLE: <id>`](#errors), or the handler's `ERR_*`), kept after the device recovers |
 | `lastErrorAt`    | Time (ms) of that error, or `null`                                              |
 
 "Worker up, device silent" is `reachable: false` on a `READY`, `HEALTHY` Worker. A plugin that knows better (a device with its
@@ -244,20 +395,21 @@ a contract's polling off; with the key in neither place, the runtime never polls
 
 The contract holds the vendor's defaults. An operator overrides any of these keys per Worker instance in `mdk.yaml`
 under `spec.workers[].config`, which `mdk run` hands to the runtime as `opts.config`; `telemetryPollIntervalMs: null`
-there turns a vendor's polling off:
+there turns a vendor's polling off. Here the Worker is the one `mdk create worker demo-miner` scaffolds into
+`./workers/demo-miner`:
 
 ```yaml
 spec:
   workers:
-    - name: antminer-a
-      package: "@tetherto/mdk-worker-antminer"
+    - name: demo-miner
+      package: ./workers/demo-miner
       config:
         telemetryPollIntervalMs: 10000
         aggregateCacheTtlMs: 10000
 ```
 
-| Key | Default | Effect |
-| --- | --- | --- |
+| Key                       | Default               | Effect                                        |
+| ------------------------- | --------------------- | --------------------------------------------- |
 | `telemetryPollIntervalMs` | none (collector off) | Sweep interval; a positive integer |
 | `aggregateCacheTtlMs` | one poll interval | How long an identical `aggregate` query is answered from memory while no sweep stores a point (floored at one poll interval); any sweep that stores a point drops every cached answer |
 | `telemetryRetention.rawMs` | 86400000 (24 h) | Points stay at poll resolution for this long |
@@ -272,10 +424,10 @@ store the runtime opens under `opts.telemetryStoreDir` (default `<storeDir>/tele
 Two query types read the store. Both are Worker-scoped (`deviceId: null`); with a `deviceId` they answer for that
 device only (a third, `archive`, is device-scoped and listed under [Archive](#archive)):
 
-| Query | Returns |
-| --- | --- |
+| Query                            | Returns                                                        |
+| -------------------------------- | -------------------------------------------------------------- |
 | `{ type: 'snapshot', metrics? }` | `{ devices: { [deviceId]: { ts, metrics: { [name]: { value } } } }, snapshotTs }`, the latest point per device |
-| `{ type: 'snapshot', from, to?, granularity? }` | The same plus the echoed `from`, `to`, `granularity`, each metric as `{ points: [{ ts, value }] }`; `granularity` (`'5s'`, `'1m'`, `'1h'`, `'1d'` or ms) returns the stored reading nearest to each step |
+| `{ type: 'snapshot', from, to?, granularity? }` | The same plus the echoed `from`, `to`, `granularity`, each metric as `{ points: [{ ts, value }] }`; `granularity` (`'5s'`, `'1m'`, `'1h'`, `'1d'`, or a whole number of ms, at least 1) returns the stored reading nearest to each step, up to 100000 steps per range |
 | `{ type: 'aggregate', ops }` | `{ ops: { [name]: result }, partial, deviceCount }`, the op spec run over the latest point of every device whose point holds a reading (`deviceCount`); `partial` (the pre-tally pack the Kernel merges) is on Worker-scoped answers only |
 
 A metric whose handler failed at that sweep is returned as its stored `{ error }` marker, so a reader can tell a gap from
@@ -285,17 +437,42 @@ device live, and the Kernel's scheduled pull leaves a polling Worker out: the ca
 interval in force (an `mdk.yaml` override included, and no key when polling is off), so nothing polls a device twice.
 
 An `aggregate` op spec is keyed by result name: `{ op, src?, group?, filter?: { src, eq } }`, where `src` and `group`
-are `metrics.<declared name>`, `info.<key>` or `deviceId`. `info` is the label block the host attaches to a device spec
-(`{ deviceId, config, info }`; the CLI passes `config.devices[].info` from `mdk.yaml`, the legacy store services pass a
-thing's `info`), so a site groups by `info.container` or `info.rack`. The device's `config` block is never a source:
-it holds the host's connection details, credentials included. The ops are
+are `metrics.<declared name>`, `metadata.<field>` (or `metadata.<section>.<field>`) or `deviceId`. A `metadata` source
+is a field the Worker's [device metadata](#device-metadata) schema declares, typed as declared, so a site groups by
+`metadata.container` and sums or averages a `number` field. The device's `config` block is never a source: it holds
+the host's connection details, credentials included. The ops are
 [`@tetherto/mdk-stats`](../stats/README.md)'s, gated by the metric's declared type: a `number` accepts `sum`, `avg`,
 `cnt`, `group`, `group_sum`, `group_avg`, `group_max`, `group_cnt` and `group_multiple_stats`; a `string` or `boolean`
 accepts `cnt`, `group_cnt`, `group` and `group_multiple_stats`; an `array` accepts `arr_concat` and `array_obj_calc`; an
 `object` accepts `obj_concat` and `nested_obj_concat` (their nested ops are `sum` only). Asking for `avg` on a `string`
 is refused when the spec is validated (`ERR_AGGREGATE_OP_TYPE`), never answered with a wrong number. A device whose
-reading for an op's source is missing, errored or not of the declared type is left out of that op. Through the Kernel, `mdkClient.pullSnapshot()` and
-`mdkClient.pullAggregate()` fan a read out to several Workers and merge the answers.
+reading for an op's source is missing, errored or not of the declared type is left out of that op. Through the Kernel,
+`mdkClient.pullSnapshot()` and `mdkClient.pullAggregate()` fan a read out to several Workers and merge the answers.
+
+### Device metadata
+
+`opts.metadataSchema` declares the fields (or sections of fields) its devices' metadata may hold (the CLI passes the Worker's
+`config.metadata` from `mdk.yaml`), and each device spec's `metadata` holds the values (`config.devices[].metadata`):
+
+```js
+new WorkerRuntimeV2(dir, {
+  workerId: 'rack-1',
+  metadataSchema: { container: { type: 'string', required: true }, socket: { type: 'number' } },
+  devices: [{ deviceId: 'miner-1-1-1', config: { host: '10.0.0.11' }, metadata: { container: 'container-1', socket: 1 } }]
+})
+```
+
+The runtime checks both at construction with the Kernel's own rules (`ERR_METADATA_SCHEMA_INVALID`,
+`ERR_DEVICE_METADATA_INVALID` naming the device) and reports them in `identity.response`. The Kernel stores them by
+`deviceId` and answers `device.query` over them, as the [Kernel's device metadata](../kernel/README.md#device-metadata)
+section describes. Metadata never reaches the plugin. Without a schema `identity.response` carries device ids only, and
+a device with metadata is refused.
+
+> [!IMPORTANT]
+> A device spec's `info` block (`{ deviceId, config, info }`, the CLI's `config.devices[].info`) is deprecated: it is
+> unchecked, the Kernel never sees it, and only aggregates read it, as an untyped `info.<key>`. The runtime logs a
+> deprecation warning when any device carries one. Declare the same labels as metadata and read them as
+> `metadata.<field>`.
 
 ### Archive
 
@@ -309,10 +486,10 @@ with ordinary tooling. The directory is `opts.telemetryArchiveDir`
 `<storeDir>/telemetry-archive`; with none of them the runtime refuses to construct (`ERR_TELEMETRY_ARCHIVE_DIR_REQUIRED`).
 The archive itself is never pruned by the runtime.
 
-| Call | Returns |
-| --- | --- |
+| Call                                                     | Returns                                |
+| -------------------------------------------------------- | -------------------------------------------------------------------- |
 | `telemetry.pull` `{ type: 'archive' }` with a `deviceId` | `{ deviceId, days: [{ day, bytes }] }`, the day files the device has |
-| `command.request` `restoreTelemetry` `{ from, to }` with a `deviceId` | `{ restored, buckets, from, to }`: the archived points of the range are put back at full resolution and the rolled points of the buckets they cover are removed |
+| `command.request` `restoreTelemetry` `{ from, to }` with a `deviceId` | `{ restored, buckets, from, to }`: the range widens to whole `rollupIntervalMs` buckets, the archived points of those buckets are put back at full resolution and their rolled points are removed, and `from` and `to` are the widened bounds |
 
 `restoreTelemetry` is published with the contract while the archive is on, so the Kernel dispatches it like any command
 (`devices` `write` under `spec.rbac`, logged in the command log) and `mdkClient.sendCommand(deviceId, 'restoreTelemetry', { from, to })`
@@ -361,18 +538,20 @@ config when the runtime is constructed; the request handlers instead return thes
 field rather than throwing. The `ERR_CONTRACT_*` codes that
 [`validateContract`](#contract-validation) produces are returned in its `errors` and `warnings` lists, and a strict-tier
 finding lands in `warnings` on a contract that carries no `contractVersion`, unless `strict: true` forces it to an error.
+The runtime also checks command parameters and device metadata with [`@tetherto/mdk-protocol`](../protocol/README.md), and
+refuses a failing call or device with the [protocol's `ERR_PARAM_*`, `ERR_PARAMS_INVALID`, and metadata codes](../protocol/README.md#errors).
 
-| Code                                       | Fires when                                           | Fix                                       |
-| ------------------------------------------ | ---------------------------------------------------- | ----------------------------------------- |
+| Code                                       | Fires when                  | Fix                    |
+| ------------------------------------------ | --------------------------- | ---------------------- |
 | `ERR_AGGREGATE_CACHE_TTL_INVALID`          | The contract, or `mdk.yaml` `spec.workers[].config`, sets `aggregateCacheTtlMs` to something other than a non-negative integer | Set a non-negative integer, or omit it for the default |
 | `ERR_AGGREGATE_FILTER_INVALID`             | An op's `filter` is not an object, its `src` names no declared source, or `eq` is not a primitive | Filter on a declared source with a string, number, boolean or `null` `eq` |
-| `ERR_AGGREGATE_GROUP_INVALID`              | An op's `group` names no declared source             | Group by `metrics.<declared name>`, `info.<label>` or `deviceId` |
+| `ERR_AGGREGATE_GROUP_INVALID`              | An op's `group` names no declared source             | Group by `metrics.<declared name>`, a declared `metadata.<field>` or `deviceId` |
 | `ERR_AGGREGATE_OP_TYPE`                    | An op is not valid for its source's declared type, or a nested op inside `objOps`/`nestedOps` is not `sum` | Use an op the source's type supports; keep nested ops to `sum` |
 | `ERR_AGGREGATE_OP_UNKNOWN`                 | An op name is not one the [telemetry collector](#telemetry-collector) implements | Name an op the collector lists            |
 | `ERR_AGGREGATE_SPEC_INVALID`               | `ops` is not a non-empty object, a result name is unsafe, or a `srcs` list or nested op list is malformed | Send a non-empty `ops` object with plain result names and the documented `srcs` and nested shapes |
-| `ERR_AGGREGATE_SRC_UNKNOWN`                | A `src` names no declared metric, `info` label or `deviceId` | Name `metrics.<declared name>`, `info.<label>` or `deviceId` |
+| `ERR_AGGREGATE_SRC_UNKNOWN`                | A `src` names no declared metric, declared metadata field or `deviceId`, and is not a deprecated `info.<key>` | Name `metrics.<declared name>`, a declared `metadata.<field>` or `deviceId` |
 | `ERR_COMMAND_FAILED`                       | A command handler or built-in service throws an error whose message does not start with `ERR_` (details are logged locally) | Check the Worker's `mdk:worker:runtime` debug log; throw `ERR_*` errors from handlers |
-| `ERR_CONNECT_NOT_SUPPORTED`                | Code calls `connect` on the plugin a `WorkerRuntimeV2` builds, a placeholder because that runtime opens an instance per device instead | Open devices through the runtime; do not call the plugin's `connect` |
+| `ERR_COMMAND_WORKER_SCOPE_REQUIRED`        | `registerThing` or `saveSettings` arrives addressed to a device; both act on the whole Worker | Send the command Worker-scoped (`scope: 'worker'`, no device id) |
 | `ERR_CONTRACT_DEFAULT_RANGE`               | A command parameter's `default` falls outside its own `min` and `max` | Move the default inside the range, or widen the range |
 | `ERR_CONTRACT_DIR_REQUIRED`                | `loadContract` is called without a non-empty package-directory string | Pass the plugin package directory as `pkgDir` |
 | `ERR_CONTRACT_DUPLICATE_NAME`              | Two entries in the same contract section share a `name` | Give every telemetry metric and command a unique name |
@@ -380,10 +559,9 @@ finding lands in `warnings` on a contract that carries no `contractVersion`, unl
 | `ERR_CONTRACT_HANDLER_NOT_FOUND`           | A `handler` path resolves to no file in the package directory | Correct the handler path, or add the missing file |
 | `ERR_CONTRACT_INVALID_JSON`                | The package's `mdk-contract.json` cannot be parsed as JSON | Correct the JSON syntax in `mdk-contract.json` |
 | `ERR_CONTRACT_MINIMUM`                     | A numeric value is below the minimum the schema sets for it | Raise the value to at least the minimum the message names |
-| `ERR_CONTRACT_NO_CONNECT`                  | A v1 `WorkerRuntime` calls `connect` on a plugin `loadContract` built, which carries a placeholder because a directory-loaded package has no process-wide connect | Host a directory-loaded package on `WorkerRuntimeV2`, which builds an instance per device instead |
 | `ERR_CONTRACT_NOT_FOUND`                   | `mdk-contract.json` cannot be read in the package directory | Ensure `mdk-contract.json` exists in the package directory |
 | `ERR_CONTRACT_PARAM_BOUNDS_INVALID`        | A command parameter declares a `min` above its `max` | Correct the bounds so `min` is not above `max` |
-| `ERR_CONTRACT_PATH_INVALID`                | A telemetry entry's `path` is not a dotted keypath of identifiers or array indices, or a segment is `__proto__`, `constructor` or `prototype` | Use a keypath such as `minerData.hashrate` or `pools.0.url` |
+| `ERR_CONTRACT_PATH_INVALID`                | A telemetry entry's `path` is not a dotted key path of identifiers or array indices, or a segment is `__proto__`, `constructor` or `prototype` | Use a key path such as `minerData.hashrate` or `pools.0.url` |
 | `ERR_CONTRACT_REQUIRED`                    | A property the schema requires is missing; at the strict tier that includes `contractVersion` | Add the property the message names        |
 | `ERR_CONTRACT_RETENTION_INVALID`           | `telemetryRetention` sets `rawMs` or `rollupIntervalMs` above `keepMs` | Keep `keepMs` at least as long as both windows |
 | `ERR_CONTRACT_TYPE`                        | A value's JSON type differs from the one the schema declares | Correct the value's type                  |
@@ -400,7 +578,6 @@ finding lands in `warnings` on a contract that carries no `contractVersion`, unl
 | `ERR_DEVICES_REQUIRED`                     | The runtime is started with an empty or missing device list where empty is not allowed | Supply at least one device spec           |
 | `ERR_GRANULARITY_INVALID`                  | A `snapshot` query sets a `granularity` that does not resolve to a whole number of milliseconds, one or more | Send a whole-millisecond `granularity`, or omit it |
 | `ERR_GRANULARITY_TOO_FINE`                 | A `snapshot` query's range divided by its `granularity` asks for more than 100000 sample steps | Widen the `granularity`, or narrow `from`..`to` |
-| `ERR_HANDLER_NOT_BOUND`                    | A handler on the plugin `loadContract` builds is called directly, a placeholder because a directory-loaded package's handlers bind per device | Host the package on `WorkerRuntimeV2`, which binds them per device |
 | `ERR_INSTANCE_DEVICE_ID_REQUIRED`          | `createInstance` is called with a device that has no non-empty `id` | Give the device object an `id` string     |
 | `ERR_INSTANCE_DEVICE_REQUIRED`             | `createInstance` is called without a device object   | Pass a `device` object to `createInstance` |
 | `ERR_INSTANCE_DIR_REQUIRED`                | `createInstance` is called without a non-empty `dir` string | Pass the plugin directory as `dir`        |
@@ -410,11 +587,8 @@ finding lands in `warnings` on a contract that carries no `contractVersion`, unl
 | `ERR_INSTANCE_HANDLER_NOT_FUNCTION`        | A resolved handler module does not export a function | Export a function from the handler module |
 | `ERR_MODULE_CONTEXT_DIR_REQUIRED`          | The module context is created without a non-empty `dir` string | Pass a directory when creating the module context |
 | `ERR_NO_DEVICE_CONTEXT`                    | `@tetherto/mdk-worker/device` is required outside a plugin instance | Load the plugin via `createInstance({ dir, entries, device })` so the device context exists |
-| `ERR_PARAM_ENUM`                           | A command param is not one of its declared `enum` values | Send one of the declared values           |
-| `ERR_PARAM_RANGE`                          | A numeric command param is outside its declared `min`/`max`, or a `deviceIds` list is longer than 1000 | Send a value in range; split long device lists |
-| `ERR_PARAM_REQUIRED`                       | A param declared `required: true` is missing or `null` | Include the param                         |
-| `ERR_PARAM_TYPE`                           | A command param does not match its declared `type`, or `deviceIds` is not an array of strings | Send the declared type                    |
-| `ERR_PARAMS_INVALID`                       | Command `params` is not an object after positional normalization | Send `params` as an object                |
+| `ERR_PARAM_RANGE`                          | A `logs_multi` or `stats` read's `deviceIds` lists more than 1000 devices | Split the read |
+| `ERR_PARAM_TYPE`                           | A `logs_multi` or `stats` read's `deviceIds` is not an array of strings | Send `deviceIds` as an array of strings |
 | `ERR_PLUGIN_CONNECT_NOT_FUNCTION`          | The plugin's `connect` is not a function             | Provide a `connect` function on the plugin |
 | `ERR_PLUGIN_CONTRACT_CAPABILITIES_MISSING` | The contract has no `capabilities` object            | Add a `capabilities` object to the contract |
 | `ERR_PLUGIN_CONTRACT_METADATA_MISSING`     | The contract has no `metadata` object                | Add a `metadata` object to the contract   |
@@ -425,11 +599,13 @@ finding lands in `warnings` on a contract that carries no `contractVersion`, unl
 | `ERR_PLUGIN_ENTRY_NAME_MISSING`            | A contract section entry has no non-empty `name`     | Give every entry a `name`                 |
 | `ERR_PLUGIN_HANDLER_MISSING`               | A contract entry has no non-empty `handler` path     | Set the entry's `handler` path            |
 | `ERR_PLUGIN_HANDLER_NOT_FOUND`             | An entry's handler file cannot be required           | Correct the entry's handler path          |
+| `ERR_PLUGIN_HANDLER_OUTSIDE_PLUGIN`        | An entry's `handler` leaves the plugin directory (`..`, an absolute path, `node_modules`, or a symlink that resolves outside it) | Keep handler files inside the plugin package |
 | `ERR_PLUGIN_HANDLER_NOT_FUNCTION`          | An entry's handler module does not export a function | Export a function from the handler        |
 | `ERR_PLUGIN_LOAD_HANDLER_NOT_FUNCTION`     | `loadHandler` is provided but is not a function      | Pass a function for `loadHandler` or omit it |
 | `ERR_PLUGIN_REQUIRED`                      | `loadPlugin` is called without a plugin object       | Pass a plugin object to `loadPlugin`      |
 | `ERR_PLUGIN_SECTION_NOT_ARRAY`             | A contract capabilities section is present but is not an array | Make each capabilities section an array   |
 | `ERR_RANGE_INVALID`                        | A `snapshot` query sets `granularity` without `from`, a `from` or `to` that is not a finite number, or a `to` before `from`; or the `restoreTelemetry` command gets a missing or fractional `from` or `to`, or a `to` before `from` | Send numeric bounds with `from` no later than `to` |
+| `ERR_RANGE_TOO_LARGE`                      | A ranged `snapshot` query covers more than 100000 stored points of one device, or would return more than 250000 points across devices | Narrow `from`/`to`, add a `granularity`, or ask for fewer devices |
 | `ERR_REQUEST_FAILED`                       | The RPC responder fails before or outside action dispatch (for example an undecodable request) | Send a well-formed MDK envelope           |
 | `ERR_SEED_FILE_INVALID`                    | A seed path in `storeDir` is not a regular file      | Remove the entry so a new seed can be created |
 | `ERR_SEED_FILE_MALFORMED`                  | A seed file in `storeDir` is not exactly 32 bytes    | Restore the seed from backup, or delete it to accept a new Worker identity |
@@ -450,7 +626,7 @@ finding lands in `warnings` on a contract that carries no `contractVersion`, unl
 | `ERR_UNKNOWN_QUERY_TYPE`                   | A telemetry query names a type the plugin does not provide | Query a telemetry type declared in the contract |
 | `ERR_WORKER_ALLOWED_KEY_INVALID`           | An entry in `allowedKeys` is not a 32-byte hex public key | Pass each key as 64 hex characters, or as a Buffer |
 | `ERR_WORKER_ALLOWED_KEYS_REQUIRED`         | `start()` is called with no `allowedKeys`            | Pass the Kernel client key from `kernel.getClientPublicKey()` |
-| `ERR_WORKER_CALLER_NOT_ALLOWED`            | A caller's public key is not on the allowlist, checked at connect and again on every request | Add the caller's key to `allowedKeys`, or dial with an allowed keypair |
+| `ERR_WORKER_CALLER_NOT_ALLOWED`            | A request arrives from a caller whose public key is not, or is no longer, on the allowlist, for example after `revokeKey()`. At connect, a caller not on the allowlist is dropped with no code | Add the caller's key to `allowedKeys`, or dial with an allowed keypair |
 | `ERR_WORKER_DIR_REQUIRED`                  | WorkerRuntimeV2 is started without a non-empty `dir` string | Pass the Worker package directory as `dir` |
 | `ERR_WORKER_ID_REQUIRED`                   | The runtime is constructed without a `workerId` string | Pass a `workerId` string                  |
 

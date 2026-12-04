@@ -1,0 +1,18 @@
+@use '../../styles/mixins' as *;
+
+.mdk-control-group {
+  @include flex_column;
+
+  gap: 6px;
+
+  &__label {
+    font-size: 12px;
+    color: var(--mdk-color-text-tertiary, #6c6c66);
+  }
+
+  &__row {
+    @include flex_align;
+
+    gap: 8px;
+  }
+}

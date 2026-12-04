@@ -15,6 +15,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { HISTORY, listRepoLinkFiles, mapProse } from '../../docs/scripts/lib/repo-links.mjs'
+
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
 // Every field that can carry an @tetherto/mdk-* pin. The publish step reads all of them.
@@ -147,4 +149,32 @@ export function registryStatus(name) {
     method: 'HEAD',
     signal: AbortSignal.timeout(15_000),
   }).then((r) => r.status)
+}
+
+// A link into this repository's tree on main or on any release tag: the URL family REPO_URL names in
+// docs/scripts/lib/repo-links.mjs. Other repositories, release pages and refs containing a slash
+// (release/x.y.z) never match. The ref must end the URL or meet / # ? ) ] a quote, a backtick, > or
+// whitespace, or sentence punctuation followed by whitespace, so a branch such as mainline is not moved.
+const REPO_LINK = /(https:\/\/github\.com\/tetherto\/mdk\/(?:blob|tree)\/|https:\/\/raw\.githubusercontent\.com\/tetherto\/mdk\/)(?:main|v\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)(?=[/#?)\]\s"'`>]|[.,;:](?:\s|$)|$)/gm
+
+// Pure: every link into this repository's tree, pinned to v<version>.
+export function pinRepoLinks(text, version) {
+  return text.replace(REPO_LINK, `$1v${version}`)
+}
+
+// Tracked files carrying a link pinRepoLinks may move: the ones the link check reads, minus changelogs.
+export const repoLinkFiles = (cwd = REPO_ROOT) => listRepoLinkFiles({ cwd, exclude: HISTORY.flatMap((p) => [p, `${p}/**`]) })
+
+// Pure: `text` of `file` as the bump writes it. Markdown is pinned in prose only, so a sample keeps its main.
+export function pinFile(file, text, version) {
+  const pin = (part) => pinRepoLinks(part, version)
+  return file.endsWith('.md') ? mapProse(text, pin) : pin(text)
+}
+
+// Files the bump would still change: empty once it has pinned every link to v<version>.
+export function listUnpinned(version, cwd = REPO_ROOT) {
+  return repoLinkFiles(cwd).filter((file) => {
+    const text = fs.readFileSync(path.join(cwd, file), 'utf8')
+    return pinFile(file, text, version) !== text
+  })
 }

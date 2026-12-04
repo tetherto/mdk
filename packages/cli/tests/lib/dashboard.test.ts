@@ -1,26 +1,45 @@
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanupTmpDirs, makeTmpDir } from '../helpers.js';
 import type { InstallResult } from '../../src/lib/npm.js';
 
 const installDepsMock = vi.hoisted(() => vi.fn((): InstallResult => ({ ok: true })));
-vi.mock('../../src/lib/npm.js', () => ({ installDeps: installDepsMock, npmBin: () => 'npm' }));
+vi.mock('../../src/lib/npm.js', () => ({ installDeps: installDepsMock, npmCommand: (args: string[]) => ['npm', args] }));
 
 class FakeChild extends EventEmitter {
   stdout = new EventEmitter();
   exitCode: number | null = null;
   signalCode: string | null = null;
   kill = vi.fn((_signal?: string) => {
-    this.exitCode = 0;
     this.emit('exit', 0, null);
     return true;
   });
+  // Like Node, the exit status is set before 'exit' is emitted.
+  override emit(event: string | symbol, ...args: unknown[]): boolean {
+    if (event === 'exit') [this.exitCode, this.signalCode] = args as [number | null, string | null];
+    return super.emit(event, ...args);
+  }
+}
+
+/** Mocks `process.kill` for a process group that npm leads and that dies on a `fatal` signal. */
+function mockGroup(child: FakeChild, fatal: string[]) {
+  let alive = true;
+  return vi.spyOn(process, 'kill').mockImplementation(((_pid: number, sig: string | number) => {
+    if (!alive) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+    if (typeof sig === 'string' && fatal.includes(sig)) {
+      alive = false;
+      child.emit('exit', null, sig);
+    }
+    return true;
+  }) as typeof process.kill);
 }
 
 const spawnMock = vi.hoisted(() => vi.fn());
-vi.mock('node:child_process', () => ({ spawn: spawnMock }));
+const spawnSyncMock = vi.hoisted(() => vi.fn());
+vi.mock('node:child_process', () => ({ spawn: spawnMock, spawnSync: spawnSyncMock }));
 
 const {
   createDashboard,
@@ -30,6 +49,7 @@ const {
   rewriteDocLinks,
   runDashboard,
   shellTemplateUrl,
+  staleDashboardWarning,
 } = await import('../../src/lib/dashboard.js');
 
 afterEach(() => {
@@ -179,6 +199,40 @@ describe('dashboardNames', () => {
   });
 });
 
+describe('staleDashboardWarning', () => {
+  const { version: cliVersion } = JSON.parse(readFileSync(join(import.meta.dirname, '..', '..', 'package.json'), 'utf8'));
+
+  function dashboard(subdir: string, manifest: string): { project: string; dir: string } {
+    const project = makeTmpDir();
+    const dir = join(project, subdir);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), manifest);
+    return { project, dir };
+  }
+
+  it('warns when the dashboard came from an older template, naming the recreate command', () => {
+    const { project, dir } = dashboard(join('apps', 'dashboard'), JSON.stringify({ version: '0.12.0' }));
+    const warning = staleDashboardWarning(project, dir);
+    expect(warning).toContain(`apps/dashboard was scaffolded from the MDK 0.12.0 template and this CLI is ${cliVersion}`);
+    expect(warning).toContain('`mdk create dashboard --force`');
+  });
+
+  it('names a dashboard outside apps/dashboard in the recreate command', () => {
+    const { project, dir } = dashboard(join('apps', 'ops-ui'), JSON.stringify({ version: '0.9.0' }));
+    expect(staleDashboardWarning(project, dir)).toContain('`mdk create dashboard ops-ui --force`');
+  });
+
+  it.each([
+    ['the same version', JSON.stringify({ version: cliVersion })],
+    ['a newer version', JSON.stringify({ version: '99.0.0' })],
+    ['no version', JSON.stringify({})],
+    ['an unreadable package.json', '{ not json'],
+  ])('stays quiet for %s', (_label, manifest) => {
+    const { project, dir } = dashboard(join('apps', 'dashboard'), manifest);
+    expect(staleDashboardWarning(project, dir)).toBeUndefined();
+  });
+});
+
 describe('runDashboard', () => {
   const listening = (child: FakeChild): boolean =>
     child.stdout.emit('data', Buffer.from('  ➜  Local:   http://localhost:3030/\n'));
@@ -202,6 +256,266 @@ describe('runDashboard', () => {
     await handle.stop();
     expect(child.kill).toHaveBeenCalledWith('SIGTERM');
     expect(await Promise.race([handle.crashed, Promise.resolve('none')]), 'a stop is not a crash').toBe('none');
+    stdout.mockRestore();
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'runs the dev server in its own process group and stops the whole group',
+    async () => {
+      const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      const child = Object.assign(new FakeChild(), { pid: 4242 });
+      spawnMock.mockReturnValue(child);
+      const kill = mockGroup(child, ['SIGTERM']);
+
+      const promise = runDashboard('/some/dir');
+      listening(child);
+      const handle = await promise;
+      expect(spawnMock.mock.calls.at(-1)![2]).toMatchObject({ detached: true, stdio: ['ignore', 'pipe', 'inherit'] });
+
+      await handle.stop();
+      expect(kill, 'the negative pid signals npm, its shell and Vite together').toHaveBeenCalledWith(-4242, 'SIGTERM');
+      expect(child.kill).not.toHaveBeenCalled();
+      kill.mockRestore();
+      stdout.mockRestore();
+    },
+  );
+
+  // The CLI's shutdown is installed only once the dev server is up, and the
+  // detached group never sees the terminal's Ctrl+C: without this, Ctrl+C
+  // during startup exited the CLI and left Vite holding its port.
+  it.skipIf(process.platform === 'win32').each(['SIGINT', 'SIGHUP'] as const)(
+    'stops the group on %s while the dev server is starting',
+    async (signal) => {
+      const child = Object.assign(new FakeChild(), { pid: 4242 });
+      spawnMock.mockReturnValue(child);
+      const kill = mockGroup(child, ['SIGTERM']);
+      const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+      const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      const listeners = process.listenerCount(signal);
+      try {
+        void runDashboard('/some/dir');
+        expect(process.listenerCount(signal)).toBe(listeners + 1);
+        process.emit(signal, signal);
+        await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(130));
+        expect(kill).toHaveBeenCalledWith(-4242, 'SIGTERM');
+        expect(process.listenerCount(signal), 'removed once the dev server is gone').toBe(listeners);
+      } finally {
+        kill.mockRestore();
+        exit.mockRestore();
+        stderr.mockRestore();
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'gives up on a dev server that ignores SIGTERM after the grace period, or at once on a second Ctrl+C',
+    async () => {
+      vi.useFakeTimers();
+      const child = Object.assign(new FakeChild(), { pid: 4242 });
+      spawnMock.mockReturnValue(child);
+      const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
+      const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+      const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      try {
+        void runDashboard('/some/dir').catch(() => {});
+        process.emit('SIGINT', 'SIGINT');
+        await vi.advanceTimersByTimeAsync(2999);
+        expect(kill).not.toHaveBeenCalledWith(-4242, 'SIGKILL');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(kill, 'escalated before the shutdown gives up').toHaveBeenCalledWith(-4242, 'SIGKILL');
+        await vi.advanceTimersByTimeAsync(1999);
+        expect(exit).not.toHaveBeenCalled();
+        expect(stderr.mock.calls.join('')).toContain('Stopping (SIGINT)');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(exit).toHaveBeenCalledWith(130);
+        expect(stderr.mock.calls.join('')).toContain('Shutdown timed out after 5000ms');
+
+        exit.mockClear();
+        process.emit('SIGINT', 'SIGINT');
+        expect(exit, 'a second Ctrl+C does not wait').toHaveBeenCalledWith(130);
+      } finally {
+        child.emit('exit', 0, null);
+        await vi.advanceTimersByTimeAsync(0);
+        kill.mockRestore();
+        exit.mockRestore();
+        stderr.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')('signals the child itself when its group is already gone', async () => {
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const child = Object.assign(new FakeChild(), { pid: 4242 });
+    spawnMock.mockReturnValue(child);
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+    });
+    try {
+      const promise = runDashboard('/some/dir');
+      listening(child);
+      const handle = await promise;
+      await handle.stop();
+      expect(kill).toHaveBeenCalledWith(-4242, 'SIGTERM');
+      expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+    } finally {
+      kill.mockRestore();
+      stdout.mockRestore();
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('kills a group that ignores SIGTERM once stop() has waited 3s', async () => {
+    vi.useFakeTimers();
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const child = Object.assign(new FakeChild(), { pid: 4242 });
+    spawnMock.mockReturnValue(child);
+    const kill = mockGroup(child, ['SIGKILL']);
+    try {
+      const promise = runDashboard('/some/dir');
+      listening(child);
+      const handle = await promise;
+      let stopped = false;
+      void handle.stop().then(() => (stopped = true));
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(stopped).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(kill).toHaveBeenCalledWith(-4242, 'SIGKILL');
+      expect(stopped).toBe(true);
+    } finally {
+      kill.mockRestore();
+      stdout.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('still kills Vite when npm exits on SIGTERM without it', async () => {
+    vi.useFakeTimers();
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const child = Object.assign(new FakeChild(), { pid: 4242 });
+    spawnMock.mockReturnValue(child);
+    // npm exits on SIGTERM; Vite, still in the group, only dies on SIGKILL.
+    let viteAlive = true;
+    const kill = vi.spyOn(process, 'kill').mockImplementation(((_pid: number, sig: string | number) => {
+      if (!viteAlive) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+      if (sig === 'SIGTERM') child.emit('exit', null, 'SIGTERM');
+      if (sig === 'SIGKILL') viteAlive = false;
+      return true;
+    }) as typeof process.kill);
+    try {
+      const promise = runDashboard('/some/dir');
+      listening(child);
+      const handle = await promise;
+      let stopped = false;
+      void handle.stop().then(() => (stopped = true));
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(stopped, 'npm is gone, but Vite still holds the group').toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(kill).toHaveBeenCalledWith(-4242, 'SIGKILL');
+      expect(stopped).toBe(true);
+    } finally {
+      kill.mockRestore();
+      stdout.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  // Runs on every platform: process.platform is stubbed, and taskkill mocked.
+  describe('on Windows', () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    const nodeOptions = process.env.NODE_OPTIONS;
+    beforeEach(() => Object.defineProperty(process, 'platform', { ...platform, value: 'win32' }));
+    afterEach(() => {
+      Object.defineProperty(process, 'platform', platform);
+      if (nodeOptions === undefined) delete process.env.NODE_OPTIONS;
+      else process.env.NODE_OPTIONS = nodeOptions;
+    });
+
+    async function started(child: FakeChild) {
+      const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      try {
+        const promise = runDashboard('/some/dir');
+        listening(child);
+        return await promise;
+      } finally {
+        stdout.mockRestore();
+      }
+    }
+
+    it('runs the dev server through a shell, with the guard preloaded and told the CLI pid', async () => {
+      process.env.NODE_OPTIONS = '--max-old-space-size=4096';
+      const child = Object.assign(new FakeChild(), { pid: 4242 });
+      spawnMock.mockReturnValue(child);
+      await started(child);
+
+      const opts = spawnMock.mock.calls.at(-1)![2] as { env: NodeJS.ProcessEnv; detached: boolean; shell: boolean; stdio: unknown };
+      expect(opts).toMatchObject({ detached: false, shell: true, stdio: ['inherit', 'pipe', 'inherit'] });
+      expect(opts.env.MDK_DASHBOARD_PARENT_PID).toBe(String(process.pid));
+      const [kept, preload, ...rest] = opts.env.NODE_OPTIONS!.split(' ');
+      expect(kept, "the user's own NODE_OPTIONS are kept").toBe('--max-old-space-size=4096');
+      expect(rest).toEqual([]);
+      expect(preload).toMatch(/^--import=file:\/\/\S+\/dashboard-guard\.ts$/);
+      expect(existsSync(fileURLToPath(preload!.slice('--import='.length))), 'the preload points at the real guard').toBe(true);
+    });
+
+    it('leaves NODE_OPTIONS as just the guard when the user set none', async () => {
+      delete process.env.NODE_OPTIONS;
+      const child = Object.assign(new FakeChild(), { pid: 4242 });
+      spawnMock.mockReturnValue(child);
+      await started(child);
+      const { env } = spawnMock.mock.calls.at(-1)![2] as { env: NodeJS.ProcessEnv };
+      expect(env.NODE_OPTIONS).toMatch(/^--import=file:\/\/\S+$/);
+    });
+
+    it('stops the whole process tree with taskkill, not the shell alone', async () => {
+      const child = Object.assign(new FakeChild(), { pid: 4242 });
+      spawnMock.mockReturnValue(child);
+      const kill = vi.spyOn(process, 'kill');
+      spawnSyncMock.mockImplementation(() => {
+        child.emit('exit', 1, null);
+        return { status: 0 };
+      });
+      try {
+        const handle = await started(child);
+        await handle.stop();
+        expect(spawnSyncMock).toHaveBeenCalledTimes(1);
+        expect(spawnSyncMock).toHaveBeenCalledWith('taskkill', ['/pid', '4242', '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+        expect(child.kill).not.toHaveBeenCalled();
+        expect(kill, 'Windows has no process groups to signal').not.toHaveBeenCalled();
+      } finally {
+        kill.mockRestore();
+      }
+    });
+
+    it('falls back to killing the child itself when taskkill fails', async () => {
+      const child = Object.assign(new FakeChild(), { pid: 4242 });
+      spawnMock.mockReturnValue(child);
+      spawnSyncMock.mockReturnValue({ status: 128 });
+      const handle = await started(child);
+      await handle.stop();
+      expect(spawnSyncMock).toHaveBeenCalledWith('taskkill', ['/pid', '4242', '/T', '/F'], expect.anything());
+      expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+    });
+
+    it('does not install its own signal handlers while starting', () => {
+      const child = Object.assign(new FakeChild(), { pid: 4242 });
+      spawnMock.mockReturnValue(child);
+      const before = process.listenerCount('SIGINT');
+      void runDashboard('/some/dir').catch(() => {});
+      expect(process.listenerCount('SIGINT')).toBe(before);
+      child.emit('exit', 1, null);
+    });
+  });
+
+  it('leaves the signals to the CLI once the dev server is up', async () => {
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const child = new FakeChild();
+    spawnMock.mockReturnValue(child);
+    const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+    const before = signals.map((s) => process.listenerCount(s));
+    const promise = runDashboard('/some/dir');
+    listening(child);
+    await promise;
+    expect(signals.map((s) => process.listenerCount(s))).toEqual(before);
     stdout.mockRestore();
   });
 
@@ -351,7 +665,7 @@ describe('createDashboard (monorepo template)', () => {
     expect(result.ok).toBe(true);
     expect(result.source).toBe('monorepo');
     expect(existsSync(result.appPath!)).toBe(true);
-    expect(installDepsMock).toHaveBeenCalledWith(result.appPath, true);
+    expect(installDepsMock).toHaveBeenCalledWith(result.appPath, true, [], true);
 
     const pkg = JSON.parse(readFileSync(join(result.appPath!, 'package.json'), 'utf8'));
     expect(pkg.name).toBe('demo-dashboard');
@@ -405,7 +719,7 @@ describe('createDashboard (monorepo template)', () => {
     const parentDir = makeTmpDir();
     const result = await createDashboard({ name: 'demo-dashboard', parentDir });
 
-    expect(installDepsMock).toHaveBeenNthCalledWith(1, result.appPath, true);
+    expect(installDepsMock).toHaveBeenNthCalledWith(1, result.appPath, true, [], true);
     expect(installDepsMock).toHaveBeenNthCalledWith(2, result.appPath, true, ['--legacy-peer-deps']);
     expect(result.ok).toBe(true);
     expect(result.installRetried).toBe(true);
@@ -436,7 +750,7 @@ describe('createDashboard (monorepo template)', () => {
   it('does not retry a skipped install', async () => {
     const result = await createDashboard({ name: 'demo-dashboard', parentDir: makeTmpDir(), install: false });
     expect(installDepsMock).toHaveBeenCalledTimes(1);
-    expect(installDepsMock).toHaveBeenCalledWith(result.appPath, false);
+    expect(installDepsMock).toHaveBeenCalledWith(result.appPath, false, [], true);
     expect(result.installRetried).toBeUndefined();
   });
 

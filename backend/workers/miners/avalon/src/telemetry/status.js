@@ -1,6 +1,6 @@
 'use strict'
 
-const { STATUS } = require('@tetherto/mdk-core').constants
+const { STATUS } = require('@tetherto/mdk-worker/kit').constants
 const read = require('../read')
 
 module.exports = async (params) => {

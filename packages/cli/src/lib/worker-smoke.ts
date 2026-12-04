@@ -4,6 +4,12 @@ import { isAbsolute, join, resolve } from 'node:path';
 
 const require = createRequire(import.meta.url);
 
+/**
+ * A Worker package's example device config: what `--smoke` runs against its own
+ * mock, and what `mdk add worker` seeds `config.devices[].opts` from.
+ */
+export const SMOKE_CONFIG_FILE = 'smoke.config.js';
+
 const TYPE_OK: Record<string, (v: unknown) => boolean> = {
   number: (v) => typeof v === 'number' && Number.isFinite(v),
   string: (v) => typeof v === 'string',
@@ -121,7 +127,7 @@ async function resolveSpec(workerDir: string, config: string | undefined): Promi
     const mod = requireFromWorker(file);
     return mod.setup ? mod.setup() : { config: mod };
   }
-  const smokeConfig = join(workerDir, 'smoke.config.js');
+  const smokeConfig = join(workerDir, SMOKE_CONFIG_FILE);
   if (!existsSync(smokeConfig)) {
     throw new Error(`ERR_SMOKE_NO_CONFIG: no --smoke-config given and no ${smokeConfig}`);
   }

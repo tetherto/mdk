@@ -28,6 +28,10 @@
         "kind": "type"
       },
       {
+        "name": "createQueryGate",
+        "kind": "function"
+      },
+      {
         "name": "defineMdkApp",
         "kind": "function"
       },
@@ -144,7 +148,19 @@
         "kind": "type"
       },
       {
+        "name": "QueryGate",
+        "kind": "type"
+      },
+      {
+        "name": "QueryGateOptions",
+        "kind": "type"
+      },
+      {
         "name": "QueryView",
+        "kind": "type"
+      },
+      {
+        "name": "RefreshAction",
         "kind": "type"
       },
       {
@@ -260,6 +276,10 @@
         "kind": "hook"
       },
       {
+        "name": "useMappedView",
+        "kind": "hook"
+      },
+      {
         "name": "useMdkApp",
         "kind": "hook"
       },
@@ -278,6 +298,14 @@
       {
         "name": "useNotifications",
         "kind": "hook"
+      },
+      {
+        "name": "useNow",
+        "kind": "hook"
+      },
+      {
+        "name": "UseNowOptions",
+        "kind": "type"
       },
       {
         "name": "usePagination",
@@ -310,6 +338,22 @@
       {
         "name": "useQueryClient",
         "kind": "hook"
+      },
+      {
+        "name": "useQueryView",
+        "kind": "hook"
+      },
+      {
+        "name": "UseQueryViewOptions",
+        "kind": "type"
+      },
+      {
+        "name": "useRefreshAction",
+        "kind": "hook"
+      },
+      {
+        "name": "UseRefreshActionOptions",
+        "kind": "type"
       },
       {
         "name": "useSubtractedTime",
@@ -399,6 +443,10 @@
       },
       {
         "name": "PlatformResult",
+        "kind": "type"
+      },
+      {
+        "name": "RefreshAction",
         "kind": "type"
       },
       {
@@ -510,12 +558,24 @@
         "kind": "hook"
       },
       {
+        "name": "useMappedView",
+        "kind": "hook"
+      },
+      {
         "name": "useMutation",
         "kind": "hook"
       },
       {
         "name": "useNotifications",
         "kind": "hook"
+      },
+      {
+        "name": "useNow",
+        "kind": "hook"
+      },
+      {
+        "name": "UseNowOptions",
+        "kind": "type"
       },
       {
         "name": "usePagination",
@@ -548,6 +608,22 @@
       {
         "name": "useQueryClient",
         "kind": "hook"
+      },
+      {
+        "name": "useQueryView",
+        "kind": "hook"
+      },
+      {
+        "name": "UseQueryViewOptions",
+        "kind": "type"
+      },
+      {
+        "name": "useRefreshAction",
+        "kind": "hook"
+      },
+      {
+        "name": "UseRefreshActionOptions",
+        "kind": "type"
       },
       {
         "name": "useSubtractedTime",

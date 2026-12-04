@@ -1,6 +1,6 @@
 'use strict'
 
-const { Sensor } = require('@tetherto/mdk-core')
+const { Sensor } = require('@tetherto/mdk-worker/kit')
 const { FUNCTION_CODES, PROTOCOL } = require('@tetherto/svc-facs-modbus/lib/constants')
 const { promiseTimeout } = require('@bitfinex/lib-js-util-promise')
 
@@ -56,7 +56,8 @@ class SenecaSensor extends Sensor {
   async _getTempValue () {
     const value = await promiseTimeout(this.client.read(FUNCTION_CODES.READ_HOLDING_REGISTERS, this.opts.register), this.opts.timeout)
     this.updateLastSeen()
-    if (!value) throw new Error('ERR_NO_VALUE')
+    // A register outside the sensor's map answers with an empty frame.
+    if (!value || value.length < 2) throw new Error('ERR_NO_VALUE')
     this.cache = value.readUInt16BE(0) / 10
     return this.cache
   }

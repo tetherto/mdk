@@ -113,7 +113,7 @@ export async function * runToolLoop ({ model, system, messages, tools, mcp, notC
       // raw error object on top of that.
       const result = streamText({ model, system: toolSystem, messages: convo, maxOutputTokens, maxRetries: 2, onError: () => {}, abortSignal: signal })
       for await (const part of result.stream) {
-        if (part.type === 'error') { yield { type: EVENT.ERROR, error: String(part.error) }; return }
+        if (part.type === 'error') { yield { type: EVENT.ERROR, error: describeCallError(part.error, requestTimeoutMs) }; return }
         if (part.type === 'finish') finishReason = part.finishReason
         if (part.type !== 'text-delta') continue
         const t = part.text ?? part.delta ?? ''
@@ -206,6 +206,18 @@ export async function * runToolLoop ({ model, system, messages, tools, mcp, notC
     if (!call) {
       yield * answerOperator(text, toolNames)
       return history
+    }
+
+    // Only admitted tools run. A name the model made up, or one admitTools turned away (over the
+    // capability floor, not agent-enabled, a broken schema), is not passed to the server and not
+    // offered for approval: prompt injection in a tool result could otherwise name a server tool
+    // the agent was never given, and a read-sounding name would skip the approval gate.
+    if (!toolByName.has(call.tool)) {
+      convo.push({ role: 'assistant', content: text })
+      if (repairs >= MAX_REPAIR_RETRIES) break
+      repairs++
+      convo.push({ role: 'user', content: `There is no tool named ${JSON.stringify(call.tool)}. Use only the tools listed above, or answer in plain text.` })
+      continue
     }
 
     const fingerprint = canonicalFingerprint(call.tool, call.args)

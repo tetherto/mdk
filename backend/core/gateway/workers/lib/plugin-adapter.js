@@ -1,9 +1,8 @@
 'use strict'
 
 const crypto = require('crypto')
-const fs = require('fs')
 const { STATUS_CODES } = require('http')
-const { pipeToResponse } = require('@tetherto/mdk-app-runtime')
+const { pipeToResponse, resolveAppTimeout, resolveStreamBufferBytes, runtimeKey, actorToken } = require('@tetherto/mdk-app-runtime')
 const { cachedRoute } = require('./server/lib/cachedRoute')
 const { send200 } = require('./server/lib/send200')
 const { createAuthHook, canOverwriteCache } = require('./security')
@@ -43,47 +42,6 @@ function _identityCacheKey (req) {
   return 'id:' + crypto.createHash('sha256').update(_stableStringify(req._info || {})).digest('hex')
 }
 
-// Bounds a unary call, and the wait for a stream route's response head, so a
-// hung controller cannot hold the HTTP request open forever (common.json `appTimeoutMs`).
-const APP_TIMEOUT_MS = 60000
-
-// A malformed value must fail the boot: one that is not a positive number would
-// silently drop the bound. Digit strings are accepted, as for bodyLimit.
-function resolveAppTimeout (conf = {}) {
-  let ms = conf.appTimeoutMs
-  if (ms === undefined || ms === null) return APP_TIMEOUT_MS
-  if (typeof ms === 'string' && /^\d+$/.test(ms)) ms = Number(ms)
-  if (!Number.isInteger(ms) || ms <= 0) {
-    throw new Error('ERR_GATEWAY_APP_TIMEOUT_INVALID: appTimeoutMs must be a positive integer (milliseconds)')
-  }
-  return ms
-}
-
-// Most bytes of one stream route's body the Gateway holds unread for a slow
-// HTTP client before it ends the stream with ERR_APP_STREAM_OVERFLOW (common.json
-// `maxStreamBufferBytes`). Unset is undefined, which leaves the runtime client's
-// own default (16 MiB). Each slow stream may hold this much, so raising it
-// raises the Gateway's worst-case memory.
-function resolveStreamBufferBytes (conf = {}) {
-  let bytes = conf.maxStreamBufferBytes
-  if (bytes === undefined || bytes === null) return undefined
-  if (typeof bytes === 'string' && /^\d+$/.test(bytes)) bytes = Number(bytes)
-  if (!Number.isInteger(bytes) || bytes <= 0) {
-    throw new Error('ERR_GATEWAY_STREAM_BUFFER_INVALID: maxStreamBufferBytes must be a positive integer (bytes)')
-  }
-  return bytes
-}
-
-// Re-read on every request, so a runtime may start, or restart under a new
-// key, after the Gateway. Until it has published a key its routes answer 503.
-async function _runtimeKey (app) {
-  const key = await fs.promises.readFile(app.keyFile, 'utf8').then(s => s.trim(), () => '')
-  if (/^[0-9a-f]{64}$/i.test(key)) return key
-  const err = new Error(`ERR_APP_RUNTIME_UNAVAILABLE: ${app.name}`)
-  err.statusCode = 503
-  throw err
-}
-
 // The caller's credentials stay at the Gateway: the authVerifier already turned
 // them into the identity, and app code must not be able to replay them.
 const CREDENTIAL_HEADERS = ['authorization', 'proxy-authorization', 'cookie']
@@ -105,11 +63,14 @@ function _disconnectSignal (rep) {
 // One call to the app's runtime: `method` is 'invoke' (unary) or 'stream'. The
 // runtime takes `{ params, query, body, headers }` from `req`; the identity the
 // authVerifier set (none on an open route) travels beside it, and so does a
-// signed-in operator's token (`actor`, see authz.js), which the runtime hands
-// the Kernel and never to app code.
-async function _forward (client, app, route, method, req, timeoutMs, signal) {
-  const key = await _runtimeKey(app)
-  return client[method](key, route.id, _appRequest(req), { identity: req._info || {}, actor: req._actorToken || null, timeoutMs, signal })
+// signed-in operator's authority (`actor`, see authz.js): never their own
+// token, which stays in the Gateway, but that token delegated to this app's
+// service account (actorToken in @tetherto/mdk-app-runtime) — short-lived,
+// refused by the Gateway itself, and good at the Kernel only from this app.
+async function _forward (client, app, route, method, req, timeoutMs, signal, authority) {
+  const key = await runtimeKey(app)
+  const actor = req._actorToken ? await actorToken(authority, req._actorToken, app.name) : null
+  return client[method](key, route.id, _appRequest(req), { identity: req._info || {}, actor, timeoutMs, signal })
 }
 
 // Mounts an app's route table (`app.routes`) under `app.mount` (default
@@ -120,7 +81,7 @@ async function _forward (client, app, route, method, req, timeoutMs, signal) {
 // after the Host check and rate limit (so failed tokens are throttled too) and
 // before body validation, the cache and the forward; `auth` and `permissions`
 // on a route no longer matter. The verified identity reaches the app runtime
-// as the call's `identity`, and a user's token as its `actor`.
+// as the call's `identity`, and a user's token, delegated to the app, as its `actor`.
 //
 // Without an authority, the older opts.authVerifier: async (request, route) =>
 // identity | false. Every `auth: true` route gets a route-level preParsing hook
@@ -168,7 +129,7 @@ function buildFastifyRoutes (app, client, ctx, opts = {}) {
         rep.hijack()
         const raw = rep.raw
         try {
-          const aborted = await pipeToResponse(await _forward(client, app, route, 'stream', req, timeoutMs, signal), raw)
+          const aborted = await pipeToResponse(await _forward(client, app, route, 'stream', req, timeoutMs, signal, opts.authority), raw)
           // The head (a 200) is already sent, so the HTTP client sees only a
           // truncated body; the hijacked reply gets no Fastify completion line.
           // A client that disconnects takes this path too and is not logged.
@@ -194,7 +155,7 @@ function buildFastifyRoutes (app, client, ctx, opts = {}) {
       // A cached call is shared by every request waiting on its key, so one
       // client leaving must not abort it.
       const signal = Array.isArray(cacheFields) ? undefined : _disconnectSignal(rep)
-      const forward = () => _forward(client, app, route, 'invoke', req, timeoutMs, signal)
+      const forward = () => _forward(client, app, route, 'invoke', req, timeoutMs, signal, opts.authority)
 
       let result
       if (cacheFields && Array.isArray(cacheFields)) {
@@ -221,4 +182,4 @@ function buildFastifyRoutes (app, client, ctx, opts = {}) {
   })
 }
 
-module.exports = { buildFastifyRoutes, errorResponse, resolveAppTimeout, resolveStreamBufferBytes, runtimeKey: _runtimeKey }
+module.exports = { buildFastifyRoutes, errorResponse, resolveAppTimeout, resolveStreamBufferBytes, runtimeKey }

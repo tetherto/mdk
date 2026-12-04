@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-client",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "MDK protocol client — HRPC (RPC listener) transport for Kernel",
   "main": "index.js",
   "keywords": [
@@ -21,15 +21,16 @@
     "test:coverage": "NODE_ENV=test brittle --coverage 'tests/**/*.test.js'"
   },
   "dependencies": {
-    "@tetherto/mdk-identity": "^0.14.0",
-    "@tetherto/mdk-kernel": "^0.14.0",
-    "@hyperswarm/rpc": "^3.5.0",
-    "debug": "^4.4.1",
+    "@tetherto/mdk-identity": "^0.15.0",
+    "@tetherto/mdk-protocol": "^0.15.0",
+    "@hyperswarm/rpc": "3.5.1",
+    "debug": "4.4.1",
     "hyperdht": "6.34.1"
   },
   "devDependencies": {
     "brittle": "3.18.0",
-    "@bitfinex/lint-js": "^1.0.0"
+    "@bitfinex/lint-js": "^1.0.0",
+    "@tetherto/mdk-kernel": "^0.15.0"
   },
   "repository": {
     "type": "git",

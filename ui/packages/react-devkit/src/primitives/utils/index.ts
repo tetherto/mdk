@@ -24,6 +24,9 @@ export * from './chart-tooltip'
 // Class name merging
 export * from './cn'
 
+// Whether a React node renders anything
+export * from './has-content'
+
 // Color utilities
 export * from './color'
 

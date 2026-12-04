@@ -1,7 +1,7 @@
 import { Spinner } from '@tetherto/mdk-react-devkit/primitives'
 import { lazy, Suspense } from 'react'
 import type { JSX } from 'react'
-import { createBrowserRouter } from 'react-router'
+import { createBrowserRouter, Navigate } from 'react-router'
 import App from './App'
 import { AlertExample } from './examples/alert-example'
 import { ListViewFilterExample } from './examples/list-view-filter-example/list-view-filter-example'
@@ -109,6 +109,9 @@ const InputPage = lazy(() =>
 const LoaderPage = lazy(() =>
   import('./pages/loader-page').then((module) => ({ default: module.LoaderPage })),
 )
+const ProgressPage = lazy(() =>
+  import('./pages/progress-page').then((module) => ({ default: module.ProgressPage })),
+)
 const LogsCardPage = lazy(() =>
   import('./pages/logs-card-page').then((module) => ({ default: module.LogsCardPage })),
 )
@@ -134,7 +137,9 @@ const TabsPage = lazy(() =>
   import('./pages/tabs-page').then((module) => ({ default: module.TabsPage })),
 )
 const MultiLevelSelectPage = lazy(() =>
-  import('./pages/multi-level-select-page').then((module) => ({ default: module.MultiLevelSelectPage })),
+  import('./pages/multi-level-select-page').then((module) => ({
+    default: module.MultiLevelSelectPage,
+  })),
 )
 const BadgeExample = lazy(() =>
   import('./examples/badge-example').then((module) => ({ default: module.BadgeExample })),
@@ -155,28 +160,45 @@ const SkeletonPage = lazy(() =>
   import('./pages/skeleton-page').then((module) => ({ default: module.SkeletonPage })),
 )
 const MiningPoolsPanelPage = lazy(() =>
-  import('./pages/mining-pools-panel-page').then((module) => ({ default: module.MiningPoolsPanelPage })),
+  import('./pages/mining-pools-panel-page').then((module) => ({
+    default: module.MiningPoolsPanelPage,
+  })),
+)
+const PeriodControlPage = lazy(() =>
+  import('./pages/period-control-page').then((module) => ({ default: module.PeriodControlPage })),
 )
 const ReportTimeFrameSelectorPage = lazy(() =>
-  import('./pages/report-time-frame-selector-page').then((module) => ({ default: module.ReportTimeFrameSelectorPage })),
+  import('./pages/report-time-frame-selector-page').then((module) => ({
+    default: module.ReportTimeFrameSelectorPage,
+  })),
 )
 const SiteStatsBarPage = lazy(() =>
   import('./pages/site-stats-bar-page').then((module) => ({ default: module.SiteStatsBarPage })),
 )
 const TimeframeControlsPage = lazy(() =>
-  import('./pages/timeframe-controls-page').then((module) => ({ default: module.TimeframeControlsPage })),
+  import('./pages/timeframe-controls-page').then((module) => ({
+    default: module.TimeframeControlsPage,
+  })),
 )
 const TimelineSelectorPage = lazy(() =>
-  import('./pages/timeline-selector-page').then((module) => ({ default: module.TimelineSelectorPage })),
+  import('./pages/timeline-selector-page').then((module) => ({
+    default: module.TimelineSelectorPage,
+  })),
 )
 const MinerMetricCardPage = lazy(() =>
-  import('./pages/miner-metric-card-page').then((module) => ({ default: module.MinerMetricCardPage })),
+  import('./pages/miner-metric-card-page').then((module) => ({
+    default: module.MinerMetricCardPage,
+  })),
 )
 const GenericDataBoxPage = lazy(() =>
-  import('./pages/generic-data-box-page').then((module) => ({ default: module.GenericDataBoxPage })),
+  import('./pages/generic-data-box-page').then((module) => ({
+    default: module.GenericDataBoxPage,
+  })),
 )
 const EnabledDisableTogglePage = lazy(() =>
-  import('./pages/enabled-disable-toggle-page').then((module) => ({ default: module.EnabledDisableTogglePage })),
+  import('./pages/enabled-disable-toggle-page').then((module) => ({
+    default: module.EnabledDisableTogglePage,
+  })),
 )
 const TagsPage = lazy(() =>
   import('./pages/tags-page').then((module) => ({ default: module.TagsPage })),
@@ -190,6 +212,31 @@ const TooltipPage = lazy(() =>
 const ActiveIncidentsCardPage = lazy(() =>
   import('./pages/active-incidents-card-page').then((module) => ({
     default: module.ActiveIncidentsCardPage,
+  })),
+)
+const ContainerOverviewPage = lazy(() =>
+  import('./pages/container/overview-page').then((module) => ({
+    default: module.ContainerOverviewPage,
+  })),
+)
+const ContainerLayoutPage = lazy(() =>
+  import('./pages/container/layout-page').then((module) => ({
+    default: module.ContainerLayoutPage,
+  })),
+)
+const ContainerPowerAdjustmentPage = lazy(() =>
+  import('./pages/container/power-adjustment-page').then((module) => ({
+    default: module.ContainerPowerAdjustmentPage,
+  })),
+)
+const ContainerHeatmapPage = lazy(() =>
+  import('./pages/container/heatmap-page').then((module) => ({
+    default: module.ContainerHeatmapPage,
+  })),
+)
+const ContainerBuildingBlocksPage = lazy(() =>
+  import('./pages/container/building-blocks-page').then((module) => ({
+    default: module.ContainerBuildingBlocksPage,
   })),
 )
 const MetricCardPage = lazy(() =>
@@ -274,7 +321,6 @@ const DeviceExplorerPage = lazy(() =>
   })),
 )
 
-
 const SettingsDemoPage = lazy(() =>
   import('./pages/settings/settings-demo').then((module) => ({ default: module.SettingsDemoPage })),
 )
@@ -284,11 +330,15 @@ const AppHeaderPage = lazy(() =>
 )
 
 const HeaderStatsBarPage = lazy(() =>
-  import('./pages/header-stats-bar-page').then((module) => ({ default: module.HeaderStatsBarPage })),
+  import('./pages/header-stats-bar-page').then((module) => ({
+    default: module.HeaderStatsBarPage,
+  })),
 )
 
 const AlarmsBellButtonPage = lazy(() =>
-  import('./pages/alarms-bell-button-page').then((module) => ({ default: module.AlarmsBellButtonPage })),
+  import('./pages/alarms-bell-button-page').then((module) => ({
+    default: module.AlarmsBellButtonPage,
+  })),
 )
 
 const ProfileMenuPage = lazy(() =>
@@ -363,6 +413,7 @@ export const router = createBrowserRouter(
         { path: 'min-max-avg', element: withSuspense(MinMaxAvgPage) },
         { path: 'skeleton', element: withSuspense(SkeletonPage) },
         { path: 'mining-pools-panel', element: withSuspense(MiningPoolsPanelPage) },
+        { path: 'period-control', element: withSuspense(PeriodControlPage) },
         { path: 'report-time-frame-selector', element: withSuspense(ReportTimeFrameSelectorPage) },
         { path: 'site-stats-bar', element: withSuspense(SiteStatsBarPage) },
         { path: 'timeframe-controls', element: withSuspense(TimeframeControlsPage) },
@@ -382,7 +433,10 @@ export const router = createBrowserRouter(
         { path: 'gauge-chart', element: withSuspense(GaugeChartPage) },
         { path: 'heatmap', element: withSuspense(HeatmapPage) },
         { path: 'threshold-line-chart', element: withSuspense(ThresholdLineChartPage) },
-        { path: 'operations-energy-cost-chart', element: withSuspense(OperationsEnergyCostChartPage) },
+        {
+          path: 'operations-energy-cost-chart',
+          element: withSuspense(OperationsEnergyCostChartPage),
+        },
         { path: 'average-downtime-chart', element: withSuspense(AverageDowntimeChartPage) },
         { path: 'chart-container', element: withSuspense(ChartContainerPage) },
         { path: 'line-chart-card', element: withSuspense(LineChartCardPage) },
@@ -393,6 +447,7 @@ export const router = createBrowserRouter(
         { path: 'sidebar', element: withSuspense(SidebarPage) },
         { path: 'spinner', element: withSuspense(SpinnerPage) },
         { path: 'loader', element: withSuspense(LoaderPage) },
+        { path: 'progress', element: withSuspense(ProgressPage) },
         { path: 'logs-card', element: withSuspense(LogsCardPage) },
         { path: 'widget-top-row', element: withSuspense(WidgetTopRowPage) },
         { path: 'app-header', element: withSuspense(AppHeaderPage) },
@@ -407,6 +462,20 @@ export const router = createBrowserRouter(
         { path: 'error-boundary', element: withSuspense(ErrorBoundaryPage) },
         { path: 'error-card', element: withSuspense(ErrorCardPage) },
         { path: 'active-incidents-card', element: withSuspense(ActiveIncidentsCardPage) },
+        // The sidebar's Container group and the home page's card both point
+        // at the section itself; Overview is its front door.
+        { path: 'container', element: <Navigate to="/container/overview" replace /> },
+        { path: 'container/overview', element: withSuspense(ContainerOverviewPage) },
+        { path: 'container/layout', element: withSuspense(ContainerLayoutPage) },
+        {
+          path: 'container/power-adjustment',
+          element: withSuspense(ContainerPowerAdjustmentPage),
+        },
+        { path: 'container/heatmap', element: withSuspense(ContainerHeatmapPage) },
+        {
+          path: 'container/building-blocks',
+          element: withSuspense(ContainerBuildingBlocksPage),
+        },
         { path: 'metric-card', element: withSuspense(MetricCardPage) },
         { path: 'pool-details-card', element: withSuspense(PoolDetailsCardPage) },
         { path: 'pool-details-popover', element: withSuspense(PoolDetailsPopoverPage) },

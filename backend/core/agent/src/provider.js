@@ -204,6 +204,9 @@ export const RATE_LIMIT_ATTEMPTS = 6
  *
  * Paced, not serialised: each start is delayed, no response waits on another.
  */
+// The longest a 429's Retry-After (header or body) may make one retry wait.
+export const MAX_RETRY_WAIT_MS = 60_000
+
 export function pacedFetch ({ rpm = 0, attempts = RATE_LIMIT_ATTEMPTS, fetchImpl = globalThis.fetch, sleep: nap = sleep } = {}) {
   const interval = rpm > 0 ? Math.ceil(60_000 / rpm) : 0
   let nextSlot = 0
@@ -224,7 +227,9 @@ export function pacedFetch ({ rpm = 0, attempts = RATE_LIMIT_ATTEMPTS, fetchImpl
       if (res.status !== 429 || attempt >= attempts) return res
       const told = retryAfterMs(res) ?? await bodyRetryMs(res)
       await res.body?.cancel().catch(() => {})
-      await nap(told ?? wait)
+      // A server's Retry-After is advice, capped: a hostile or broken endpoint
+      // must not park the agent for hours on one 429.
+      await nap(Math.min(told ?? wait, MAX_RETRY_WAIT_MS))
       wait = Math.min(wait * 2, 60_000)
     }
   }

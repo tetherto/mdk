@@ -1,0 +1,24 @@
+apiVersion: mdk/v1
+kind: Stack
+metadata:
+  name: fennec-site
+spec:
+  workers:
+    - name: fennec
+      package: ./workers/fennec
+      config:
+        mock: true
+        devices:
+          - id: tank-a
+            opts: { host: 127.0.0.1, port: 18301, serial: F1-0001, coolantC: 46 }
+          - id: tank-b
+            opts: { host: 127.0.0.1, port: 18302, serial: F1-0002, coolantC: 52 }
+          - id: tank-c
+            opts: { host: 127.0.0.1, port: 18303, serial: F1-0003, coolantC: 49, levelPct: 91 }
+  gateway:
+    port: 3847
+  apps:
+    - name: coolant
+      package: coolant
+      config: {}
+      serviceAccount: app:coolant

@@ -133,16 +133,16 @@ not one shared or federated one.
 <!-- docs@tether.io: storage-model → concepts/the-storage-model -->
 
 [gateway-readme]: ../../backend/core/gateway/README.md
-<!-- docs@tether.io: gateway-readme → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/README.md -->
+<!-- docs@tether.io: gateway-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->
 
 [kernel-registry]: ../../backend/core/kernel/README.md#workerregistry
-<!-- docs@tether.io: kernel-registry → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md#workerregistry -->
+<!-- docs@tether.io: kernel-registry → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#workerregistry -->
 
 [architecture]: architecture.md
 <!-- docs@tether.io: architecture → concepts/architecture -->
 
 [benchmark-harness]: ../../backend/tests/benchmark/README.md
-<!-- docs@tether.io: benchmark-harness → https://github.com/tetherto/mdk/blob/main/backend/tests/benchmark/README.md -->
+<!-- docs@tether.io: benchmark-harness → https://github.com/tetherto/mdk/blob/v0.15.0/backend/tests/benchmark/README.md -->
 
 [deployment-topologies-guide]: ../guides/deployment/index.md
 <!-- docs@tether.io: deployment-topologies-guide → guides/deployment -->

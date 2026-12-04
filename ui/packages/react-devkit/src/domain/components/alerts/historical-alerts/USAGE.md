@@ -18,7 +18,7 @@ an embedded `DateRangePicker`.
 | `alerts` | Optional | `AlertRecord[]` | `[]` | Pre-fetched historical alerts log entries (each with a `thing` device payload) |
 | `className` | Optional | `string` | - | Additional class names |
 | `isLoading` | Optional | `boolean` | `false` | Show DataTable loading overlay |
-| `onAlertClick` | Optional | `((id?: string \| undefined, uuid?: string \| undefined) => void)` | - | Called when the user opens an alert |
+| `onAlertClick` | Optional | `(id?: string \| undefined, uuid?: string \| undefined) => void` | - | Called when the user opens an alert |
 
 ### `HistoricalAlertsRange`
 

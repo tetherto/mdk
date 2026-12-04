@@ -145,6 +145,7 @@ export const COMPONENT_NAV: SidebarMenuItem[] = [
         items: [
           { id: 'spinner', label: 'Spinner' },
           { id: 'loader', label: 'Loader' },
+          { id: 'progress', label: 'Progress' },
           { id: 'skeleton', label: 'Skeleton' },
         ],
       },
@@ -179,12 +180,25 @@ export const COMPONENT_NAV: SidebarMenuItem[] = [
           { id: 'mining-pools-panel', label: 'Mining Pools Panel' },
           { id: 'pool-details-card', label: 'Pool Details Card' },
           { id: 'pool-details-popover', label: 'Pool Details Popover' },
+          { id: 'period-control', label: 'Period Control' },
           { id: 'profile-menu', label: 'Profile Menu' },
           { id: 'report-time-frame-selector', label: 'Report Time Frame Selector' },
           { id: 'site-stats-bar', label: 'Site Stats Bar' },
           { id: 'timeframe-controls', label: 'Timeframe Controls' },
           { id: 'timeline-selector', label: 'Timeline Selector' },
           { id: 'widget-top-row', label: 'Widget Top Row' },
+        ],
+      },
+      {
+        id: 'container',
+        label: 'Container',
+        icon: <CubeIcon />,
+        items: [
+          { id: 'container/overview', label: 'Overview' },
+          { id: 'container/layout', label: 'Layout' },
+          { id: 'container/power-adjustment', label: 'Power Adjustment' },
+          { id: 'container/heatmap', label: 'Heatmap' },
+          { id: 'container/building-blocks', label: 'Building Blocks' },
         ],
       },
       {

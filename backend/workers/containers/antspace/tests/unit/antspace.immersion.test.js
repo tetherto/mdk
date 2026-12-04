@@ -2,7 +2,7 @@
 
 const { test } = require('brittle')
 const AntspaceImmersion = require('../../lib/antspace.immersion')
-const { RUNNING_STATUS } = require('../../../../../core/mdk').constants
+const { RUNNING_STATUS } = require('@tetherto/mdk-worker/kit').constants
 
 function createMockFetch (systemData = {}, minerInfo = {}) {
   return {

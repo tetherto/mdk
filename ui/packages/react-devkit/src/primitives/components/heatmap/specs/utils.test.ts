@@ -1,7 +1,44 @@
 import { describe, expect, it } from "vitest"
 
-import { getHeatmapColor, HEATMAP_FALLBACK_COLOR, HEATMAP_GRADIENT } from "../../../utils"
+import {
+  getHeatmapColor,
+  HEATMAP_FALLBACK_COLOR,
+  HEATMAP_GRADIENT,
+  hexToRgb,
+  isParsableHex,
+} from "../../../utils"
 import { getHeatmapRange } from "../utils"
+
+describe("isParsableHex", () => {
+  // The predicate only earns its keep while it agrees with the parser, so the
+  // two are compared rather than asserted separately: anything it accepts must
+  // come back with channels, and anything it rejects must not be blended.
+  const formats = [
+    "#abc",
+    "#AABBCC",
+    "#a1b2c3",
+    "#abcd",
+    "#ff000080",
+    "#ff00",
+    "abc",
+    "rgb(var(--mdk-color-error))",
+    "red",
+    "",
+  ]
+
+  it.each(formats)("agrees with hexToRgb about %s", (color) => {
+    const black = { r: 0, g: 0, b: 0 }
+    const parsed = hexToRgb(color)
+    // `#000`/`#000000` would be a false negative here, so they are left out of
+    // the table above: black is the parser's failure value as well as a colour.
+    expect(isParsableHex(color)).toBe(JSON.stringify(parsed) !== JSON.stringify(black))
+  })
+
+  it("rejects the alpha forms that merely look parsable", () => {
+    expect(isParsableHex("#ff000080")).toBe(false)
+    expect(isParsableHex("#abcd")).toBe(false)
+  })
+})
 
 describe("getHeatmapRange", () => {
   it("derives min/max from finite values and ignores null", () => {

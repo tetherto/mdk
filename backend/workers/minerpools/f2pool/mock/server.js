@@ -1,6 +1,6 @@
 'use strict'
 
-const MinerpoolMock = require('../../../mock/minerpool.mock')
+const MinerpoolMock = require('@tetherto/mdk-worker-mock').MinerpoolMock
 
 class F2poolMock extends MinerpoolMock {
   static dir = __dirname

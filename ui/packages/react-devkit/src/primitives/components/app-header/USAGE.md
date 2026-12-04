@@ -1,6 +1,6 @@
 # `AppHeader`
 
-A generic three-slot top-bar. The `start`, `children` (middle), and
+A generic slotted top-bar. The `logo`, `start`, `children` (middle), and
 `actions` slots accept any ReactNode — the component owns no domain.
 
 <!-- BEGIN GENERATED: props — do not edit; npm run generate:usage-proptables (source: component JSDoc/types via registry.json) -->

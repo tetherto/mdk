@@ -7,7 +7,7 @@
 
 const test = require('brittle')
 const { createRawMdkClient } = require('../../index')
-const { ACTIONS } = require('../../../kernel/lib/protocol/actions')
+const { ACTIONS } = require('@tetherto/mdk-protocol/actions')
 
 function fakeTransport (respond) {
   const t = { calls: 0, requests: [] }

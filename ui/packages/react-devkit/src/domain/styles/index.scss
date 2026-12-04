@@ -59,6 +59,19 @@
 @forward '../components/info-container/info-container';
 @forward '../components/widget-top-row/styles';
 
+// Containers
+@forward '../components/container/container-card/styles';
+@forward '../components/container/container-detail-tabs/styles';
+@forward '../components/container/heat-scale-legend/styles';
+@forward '../components/container/side-panel/styles';
+@forward '../components/container/power-adjustment-panel/styles';
+@forward '../components/container/power-command-controls/styles';
+@forward '../components/container/rack-table/styles';
+@forward '../components/container/socket-grid/styles';
+@forward '../components/container/socket-legend/styles';
+@forward '../components/container/workbench/styles';
+@forward '../components/container/socket-zoom-controls/styles';
+
 // Pool details
 @forward '../components/composite/metric-card/styles';
 @forward '../components/pool-details-card/styles';

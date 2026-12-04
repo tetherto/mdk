@@ -15,10 +15,10 @@ const mdkClient = require('../lib/client')
 // (HTTP 200). Throw `Error('ERR_...')` to return a 400. The return type is
 // `Summary` in `../types.d.ts`, the shape the UI imports.
 /**
- * @param {AppRequest} req
+ * @param {AppRequest} _req
  * @returns {Promise<Summary>}
  */
-module.exports = async function summary (req) {
+module.exports = async function summary (_req) {
   // The client fails per request (ERR_MDK_CLIENT_UNAVAILABLE) while the
   // Kernel is unreachable: report that instead of failing so the route stays
   // callable during boot.

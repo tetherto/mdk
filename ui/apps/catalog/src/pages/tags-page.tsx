@@ -13,6 +13,13 @@ export const TagsPage = (): JSX.Element => {
         <Tag color="blue">Processing</Tag>
         <Tag color="dark">Draft</Tag>
       </div>
+      <h3>Any colour (tinted)</h3>
+      <div className="demo-section__tags">
+        <Tag color="#72f59e">1,204</Tag>
+        <Tag color="#ff6b6b">17</Tag>
+        <Tag color="#4e9fff">86</Tag>
+        <Tag color="var(--mdk-color-primary)">Estimated</Tag>
+      </div>
     </section>
   )
 }

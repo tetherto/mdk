@@ -4,7 +4,10 @@ const crypto = require('crypto')
 const EventEmitter = require('events')
 const { signJwt, decodeJwt, verifyJwt } = require('./jwt')
 const { generateSigningKey, privateKeyFromJwk, publicKeyFromHex, normalizePublicKey } = require('./keys')
-const { hashPassword, verifyPassword, DEFAULT_PARAMS } = require('./passwords')
+const { hashPassword, verifyPassword, needsRehash, DEFAULT_PARAMS } = require('./passwords')
+
+// Login throttle bookkeeping is kept for this many names at most; see _pruneFailures.
+const MAX_THROTTLE_ENTRIES = 10000
 const { createVerifier } = require('./verifier')
 
 // The token issuer: users sign in with a password, service accounts with an
@@ -19,7 +22,8 @@ const { createVerifier } = require('./verifier')
 // Hyperbee layout (utf-8 keys, JSON buffer values):
 //   meta/active-kid            → kid of the signing key in use
 //   keys/<kid>                 → { kid, createdAt, retiredAt, privateJwk, publicJwk }
-//   users/<name>               → { name, email, groups, passwordHash, disabled, tv, ... }
+//   users/<name>               → { name, email, groups, passwordHash, pwv, disabled, tv, ... }
+//                                  (pwv: changes with the password itself, never with a re-hash)
 //   sa/<name>                  → { name, kind, publicKey, tv, ... }
 //   family/<id>                → { kind, sub, exp, cnf, saKey, revokedAt, reason }
 //   refresh/<id>               → { hash, family, exp, usedAt, next }  (next: the successor,
@@ -110,11 +114,21 @@ class TokenIssuer extends EventEmitter {
    * @param {number} [opts.accessTtlSec=600]
    * @param {number} [opts.refreshTtlSec=604800] - one refresh token's lifetime (7 days)
    * @param {number} [opts.familyTtlSec=2592000] - a session's absolute lifetime (30 days)
+   * @param {number} [opts.delegateTtlSec=60] - the longest a delegated actor token lives (see delegate)
    * @param {number} [opts.assertionMaxTtlSec=60] - the longest service-account assertion accepted
    *   (createAssertion signs for 60 s); a used one is remembered until it expires
    * @param {number} [opts.refreshReuseGraceSec=10] - a used refresh token presented again this soon,
    *   before its successor is used, gets that successor instead of revoking the session
    * @param {{ maxFailures: number, baseLockSec: number, maxLockSec: number }} [opts.throttle]
+   *   - per user name: after maxFailures failed sign-ins the name is locked out
+   *   for baseLockSec, doubling per further failure up to maxLockSec. Attempts
+   *   still being checked count against maxFailures, so concurrent guesses
+   *   cannot exceed it. Anyone may lock a known name out this way: rate-limit
+   *   sign-in per client at the proxy as well.
+   * @param {{ maxConcurrent: number, maxQueued: number }} [opts.hashing] - sign-in
+   *   scrypt runs (checks and upgrade re-hashes) in flight at once, default 4,
+   *   and waiting beyond that, default 64; past both a sign-in is refused with
+   *   ERR_IDENTITY_LOGIN_BUSY rather than queued without bound
    * @param {{ N: number, r: number, p: number }} [opts.scryptParams]
    * @param {() => number} [opts.now]
    */
@@ -128,10 +142,14 @@ class TokenIssuer extends EventEmitter {
     this.refreshTtlSec = opts.refreshTtlSec || 7 * 86400
     this.familyTtlSec = opts.familyTtlSec || 30 * 86400
     this.assertionMaxTtlSec = opts.assertionMaxTtlSec || 60
+    this.delegateTtlSec = opts.delegateTtlSec || 60
     this.refreshReuseGraceSec = opts.refreshReuseGraceSec ?? 10
     this.clockSkewSec = 30
     this.throttle = { maxFailures: 5, baseLockSec: 30, maxLockSec: 900, ...(opts.throttle || {}) }
+    this.hashing = { maxConcurrent: 4, maxQueued: 64, ...(opts.hashing || {}) }
     this.scryptParams = opts.scryptParams || DEFAULT_PARAMS
+    this._hashRunning = 0
+    this._hashWaiting = []
     this.now = opts.now || Date.now
 
     this._keys = new Map() // kid → { record, privateKey }
@@ -154,6 +172,29 @@ class TokenIssuer extends EventEmitter {
 
   async _put (key, value) {
     await this.bee.put(key, enc(value))
+  }
+
+  /**
+   * Run `fn` (an scrypt run) once fewer than hashing.maxConcurrent are in
+   * flight. Each costs tens of MiB and a few hundred ms of CPU, so sign-in
+   * floods queue here instead of exhausting the process; a full queue is
+   * refused with ERR_IDENTITY_LOGIN_BUSY.
+   */
+  async _hashSlot (fn) {
+    if (this._hashRunning >= this.hashing.maxConcurrent) {
+      if (this._hashWaiting.length >= this.hashing.maxQueued) throw _fail('ERR_IDENTITY_LOGIN_BUSY', 'too many sign-ins in progress; retry shortly')
+      await new Promise((resolve) => this._hashWaiting.push(resolve))
+    } else {
+      this._hashRunning++
+    }
+    try {
+      return await fn()
+    } finally {
+      // Hand the slot to the next waiter, or free it.
+      const next = this._hashWaiting.shift()
+      if (next) next()
+      else this._hashRunning--
+    }
   }
 
   async _withLock (key, fn) {
@@ -245,6 +286,9 @@ class TokenIssuer extends EventEmitter {
         email: email === null ? undefined : (email ?? existing?.email),
         groups: normalizedGroups ?? existing?.groups ?? [],
         passwordHash: passwordHash ?? existing?.passwordHash ?? null,
+        // A new password gets a new version; a re-hash of the same password
+        // (_rehash) keeps it, so a sign-in in flight can tell the two apart.
+        pwv: passwordHash ? newTokenVersion() : existing?.pwv,
         disabled: disabled ?? existing?.disabled ?? false,
         tv: existing?.tv,
         createdAt: existing?.createdAt || nowIso,
@@ -264,12 +308,16 @@ class TokenIssuer extends EventEmitter {
   }
 
   async deleteUser (name) {
-    const existing = await this._get(`users/${name}`)
-    if (!existing) return false
-    await this.bee.del(`users/${name}`)
-    this._versions.delete(_versionKey('user', name))
-    await this._revokeSubject('user', name, 'deleted')
-    return true
+    // The same lock as upsertUser: an upsert racing a delete must not write the
+    // user back with the token version the delete meant to retire.
+    return this._withLock(`user:${name}`, async () => {
+      const existing = await this._get(`users/${name}`)
+      if (!existing) return false
+      await this.bee.del(`users/${name}`)
+      this._versions.delete(_versionKey('user', name))
+      await this._revokeSubject('user', name, 'deleted')
+      return true
+    })
   }
 
   async getUser (name) {
@@ -305,12 +353,14 @@ class TokenIssuer extends EventEmitter {
   }
 
   async deleteServiceAccount (name) {
-    const existing = await this._get(`sa/${name}`)
-    if (!existing) return false
-    await this.bee.del(`sa/${name}`)
-    this._versions.delete(_versionKey('serviceaccount', name))
-    await this._revokeSubject('serviceaccount', name, 'deleted')
-    return true
+    return this._withLock(`sa:${name}`, async () => {
+      const existing = await this._get(`sa/${name}`)
+      if (!existing) return false
+      await this.bee.del(`sa/${name}`)
+      this._versions.delete(_versionKey('serviceaccount', name))
+      await this._revokeSubject('serviceaccount', name, 'deleted')
+      return true
+    })
   }
 
   async listServiceAccounts () {
@@ -347,38 +397,126 @@ class TokenIssuer extends EventEmitter {
     return f && f.until > this.now() ? Math.ceil((f.until - this.now()) / 1000) : 0
   }
 
-  _recordFailure (name) {
-    const f = this._failures.get(name) || { count: 0, until: 0 }
+  /**
+   * Claim one sign-in attempt for `name` before its password is checked, or
+   * throw ERR_IDENTITY_LOGIN_THROTTLED. An attempt in flight counts like a
+   * failure until it resolves: checking the lock, awaiting scrypt and only
+   * then counting the failure would let N concurrent guesses all pass the
+   * check, turning maxFailures per lock window into N.
+   */
+  _reserveAttempt (name) {
+    const wait = this._throttled(name)
+    if (wait) throw _fail('ERR_IDENTITY_LOGIN_THROTTLED', `retry in ${wait}s`)
+    const f = this._failures.get(name) || { count: 0, until: 0, pending: 0, last: 0 }
+    // Before a lockout, the attempts left; once a name has been locked out,
+    // one at a time after each lock (each failure then lengthens the next).
+    const max = this.throttle.maxFailures
+    const allowed = f.count >= max ? 1 : max - f.count
+    if (f.pending >= allowed) throw _fail('ERR_IDENTITY_LOGIN_THROTTLED', 'retry in 1s')
+    f.pending += 1
+    this._failures.delete(name)
+    this._failures.set(name, f) // most recently used last, for _pruneFailures
+    return f
+  }
+
+  // `outcome`: 'ok', 'failed' (the password was checked and did not match),
+  // or 'released' (no check completed: the server was busy, or the store
+  // failed). Only a completed check counts against the name; otherwise a
+  // flood that keeps the server busy would lock real users out for retrying.
+  _settleAttempt (name, f, outcome) {
+    f.pending -= 1
+    if (outcome === 'released') {
+      if (f.pending === 0 && f.count === 0 && f.until <= this.now()) this._failures.delete(name)
+      return
+    }
+    if (outcome === 'ok') {
+      if (f.pending === 0) this._failures.delete(name)
+      else f.count = 0
+      return
+    }
     f.count += 1
+    f.last = this.now()
     if (f.count >= this.throttle.maxFailures) {
       const lockSec = Math.min(this.throttle.baseLockSec * 2 ** (f.count - this.throttle.maxFailures), this.throttle.maxLockSec)
       f.until = this.now() + lockSec * 1000
     }
-    this._failures.set(name, f)
-    if (this._failures.size > 10000) {
-      for (const [k, v] of this._failures) if (v.until <= this.now() && v.count < this.throttle.maxFailures) this._failures.delete(k)
+    this._pruneFailures()
+  }
+
+  /**
+   * Keep the throttle map bounded. An entry whose last failure is older than
+   * the longest lock, and that is neither locked nor in flight, is dropped
+   * (locked-out names included, once their lock is long over). If unknown
+   * names still fill it, the least recently used entries that are not locked
+   * and not in flight go next: a flood of random names cannot evict a live
+   * lockout.
+   */
+  _pruneFailures () {
+    if (this._failures.size <= MAX_THROTTLE_ENTRIES) return
+    const now = this.now()
+    const staleBefore = now - this.throttle.maxLockSec * 1000
+    for (const [k, v] of this._failures) {
+      if (v.pending === 0 && v.until <= now && v.last <= staleBefore) this._failures.delete(k)
+    }
+    for (const [k, v] of this._failures) {
+      if (this._failures.size <= MAX_THROTTLE_ENTRIES) break
+      if (v.pending === 0 && v.until <= now) this._failures.delete(k)
     }
   }
 
   /**
    * Password sign-in. Unknown users, wrong passwords and disabled users get the
    * same error. Repeated failures lock the name out for a growing interval.
+   * A password stored with weaker scrypt parameters than the issuer's is
+   * re-hashed once it has been verified.
    */
   async login ({ username, password } = {}) {
     if (typeof username !== 'string' || typeof password !== 'string' || !USER_NAME.test(username)) {
       throw _fail('ERR_IDENTITY_INVALID_CREDENTIALS')
     }
-    const wait = this._throttled(username)
-    if (wait) throw _fail('ERR_IDENTITY_LOGIN_THROTTLED', `retry in ${wait}s`)
-
-    const user = await this._get(`users/${username}`)
-    const ok = await verifyPassword(password, user?.passwordHash || this._dummyHash)
-    if (!user || !user.passwordHash || user.disabled || !ok) {
-      this._recordFailure(username)
-      throw _fail('ERR_IDENTITY_INVALID_CREDENTIALS')
+    const attempt = this._reserveAttempt(username)
+    let outcome = 'released'
+    try {
+      const user = await this._get(`users/${username}`)
+      const verified = await this._hashSlot(() => verifyPassword(password, user?.passwordHash || this._dummyHash))
+      const ok = Boolean(user && user.passwordHash && !user.disabled && verified)
+      outcome = ok ? 'ok' : 'failed'
+      if (!ok) throw _fail('ERR_IDENTITY_INVALID_CREDENTIALS')
+      if (needsRehash(user.passwordHash, this.scryptParams)) await this._rehash(username, user.passwordHash, password)
+      // The user was read before scrypt ran, which takes hundreds of ms. A
+      // password change or a disable in that window has already revoked every
+      // session that existed; one created now would outlive it. So check the
+      // record again and create the session under the lock upsertUser holds
+      // while it revokes: the session either exists before the revoke (and is
+      // revoked with the rest) or sees the change here and is refused. The
+      // password version, not the hash, is compared: a concurrent sign-in may
+      // have re-hashed the same password with stronger parameters.
+      return await this._withLock(`user:${username}`, async () => {
+        const current = await this._get(`users/${username}`)
+        if (!current || current.disabled || !current.passwordHash || current.pwv !== user.pwv) {
+          outcome = 'failed'
+          throw _fail('ERR_IDENTITY_INVALID_CREDENTIALS')
+        }
+        return this._issue({ kind: 'user', subject: current })
+      })
+    } finally {
+      this._settleAttempt(username, attempt, outcome)
     }
-    this._failures.delete(username)
-    return this._issue({ kind: 'user', subject: user })
+  }
+
+  // Store a fresh hash of a just-verified password, unless the stored one
+  // changed meanwhile (a password change wins). A failure here never fails the
+  // sign-in: the old hash still verifies. The password version is kept: the
+  // password is the same, only its hash is stronger.
+  async _rehash (name, oldHash, password) {
+    try {
+      const fresh = await this._hashSlot(() => hashPassword(password, this.scryptParams))
+      return await this._withLock(`user:${name}`, async () => {
+        const current = await this._get(`users/${name}`)
+        if (!current || current.passwordHash !== oldHash) return
+        await this._put(`users/${name}`, { ...current, passwordHash: fresh })
+      })
+    } catch {}
   }
 
   /**
@@ -515,6 +653,62 @@ class TokenIssuer extends EventEmitter {
     if (!family || family.revokedAt) return { revoked: false }
     await this._revokeFamily(rec.family, family, 'logout')
     return { revoked: true }
+  }
+
+  /**
+   * Hand an operator's authority to one app, for one request: a short-lived
+   * access token for the same user, with the same claims and token version (so
+   * revoking the user's sessions or changing the user revokes it too), that
+   * only the service account `to` may present, and only as the operator it acts
+   * for (`envelope.actor`; see `azp` in createVerifier). Every other verifier,
+   * the Gateway's and the MCP server's included, refuses it, so an app that
+   * captures it cannot replay it as the operator. No refresh token.
+   *
+   * @param {{ token: string, to: string }} opts - a current user access token
+   *   (not bound to a transport key, not itself delegated) and the service
+   *   account name it is handed to, which must be an app's (`app:<name>`;
+   *   anything else is refused with ERR_IDENTITY_DELEGATE_INVALID). The account need not exist
+   *   yet: only it could ever present the token, so naming one that does not
+   *   exist hands nothing to anyone (and an app with no Kernel access still
+   *   gets its requests forwarded).
+   * @returns {Promise<{ tokenType: 'Bearer', accessToken: string, expiresIn: number }>}
+   */
+  async delegate ({ token, to } = {}) {
+    // Only to an app: SA_NAME also admits other service accounts (the Gateway,
+    // an agent), which no operator's authority is ever handed to.
+    if (typeof to !== 'string' || !to.startsWith('app:') || !SA_NAME.test(to)) {
+      throw _fail('ERR_IDENTITY_DELEGATE_INVALID', `to must be an app's service account name (app:<name>) matching ${SA_NAME}`)
+    }
+    let claims
+    try {
+      claims = this.verify(token)
+    } catch (err) {
+      throw _fail('ERR_IDENTITY_DELEGATE_INVALID', err.code || 'bad token')
+    }
+    if (claims.kind !== 'user' || claims.cnf || claims.azp !== undefined) {
+      throw _fail('ERR_IDENTITY_DELEGATE_INVALID', 'only an unbound user access token can be delegated')
+    }
+    const active = this._keys.get(this._activeKid)
+    if (!active) throw _fail('ERR_IDENTITY_NOT_READY', 'call ready() first')
+    const iat = this._sec()
+    const exp = Math.min(claims.exp, iat + this.delegateTtlSec)
+    // Inside the verifier's clock-skew allowance the operator's token is
+    // still accepted, but there is no lifetime left to hand on.
+    if (exp <= iat) throw _fail('ERR_IDENTITY_DELEGATE_INVALID', 'the token has expired')
+    const out = {
+      iss: this.issuer,
+      aud: this.audience,
+      sub: claims.sub,
+      kind: 'user',
+      iat,
+      exp,
+      jti: randomId(12),
+      azp: to,
+      ...(claims.ver !== undefined ? { ver: claims.ver } : {}),
+      ...(typeof claims.email === 'string' ? { email: claims.email } : {}),
+      ...(Array.isArray(claims.groups) && claims.groups.length ? { groups: claims.groups } : {})
+    }
+    return { tokenType: 'Bearer', accessToken: signJwt(out, active.privateKey, { kid: active.record.kid }), expiresIn: exp - iat }
   }
 
   /** Verify an access token this issuer signed (see createVerifier). */

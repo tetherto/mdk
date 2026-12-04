@@ -7,6 +7,7 @@
  */
 
 import { format as dateFnsFormat } from 'date-fns/format'
+import { formatInTimeZone } from 'date-fns-tz'
 
 import { CURRENCY, UNITS } from '../constants/units'
 import { BTC_SATS } from './number'
@@ -117,10 +118,11 @@ export const getPercentFormattedNumber = (
  * ```ts
  * formatValueUnit(1234, '$')    // "$1,234"
  * formatValueUnit(1234, 'BTC')  // "1,234 BTC"
+ * formatValueUnit(null, 'BTC')  // "-"
  * ```
  */
 export const formatValueUnit = (
-  value: number | string,
+  value: number | string | null | undefined,
   unit?: string,
   options?: Intl.NumberFormatOptions,
   fallback = FALLBACK,
@@ -130,6 +132,7 @@ export const formatValueUnit = (
     fallback?: string,
   ) => string = formatNumber,
 ): string => {
+  if (value == null) return fallback
   const formattedValue = formatter(value, options, fallback)
   if (formattedValue === fallback) return fallback
   if (!unit) return formattedValue
@@ -243,12 +246,15 @@ export const toTitleCase = (name: string): string =>
  * @param withYear - Whether to include the year (default: true)
  * @param customFormatTemplate - Custom date-fns format template
  * @param fallback - Fallback string for invalid values
+ * @param timeZone - IANA timezone to write the date in (e.g. a site's); the runtime's
+ *   local timezone when omitted. An unknown name throws a `RangeError`.
  *
  * @example
  * ```ts
  * formatChartDate(1700000000000)                // "2023-11-14"
  * formatChartDate(1700000000000, false)          // "11-14"
  * formatChartDate(1700000000000, true, 'dd MMM') // "14 Nov"
+ * formatChartDate(1700000000000, true, 'yyyy-MM-dd HH:mm', '-', 'Asia/Tokyo') // "2023-11-15 07:13"
  * ```
  */
 export const formatChartDate = (
@@ -256,6 +262,7 @@ export const formatChartDate = (
   withYear = true,
   customFormatTemplate?: string,
   fallback = FALLBACK,
+  timeZone?: string,
 ): string => {
   if (tsRaw == null) return fallback
 
@@ -272,7 +279,9 @@ export const formatChartDate = (
     formatTemplate = 'MM-dd'
   }
 
-  return dateFnsFormat(new Date(ts), formatTemplate)
+  return timeZone
+    ? formatInTimeZone(ts, timeZone, formatTemplate)
+    : dateFnsFormat(new Date(ts), formatTemplate)
 }
 
 /**
@@ -424,6 +433,35 @@ export const scaleToUnit = (value: number, scales: readonly UnitScale[]): Scaled
   return { value: value / factor, unit }
 }
 
+/** A series in one unit: the unit, what each value was divided by, and the divided values. */
+export type ScaledSeries = { unit: string; factor: number; values: Array<number | null> }
+
+/**
+ * A whole series in the one unit its largest value reads best in, so every point of a chart
+ * shares it. A missing value (`null`, `undefined`, `NaN`) stays a gap (`null`).
+ *
+ * @example
+ * ```ts
+ * scaleSeriesToUnit([800, 1_500_000, null], POWER_W_SCALES)
+ * // { unit: 'MW', factor: 1e6, values: [0.0008, 1.5, null] }
+ * ```
+ */
+export const scaleSeriesToUnit = (
+  values: ReadonlyArray<number | null | undefined>,
+  scales: readonly UnitScale[],
+): ScaledSeries => {
+  const largest = values.reduce<number>(
+    (max, v) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(max, Math.abs(v)) : max),
+    0,
+  )
+  const { unit, factor } = pickUnitScale(scales, largest)
+  return {
+    unit,
+    factor,
+    values: values.map((v) => (typeof v === 'number' && Number.isFinite(v) ? v / factor : null)),
+  }
+}
+
 /**
  * The two units `formatBitcoin` writes a bitcoin amount in.
  * @category utilities
@@ -434,6 +472,30 @@ export const BITCOIN_UNITS = { BTC: CURRENCY.BTC_LABEL, SATS: CURRENCY.SATS } as
 
 /** A unit `formatBitcoin` writes in: `'BTC'` or `'sats'`. */
 export type BitcoinUnit = (typeof BITCOIN_UNITS)[keyof typeof BITCOIN_UNITS]
+
+/**
+ * The bitcoin units in the order a toggle lists them: BTC, then sats.
+ * @category utilities
+ * @domain generic
+ * @tier internal
+ */
+export const BITCOIN_UNIT_LIST: readonly BitcoinUnit[] = [BITCOIN_UNITS.BTC, BITCOIN_UNITS.SATS]
+
+/**
+ * How a toggle names each bitcoin unit ("Sats" as a label); a figure keeps the unit's own
+ * spelling ("1,234 sats").
+ * @category utilities
+ * @domain generic
+ * @tier internal
+ */
+export const BITCOIN_UNIT_LABELS: Readonly<Record<BitcoinUnit, string>> = {
+  [BITCOIN_UNITS.BTC]: 'BTC',
+  [BITCOIN_UNITS.SATS]: 'Sats',
+}
+
+/** Whether `value` is one of the {@link BITCOIN_UNITS}, e.g. a toggle's value read back. */
+export const isBitcoinUnit = (value: string): value is BitcoinUnit =>
+  BITCOIN_UNIT_LIST.some((unit) => unit === value)
 
 /**
  * A bitcoin amount, given in BTC, written in BTC (up to 8 decimals) or in

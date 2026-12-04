@@ -1,4 +1,4 @@
-import { EmptyState } from '@tetherto/mdk-react-devkit/primitives'
+import { EmptyState, ExternalLinkIcon, PlugIcon } from '@tetherto/mdk-react-devkit/primitives'
 import { CubeIcon } from '@radix-ui/react-icons'
 
 import type { JSX } from 'react'
@@ -45,6 +45,37 @@ export const EmptyStatePage = (): JSX.Element => {
                   No pools configured.{' '}
                   <strong className="demo-section__text-primary">Add one now</strong>
                 </span>
+              }
+            />
+          </div>
+        </section>
+
+        <section>
+          <h3>With an action</h3>
+          <div className="demo-section__frame">
+            <EmptyState
+              description="No pool is wired."
+              image={<PlugIcon size={32} />}
+              action={
+                <a className="demo-section__text-primary" href="#wire-your-pool">
+                  Wire your pool <ExternalLinkIcon size={12} />
+                </a>
+              }
+            />
+          </div>
+        </section>
+
+        <section>
+          <h3>Inline (in a tile)</h3>
+          <div className="demo-section__frame demo-section__frame--sm">
+            <EmptyState
+              layout="inline"
+              image={<PlugIcon size={14} />}
+              description="No pool wired"
+              action={
+                <a className="demo-section__text-primary" href="#wire-your-pool">
+                  Wire your pool
+                </a>
               }
             />
           </div>

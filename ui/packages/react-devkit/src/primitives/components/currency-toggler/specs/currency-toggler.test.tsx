@@ -77,4 +77,27 @@ describe('CurrencyToggler', () => {
     )
     expect(container.firstChild).toHaveClass('mdk_currency_toggler--full-width')
   })
+
+  it('wraps its options by default, and not with wrap={false}', () => {
+    const { container, rerender } = render(
+      <CurrencyToggler currencies={['A', 'B']} value="A" onChange={() => {}} />,
+    )
+    expect(container.firstChild).toHaveClass('mdk_currency_toggler--wrap')
+
+    rerender(<CurrencyToggler currencies={['A', 'B']} value="A" onChange={() => {}} wrap={false} />)
+    expect(container.firstChild).not.toHaveClass('mdk_currency_toggler--wrap')
+  })
+
+  it('tells assistive tech which option is on', () => {
+    render(<CurrencyToggler currencies={['USD', 'BTC']} value="BTC" onChange={() => {}} />)
+
+    expect(screen.getByRole('button', { name: 'Select BTC currency' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(screen.getByRole('button', { name: 'Select USD currency' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+  })
 })

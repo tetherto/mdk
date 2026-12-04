@@ -1,13 +1,13 @@
 # @tetherto/mdk-worker-schneider
 
-MDK Worker for Schneider Electric power meters. Reads 3-phase electrical measurements via Modbus TCP. Supports P3U30 and PM5340 models.
+MDK Worker for Schneider Electric power meters. Reads 3-phase electrical measurements via Modbus TCP.
 
 ## Supported models
 
-| `model` value | Model |
-|--------|--------|
-| `p3u30` | EasyLogic PM3250 (P3U30) |
-| `pm5340` | Acti9 PowerTag / PM5340 |
+| `model` value | Model                    |
+| ------------- | ------------------------ |
+| `p3u30`       | EasyLogic PM3250 (P3U30) |
+| `pm5340`      | Acti9 PowerTag / PM5340  |
 
 ## Install
 
@@ -42,7 +42,7 @@ spec:
             opts: { address: 127.0.0.1, port: 15040, unitId: 1, model: pm5340 }
 ```
 
-In your own Node.js process, point `WorkerRuntimeV2` at the package directory with the same device list:
+In your own Node.js process, point `WorkerRuntimeV2` at the package directory, here with one real device:
 
 ```js
 const path = require('path')
@@ -102,14 +102,14 @@ Modbus TCP on port 502 (configurable).
 One Modbus read serves every channel of a poll sweep. A meter that cannot be read fails the channel with an error
 code instead of returning a stale value, which is what the runtime's `health` channel reports on.
 
-| Field          | Unit | Description                                                              |
-| -------------- | ---- | ------------------------------------------------------------------------ |
-| `voltage`      | V    | Average phase-to-phase voltage                                           |
-| `current`      | A    | Average phase current (PM5340 only, `0` on P3U30)                        |
-| `active_power` | W    | Total active power                                                       |
-| `power_factor` |      | Total power factor (PM5340 only, `0` on P3U30)                           |
-| `frequency`    | Hz   | Line frequency                                                           |
-| `snap`         |      | Full structured snapshot (stats and config), the legacy metrics shape    |
+| Field          | Unit  | Description                                                              |
+| -------------- | ----- | ------------------------------------------------------------------------ |
+| `voltage`      | V     | Average phase-to-phase voltage                                           |
+| `current`      | A     | Average phase current (PM5340 only, `0` on P3U30)                        |
+| `active_power` | W     | Total active power                                                       |
+| `power_factor` | ratio | Total power factor (PM5340 only, `0` on P3U30)                           |
+| `frequency`    | Hz    | Line frequency                                                           |
+| `snap`         |       | Full structured snapshot (stats and config), the legacy metrics shape    |
 
 The Worker Runtime polls every field above every 30 s (`telemetryPollIntervalMs` in `mdk-contract.json`) and stores the series,
 so a fleet read through `mdkClient.pullSnapshot()` or `mdkClient.pullAggregate()` costs no device call. An operator overrides the
@@ -121,12 +121,16 @@ interval per instance in `mdk.yaml` under `spec.workers[].config` (`null` turns 
 
 ## Errors
 
-| Code                        | Fires when                                                        | Fix                                                        |
-| --------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------- |
-| `ERR_DEVICE_CONFIG_INVALID` | A device is declared without `address`, `port` or `unitId`        | Complete the device options                                |
-| `ERR_MODEL_INVALID`         | `model` (or the `type` tag, or the worker-level default) is not a supported model | Use one of the `model` values              |
-| `ERR_METER_UNREACHABLE`     | The Modbus TCP connection fails or times out                      | Check the meter's power, address, port and network path    |
-| `ERR_METER_READ_FAILED`     | The meter answers but the register read is invalid or incomplete. On the P3U30 the detail after the code is `ERR_DATA_INVALID` for a frame that is not a Buffer, or `ERR_DATA_INSUFFICIENT` for one under 22 bytes. | Check `unitId` and the meter model                         |
+| Code                        | Fires when                        | Fix                             |
+| --------------------------- | --------------------------------- | ------------------------------- |
+| `ERR_DEVICE_CONFIG_INVALID` | A device is declared without `address`, `port` or `unitId`  | Complete the device options |
+| `ERR_MODEL_INVALID`         | `model` (or the `type` tag, or the worker-level default) is not a supported model | Use one of the `model` values |
+| `ERR_METER_UNREACHABLE`     | The Modbus TCP connection fails or times out. On the PM5340, a register read that is not a Buffer or is too short to decode also reports this code; the detail is a JavaScript error, not an `ERR_` code. | Check the meter's power, address, port, and network path. If the detail is not an `ERR_` code, check `unitId` and the meter model |
+| `ERR_METER_READ_FAILED`     | The meter answers but the register read is invalid or incomplete. On the P3U30 the detail after the code is `ERR_DATA_INVALID` for a frame that is not a Buffer, or `ERR_DATA_INSUFFICIENT` for one under 22 bytes. | Check `unitId` and the meter model |
+
+A failed read becomes `ERR_METER_READ_FAILED` only when its detail contains `ERR_DATA_`, `ERR_ADDRESS`,
+`ERR_MODBUS_RESPONSE`, or `ERR_READ_VALUES`. Any other failure, including a JavaScript error while decoding, becomes
+`ERR_METER_UNREACHABLE`, so that code doesn't always mean the network is at fault.
 
 The Worker always passes a Modbus client and both models implement the read, so `ERR_NO_CLIENT` and `ERR_READ_VALUES_NO_IMPL` reach
 only a host that builds a device class from [`index.js`](index.js) itself. That host meets the two detail codes without the

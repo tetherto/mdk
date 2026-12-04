@@ -193,15 +193,16 @@ function refusalIfUp<T>(ping: { up: true } | { down: string }, refusal: string):
 
 /**
  * Runs `fn` against the project's running Kernel, or returns why it is not
- * reachable (no key file: never started; a failed connect: not running).
+ * reachable (no key file: never started, flagged `neverStarted`; a failed
+ * connect: not running).
  */
 export async function withKernelClient<T>(
   projectDir: string,
   fn: (client: MdkClient) => Promise<T>,
   opts: { asService?: boolean } = {},
-): Promise<{ value: T } | { down: string }> {
+): Promise<{ value: T } | { down: string; neverStarted?: true }> {
   const keyFile = kernelKeyFile(projectDir);
-  if (!existsSync(keyFile)) return { down: `no Kernel key at ${keyFile}; start it with \`mdk run\`` };
+  if (!existsSync(keyFile)) return { down: `no Kernel key at ${keyFile}; start it with \`mdk run\``, neverStarted: true };
 
   let key: string;
   try {

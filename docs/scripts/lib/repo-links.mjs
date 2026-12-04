@@ -44,6 +44,7 @@ const REPO_URL = /^https:\/\/(?:github\.com\/tetherto\/mdk\/(?:blob|tree)|raw\.g
 // GitHub's line anchor, which a Markdown file takes only when shown as source (`?plain=1`).
 const LINE_ANCHOR = /^L\d+(?:C\d+)?(?:-L\d+(?:C\d+)?)?$/
 const PLAIN = /(?:^|&)plain=1(?:&|$)/
+const REPO_BASE = 'https://github.com/tetherto/mdk'
 // The same, as a `git grep -E` pattern.
 const REPO_URL_GREP = 'github\\.com/tetherto/mdk/(blob|tree)/|raw\\.githubusercontent\\.com/tetherto/mdk/'
 // Files whose repository links are fixtures or are built at run time, not read.
@@ -148,7 +149,8 @@ function proseLines (text) {
 // external: [{ url, file, line }], files (Markdown count), routingComments,
 // repoLinks }; the last two are counts, read by the tests.
 // `treeOf(ref)` lists the files at a tag, or returns null for a ref that is not one.
-export function checkRepoLinks ({ markdown, tracked = markdown, linked = [], source = [], version, treeOf = () => null, read = (f) => readFileSync(f, 'utf8') }) {
+// `packages`: package folders as { dir, name, private? } (see listPackages), for the package-escape rule.
+export function checkRepoLinks ({ markdown, tracked = markdown, linked = [], source = [], packages = [], version, treeOf = () => null, read = (f) => readFileSync(f, 'utf8') }) {
   const markdownSet = new Set(markdown)
   // A tree as the resolver reads it: its files and every folder above them.
   const indexOf = (files) => {
@@ -352,6 +354,24 @@ export function checkRepoLinks ({ markdown, tracked = markdown, linked = [], sou
     }
   }
 
+  // A published package ships only its folder; a comment link leaving it is dead once installed.
+  // The nearest package.json decides; `dir` '' is the repo root.
+  const within = (p, dir) => dir === '' || p === dir || p.startsWith(`${dir}/`)
+  const ownerOf = (file) => packages
+    .filter((p) => within(file, p.dir))
+    .reduce((best, p) => (!best || p.dir.length > best.dir.length ? p : best), null)
+  function packageEscape (file, target) {
+    const pkg = ownerOf(file)
+    if (!pkg || pkg.private) return null
+    const [, relative, suffix] = target.match(/^([^?#]*)(.*)$/)
+    const joined = path.posix.normalize(path.posix.join(path.posix.dirname(file), decode(relative))).replace(/\/$/, '')
+    if (within(joined, pkg.dir)) return null
+    // A file links as blob, a folder as tree; pin to the release tag, or main when none is set.
+    const kind = trackedSet.has(joined) ? 'blob' : 'tree'
+    return `outside the published package ${pkg.name}, so dead once installed; ` +
+      `use ${REPO_BASE}/${kind}/${version ? `v${version}` : 'main'}/${joined}${suffix}`
+  }
+
   // Other tracked files: a repository URL anywhere in them (a contract's $schema).
   for (const file of linked) {
     read(file).split(/\r?\n/).forEach((line, i) => {
@@ -373,7 +393,12 @@ export function checkRepoLinks ({ markdown, tracked = markdown, linked = [], sou
       if (opener && !lineComment.includes(opener[1])) block = true
       const comment = block ? (opener ? opener[1] : line) : lineComment
       for (const [, target] of comment.matchAll(COMMENT_LINK)) {
-        if (!relativeOk(file, target)) failures.push(`${file} -> ${target} (comment, line ${i + 1})`)
+        const where = `${file} -> ${target} (comment, line ${i + 1})`
+        if (!relativeOk(file, target)) failures.push(where)
+        else { // a dead link already failed; don't report it again as an escape
+          const escape = packageEscape(file, target)
+          if (escape) failures.push(`${where}: ${escape}`)
+        }
       }
       for (const found of urlsIn(comment)) if (!REPO_URL.test(found)) url(file, i + 1, found)
       if (line.includes('*/')) block = false
@@ -410,6 +435,19 @@ function listTagFiles (ref, cwd) {
   }
 }
 
+// Tracked, named package.json folders as { dir, name, private }. `private` is truthy, as
+// npm reads it when refusing to publish. CLI template manifests are skipped: templates
+// ship inside the CLI and are checked as its sources.
+function listPackages (cwd) {
+  return execFileSync('git', ['ls-files', '-z', '--', 'package.json', '**/package.json'], { cwd, encoding: 'utf8' })
+    .split('\0').filter((f) => f && !f.startsWith('packages/cli/templates/'))
+    .flatMap((f) => {
+      const manifest = JSON.parse(readFileSync(path.join(cwd, f), 'utf8'))
+      if (!manifest.name) return []
+      return [{ dir: path.posix.dirname(f) === '.' ? '' : path.posix.dirname(f), name: manifest.name, private: Boolean(manifest.private) }]
+    })
+}
+
 // Everything checkRepoLinks reads, from the tree at `cwd`.
 export function listInputs (cwd = process.cwd()) {
   return {
@@ -417,6 +455,7 @@ export function listInputs (cwd = process.cwd()) {
     markdown: listTrackedMarkdown(cwd),
     tracked: listTrackedFiles(cwd),
     linked: listRepoLinkFiles({ cwd, exclude: ['**/*.md'] }),
-    source: grepFiles('https?://|\\]\\(\\.\\.?/', SOURCE, SOURCE_EXCLUDE, cwd)
+    source: grepFiles('https?://|\\]\\(\\.\\.?/', SOURCE, SOURCE_EXCLUDE, cwd),
+    packages: listPackages(cwd)
   }
 }

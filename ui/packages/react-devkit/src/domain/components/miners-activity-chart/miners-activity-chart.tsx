@@ -19,7 +19,7 @@ import {
 import './miners-activity-chart.scss'
 
 type MinersActivityData = {
-  /** Total miner count; not rendered, since each tile reads its own status key (e.g. `offline`, `error`, `sleep`) and shows 0 when absent */
+  /** Total miner count; not rendered, since each tile reads its own status key (`offline`, `error`, `sleep`, `low`, `normal`, `high`, `disconnected`) and shows 0 when absent */
   total?: number
   [key: string]: number | undefined
 }
@@ -35,7 +35,7 @@ export type MinersActivityVariant = 'indicators' | 'tiles'
 
 type MinersActivityChartProps = {
   /**
-   * Time-series data for online/offline/faulted counts
+   * One count per status key (`offline`, `error`, `sleep`, `low`, `normal`, `high`, `disconnected`); a single snapshot, not a time series
    * @default {}
    */
   data: MinersActivityData
@@ -60,12 +60,12 @@ type MinersActivityChartProps = {
    */
   error: MinerActivityChartErrorProp | null
   /**
-   * Show axis labels
+   * Show the status label above each count
    * @default true
    */
   showLabel: boolean
   /**
-   * Use demo/mock data
+   * When `isError` is also set, render zero counts instead of the error alert
    * @default false
    */
   isDemoMode: boolean

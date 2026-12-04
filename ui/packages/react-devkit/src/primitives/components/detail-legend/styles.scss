@@ -3,6 +3,7 @@
 .mdk-detail-legend {
   @include flex_wrap;
 
+  font-family: var(--font-mono);
   gap: 25px;
   row-gap: 16px;
 
@@ -16,6 +17,8 @@
     background: none;
     padding: 0;
     text-align: left;
+    /* A <button> takes the browser's UI font instead of inheriting. */
+    font-family: var(--font-mono);
 
     &--hidden {
       opacity: 0.3;

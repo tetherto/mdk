@@ -9,7 +9,7 @@ Tabbed content panels built on Radix UI. Compose with `TabsList`,
 | Prop | Status | Type / Options | Default | Description |
 |------|--------|----------------|---------|-------------|
 | `defaultValue` | Optional | `string` | - | Uncontrolled initial active value |
-| `onValueChange` | Optional | `((value: string) => void)` | - | Fired when the active tab changes |
+| `onValueChange` | Optional | `(value: string) => void` | - | Fired when the active tab changes |
 | `orientation` | Optional | `"horizontal" \| "vertical"` | `"horizontal"` | Keyboard navigation orientation |
 | `value` | Optional | `string` | - | Controlled active tab value |
 | `variant` | Optional | `"default" \| "side" \| "underline"` | - | - |
@@ -52,3 +52,4 @@ table is the source of truth for their `variant` until they are surfaced there.
 - Set `variant="side"` on `TabsList` and each `TabsTrigger` for a left-side tab rail layout
 - Set `variant="underline"` on `TabsList` and each `TabsTrigger` for a top tab bar with a per-tab underline
   indicator and a white active label
+- Tabs that don't fit their list scroll sideways; each keeps its label on one line.

@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-worker-mock",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "private": true,
   "description": "Generic mock framework for MDK device workers (BaseMock + transport adapters)",
   "keywords": [
@@ -22,12 +22,13 @@
     "test:coverage": "NODE_ENV=test brittle --coverage 'tests/**/*.test.js'"
   },
   "dependencies": {
-    "fastify": "5.12.7"
+    "fastify": "5.12.7",
+    "mqtt": "5.15.2",
+    "modbus-stream": "0.46.0"
   },
   "devDependencies": {
     "brittle": "3.18.0",
-    "@bitfinex/lint-js": "^1.0.0",
-    "yargs": "17.7.2"
+    "@bitfinex/lint-js": "^1.0.0"
   },
   "overrides": {
     "brace-expansion": "5.0.9"

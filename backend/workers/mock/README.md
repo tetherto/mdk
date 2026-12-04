@@ -37,7 +37,7 @@ backend/workers/mock/
 Device leaves stay in `backend/workers/<category>/<device>/mock/` and `require` their category mock
 by relative path — the same convention the managers already use.
 
-Whatsminer is a [partner-maintained external Worker](../../../docs/reference/supported-workers.md); there is no
+Whatsminer is a [partner-maintained external Worker](../../../docs/reference/workers/supported-workers.md); there is no
 in-repo Whatsminer mock leaf, though the generic `tcp` transport it speaks lives here.
 
 ## Coverage
@@ -61,7 +61,8 @@ From the repo root, via the shared runner (comma-separated `type|device [port] [
 npm run mock a1346 14030, b23 5071, f2pool 8061
 ```
 
-bitdeer is an MQTT **client**, so it needs a broker reachable at its `--port` before it serves.
+bitdeer is an MQTT **client**, so it needs a broker reachable at its `--port` before it serves. A broker that
+requires a login needs `--username` and `--password` (the shared MQTT transport reads them for any MQTT mock).
 
 ## Add a new device
 

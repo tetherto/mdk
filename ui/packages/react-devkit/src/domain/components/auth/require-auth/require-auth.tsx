@@ -3,10 +3,13 @@ import { type JSX, type ReactNode, useEffect } from 'react'
 
 const LAST_PATH_STORAGE_KEY = 'mdk:last-visited-path'
 
-const saveLastVisitedPath = (): void => {
+const browserPath = (): string =>
+  `${window.location.pathname}${window.location.search}${window.location.hash}`
+
+const saveLastVisitedPath = (currentPath?: string): void => {
   if (typeof window === 'undefined') return
   try {
-    const next = `${window.location.pathname}${window.location.search}${window.location.hash}`
+    const next = currentPath ?? browserPath()
     if (next && next !== '/signin') {
       window.sessionStorage.setItem(LAST_PATH_STORAGE_KEY, next)
     }
@@ -44,13 +47,28 @@ export type RequireAuthProps = {
    * @default true
    */
   rememberPath?: boolean
+  /**
+   * What to remember as "where the visitor was".
+   *
+   * Defaults to the browser's own location, which is what a path router shows.
+   * A hash-routed shell has to pass its router's location instead: there the
+   * browser's pathname is always `/` and the route lives in the hash, so the
+   * default would store `/#/site` where the router expects `/site`.
+   * @default the browser's pathname + search + hash
+   */
+  currentPath?: string
 }
 
 /**
- * Route guard that reads the session token from the headless `authStore` (via
- * `useAuth`) and renders the children only when a token is present. Otherwise
+ * Route guard that reads the session token from the store the active
+ * `AuthProvider` publishes (via `useAuth`, which falls back to the `authStore`
+ * singleton) and renders the children only when a token is present. Otherwise
  * it renders `fallback` — typically `<Navigate to="/signin" replace />` from
- * `react-router`. Router-agnostic by design.
+ * `react-router`.
+ *
+ * Router-agnostic: it reads no router, and `currentPath` lets a shell whose
+ * routes do not live in the browser's pathname — a hash router — say where the
+ * visitor actually was.
  *
  * @category auth
  * @kernelCapability authentication
@@ -68,12 +86,13 @@ export const RequireAuth = ({
   children,
   fallback,
   rememberPath = true,
+  currentPath,
 }: RequireAuthProps): JSX.Element => {
   const { token } = useAuth()
 
   useEffect(() => {
-    if (!token && rememberPath) saveLastVisitedPath()
-  }, [token, rememberPath])
+    if (!token && rememberPath) saveLastVisitedPath(currentPath)
+  }, [token, rememberPath, currentPath])
 
   return token ? <>{children}</> : <>{fallback}</>
 }

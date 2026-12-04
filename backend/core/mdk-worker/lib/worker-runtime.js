@@ -7,14 +7,16 @@ const HyperswarmRPC = require('@hyperswarm/rpc')
 const Hyperswarm = require('hyperswarm')
 const DHT = require('hyperdht')
 const debug = require('debug')('mdk:worker:runtime')
-const { ACTIONS } = require('@tetherto/mdk-kernel/protocol/actions')
-const { buildResponse, serialize, deserialize, validateFull: validateEnvelope } = require('@tetherto/mdk-kernel/protocol/envelope')
+const { ACTIONS } = require('@tetherto/mdk-protocol/actions')
+const { buildResponse, serialize, deserialize, validateFull: validateEnvelope } = require('@tetherto/mdk-protocol/envelope')
 const { loadPlugin } = require('./plugin-loader')
 const { telemetryBuiltin, commandBuiltin, mergeBuiltinCommands, builtinCommandParams } = require('./service-builtins')
 const { publicError } = require('./public-error')
+const { isRuntimeDeviceId } = require('./device-id')
 const { sweep, openTelemetryStore, createPoller, snapshot, validateOps, aggregate, toEntry, createAggregateCache, rollup, createArchive } = require('./telemetry')
-const { validateParams, normalizeParams } = require('@tetherto/mdk-kernel/protocol/params')
-const { dhtPortOpts } = require('@tetherto/mdk-kernel/dht')
+const { validateParams, normalizeParams } = require('@tetherto/mdk-protocol/params')
+const { validateMetadataSchema, validateDeviceMetadata } = require('@tetherto/mdk-protocol/device-metadata')
+const { dhtPortOpts } = require('@tetherto/mdk-protocol/dht')
 
 // Contract keys an operator may override per instance from mdk.yaml
 // spec.workers[].config (opts.config); the override wins key by key.
@@ -73,10 +75,22 @@ const ROLLUP_PASS_MAX_MS = 3600000
  * lib-stats op spec over the latest point of every device that holds a
  * reading; an answer is served from memory until a sweep stores a point, or
  * for `aggregateCacheTtlMs` (floored at one poll interval) while none does.
- * An op groups or filters on `metrics.<name>`, `deviceId` or `info.<key>`:
- * `info` is the label block a host attaches to a device spec
- * (`{ deviceId, config, info }`, the CLI's `config.devices[].info`), never
+ * An op groups or filters on `metrics.<name>`, `deviceId` or
+ * `metadata.<field>` (typed as the metadata schema declares it), never on
  * the config block, which holds the host's connection details.
+ *
+ * Device metadata (opt-in): `opts.metadataSchema` declares the fields its
+ * devices carry (the CLI's `config.metadata`, e.g.
+ * `{ container: { type: 'string' } }`) and each device spec's `metadata`
+ * holds the values (`config.devices[].metadata`). Both are checked at
+ * construction with the Kernel's own rules and reported in
+ * identity.response, where the Kernel stores them by deviceId and answers
+ * device.query over them. Metadata never reaches the plugin.
+ *
+ * A device spec's `info` block (`{ deviceId, config, info }`) is the
+ * deprecated, unchecked label block metadata replaces: aggregates still read
+ * it as `info.<key>`, and the runtime warns once when any device carries one.
+ *
  * The capability payload carries the poll interval in force, so the Kernel
  * leaves a polling Worker out of its scheduled pull.
  * `telemetryRetention` { rawMs, rollupIntervalMs, keepMs } bounds the store:
@@ -135,12 +149,21 @@ class WorkerRuntime {
     for (const key of opts.allowedKeys || []) this.allowKey(key)
     this._allowAll = opts.allowAll === true
 
+    const schemaCheck = validateMetadataSchema(opts.metadataSchema)
+    if (!schemaCheck.valid) throw new Error(schemaCheck.error)
+    this._metadataSchema = opts.metadataSchema || null
+
     this._devices = new Map()
-    for (const spec of this._validateDeviceSpecs(opts.devices, opts.allowEmptyDevices)) {
+    const specs = this._validateDeviceSpecs(opts.devices, opts.allowEmptyDevices)
+    if (specs.some((spec) => Object.keys(spec.info).length)) {
+      console.warn(`[mdk-worker] DEPRECATED: worker ${this.workerId} has devices with an \`info\` block. Declare the labels as metadata instead (opts.metadataSchema and each device's \`metadata\`, the CLI's config.metadata and config.devices[].metadata); aggregates read them as metadata.<field>.`)
+    }
+    for (const spec of specs) {
       this._devices.set(spec.deviceId, {
         deviceId: spec.deviceId,
         config: spec.config,
         info: spec.info,
+        metadata: spec.metadata,
         device: null,
         ctx: null,
         status: 'offline',
@@ -172,12 +195,14 @@ class WorkerRuntime {
     const isBlock = (block) => block === undefined || (typeof block === 'object' && block !== null && !Array.isArray(block))
     return devices.map((spec) => {
       if (!spec || typeof spec.deviceId !== 'string' || !spec.deviceId) throw new Error('ERR_DEVICE_ID_MISSING')
-      if (spec.deviceId.includes('\0')) throw new Error(`ERR_DEVICE_ID_INVALID: ${spec.deviceId}`)
+      if (!isRuntimeDeviceId(spec.deviceId)) throw new Error(`ERR_DEVICE_ID_INVALID: ${spec.deviceId}`)
       if (seen.has(spec.deviceId)) throw new Error(`ERR_DEVICE_ID_DUPLICATE: ${spec.deviceId}`)
       seen.add(spec.deviceId)
       if (!isBlock(spec.config)) throw new Error(`ERR_DEVICE_CONFIG_INVALID: ${spec.deviceId}`)
       if (!isBlock(spec.info)) throw new Error(`ERR_DEVICE_INFO_INVALID: ${spec.deviceId}`)
-      return { deviceId: spec.deviceId, config: spec.config || {}, info: spec.info || {} }
+      const metadataCheck = validateDeviceMetadata(this._metadataSchema, spec.metadata)
+      if (!metadataCheck.valid) throw new Error(`${metadataCheck.error} (device ${spec.deviceId})`)
+      return { deviceId: spec.deviceId, config: spec.config || {}, info: spec.info || {}, metadata: spec.metadata || {} }
     })
   }
 
@@ -337,7 +362,7 @@ class WorkerRuntime {
   async _aggregate (deviceId, params) {
     if (!this._telemetry || !this._telemetry.store) return { error: 'ERR_TELEMETRY_STORE_DISABLED: aggregate' }
     if (deviceId && !this._devices.has(deviceId)) return { error: `ERR_DEVICE_NOT_FOUND: ${deviceId}` }
-    const { state, error } = validateOps(params.ops, this._plugin.contract.capabilities.telemetry)
+    const { state, error } = validateOps(params.ops, this._plugin.contract.capabilities.telemetry, this._metadataSchema)
     if (error) return { error }
     const deviceIds = deviceId ? [deviceId] : [...this._devices.keys()]
     const key = { ops: params.ops, deviceIds }
@@ -352,7 +377,7 @@ class WorkerRuntime {
       const entries = []
       for (const id of deviceIds) {
         const point = await this._telemetry.store.latest(id)
-        const entry = point && toEntry(id, point.data, this._devices.get(id).info)
+        const entry = point && toEntry(id, point.data, this._devices.get(id))
         if (entry && Object.keys(entry.metrics).length) entries.push(entry)
       }
       // Cached in wire form, so in-process callers see what RPC callers see
@@ -552,9 +577,13 @@ class WorkerRuntime {
   }
 
   _handleIdentity (envelope) {
+    // Metadata goes out only when a schema was declared, so a Worker without
+    // one answers exactly as before.
+    const schema = this._metadataSchema
     return buildResponse(envelope, ACTIONS.IDENTITY_RESPONSE, {
       workerId: this.workerId,
-      devices: [...this._devices.keys()].map((deviceId) => ({ deviceId }))
+      devices: [...this._devices.values()].map((e) => (schema ? { deviceId: e.deviceId, metadata: e.metadata } : { deviceId: e.deviceId })),
+      ...(schema ? { metadataSchema: schema } : {})
     }, this.workerId)
   }
 
@@ -671,7 +700,10 @@ class WorkerRuntime {
       const invalid = validateParams(builtinCommandParams(command), params || {})
       if (invalid) return fail(invalid)
       try {
-        const result = await builtin.handle(this.services, deviceId, params || {})
+        // requesterId is the caller the Kernel authenticated. Only allowlisted
+        // keys (the Kernel's) reach this handler, so it is trusted as such.
+        const requesterId = typeof envelope.payload.requesterId === 'string' && envelope.payload.requesterId ? envelope.payload.requesterId : null
+        const result = await builtin.handle(this.services, deviceId, params || {}, { requesterId })
         return buildResponse(envelope, ACTIONS.COMMAND_RESULT, {
           commandId,
           status: 'SUCCESS',

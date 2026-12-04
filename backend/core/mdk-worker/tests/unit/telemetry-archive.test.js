@@ -114,3 +114,32 @@ test('archive - a device id of dots stays inside the archive dir', async (t) => 
     t.alike(await archive.read(id, 0, NOW), [point(NOW, 1)], `read(${id})`)
   }
 })
+
+test('archive - device folders and day files are owner-only', { skip: process.platform === 'win32' }, async (t) => {
+  const dir = path.join(tmpDir(t, 'mdk-worker-archive-mode-'), 'archive')
+  const archive = createArchive(dir)
+  await archive.append('dev-1', [point(NOW, 1)])
+  const deviceDir = path.join(dir, 'dev-1')
+  t.is(fs.statSync(dir).mode & 0o777, 0o700, 'archive root created owner-only')
+  t.is(fs.statSync(deviceDir).mode & 0o777, 0o700)
+  const [file] = fs.readdirSync(deviceDir)
+  t.is(fs.statSync(path.join(deviceDir, file)).mode & 0o777, 0o600)
+})
+
+test('archive - an archive left readable by an older version is tightened on the next append', { skip: process.platform === 'win32' }, async (t) => {
+  const dir = path.join(tmpDir(t, 'mdk-worker-archive-upgrade-'), 'archive')
+  const deviceDir = path.join(dir, 'dev-1')
+  fs.mkdirSync(deviceDir, { recursive: true, mode: 0o755 })
+  fs.chmodSync(dir, 0o755)
+  fs.chmodSync(deviceDir, 0o755)
+  const day = new Date(NOW).toISOString().slice(0, 10)
+  const file = path.join(deviceDir, `${day}.ndjson`)
+  fs.writeFileSync(file, JSON.stringify({ ts: NOW - 1, data: { hashrate_rt: 0 } }) + '\n', { mode: 0o644 })
+  fs.chmodSync(file, 0o644)
+
+  await createArchive(dir).append('dev-1', [point(NOW, 1)])
+  t.is(fs.statSync(dir).mode & 0o777, 0o700, 'the archive root is tightened')
+  t.is(fs.statSync(deviceDir).mode & 0o777, 0o700, 'the device folder is tightened')
+  t.is(fs.statSync(file).mode & 0o777, 0o600, 'the existing day file is tightened')
+  t.is(fs.readFileSync(file, 'utf8').trim().split('\n').length, 2, 'and the new reading is appended to it')
+})

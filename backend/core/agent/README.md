@@ -11,12 +11,12 @@ The model routes and narrates; the tools compute. Nothing leaves the machine.
 > walkthrough that runs it end to end, see [Run the agent as a standalone CLI](../../../docs/guides/agent/run-standalone.md).
 > Behind the Gateway, the [`@tetherto/mdk-app-agent`](https://github.com/tetherto/mdk-app-agent) app serves this agent
 > as a chat API instead; the [agent guide chooser](../../../docs/guides/agent/index.md) covers both paths, and the
-> [supported apps reference](../../../docs/reference/supported-apps.md#availability) says how to install that app.
+> [supported apps reference](../../../docs/reference/apps/supported-apps.md#availability) says how to install that app.
 
 ## Prerequisites
 
-- Node.js ≥ 24
-- npm 11 ([< 12](../../../docs/reference/environment.md#why-npm-stays-below-12))
+- Node.js [>= 24](../../../docs/reference/setup/environment.md#nodejs-support)
+- npm 11 ([< 12](../../../docs/reference/setup/environment.md#why-npm-stays-below-12))
 - A GPU
 
 > [!NOTE]
@@ -47,6 +47,10 @@ serving the model and starting the demo fleet the command above assumes, plus th
 
 ## Flags
 
+An unknown flag, or an argument that is not a flag at all (`-mcp-url`, a dropped `--`), stops
+the agent before it connects to anything, so a typo cannot fall back to a default silently. `--help` lists every flag, including the `--battery` and KV-cache flags
+covered further down.
+
 | Flag           | Status   | Type      | Default    | Description                                                 |
 | -------------- | -------- | --------- | ---------- | ----------------------------------------------------------- |
 | `--model`      | Required for a hosted provider | `string` | `qwen3-4b` | Model id served by QVAC — the floor the budgets assume |
@@ -68,6 +72,7 @@ serving the model and starting the demo fleet the command above assumes, plus th
 | `--tag`       | Optional | `string`   | All       | Restrict the run to cases carrying this tag                  |
 | `--concurrency` | Optional | `number` | `1`       | Run this many cases at once; 6 is ~4x faster                 |
 | `--out`       | Optional | `string`   | None      | Write the JSON report to this path                           |
+| `-h`, `--help` | Optional | `boolean` | Off       | List every flag and exit                                     |
 
 ## Talking to a hosted model
 

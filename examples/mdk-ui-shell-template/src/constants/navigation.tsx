@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import {
+  CabinetWidgetNavIcon,
   ExplorerNavIcon,
   // mdk:nav-icons-end
 } from '@tetherto/mdk-react-devkit'
@@ -21,6 +22,11 @@ const NAV_ICONS: Record<string, ReactNode> = {
   // mdk:nav-end
 }
 
-const DEFAULT_NAV_ICON: ReactNode = <ExplorerNavIcon />
+/**
+ * Deliberately not Home's glyph. A collapsed sidebar draws no label on a
+ * top-level row, so its icon is the only thing identifying it — and anything
+ * falling back to Home's icon would be indistinguishable from Home itself.
+ */
+const DEFAULT_NAV_ICON: ReactNode = <CabinetWidgetNavIcon />
 
 export const getNavIcon = (path: string): ReactNode => NAV_ICONS[path] ?? DEFAULT_NAV_ICON

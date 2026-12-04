@@ -8,28 +8,30 @@ mining use cases they were built for; a third party integrating their own
 device should NOT start from them — the default starting point is
 `../assets/worker-template/` (step 1 of the skill workflow).
 
-All paths under [`backend/workers/`](../../../../../../backend/workers/README.md). Shipped families come in two
-shapes, and the table's Shape column gives each family's:
+All paths under [`backend/workers/`](../../../../../../backend/workers/README.md). Every in-repo family is a
+directory-loaded `WorkerRuntimeV2` package: `mdk-contract.json` at the package root, `(params)` handlers under
+`src/`, and a `src/device.js` that builds the vendor client from the ambient device module. That is the same model
+`mdk create worker`'s scaffold uses; this skill's main authoring flow ([`SKILL.md`](../SKILL.md) steps 5-6) and
+[`worker-base-api.md`](./worker-base-api.md#directory-loaded-plugins-workerruntimev2) describe it.
 
 - **Directory-loaded** `WorkerRuntimeV2` packages, for example Avalon: `mdk-contract.json` plus `src/` handlers,
   and for a hardware device a `src/device.js` that builds the vendor client from the ambient device module.
-- **Module-exporting** `WorkerRuntime` packages, for example Antspace: `plugin/index.js` →
-  `{ contract, dir, connect, disconnect? }`, plus a `plugin/boot.js` that wires the deprecated Worker-infra store
-  services and exposes a `start<Family>Worker()` helper.
+- **Module-exporting** `WorkerRuntime` packages: `plugin/index.js` → `{ contract, dir, connect, disconnect? }`.
+  `WorkerRuntime` still loads this shape for packages already built on it; a new Worker does not use it.
 
 A **new** Worker follows the directory-loaded model: it is the shape `mdk create worker` scaffolds, and it needs
 none of the deprecated store services. See this skill's main authoring flow ([`SKILL.md`](../SKILL.md) steps 5-6)
 and [`worker-base-api.md`](./worker-base-api.md#directory-loaded-plugins-workerruntimev2) for that model; the rest of
-this page describes the module-exporting shape's conventions.
+this page describes the shipped families' conventions.
 
 | Family          | Path | Shape | Protocol | Telemetry / commands | Copy it when… |
 | --------------- | ---- | ----- | -------- | -------------------- | ------------- |
 | **Avalon**      | [`miners/avalon`](../../../../../../backend/workers/miners/avalon/README.md) | `WorkerRuntimeV2` | CGMiner ASCII over TCP | 9 / 4 | Plain-text TCP command APIs |
 | **ABB**         | [`power-meter/abb`](../../../../../../backend/workers/power-meter/abb/README.md) | `WorkerRuntimeV2` | Modbus TCP | 9 / 0 | Modbus register maps; **multi-model**: `MODEL_CLASSES` lookup keyed off `config.model` (B23/B24/M1M20/M4M20/REU615) |
 | **Satec / Schneider** | [`power-meter/satec`](../../../../../../backend/workers/power-meter/satec/README.md), [`power-meter/schneider`](../../../../../../backend/workers/power-meter/schneider/README.md) | `WorkerRuntimeV2` | Modbus TCP | read-only | Same shape as ABB, single/dual model |
-| **Seneca**      | [`temperature/seneca`](../../../../../../backend/workers/temperature/seneca/README.md) | `WorkerRuntime` v1 | Modbus TCP | 2 / 0 | Minimal read-only sensor; per-device `register` in config; fault-sentinel semantics (850.0) in the contract |
-| **Antspace**    | [`containers/antspace`](../../../../../../backend/workers/containers/antspace/README.md) | `WorkerRuntime` v1 | HTTP JSON | 5 / 5 | Cooling containers; model variants (hydro/immersion); approval-gated commands via `constraints` |
-| **Bitdeer**     | [`containers/bitdeer`](../../../../../../backend/workers/containers/bitdeer/README.md) | `WorkerRuntime` v1 | MQTT | — | Subscription-style transports |
+| **Seneca**      | [`temperature/seneca`](../../../../../../backend/workers/temperature/seneca/README.md) | `WorkerRuntimeV2` | Modbus TCP | 2 / 0 | Minimal read-only sensor; per-device `register` in config; fault-sentinel semantics (850.0) in the contract |
+| **Antspace**    | [`containers/antspace`](../../../../../../backend/workers/containers/antspace/README.md) | `WorkerRuntimeV2` | HTTP JSON | 5 / 5 | Cooling containers; model variants (hydro/immersion); approval-gated commands via `constraints` |
+| **Bitdeer**     | [`containers/bitdeer`](../../../../../../backend/workers/containers/bitdeer/README.md) | `WorkerRuntimeV2` | MQTT | — | Subscription-style transports |
 | **f2pool/ocean** | [`minerpools/f2pool`](../../../../../../backend/workers/minerpools/f2pool/README.md), external [`ocean-mdk-worker`](https://github.com/OCEAN-xyz/mdk-wrk-minerpool-ocean) | `WorkerRuntimeV2` | Pool HTTP APIs | — | Non-hardware "device" integrations |
 
 Whatsminer (CGMiner JSON over TCP, AES-encrypted, token auth) is no longer an in-repo family to copy from — it's the
@@ -42,40 +44,35 @@ Do **not** copy from `miners/wm-v3` (empty stub) or model anything on the
 `ThingManager`/`MinerManager` class architecture in [`backend/workers/README.md`](../../../../../../backend/workers/README.md)
 — that's the legacy pre-plugin model.
 
-## Anatomy of the module-exporting families
-
-Applies only to the families the table marks `WorkerRuntime` v1. The directory-loaded families and the
-`mdk create worker` scaffold use the flat layout described in
-[`worker-base-api.md`](./worker-base-api.md#directory-loaded-plugins-workerruntimev2).
+## Anatomy shared by the in-repo families
 
 ```text
 <family>/
-├── index.js            # Exports { plugin, start<Family>Worker?, <DeviceClass>? }
-├── plugin/
-│   ├── index.js        # The Worker Plugin
-│   ├── boot.js         # Production families: worker-infra hosting helper
-│   ├── mdk-contract.json
-│   └── src/{telemetry,commands}/*.js
+├── index.js            # Exports the device class(es) for hosts that drive a device without the runtime
+├── mdk-contract.json   # Telemetry, commands, health, errors; names the handlers
+├── src/
+│   ├── device.js       # Builds this device's client from '@tetherto/mdk-worker/device'
+│   ├── read*.js        # One device read per poll sweep (sweep-memo), failures thrown as error codes
+│   └── {telemetry,commands}/*.js
 ├── lib/                # Device client class (plain vendor I/O; multi-model families add lib/models/)
-├── mock/server.js      # Firmware simulator
-├── config/             # Sample device configs (production families)
+├── mock/server.js      # Firmware simulator `mdk run` starts with `mock: true`
+├── smoke.config.js     # Device spec for `mdk validate worker --smoke`
 └── tests/{unit,integration}/
 ```
 
-Conventions that hold across every module-exporting family:
+Conventions that hold across every family:
 
-- `connect(config, { deviceId })` validates required config keys up front
-  (throwing `ERR_DEVICE_CONFIG_INVALID`-style errors), builds the device
-  client, probes it once, returns it. `disconnect` exists wherever the client
-  holds a socket.
-- Multi-model families select a class from a `MODEL_CLASSES` map keyed by
-  `config.model` / `config.type` (see Antspace).
-- Handler files mirror contract names 1:1 under `plugin/src/`.
-- Numeric safety is expressed as a param `min`/`max`, or an approval `constraints` string
-  (Antspace `resetCoolingSystem`: "Requires two approvals."). Prefer declaring both for
-  physical setpoints.
-- Tests are brittle, split `tests/unit/` (handlers against the mock) and
-  `tests/integration/` (plugin hosted end-to-end).
+- `src/device.js` validates required opts at load (throwing `ERR_DEVICE_CONFIG_INVALID`) and builds one client per
+  device. There is no disconnect, so a socket it opens is `unref()`'d.
+- Multi-model families select a class from a `MODEL_CLASSES` map keyed by `opts.model`, then the tail of a legacy
+  `opts.type` tag, then the worker-level `config.model` (see ABB, Antspace).
+- Handler files mirror contract names 1:1 under `src/`.
+- A device that cannot be read fails the channel with an error code instead of returning a stale value, which is
+  what the runtime's `health` channel keys on.
+- Numeric safety is expressed as param `min`/`max` (Whatsminer `setPowerPct`) or a `constraints` string (Antspace
+  `resetCoolingSystem`: "Requires two approvals."). Prefer declaring both for physical setpoints.
+- Tests are brittle: `tests/unit/` for the device class against the mock, `tests/integration/contract.test.js` for
+  the handlers through `loadContract` and `createInstance`.
 
 ## The shared mock framework
 

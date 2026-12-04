@@ -222,7 +222,7 @@ describe('workerUnreachableHint', () => {
   it('names the public DHT and the private-bootstrap fix when the stack has no spec.network.dht', () => {
     const hint = runtime.workerUnreachableHint('ERR_WORKER_IDENTITY_UNAVAILABLE', {});
     expect(hint).toMatch(/joins the public DHT/);
-    expect(hint).toContain('network: { dht: { host: 127.0.0.1, port: 49737 } }');
+    expect(hint).toContain('network: { dht: { host: 127.0.0.1, port: 31737 } }');
     expect(runtime.workerUnreachableHint('ERR_CHANNEL_NOT_CONNECTED', {})).toBe(hint);
   });
 
@@ -247,7 +247,7 @@ describe('policyWarnings', () => {
   const app = { name: 'ops', package: 'p', config: {} };
 
   it('policyRefusal names a policy nobody could administer', () => {
-    expect(runtime.policyRefusal(baseSpec())).toMatch(/binds nobody.*`mdk rbac init` would be refused.*Run `mdk rbac init` first, then `mdk run`/);
+    expect(runtime.policyRefusal(baseSpec())).toMatch(/binds nobody, so .* administer it\. Run `mdk rbac init` first to bind the CLI to an admin role in mdk\.yaml, then `mdk run`\.$/);
     expect(runtime.policyRefusal(baseSpec({ rbac: { roles: [], bindings: [] } }))).toMatch(/binds nobody/);
     expect(runtime.policyRefusal(baseSpec({ rbac: bind('someone') }))).toBeUndefined();
     // Only an app bound (a fresh stack after `mdk create app`): the Kernel would boot, and refuse every `mdk rbac init`.
@@ -442,6 +442,19 @@ describe('private DHT (spec.network.dht)', () => {
     expect(close).toHaveBeenCalled();
   });
 
+  it('runKernel adds HyperDHT and the MDK default when a stack pinned to 49737 finds it in use', async () => {
+    const inUse = Object.assign(new Error('bind EADDRINUSE 127.0.0.1:49737'), { code: 'EADDRINUSE' });
+    mockCore.startDhtBootstrap.mockRejectedValueOnce(inUse);
+    await expect(runtime.runKernel(makeTmpDir(), dhtSpec({}))).rejects.toThrow(
+      /127\.0\.0\.1:49737: bind EADDRINUSE[\s\S]*Another stack may be using that port[\s\S]*HyperDHT's own default port[\s\S]*MDK default is 31737/,
+    );
+    mockCore.startDhtBootstrap.mockRejectedValueOnce(inUse);
+    await expect(runtime.runKernel(makeTmpDir(), dhtSpec({ port: 50000 }))).rejects.toThrow(/in mdk\.yaml\.$/);
+    // Only a port clash: another bind failure on 49737 is not QVAC's doing.
+    mockCore.startDhtBootstrap.mockRejectedValueOnce(Object.assign(new Error('bind EADDRNOTAVAIL'), { code: 'EADDRNOTAVAIL' }));
+    await expect(runtime.runKernel(makeTmpDir(), dhtSpec({}))).rejects.toThrow(/in mdk\.yaml\.$/);
+  });
+
   it('runKernel on the public DHT starts no bootstrap and passes no hrpc override', async () => {
     mockCore.getKernel.mockResolvedValue({ _cleanup: [], stop: vi.fn() });
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
@@ -567,10 +580,13 @@ describe('runGateway', () => {
       const { ensureAgentCredential, signingCredential } = await import('../../src/lib/credentials.js');
       const registered = signingCredential(ensureAgentCredential(dir, 'mdk-gateway'));
       process.chdir(dir);
+      const projectRoot = process.cwd(); // realpath of dir; runGateway chdirs away from it
       await runtime.runGateway('.', baseSpec({ gateway: { port: 21504 } }));
       const opts = mockCore.startGateway.mock.calls.at(-1)?.[0];
       expect(opts.gatewayCredential, 'not a new key under the Gateway state root').toEqual(registered);
       expect(existsSync(join(runtime.mdkDir(dir), 'gateway', '.mdk'))).toBe(false);
+      // Where `mdk status` reads the probe token, not under the Gateway state root.
+      expect(opts.statusProbeTokenFile).toBe(join(projectRoot, '.mdk', 'gateway', 'status-probe.token'));
     } finally {
       process.chdir(cwdBefore);
     }

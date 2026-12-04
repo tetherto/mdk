@@ -31,10 +31,8 @@ function createHttpClient () {
   }
 }
 
-test('package exports plugin, boot and device classes', (t) => {
+test('package exports the device classes', (t) => {
   const pkg = require('../..')
-  t.ok(pkg.plugin && pkg.plugin.contract, 'plugin with contract')
-  t.is(typeof pkg.startAntspaceWorker, 'function', 'startAntspaceWorker is function')
   t.is(pkg.Antspace, Antspace, 'Antspace exported')
   t.is(pkg.AntspaceHydro, AntspaceHydro, 'AntspaceHydro exported')
   t.is(pkg.AntspaceImmersion, AntspaceImmersion, 'AntspaceImmersion exported')

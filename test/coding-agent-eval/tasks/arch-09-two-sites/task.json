@@ -1,0 +1,12 @@
+{
+  "id": "arch-09-two-sites",
+  "kind": "architecture",
+  "group": "wiring",
+  "timeLimitMinutes": 15,
+  "output": "answer.json",
+  "publicInterfaces": [
+    "docs: guides/deployment/benchmark-results",
+    "skill: mdk-site-sizing",
+    "workers catalog"
+  ]
+}

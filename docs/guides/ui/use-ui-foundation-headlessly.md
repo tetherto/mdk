@@ -2,6 +2,7 @@
 title: Use UI Foundation headlessly
 description: Drive @tetherto/mdk-ui-foundation stores from any runtime without React
 docs@tether_slug: guides/ui/use-ui-foundation-headlessly
+lastReviewedAt: "0.15.0"
 ---
 
 ## Overview
@@ -17,12 +18,14 @@ Use headless UI Foundation when:
 - You're authoring a framework adapter (Vue, Svelte, Web Components) and need raw access to the Zustand stores
 - You're building a Node CLI or backend service that has to read MDK telemetry and act on it
 - You're writing test helpers or fixtures that need to seed and inspect store state without a React renderer
-- You need to subscribe to store changes from non-UI code, such as logging, websocket bridges or metrics
+- You need to subscribe to store changes from non-UI code, such as logging, websocket bridges, or metrics
 
 For a React app, the [React adapter][react-adapter] wraps UI Foundation with `<MdkProvider>` and adapter hooks. Use that
 path instead so most React code never touches `@tetherto/mdk-ui-foundation` directly.
 
 ## Install
+
+> Run from your project's folder; the package installs there, and `npm pkg set type=module` changes its `package.json`.
 
 `@tetherto/mdk-ui-foundation` has no peer dependencies on React or any UI framework. It is ESM-only, so mark your project as
 a module:
@@ -43,7 +46,7 @@ import { createMdkQueryClient } from '@tetherto/mdk-ui-foundation/query'
 import type { Rack } from '@tetherto/mdk-ui-foundation/types'
 ```
 
-These are the subpath entries most apps need. The package also publishes `/app-shared-modules`, `/app-ui-paths` and
+These are the subpath entries most apps need. The package also publishes `/app-shared-modules`, `/app-ui-paths`, and
 `/stores.json`. Every entry loads in plain Node and typechecks under both `"moduleResolution": "nodenext"` and `"bundler"`.
 
 ## Create a `QueryClient`
@@ -59,8 +62,10 @@ const queryClient = createMdkQueryClient({
 })
 ```
 
-Without an explicit `apiBaseUrl`, the factory checks `VITE_MDK_API_URL`, then `MDK_API_URL`, then the deprecated
-`VITE_API_BASE_URL` / `API_BASE_URL` (which log a one-time warning), before falling back to `http://localhost:3000`.
+Without an explicit `apiBaseUrl`, the factory uses the first variable set from `VITE_MDK_API_URL`, `MDK_API_URL`, then the
+deprecated `VITE_API_BASE_URL` and `API_BASE_URL` (which log a one-time warning), before falling back to
+`http://localhost:3000`. It reads the `VITE_` names from the bundler's `import.meta.env` and the others from `process.env`, so
+Node ignores a `VITE_` variable. `resolveApiBaseUrl` implements this order.
 Passing `''` is not the same as passing nothing: it means "use relative URLs", which is what you want when the Gateway
 serves the UI.
 
@@ -70,6 +75,15 @@ serves the UI.
 scheme, a different protocol, or fixtures served from memory for a server-less demo.
 
 ```ts
+import { createMdkQueryClient, type Fetcher } from '@tetherto/mdk-ui-foundation/query'
+
+const apiBaseUrl = 'https://gateway.example.com'
+const myFetcher: Fetcher = async (url, init) => {
+  const res = await fetch(url, init)
+  if (!res.ok) throw new Error(`ERR_REQUEST: ${res.status}`)
+  return res.json()
+}
+
 const queryClient = createMdkQueryClient({
   apiBaseUrl,
   fetcher: myFetcher,
@@ -81,7 +95,8 @@ the client picks them up.
 
 > [!NOTE]
 > `createMdkQueryClient` takes no `endpoints` option and ships no prebuilt query or mutation factories. To read a route
-> your Gateway app serves, call it with `useQuery` directly.
+> your Gateway app serves, call `queryClient.fetchQuery()` with your own `queryFn`, as
+> [the complete Node example](#a-complete-node-example) does.
 
 ## Read store state
 
@@ -103,6 +118,7 @@ import { devicesStore } from '@tetherto/mdk-ui-foundation/store'
 
 devicesStore.setState({ filterTags: ['rack-a'] })
 
+// newDevice stands for a device payload your code already holds
 devicesStore.setState((prev) => ({
   selectedDevices: [...prev.selectedDevices, newDevice],
 }))
@@ -175,12 +191,12 @@ annotations itself:
 MDK_TOKEN=ey... MDK_API_URL=https://gateway.example.com node script.ts
 ```
 
-[Query helpers][query-helpers] lists every helper, including the `resolveApiBaseUrl` resolution order.
+[Query helpers][query-helpers] lists the client helpers.
 
 ## Next steps
 
-- [Stores][stores]: every store with its state fields and actions
-- [Query helpers][query-helpers]: `createMdkQueryClient`, `resolveApiBaseUrl` and the client accessors
+- [Stores][stores]: the stores the package exports
+- [Query helpers][query-helpers]: `createMdkQueryClient`, `resolveApiBaseUrl`, `getFetcher`, and the client accessors
 - [What's an app?][whats-an-app]: where the UI devkit fits into an MDK app's anatomy
 - [React adapter][react-adapter]: if you decide to layer React on top
 

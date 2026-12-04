@@ -1,6 +1,6 @@
 import { CLI_ACCOUNT } from './credentials.js';
 import { isRefusal, withKernelClient } from './kernel-client.js';
-import { clearSession, readSession, sessionFrom, tokenClaims, writeSession } from './session.js';
+import { assertSessionLive, clearSession, readSession, sessionFrom, tokenClaims, writeSession } from './session.js';
 
 /**
  * `mdk login | logout | whoami`: sign in to the Kernel's token issuer as a
@@ -61,9 +61,15 @@ export interface WhoAmI {
   sessionExpiresAt?: number;
 }
 
-export function whoami(projectDir: string): WhoAmI {
+/**
+ * Who the CLI acts as. A session whose refresh token has run out throws
+ * ERR_CLI_SESSION_EXPIRED, as any Kernel call would: the CLI cannot act as
+ * that user any more, and it does not fall back to its own account either.
+ */
+export function whoami(projectDir: string, now: () => number = Date.now): WhoAmI {
   const session = readSession(projectDir);
   if (!session) return { as: 'serviceaccount', sub: CLI_ACCOUNT };
+  assertSessionLive(session, now());
   const claims = tokenClaims(session.accessToken);
   return {
     as: 'user',

@@ -1,0 +1,1 @@
+{"name":"CloseIcon","path":"src/primitives/components/icons/close-icon.tsx","description":"A cross, for a button that closes or dismisses something (`CoreAlert`'s ✕)","tier":"advanced","public":true,"category":"misc","domainContext":"generic","props":[]}

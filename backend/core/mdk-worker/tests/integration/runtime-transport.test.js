@@ -7,8 +7,8 @@ const HyperswarmRPC = require('@hyperswarm/rpc')
 const DHT = require('hyperdht')
 const { WorkerRuntime } = require('../..')
 const simPlugin = require('../fixtures/sim-plugin')
-const { ACTIONS, MESSAGE_TYPES } = require('../../../kernel/lib/protocol/actions')
-const { build, serialize, deserialize } = require('../../../kernel/lib/protocol/envelope')
+const { ACTIONS, MESSAGE_TYPES } = require('@tetherto/mdk-protocol/actions')
+const { build, serialize, deserialize } = require('@tetherto/mdk-protocol/envelope')
 
 const LOOPBACK = '127.0.0.1'
 

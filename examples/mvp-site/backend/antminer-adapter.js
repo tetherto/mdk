@@ -14,6 +14,7 @@
 const path = require('path')
 const debug = require('debug')('mdk:example:antminer-adapter')
 const { WorkerRuntimeV2 } = require('@tetherto/mdk-worker')
+const { MINER_METADATA_SCHEMA } = require('./miner-metadata')
 
 const PKG_DIR = path.dirname(require.resolve('antminer-mdk-worker/package.json'))
 
@@ -26,7 +27,7 @@ const PKG_DIR = path.dirname(require.resolve('antminer-mdk-worker/package.json')
  *   dhtHost      interface the Worker's DHT node binds
  *   type         device type tag (e.g. miner-am-s21) — resolves rated J/TH
  *   seedDevices  static device list from config/devices.json:
- *                [{ info: { serialNum }, opts: { address, port, username, password, conf } }]
+ *                [{ info: { serialNum }, metadata?: { container, pdu, socket }, opts: { address, port, username, password, conf } }]
  */
 async function startAntminerWorker (opts) {
   if (!opts || !opts.workerId) throw new Error('ERR_WORKER_ID_REQUIRED')
@@ -34,7 +35,8 @@ async function startAntminerWorker (opts) {
 
   const devices = (opts.seedDevices || []).map((seed) => ({
     deviceId: seed.info?.serialNum || seed.id,
-    config: { ...(opts.type ? { type: opts.type } : {}), ...seed.opts }
+    config: { ...(opts.type ? { type: opts.type } : {}), ...seed.opts },
+    metadata: seed.metadata
   }))
 
   const runtime = new WorkerRuntimeV2(PKG_DIR, {
@@ -45,6 +47,7 @@ async function startAntminerWorker (opts) {
     storeDir: opts.storeDir,
     allowedKeys: opts.allowedKeys || [],
     allowAll: opts.allowAll === true,
+    metadataSchema: MINER_METADATA_SCHEMA,
     devices
   })
 

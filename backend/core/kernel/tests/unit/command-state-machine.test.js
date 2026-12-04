@@ -519,3 +519,14 @@ test('csm - drain sets _draining flag', async (t) => {
   await csm.drain()
   t.ok(csm._draining, '_draining set after drain()')
 })
+
+test('csm - forwards the verified requester to the Worker, and nothing for in-process commands', async (t) => {
+  const bee = await createTestBee(t)
+  const sent = []
+  const csm = createCSM(bee.sub('wal'), { sendFn: (envelope) => { sent.push(envelope); return { payload: { status: 'SUCCESS', result: {} } } } })
+
+  await waitForCommand(csm, await csm.enqueue({ deviceId: 'wm001', command: 'saveComment', params: {}, requesterId: 'alice', verifiedRequester: 'alice' }))
+  await waitForCommand(csm, await csm.enqueue({ deviceId: 'wm001', command: 'saveComment', params: {}, requesterId: 'kernel:kernel:default' }))
+  t.is(sent[0].payload.requesterId, 'alice')
+  t.absent('requesterId' in sent[1].payload)
+})

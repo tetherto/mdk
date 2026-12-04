@@ -95,6 +95,8 @@ const adaptContractMiners = async (mdkClient, worker) => {
 // counts as the site meter; a site with per-container meters would read `pos`
 // from config/devices.json instead. The Kernel does not require a contract's
 // metadata.brand, so the workerId stands in for it in the label's type.
+// `hasTelemetryStore` marks a meter that keeps no tail-log: its history is the
+// series its Worker polls into the telemetry store (see history.js).
 const adaptContractMeters = (mdkClient, worker) => Promise.all((worker.deviceIds || []).map(async (deviceId) => {
   const tel = await mdkClient.pullTelemetry(deviceId, { type: 'snap' }).catch((err) => ({ error: err }))
   if (!tel || tel.error || !tel.value) return { id: deviceId, error: (tel && tel.error) || 'ERR_SNAP_EMPTY' }
@@ -104,7 +106,8 @@ const adaptContractMeters = (mdkClient, worker) => Promise.all((worker.deviceIds
     type: `powermeter-${String(worker.brand || worker.workerId).toLowerCase()}`,
     info: { pos: 'site' },
     last: { snap: tel.value },
-    workerId: worker.workerId
+    workerId: worker.workerId,
+    hasTelemetryStore: true
   }
 }))
 
@@ -165,31 +168,41 @@ const loadSite = async (mdkClient, opts = {}) => {
     const query = { workers: [w.workerId], type: 'list', limit: Math.max(deviceIds.length, 1) }
     if (opts.status) query.status = true
     let reply
+    // Set when the Worker-scoped read was refused and the devices this caller
+    // may read were resolved one by one instead.
+    let permitted = null
     try {
       reply = await mdkClient.pullWorkerQuery(query)
     } catch (err) {
-      // A user whose roles cover only some devices (a hosting client) sees
-      // only those: a worker they may not read as a whole is left out, not an error.
-      if (isForbidden(err)) return
-      throw err
+      if (!isForbidden(err)) throw err
+      // The Kernel checks a Worker-scoped read against every device the Worker
+      // owns, so a caller holding `devices: read` on some of them is refused
+      // the whole call. Dropping the Worker here would hide devices the caller
+      // is entitled to see, so the ones they may read are addressed directly.
+      permitted = await readableDeviceIds(mdkClient, deviceIds)
+      if (!permitted.length) return
     }
-    const answer = reply && reply.workers && reply.workers[w.workerId]
-    if (!answer) {
+
+    const answer = permitted ? null : (reply && reply.workers && reply.workers[w.workerId])
+    if (!permitted && !answer) {
       unavailable.push({ workerId: w.workerId, reason: String((reply && reply.errors && reply.errors[w.workerId]) || 'ERR_WORKER_UNAVAILABLE') })
       return
     }
 
-    if (!Array.isArray(answer.things)) {
+    if (permitted || !Array.isArray(answer.things)) {
+      // Addressed per device: either the Worker serves no worker-infra `list`,
+      // or it does but this caller may read only part of its fleet.
+      const scoped = permitted ? { ...w, deviceIds: permitted } : w
       // No worker-infra store — fall back to contract classification. A
       // rejection means the Worker did not answer, which is reported, not hidden.
       if (family === 'power-meter') {
-        for (const meter of await adaptContractMeters(mdkClient, w)) {
+        for (const meter of await adaptContractMeters(mdkClient, scoped)) {
           if (!meter.error) (byFamily[family] = byFamily[family] || []).push(meter)
           else if (!isForbidden(meter.error)) unavailableDevices.push({ deviceId: meter.id, workerId: w.workerId, status: 'offline', stale: true })
         }
         return
       }
-      const adapted = await adaptContractMiners(mdkClient, w).catch((err) => {
+      const adapted = await adaptContractMiners(mdkClient, scoped).catch((err) => {
         if (!isForbidden(err)) unavailable.push({ workerId: w.workerId, reason: String((err && (err.code || err.message)) || 'ERR_WORKER_UNAVAILABLE') })
         return null
       })

@@ -1,6 +1,6 @@
 'use strict'
 
-const { Container } = require('@tetherto/mdk-core')
+const { Container } = require('@tetherto/mdk-worker/kit')
 const { getPDUValues, unMapPDU, unMapSocket, MAPPINGS } = require('./utils/pduOps')
 const { TaskQueue } = require('@bitfinex/lib-js-util-task-queue')
 const { optimizeSocketCalls } = require('./utils/optimize')
@@ -41,7 +41,14 @@ class Bitdeer extends Container {
     for (const bucket in _mappedValue) {
       this.lastMessageCache[bucket] = _mappedValue[bucket]
     }
+    this.emit('state')
     cb()
+  }
+
+  // The container's MQTT client went away: report it offline now rather than
+  // once lastSeenTimeout runs out on the last publish.
+  markOffline () {
+    this._lastSeen = null
   }
 
   async _sendOperationMessage (topic, operation) {
@@ -370,7 +377,7 @@ class Bitdeer extends Container {
       },
       config: {
         container_specific: {
-          mqtt_url: `mqtt://${this.host}:${this.port}`,
+          mqtt_url: `mqtt://${this.opts.mqttHost}:${this.opts.mqttPort}`,
           tactics: {
             start_policy: {
               type: this.lastMessageCache.tactics.startPolicy.tactic,

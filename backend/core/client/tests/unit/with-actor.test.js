@@ -6,7 +6,7 @@
 
 const test = require('brittle')
 const { createRawMdkClient, createMdkClient } = require('../../index')
-const { ACTIONS } = require('../../../kernel/lib/protocol/actions')
+const { ACTIONS } = require('@tetherto/mdk-protocol/actions')
 
 function captureTransport (reply = () => ({ ok: true })) {
   const t = { requests: [] }

@@ -49,6 +49,10 @@ const SHARED_RESPONSES = _freeze([
       code: 'ERR_AUTH_UNAUTHORIZED',
       description: 'The request carries no bearer token, or one that fails verification, such as an expired or revoked token.',
       fix: 'Sign in, and send the access token as `Authorization: Bearer <token>`.'
+    }, {
+      code: 'ERR_GATEWAY_ACTOR_REFUSED',
+      description: 'Just before forwarding, the issuer refused to hand the signed-in operator to the app. The Gateway forwards an operator as their token delegated to the app\'s service account, never as their own token, and the issuer would not delegate it: the token was revoked or expired after the Gateway verified it.',
+      fix: 'Sign in again.'
     }]
   },
   {
@@ -153,11 +157,15 @@ const SHARED_RESPONSES = _freeze([
     name: 'AppRuntimeNotStarted',
     stage: 'Forwarding',
     status: 503,
-    description: 'The app runtime is not serving yet.',
+    description: 'The app runtime, or the issuer the Gateway asks before forwarding, is not available.',
     errors: [{
       code: 'ERR_APP_RUNTIME_UNAVAILABLE',
       description: 'The app runtime has not published its key file: it has not started yet, or it has stopped.',
       fix: 'Start the app runtime, or retry once it has started.'
+    }, {
+      code: 'ERR_GATEWAY_ACTOR_UNAVAILABLE',
+      description: 'The Gateway could not get the signed-in operator\'s token delegated to the app: the Kernel is unreachable, or the Gateway\'s authority cannot delegate. The request is not forwarded as the app alone in the operator\'s place.',
+      fix: 'Check that the Kernel is reachable, then retry.'
     }]
   },
   {

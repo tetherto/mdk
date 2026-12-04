@@ -21,7 +21,7 @@ Sortable, searchable data table of currently active alerts derived from a raw
 | `isDemoMode` | Optional | `boolean` | `false` | Skip sound entirely (e.g. in demo/preview environments), including the one-time "sound notifications" confirmation modal |
 | `isLoading` | Optional | `boolean` | `false` | Show DataTable loading overlay |
 | `isSoundEnabled` | Optional | `boolean` | `false` | Whether sound notifications are enabled in user preferences (e.g. theme slice) |
-| `onAlertClick` | Optional | `((id?: string \| undefined, uuid?: string \| undefined) => void)` | - | Click handler when the user opens an alert (right arrow icon in the row) |
+| `onAlertClick` | Optional | `(id?: string \| undefined, uuid?: string \| undefined) => void` | - | Click handler when the user opens an alert (right arrow icon in the row) |
 | `selectedAlertId` | Optional | `string` | - | Optional id used to focus on a single alert (deep-link from URL) |
 | `typeFiltersForSite` | Optional | `CascaderOption[]` | - | Optional site-specific overrides for the type filter |
 <!-- END GENERATED: props -->

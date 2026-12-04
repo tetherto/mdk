@@ -26,14 +26,17 @@ npm install @tetherto/mdk-react-adapter
   `useTokenPolling`), timezone formatting (`useTimezoneFormatter`), and UI
   helpers (`usePagination`, `useLocalStorage`, `useKeyDown`,
   `useWindowSize`, `useDeviceResolution`, `usePlatform`, `useBeepSound`,
-  `useContextualModal`, `useSubtractedTime`, `useGetAvailableDevices`).
-- Report state: `usePeriod`, a reporting period kept in the URL, and
-  `toQueryView`, a query's state as loading, error or ready.
+  `useContextualModal`, `useSubtractedTime`, `useGetAvailableDevices`), and `useNow`, the clock
+  rounded to a step, moving on each one.
+- Report state: `usePeriod`, a reporting period kept in the URL,
+  `toQueryView`, a query's state as loading, error, or ready, `useQueryView`, one route's parsed body as that view,
+  `useMappedView`, a view's data reshaped once per response, `useRefreshAction`, a Refresh button that puts a
+  fresh body into a query and reloads the others, and `createQueryGate`, one resource loaded before a page renders.
 - Installed-app hooks: `useInstalledApps`, `useInstalledAppUis`, `useInstalledAppPanels`.
-- App UI modules: `defineMdkApp({ id, displayName, routes, panels, sections })`,
+- App UI modules: `defineMdkApp({ id, displayName, routes, panels, sections, icon, header })`,
   the contract a shell loads. A route names its `section` to group its sidebar
   entries; an entry in `sections` gives that section an icon, and a section works
-  without one. Field table: [the apps guide](../../../docs/guides/gateway/apps.md#the-apps-ui-module).
+  without one. `icon` is the app's own, which the MDK shell draws on the app's sidebar row; `header` is content for the middle of the dashboard header, such as a stats bar. Field table: [the apps guide](../../../docs/guides/gateway/apps.md#the-apps-ui-module).
 - Re-exports of `useQuery`, `useMutation`, `useQueryClient` from
   `@tanstack/react-query` so consumers can stay on a single import path.
 
@@ -43,10 +46,11 @@ npm install @tetherto/mdk-react-adapter
 the seam `useMdkAuth()` reads back. Four are available:
 
 - `noAuth()` — no token, no sign-in, nothing to expire; for a fixture-backed demo
-- `bearerTokenAuth()` — bearer token in `authStore`, session ends on a `401`; `createMdkQueryClient`'s own default
-  when no provider is passed
+- `bearerTokenAuth()` — bearer token in the persisted `authStore`, session ends on a `401`; `createMdkQueryClient`'s own
+  default when no provider is passed
 - `passwordAuth({ baseUrl })`: user name and password against an MDK stack's Gateway, through the Kernel's token
-  issuer; the refresh token stays in an httpOnly cookie and tabs take turns refreshing it. The provider for an MDK
+  issuer; the refresh token stays in an httpOnly cookie, the access token in memory only, and tabs take turns refreshing
+  it. Call `restore()` before the first render — nothing is persisted to carry a reload. The provider for an MDK
   stack, see [sessions](../ui-foundation/README.md#sessions)
 - `gatewayRedirectAuth({ oauthBaseUrl })` — OAuth-redirect token capture, refresh polling,
   and role parsing against the Gateway; `MdkProvider`'s own default, minus `oauthBaseUrl`, so
@@ -101,6 +105,54 @@ const useStatus = (): QueryView<Status> => {
 }
 ```
 
+`useQueryView({ url, parse, refetchInterval, keepPrevious, unreachableHint })` does the same for one route in a single
+call, with the body checked by `parse` (a schema's `parse`): a body that doesn't match the contract becomes its own error
+line. `keepPrevious` keeps the last body on screen while the next one (another period, say) loads.
+
+```ts
+const useStatus = (): QueryView<Status> =>
+  useQueryView({ url: useMdkApp().apiUrl('/status'), parse: StatusSchema.parse, refetchInterval: 60_000 })
+```
+
+`useMappedView(view, map)` reshapes a view's data for a component: `map` runs once per response, and loading and errors
+pass through unchanged. Keep `map` stable (module level or `useCallback`), or it runs on every render.
+
+```ts
+const toRows = (status: Status): StatusRow[] => status.devices.map(toRow)
+
+const useStatusRows = (): QueryView<StatusRow[]> => useMappedView(useStatus(), toRows)
+```
+
+### Refresh and gates
+
+`useRefreshAction({ url, parse, queryKey, invalidate })` is a Refresh button's action. It reads `url` (a route that
+takes a new sample, say), puts the parsed body into the query under `queryKey`, then reloads every other query under
+the `invalidate` prefix. It returns `{ refresh, refreshing, error }`, with `error` as one operator-facing line.
+
+```ts
+const { refresh, refreshing, error } = useRefreshAction({
+  url: `${apiUrl('/miners')}?refresh=true`,
+  parse: MinersSnapshotSchema.parse,
+  queryKey: ['reporting', apiUrl('/miners')],
+  invalidate: ['reporting'],
+})
+```
+
+`createQueryGate(useView, { name, loading, error })` loads one resource (the site, the app's config) before a page
+renders, then hands it down through context. It returns a `Gate`, `useGated` to read the resource inside it, and
+`withGate` to wrap a page. The adapter has no UI of its own, so pass the loading and error states.
+
+```tsx
+const site = createQueryGate(useSite, {
+  name: 'Site',
+  loading: <Loader />,
+  error: (message) => <ErrorCard title="The reporting app is not reachable" error={message} />,
+})
+
+export const useSiteInfo = site.useGated
+export const withSite = site.withGate
+```
+
 ### A report's period
 
 `usePeriod(useSearchParams(), timezone, { preset: '30d' })` keeps a reporting period in the URL
@@ -123,12 +175,8 @@ hooks.filter((h) => h.category === 'permission')
 
 ## Subpath exports
 
-| Subpath       | Purpose                                       |
-| ------------- | --------------------------------------------- |
-| `.`           | Top-level barrel                              |
-| `./provider`  | `<MdkProvider>` + the `MdkContext` it powers  |
-| `./hooks`     | Store hooks, utility hooks, TanStack re-exports |
-| `./hooks.json` | Machine-readable hook manifest (generated at build time) |
+The package reference lists [every subpath this package exports](../../../docs/reference/setup/packages.md#export-subpaths),
+generated from the `exports` map in [`package.json`](./package.json).
 
 ## Build strategy
 

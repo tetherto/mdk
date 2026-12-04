@@ -2,7 +2,8 @@
 
 const debug = require('debug')('mdk:kernel:dispatcher')
 const { validate: validateEnvelope } = require('../../protocol/envelope')
-const { COMMAND_SCOPES } = require('../../protocol/actions')
+const { ACTIONS, COMMAND_SCOPES } = require('../../protocol/actions')
+const { COMMAND_STATES, BATCH_STATUSES, isTerminal } = require('../command-state-machine/states')
 const { validateParams, normalizeParams } = require('../../protocol/params')
 
 const DEFAULT_VERIFY_WITHIN_MS = 60000
@@ -39,6 +40,40 @@ class CommandDispatcher {
     const result = await this._admit(envelope, opts)
     await this.recordAttempt(envelope, opts, result)
     return result
+  }
+
+  /**
+   * command.request-batch: one command to each of `payload.deviceIds`. Each
+   * device is admitted, logged and verified as its own command.request; one
+   * device's rejection does not stop the others.
+   *
+   * @returns {Promise<{ status: 'QUEUED'|'PARTIAL'|'REJECTED', queued: number, rejected: number,
+   *   results: Array<{ deviceId: string, commandId: string|null, status: string, error?: string }> }>}
+   */
+  async dispatchBatch (envelope, opts) {
+    const results = []
+    // One device at a time, deliberately: command ids and log entries follow the
+    // order of deviceIds, and a worker never gets the whole batch at once. The log
+    // appends serialize anyway, so Promise.all measured no faster (~250 ms per 1000).
+    for (const one of this.splitBatch(envelope)) {
+      const r = await this.dispatch(one, opts)
+      results.push({ deviceId: one.deviceId, commandId: r.commandId || null, status: r.status, ...(r.error ? { error: r.error } : {}) })
+    }
+    const queued = results.filter((r) => r.status === COMMAND_STATES.QUEUED).length
+    const rejected = results.length - queued
+    const status = rejected === 0 ? BATCH_STATUSES.QUEUED : (queued === 0 ? BATCH_STATUSES.REJECTED : BATCH_STATUSES.PARTIAL)
+    return { status, queued, rejected, results }
+  }
+
+  /** A command.request-batch as the command.request envelope for each device it lists. */
+  splitBatch (envelope) {
+    const { deviceIds, command, params } = envelope.payload || {}
+    return (deviceIds || []).map((deviceId) => ({
+      ...envelope,
+      action: ACTIONS.COMMAND_REQUEST,
+      deviceId,
+      payload: { command, params: params || {} }
+    }))
   }
 
   // A failed log write never fails the command: it may already be on its way
@@ -98,6 +133,9 @@ class CommandDispatcher {
       command,
       params: params || {},
       requesterId: (opts && opts.requesterId) || envelope.sender,
+      // Forwarded to the Worker as the authenticated caller: only when the
+      // transport authenticated one, never envelope.sender (self-asserted).
+      ...(opts && opts.requesterId ? { verifiedRequester: opts.requesterId } : {}),
       ...(opts && opts.via ? { via: opts.via.requesterId } : {}),
       verify: target.deviceId ? _verifySpec(_commandDef(command, target.capabilities), params || {}) : null
     })
@@ -153,6 +191,26 @@ class CommandDispatcher {
       createdAt: entry.createdAt,
       updatedAt: entry.updatedAt
     }
+  }
+
+  /**
+   * command.status-batch: getStatus for each id, in order, with how many are in
+   * each state. `settled` is true once none can still change state (an unknown
+   * or expired id counts as REJECTED, which is settled). Verification can still
+   * be PENDING after a command settles: `verification` counts those states.
+   */
+  async getStatusBatch (commandIds) {
+    if (!Array.isArray(commandIds)) return { error: 'ERR_COMMAND_IDS_REQUIRED' }
+    const commands = []
+    for (const commandId of commandIds) commands.push(await this.getStatus(commandId))
+    const counts = {}
+    const verification = {}
+    for (const c of commands) {
+      counts[c.status] = (counts[c.status] || 0) + 1
+      if (c.verification) verification[c.verification.state] = (verification[c.verification.state] || 0) + 1
+    }
+    const settled = commands.every((c) => c.status === BATCH_STATUSES.REJECTED || isTerminal(c.status))
+    return { commands, counts, verification, settled }
   }
 
   async cancel (commandId) {

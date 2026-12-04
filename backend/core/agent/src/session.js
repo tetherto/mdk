@@ -153,7 +153,7 @@ export class Session {
             yield { type: EVENT.TOKEN, text: t }
           } else if (part.type === 'error') {
             errored = true
-            yield { type: EVENT.ERROR, error: String(part.error) }
+            yield { type: EVENT.ERROR, error: describeCallError(part.error, timeoutMs) }
             return
           }
         }

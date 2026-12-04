@@ -2,6 +2,7 @@ import type { DateRange, PresetItem } from '@primitives'
 import {
   Button,
   cn,
+  ControlGroup,
   CurrencyToggler,
   DateRangePicker,
   Select,
@@ -17,6 +18,7 @@ import {
   GRANULARITY_LABELS,
   granularityDisabledReason,
   PERIOD_PRESETS,
+  shiftDay,
   zonedDayOf,
 } from '@tetherto/mdk-ui-foundation'
 import type { RollingPresetId } from '@tetherto/mdk-ui-foundation'
@@ -34,6 +36,11 @@ export type PeriodControlProps = {
    * @default true
    */
   showGranularity?: boolean
+  /**
+   * The page's own controls (a filter, a unit toggle), laid out after Period and Buckets and
+   * before Reset. Wrap each in a `ControlGroup` so its label lines up with theirs
+   */
+  children?: ReactNode
   /** Additional class for the root element */
   className?: string
 }
@@ -47,23 +54,11 @@ const toPickerDate = (day: string): Date => {
 }
 const fromPickerDate = (date: Date): string => format(date, 'yyyy-MM-dd')
 
-const DAY = 24 * 60 * 60 * 1000
-
-// `YYYY-MM-DD` moved by whole days; calendar arithmetic, so no timezone is involved.
-const shiftDay = (day: string, days: number): string => {
-  const [y = 1970, m = 1, d = 1] = day.split('-').map(Number)
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10)
-}
-
 // The `days` whole days ending `today`: "Last 7 days" is today and the six days before it.
 const daysEnding = (today: string, days: number): { from: string; to: string } => ({
   from: shiftDay(today, 1 - days),
   to: today,
 })
-
-// Rolling presets counted in days. A rolling range ends now, so it touches one more calendar
-// day than it is long; the picker shows it as that many whole days ending today instead.
-const DAY_PRESETS: ReadonlySet<RollingPresetId> = new Set(['7d', '30d', '90d', '12m'])
 
 // The picker's presets. Those with a `preset` are the Period select's own, and applying one
 // sets that rolling preset rather than a custom range, so the two controls agree.
@@ -74,18 +69,11 @@ const PICKER_PRESETS: ReadonlyArray<{ days: number; preset?: RollingPresetId }> 
   { days: 90, preset: '90d' },
 ]
 
-const Group = ({ label, children }: { label: string; children: ReactNode }) => (
-  <div className="mdk-period-control__group" role="group" aria-label={label}>
-    <span className="mdk-period-control__label">{label}</span>
-    <div className="mdk-period-control__row">{children}</div>
-  </div>
-)
-
 /**
  * Reporting-period control: a rolling preset or a custom day range, the
  * buckets the page aggregates into (a bucket that does not fit the range is
- * disabled), and Reset. Pair it with `usePeriod`, which keeps the period in
- * the URL.
+ * disabled), the page's own controls (`children`), and Reset. Pair it with `usePeriod`, which
+ * keeps the period in the URL.
  *
  * @category filters
  * @domain financial-reporting
@@ -96,15 +84,16 @@ export const PeriodControl = ({
   state,
   timezone,
   showGranularity = true,
+  children,
   className,
 }: PeriodControlProps) => {
   const { period, query } = state
-  const lastDay = zonedDayOf(query.end - 1, timezone)
-  const shown =
-    period.preset !== CUSTOM_PERIOD && DAY_PRESETS.has(period.preset)
-      ? daysEnding(lastDay, Math.round((query.end - query.start) / DAY))
-      : { from: zonedDayOf(query.start, timezone), to: lastDay }
-  const selected: DateRange = { from: toPickerDate(shown.from), to: toPickerDate(shown.to) }
+  // Presets counted in days start at midnight of their first day (see `periodRange`), so the
+  // range's own first and last days are the whole days it covers.
+  const selected: DateRange = {
+    from: toPickerDate(zonedDayOf(query.start, timezone)),
+    to: toPickerDate(zonedDayOf(query.end - 1, timezone)),
+  }
 
   const onPreset = (value: string) => {
     const preset = PERIOD_PRESETS.find((p) => p.id === value)
@@ -137,7 +126,7 @@ export const PeriodControl = ({
 
   return (
     <div className={cn('mdk-period-control', className)}>
-      <Group label="Period">
+      <ControlGroup label="Period" className="mdk-period-control__group">
         <Select value={period.preset} onValueChange={onPreset}>
           <SelectTrigger className="mdk-period-control__preset">
             <SelectValue />
@@ -154,9 +143,9 @@ export const PeriodControl = ({
           </SelectContent>
         </Select>
         <DateRangePicker selected={selected} presets={pickerPresets} onSelect={onRange} />
-      </Group>
+      </ControlGroup>
       {showGranularity && (
-        <Group label="Buckets">
+        <ControlGroup label="Buckets" className="mdk-period-control__group">
           <CurrencyToggler
             value={query.granularity}
             onChange={onGranularity}
@@ -168,8 +157,9 @@ export const PeriodControl = ({
               disabledReason: granularityDisabledReason(g, query.end - query.start),
             }))}
           />
-        </Group>
+        </ControlGroup>
       )}
+      {children}
       <Button
         variant="secondary"
         className="mdk-period-control__reset"

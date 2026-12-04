@@ -24,8 +24,9 @@ const { normalizeRoute } = require('@tetherto/mdk-app-runtime/lib/plugin-loader'
 const { toErrorResponse } = require(path.join(runtimeDir, 'lib', 'protocol'))
 // The Fastify the Gateway serves app routes with.
 const gatewayDir = path.dirname(require.resolve('@tetherto/mdk-gateway/package.json'))
-const httpdDir = path.dirname(require.resolve('@tetherto/svc-facs-httpd/package.json', { paths: [gatewayDir] }))
-const Fastify = require(require.resolve('fastify', { paths: [httpdDir] }))
+// The Gateway depends on Fastify itself; it no longer reaches it through the
+// httpd facility, which it dropped for its own lib/http-server.js.
+const Fastify = require(require.resolve('fastify', { paths: [gatewayDir] }))
 
 const HANDLER = { 'site.overview': 'overview', 'site.history': 'history', 'site.access': 'access', 'site.activity': 'activity', 'site.miner-command': 'command', 'site.miner-pools': 'pools' }
 const controller = (id) => require(path.join(pluginDir, 'controllers', HANDLER[id]))

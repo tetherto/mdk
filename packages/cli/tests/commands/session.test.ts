@@ -30,21 +30,21 @@ describe('mdk login / logout / whoami', () => {
   it('login reads the password from stdin and reports the session', async () => {
     const io = capture();
     vi.spyOn(process, 'stdin', 'get').mockReturnValue(Readable.from(['correct horse battery\n']) as unknown as typeof process.stdin);
-    lib.login.mockResolvedValue({ ok: true, username: 'ankit', expiresAt: Date.UTC(2026, 9, 28) });
-    await run('login', 'ankit', '--password-stdin', '--dir', 'proj');
-    expect(lib.login).toHaveBeenCalledWith('proj', 'ankit', 'correct horse battery');
-    expect(io.out()).toMatch(/Signed in as ankit \(until 2026-10-28T00:00:00\.000Z\)/);
+    lib.login.mockResolvedValue({ ok: true, username: 'qa-user', expiresAt: Date.UTC(2026, 9, 28) });
+    await run('login', 'qa-user', '--password-stdin', '--dir', 'proj');
+    expect(lib.login).toHaveBeenCalledWith('proj', 'qa-user', 'correct horse battery');
+    expect(io.out()).toMatch(/Signed in as qa-user \(until 2026-10-28T00:00:00\.000Z\)/);
 
     lib.login.mockResolvedValue({ ok: false, message: 'ERR_IDENTITY_INVALID_CREDENTIALS' });
     vi.spyOn(process, 'stdin', 'get').mockReturnValue(Readable.from(['x\n']) as unknown as typeof process.stdin);
-    await run('login', 'ankit', '--password-stdin');
+    await run('login', 'qa-user', '--password-stdin');
     expect(io.err()).toMatch(/ERR_IDENTITY_INVALID_CREDENTIALS/);
     expect(process.exitCode).toBe(1);
   });
 
   it('login without a terminal or stdin says how to pass the password', async () => {
     const io = capture();
-    await run('login', 'ankit');
+    await run('login', 'qa-user');
     expect(io.err()).toMatch(/--password-stdin/);
   });
 
@@ -60,15 +60,27 @@ describe('mdk login / logout / whoami', () => {
 
     lib.whoami.mockReturnValueOnce({ as: 'serviceaccount', sub: 'mdk-cli' });
     await run('whoami');
-    lib.whoami.mockReturnValueOnce({ as: 'user', sub: 'ankit', email: 'a@b.c', groups: ['ops'], sessionExpiresAt: 0 });
+    lib.whoami.mockReturnValueOnce({ as: 'user', sub: 'qa-user', email: 'a@b.c', groups: ['ops'], sessionExpiresAt: 0 });
     await run('whoami');
-    lib.whoami.mockReturnValue({ as: 'user', sub: 'ankit', sessionExpiresAt: 0 });
+    lib.whoami.mockReturnValue({ as: 'user', sub: 'qa-user', sessionExpiresAt: 0 });
     await run('-o', 'json', 'whoami');
     await run('-o', 'yaml', 'whoami');
     const out = io.out();
     expect(out).toMatch(/mdk-cli \(service account; `mdk login` to act as a user\)/);
-    expect(out).toMatch(/ankit <a@b\.c> \[ops\] until 1970/);
+    expect(out).toMatch(/qa-user <a@b\.c> \[ops\] until 1970/);
     expect(out).toContain('"as": "user"');
     expect(out).toContain('as: user');
+  });
+
+  it('whoami with an expired session prints the error, not the user, and exits 1', async () => {
+    const io = capture();
+    const message = 'ERR_CLI_SESSION_EXPIRED: the session ran out on 2026-10-28T00:00:00.000Z. Sign in again with `mdk login`.';
+    lib.whoami.mockImplementationOnce(() => {
+      throw Object.assign(new Error(message), { code: 'ERR_CLI_SESSION_EXPIRED' });
+    });
+    await run('whoami');
+    expect(io.err()).toContain(message);
+    expect(io.out()).toBe('');
+    expect(process.exitCode).toBe(1);
   });
 });

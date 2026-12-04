@@ -25,7 +25,7 @@ indicators, loading skeleton, and empty state.
 | `severity` | Required | `"high" \| "medium" \| "critical"` | - | `critical`, `high` or `medium`; sets the colored severity dot beside the row |
 | `subtitle` | Required | `string` | - | Second line of the row, under `title` |
 | `title` | Required | `string` | - | First line of the row |
-| `onClick` | Optional | `((id: string) => void)` | - | Row click handler, called with `id`; in `ActiveIncidentsCard` it is always replaced by `onItemClick` |
+| `onClick` | Optional | `(id: string) => void` | - | Row click handler, called with `id`; in `ActiveIncidentsCard` it is always replaced by `onItemClick` |
 <!-- END GENERATED: props -->
 
 ## Minimal example

@@ -2,6 +2,7 @@ import type {
   Granularity,
   Period,
   PeriodPresetId,
+  PeriodQuery,
   RollingPresetId,
 } from '@tetherto/mdk-ui-foundation'
 import {
@@ -34,7 +35,7 @@ export type PeriodState = {
   /** The period the URL describes, else the defaults. */
   period: Period
   /** The range in ms and a granularity that fits it: what to ask the backend for. */
-  query: { start: number; end: number; granularity: Granularity }
+  query: PeriodQuery
   /** The granularities that make sense for the range. */
   allowed: Granularity[]
   /** True while the URL sets neither range nor granularity. */

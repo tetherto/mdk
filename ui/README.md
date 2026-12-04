@@ -97,8 +97,8 @@ graph.**
 
 ### Prerequisites
 
-- **Node.js** >=24 (LTS)
-- **npm** 11+
+- **Node.js** [>=24](../docs/reference/setup/environment.md#nodejs-support)
+- **npm** [11 (< 12)](../docs/reference/setup/environment.md#requirements)
 
 ### Installation
 
@@ -122,12 +122,12 @@ npm run typecheck        # type-check all packages
 npm run lint             # lint all packages
 npm run lint:fix         # lint + auto-fix
 npm run test             # full test suite
-npm run fullcheck        # build + lint + typecheck + format + check:agent-ready + check:api-surface + test:coverage
+npm run fullcheck        # build + lint + typecheck + format + check:packaging + check:html-sinks + check:agent-ready + check:api-surface + test:coverage
 ```
 
 ### Use the toolkit in your app
 
-The fastest way is [`mdk create dashboard`](../packages/cli/README.md)
+The fastest way is [`mdk create dashboard`](../docs/reference/command-line/cli.md#mdk-create-dashboard-name)
 (`@tetherto/mdk-cli`), which stands up a full sign-in-gated operations
 dashboard — the `mdk-ui-shell` template — alongside a running stack:
 
@@ -173,8 +173,8 @@ import "@tetherto/mdk-react-devkit/styles.css";
 import "@tetherto/mdk-react-devkit/styles-domain.css"; // only if using domain (mining-domain) components
 import App from "./App";
 
-// User name and password against the Gateway; the provider's default is an
-// OAuth-redirect flow an MDK Gateway does not serve.
+// User name and password against the Gateway. The access token is held in
+// memory, so `restore()` below — not localStorage — is what survives a reload.
 const auth = passwordAuth();
 
 void auth.restore().finally(() => {

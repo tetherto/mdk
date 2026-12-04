@@ -29,6 +29,40 @@ function processSummary (label, overrides = {}) {
   }
 }
 
+function fleetRun (rep, mode, allExecutedMs, overrides = {}) {
+  return {
+    rep,
+    mode,
+    devices: 5,
+    calls: mode === 'batch' ? 1 : 5,
+    accepted: 5,
+    succeeded: 5,
+    failed: 0,
+    unsettled: 0,
+    acceptAllMs: allExecutedMs / 2,
+    allExecutedMs,
+    execMs: latency('fleetExec', 20),
+    outcomes: { SUCCESS: 5 },
+    errorCodes: {},
+    ...overrides
+  }
+}
+
+function capacityStep (ratePerSec, sustainable) {
+  return {
+    ratePerSec,
+    completed: ratePerSec * 10,
+    rejected: 0,
+    timedOut: 0,
+    peakInFlight: sustainable ? 5 : 400,
+    errorCodes: {},
+    offeredPerSec: ratePerSec,
+    actionsPerSec: sustainable ? ratePerSec : ratePerSec * 0.9,
+    latency: latency(`capacity-${ratePerSec}`, sustainable ? 5 : 2500),
+    sustainable
+  }
+}
+
 function makeProfile ({ storePath = '/nonexistent/bench-store', ...overrides } = {}) {
   const startUtc = '2026-10-22T00:00:00.000Z'
   const endUtc = '2026-10-22T01:00:00.000Z'
@@ -84,13 +118,31 @@ function makeProfile ({ storePath = '/nonexistent/bench-store', ...overrides } =
     cycleHeadroomWorst: { workerId: 'bench-worker-0', deviceCount: 5, avgCycleMs: 100, maxCycleMs: 150, rejected: 0, timedOut: 0 },
     headroomRatio: 0.01,
     throughput: { completed: 1000, rejected: 0, timedOut: 0, peakQueueDepth: 10, readsPerSec: 333 },
-    actionLoad: { completed: 300, rejected: 0, timedOut: 0, peakInFlight: 5, actionsPerSec: 100 },
+    routineActions: { ratePerSec: 5, durationMs: 30000, attempted: 150, outcomes: { SUCCESS: 150 }, errorCodes: {} },
+    fleetActions: [
+      fleetRun(1, 'individual', 2500),
+      fleetRun(1, 'batch', 4000)
+    ],
+    actionCapacity: {
+      steps: [capacityStep(50, true), capacityStep(100, true), capacityStep(200, false)],
+      capacityPerSec: 100,
+      ceilingPerSec: 180,
+      capacityLatency: latency('capacity-100', 5),
+      peakInFlight: 40,
+      completed: 3500,
+      rejected: 0,
+      timedOut: 0,
+      errorCodes: {}
+    },
     alerts: { rulesCount: 1, devicesWithAlerts: 0, deviceCount: 5, byName: {}, visibleViaKernel: latency('alertVisibleViaKernel'), visibleViaGateway: latency('alertVisibleViaGateway') },
     latencies: {
       telemetrySingle: latency('telemetrySingle'),
       readLoadSaturation: latency('readLoadSaturation'),
       status: latency('status'),
       actionSubmit: latency('actionSubmit'),
+      routineActionAccept: latency('routineActionAccept', 8),
+      actionExec: latency('actionExec', 6),
+      actionE2e: latency('actionE2e', 30),
       gatewayRequest: latency('gatewayRequest'),
       gatewayTelemetrySingle: latency('gatewayTelemetrySingle'),
       gatewayActionSubmit: latency('gatewayActionSubmit'),
@@ -126,4 +178,4 @@ function failureBehaviour (overrides = {}) {
   }
 }
 
-module.exports = { makeProfile, failureBehaviour, processSummary, latency }
+module.exports = { makeProfile, failureBehaviour, processSummary, latency, fleetRun, capacityStep }

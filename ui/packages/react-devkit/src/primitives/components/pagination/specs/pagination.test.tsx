@@ -180,19 +180,19 @@ describe('Pagination', () => {
     it('shows the range of the current page', () => {
       render(<Pagination current={2} total={45} pageSize={20} showTotal />)
 
-      expect(screen.getByText('21-40 of 45')).toBeInTheDocument()
+      expect(screen.getByText('Showing 21-40 of 45')).toBeInTheDocument()
     })
 
     it('caps the range at the total on the last page', () => {
       render(<Pagination current={3} total={45} pageSize={20} showTotal />)
 
-      expect(screen.getByText('41-45 of 45')).toBeInTheDocument()
+      expect(screen.getByText('Showing 41-45 of 45')).toBeInTheDocument()
     })
 
     it('shows an empty range when there are no items', () => {
       render(<Pagination total={0} showTotal />)
 
-      expect(screen.getByText('0-0 of 0')).toBeInTheDocument()
+      expect(screen.getByText('Showing 0-0 of 0')).toBeInTheDocument()
     })
   })
 

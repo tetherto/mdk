@@ -3,8 +3,10 @@
 Telemetry aggregation library. Provides a set of composable statistical operations that device Workers use to compute time-bucketed metrics
 (hashrate averages, power totals, group counts, etc.).
 
-Published as `@tetherto/mdk-stats`. `@tetherto/mdk-core` re-exports it as `libStats`. A Worker Plugin does not import it:
-its aggregate spec names these ops and the Worker Runtime, which does import it, resolves them.
+Published as `@tetherto/mdk-stats`; [`@tetherto/mdk-worker/kit`](../mdk-worker/README.md#device-kit-tethertomdk-workerkit)
+re-exports it as `libStats`. It is used by `StatsService`
+([`stats.service.js`](../mdk-worker/lib/kit/services/stats.service.js)) and by the Worker plugins' `lib/templates/stats.js`, for example
+[the Antspace plugin's](../../workers/containers/antspace/lib/templates/stats.js).
 
 ## Entry points
 
@@ -13,6 +15,8 @@ its aggregate spec names these ops and the Worker Runtime, which does import it,
 | `@tetherto/mdk-stats`       | `applyStats`, `tallyStats`, `mergeStats`, `getVal`, `groupBy`, `defaults` |
 | `@tetherto/mdk-stats/ops`   | `getOp(name)` and `OP_NAMES`, the static op registry                      |
 | `@tetherto/mdk-stats/utils` | `getVal`, `groupBy`, `parseKeypath`, `isSafeKey`, `createResMap`          |
+
+This table says what each entry point provides. The package reference lists [every importable subpath](../../../docs/reference/setup/packages.md#export-subpaths).
 
 ## Usage
 
@@ -84,11 +88,11 @@ Array of `[label, cronExpression]` pairs for the standard time buckets:
 
 ## Operations
 
-| Op name | File | Description |
-|---------|------|-------------|
-| `cnt` | [`ops/cnt.js`](./ops/cnt.js) | Count entries |
-| `sum` | [`ops/sum.js`](./ops/sum.js) | Numeric sum |
-| `avg` | [`ops/avg.js`](./ops/avg.js) | Running average |
+| Op name | File                         | Description                                              |
+| ------- | ---------------------------- | -------------------------------------------------------- |
+| `cnt`   | [`ops/cnt.js`](./ops/cnt.js) | Count entries |
+| `sum`   | [`ops/sum.js`](./ops/sum.js) | Numeric sum |
+| `avg`   | [`ops/avg.js`](./ops/avg.js) | Running average |
 | `group` | [`ops/group.js`](./ops/group.js) | Group entries by a field |
 | `group_sum` | [`ops/group_sum.js`](./ops/group_sum.js) | Sum within groups |
 | `group_avg` | [`ops/group_avg.js`](./ops/group_avg.js) | Average within groups |
@@ -108,8 +112,8 @@ Every operation module exports `calc`, called once per entry. An op that folds a
 
 ## Errors
 
-| Code                          | Fires when | Fix |
-| ----------------------------- | ---------- | --- |
+| Code                          | Fires when                          | Fix                         |
+| ----------------------------- | ----------------------------------- | --------------------------- |
 | `ERR_STATS_KEYPATH_FORBIDDEN` | A keypath segment is `__proto__`, `constructor` or `prototype` | Use a plain property path |
 | `ERR_STATS_KEYPATH_INVALID`   | A keypath is empty, longer than the cap, starts with `.`, or is not `a.b[0].c` syntax | Pass plain segments and numeric indexes |
 | `ERR_STATS_OP_NOT_MERGEABLE`  | `mergeStats` is asked to fold an op with no `merge` (`alerts_aggr`, `alerts_group_cnt`) | Fold those ops in a single `applyStats` pass, or leave them out of a merged spec |

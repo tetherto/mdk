@@ -1,0 +1,1 @@
+{"name":"ErrorCircleIcon","path":"src/primitives/components/icons/error-circle-icon.tsx","description":"A cross in a circle, drawn as a line. `CoreAlert` uses it for the error type","tier":"advanced","public":true,"category":"misc","domainContext":"generic","props":[]}

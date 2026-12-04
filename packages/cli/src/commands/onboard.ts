@@ -28,6 +28,7 @@ import {
 } from '../lib/catalog.js';
 import { installSkill as installSkillSuite, type SkillClient } from '../lib/skill.js';
 import { installDeps, installPackages } from '../lib/npm.js';
+import { ADD_INSTALL_ARGS, pinGitCommit } from '../lib/add-package.js';
 import {
   applySetupAnswers,
   applySetupAnswersToStackFile,
@@ -357,6 +358,7 @@ async function runOnboard(): Promise<void> {
   // `mdk create` instead. Best-effort: a failed install is a warning, never a
   // hard stop (the spec is already valid).
   const registryPackages: string[] = [];
+  const githubPackages: string[] = [];
   let linkedBundled = false;
 
   const selections: Array<[string, CatalogEntry | undefined]> = [
@@ -385,7 +387,10 @@ async function runOnboard(): Promise<void> {
         continue;
       }
     }
-    if (!isLocalPackagePath(pkgName)) registryPackages.push(entry?.source ?? pkgName);
+    if (!isLocalPackagePath(pkgName)) {
+      registryPackages.push(entry?.source ?? pkgName);
+      if (entry?.source?.startsWith('github:')) githubPackages.push(pkgName);
+    }
   }
   const npmPlugins = [...new Set(registryPackages)];
   const needsInstall = linkedBundled || npmPlugins.length > 0 || manifestCreated;
@@ -393,10 +398,14 @@ async function runOnboard(): Promise<void> {
   if (needsInstall) {
     const count = (linkedBundled ? 1 : 0) + npmPlugins.length + (manifestCreated ? 1 : 0);
     log.step(theme.brand(`Installing ${count} package${count === 1 ? '' : 's'}`));
+    // As `mdk add` does: no install scripts from the packages, exact versions,
+    // and each GitHub source pinned to the commit it resolved to, so the next
+    // install does not follow whatever that branch points at by then.
     const result = npmPlugins.length
-      ? installPackages(targetDir, npmPlugins)
+      ? installPackages(targetDir, npmPlugins, true, ADD_INSTALL_ARGS)
       : installDeps(targetDir);
     if (result.ok) {
+      for (const name of githubPackages) pinGitCommit(targetDir, name);
       log.success(`${tick} Packages installed`);
     } else {
       log.warn(`Package install skipped: ${result.message}`);

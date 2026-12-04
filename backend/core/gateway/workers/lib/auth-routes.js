@@ -13,15 +13,28 @@
 // without cookies (a script) sends `refreshIn: "body"` at login and
 // gets the refresh token in the body instead, then sends it back in the body.
 
+const crypto = require('crypto')
 const { GATEWAY_ERROR_SCHEMA } = require('./shared-responses')
+
+// A short, stable digest of a submitted user name, for the authz log of a
+// refused sign-in (see the login route).
+function _nameDigest (name) {
+  return crypto.createHash('sha256').update(String(name)).digest('hex').slice(0, 16)
+}
 
 const COOKIE = 'mdk_refresh'
 
+// Seconds a client is told to wait after ERR_IDENTITY_LOGIN_BUSY: the sign-in
+// queue drains in about this long, and the attempt did not count as a failure.
+const BUSY_RETRY_AFTER_SEC = 1
+
 // Issuer refusals as HTTP: who you are is unknown (401), wait (429), the issuer
 // cannot sign yet (503: it is still loading its key, so the same request succeeds
-// later), or the request is malformed (400).
+// later), it is too busy checking other sign-ins (503 with Retry-After), or the
+// request is malformed (400).
 const STATUS = {
   ERR_IDENTITY_NOT_READY: 503,
+  ERR_IDENTITY_LOGIN_BUSY: 503,
   ERR_IDENTITY_INVALID_CREDENTIALS: 401,
   ERR_IDENTITY_ASSERTION_INVALID: 401,
   ERR_IDENTITY_LOGIN_THROTTLED: 429,
@@ -170,6 +183,7 @@ const FIX = {
   ERR_AUTH_UNAVAILABLE: 'Retry once the Kernel and its token issuer are reachable.',
   ERR_IDENTITY_INVALID_CREDENTIALS: 'Check the username and password, and that the user is enabled.',
   ERR_IDENTITY_LOGIN_THROTTLED: 'Wait the interval in the message, then retry.',
+  ERR_IDENTITY_LOGIN_BUSY: 'Wait the `Retry-After` seconds, then retry; the attempt did not count against the username.',
   ERR_IDENTITY_ASSERTION_INVALID: 'Sign a fresh assertion with the service account\'s registered key.',
   ERR_IDENTITY_NOT_READY: 'Retry once the issuer is ready.',
   ERR_IDENTITY_REFRESH_INVALID: 'Sign in again.',
@@ -224,6 +238,7 @@ function createAuthRoutes (authority) {
           [
             ['ERR_IDENTITY_INVALID_CREDENTIALS', 'The username or password is wrong, or the user is disabled or has no password.'],
             ['ERR_IDENTITY_LOGIN_THROTTLED', 'Too many failed sign-ins for this username; the detail says how long to wait.'],
+            ['ERR_IDENTITY_LOGIN_BUSY', 'Too many sign-ins are being checked right now; retry after `Retry-After` seconds. The attempt did not count as a failure.'],
             NOT_READY,
             ISSUER_DOWN
           ],
@@ -236,7 +251,12 @@ function createAuthRoutes (authority) {
         try {
           tokens = await authority.login({ username, password })
         } catch (err) {
-          req.log.info({ authz: { route: 'auth.login', sub: username, decision: 'deny', reason: err.code || err.message } }, 'authz')
+          // A refused sign-in logs a digest of the submitted name, not the name:
+          // a password typed into the username field must not reach the log,
+          // while repeated failures for one name still share a subDigest.
+          req.log.info({ authz: { route: 'auth.login', subDigest: _nameDigest(username), decision: 'deny', reason: err.code || err.message } }, 'authz')
+          // A Kernel in another process hands the code back in the message only.
+          if ((err.code || String(err.message).split(':')[0]) === 'ERR_IDENTITY_LOGIN_BUSY') rep.header('retry-after', String(BUSY_RETRY_AFTER_SEC))
           throw _issuerError(err)
         }
         req.log.info({ authz: { route: 'auth.login', sub: username, decision: 'allow' } }, 'authz')

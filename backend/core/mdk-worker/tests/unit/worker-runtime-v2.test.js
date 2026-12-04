@@ -6,7 +6,7 @@ const os = require('os')
 const path = require('path')
 
 const WorkerRuntimeV2 = require('../../lib/worker-runtime-v2')
-const { ACTIONS, MESSAGE_TYPES, PROTOCOL_VERSION } = require('../../../kernel/lib/protocol/actions')
+const { ACTIONS, MESSAGE_TYPES, PROTOCOL_VERSION } = require('@tetherto/mdk-protocol/actions')
 
 const FIXTURE_DIR = path.join(__dirname, '..', 'fixtures', 'contract-worker')
 

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MVP Site",
-    "version": "0.14.0",
+    "version": "0.15.0",
     "description": "MVP-site example app: aggregates the site (miners, a powermeter, a mining pool) via the MDK protocol client."
   },
   "servers": [
@@ -116,7 +116,7 @@
     "/site/history": {
       "get": {
         "operationId": "site.history",
-        "description": "Historical telemetry from the workers' persisted tail-logs (`telemetry.pull` type `logs`). `metric=hashrate` reads pool stats-history (H/s, the unit the pool contracts declare; all pools summed by default; pass `deviceId` for one pool). `metric=site-hashrate` reads the miners' own snap tail-logs summed across all miners (MH/s; pass `deviceId` for one miner). `metric=power` reads site powermeter series (all meters summed by default; pass `deviceId` for one meter). `metric=temperature` reads sensor tail-logs, averaged by default; this example ships no sensor Worker, so it returns empty unless one is added. Defaults to the last hour.",
+        "description": "Historical telemetry the workers persisted: tail-logs (`telemetry.pull` type `logs`), or a contract Worker's telemetry store. `metric=hashrate` reads pool stats-history (H/s, the unit the pool contracts declare; all pools summed by default; pass `deviceId` for one pool). `metric=site-hashrate` reads the miners' own snap tail-logs summed across all miners (MH/s; pass `deviceId` for one miner): an offline miner counts as 0, and a snap with no hashrate reading is a gap, not 0. `metric=power` reads site powermeter series (W; all meters summed by default; pass `deviceId` for one meter): a contract meter's (SATEC) `active_power` from its Worker's telemetry store (a per-meter `snapshot` query) and any other meter's tail-log, one point a minute. `metric=temperature` reads sensor tail-logs, averaged by default; this example ships no sensor Worker, so it returns empty unless one is added. Defaults to the last hour.",
         "parameters": [
           {
             "in": "query",
@@ -332,6 +332,12 @@
                 "description": "The request carries no bearer token, or one that fails verification, such as an expired or revoked token.",
                 "fix": "Sign in, and send the access token as `Authorization: Bearer <token>`.",
                 "stage": "Authentication"
+              },
+              {
+                "code": "ERR_GATEWAY_ACTOR_REFUSED",
+                "description": "Just before forwarding, the issuer refused to hand the signed-in operator to the app. The Gateway forwards an operator as their token delegated to the app's service account, never as their own token, and the issuer would not delegate it: the token was revoked or expired after the Gateway verified it.",
+                "fix": "Sign in again.",
+                "stage": "Authentication"
               }
             ]
           },
@@ -459,6 +465,12 @@
                 "code": "ERR_AUTH_UNAUTHORIZED",
                 "description": "The request carries no bearer token, or one that fails verification, such as an expired or revoked token.",
                 "fix": "Sign in, and send the access token as `Authorization: Bearer <token>`.",
+                "stage": "Authentication"
+              },
+              {
+                "code": "ERR_GATEWAY_ACTOR_REFUSED",
+                "description": "Just before forwarding, the issuer refused to hand the signed-in operator to the app. The Gateway forwards an operator as their token delegated to the app's service account, never as their own token, and the issuer would not delegate it: the token was revoked or expired after the Gateway verified it.",
+                "fix": "Sign in again.",
                 "stage": "Authentication"
               }
             ]
@@ -977,6 +989,12 @@
             "description": "The request carries no bearer token, or one that fails verification, such as an expired or revoked token.",
             "fix": "Sign in, and send the access token as `Authorization: Bearer <token>`.",
             "stage": "Authentication"
+          },
+          {
+            "code": "ERR_GATEWAY_ACTOR_REFUSED",
+            "description": "Just before forwarding, the issuer refused to hand the signed-in operator to the app. The Gateway forwards an operator as their token delegated to the app's service account, never as their own token, and the issuer would not delegate it: the token was revoked or expired after the Gateway verified it.",
+            "fix": "Sign in again.",
+            "stage": "Authentication"
           }
         ]
       },
@@ -1144,7 +1162,7 @@
         ]
       },
       "AppRuntimeNotStarted": {
-        "description": "The app runtime is not serving yet.",
+        "description": "The app runtime, or the issuer the Gateway asks before forwarding, is not available.",
         "content": {
           "application/json": {
             "schema": {
@@ -1159,6 +1177,12 @@
             "code": "ERR_APP_RUNTIME_UNAVAILABLE",
             "description": "The app runtime has not published its key file: it has not started yet, or it has stopped.",
             "fix": "Start the app runtime, or retry once it has started.",
+            "stage": "Forwarding"
+          },
+          {
+            "code": "ERR_GATEWAY_ACTOR_UNAVAILABLE",
+            "description": "The Gateway could not get the signed-in operator's token delegated to the app: the Kernel is unreachable, or the Gateway's authority cannot delegate. The request is not forwarded as the app alone in the operator's place.",
+            "fix": "Check that the Kernel is reachable, then retry.",
             "stage": "Forwarding"
           }
         ]

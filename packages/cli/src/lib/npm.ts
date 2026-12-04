@@ -24,13 +24,30 @@ export function npmBin(): string {
 }
 
 /**
+ * The command and argv that run npm with `args`. `NPM`, when set, wraps npm the
+ * way the app setup scripts' `$NPM` does: split on whitespace, so
+ * `NPM="sfw npm"` runs `sfw npm install`.
+ */
+export function npmCommand(args: string[]): [string, string[]] {
+  const [bin, ...prefix] = (process.env.NPM ?? '').split(/\s+/).filter(Boolean);
+  return bin ? [bin, [...prefix, ...args]] : [npmBin(), args];
+}
+
+/**
  * Whether npm must be spawned through a shell. Node refuses to spawn a `.cmd`
  * file without one on Windows (EINVAL since the CVE-2024-27980 fix), so win32
  * needs `shell: true`. A shell joins argv unescaped, which is why every caller
- * passes fixed arguments or specs checked against `INSTALL_SPEC_RE` only.
+ * passes fixed arguments or specs checked against `INSTALL_SPEC_RE` only (plus
+ * the user's own `NPM`).
  */
 export function npmNeedsShell(): boolean {
   return process.platform === 'win32';
+}
+
+/** The version of the npm `npmCommand` runs in `dir` (a launcher may pick npm per directory), or null when it does not start. */
+export function npmVersion(dir: string): string | null {
+  const res = spawnSync(...npmCommand(['--version']), { cwd: dir, encoding: 'utf8', shell: npmNeedsShell() });
+  return /\d+\.\d+\.\d+/.exec(res.stdout ?? '')?.[0] ?? null;
 }
 
 /** A bare or scoped npm package name — nothing a shell would interpret. */
@@ -43,7 +60,7 @@ export const NPM_PACKAGE_RE = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
  * once double-quoted (see `shellArg`); quoting keeps a range's `^ < > |` literal.
  */
 export const INSTALL_SPEC_RE =
-  /^(?:(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:@[0-9A-Za-z.~^*<>=|+-]+)?|github:[A-Za-z0-9][\w.-]*\/[\w.-]+(?:#[\w./-]+)?)$/;
+  /^(?:(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:@[0-9A-Za-z.~^*<>=|+-]+)?|github:[A-Za-z0-9][\w.-]*\/[\w.-]+(?:#(?!-)[\w./-]+)?)$/;
 
 /** A checked spec as one argument: quoted when npm runs through a shell. */
 function shellArg(spec: string): string {
@@ -113,7 +130,7 @@ function readNpmDebugLogs(logsDir: string | undefined): string {
 function runNpmInstall(dir: string, args: string[], what: string): InstallResult {
   const logsDir = makeLogsDir();
   const logsArgs = !logsDir ? [] : [npmNeedsShell() ? `--logs-dir="${logsDir}"` : `--logs-dir=${logsDir}`];
-  const res = spawnSync(npmBin(), ['install', ...args, ...logsArgs], {
+  const res = spawnSync(...npmCommand(['install', ...args, ...logsArgs]), {
     cwd: dir,
     stdio: 'inherit',
     env: process.env,
@@ -146,7 +163,7 @@ function runNpmInstall(dir: string, args: string[], what: string): InstallResult
  * non-zero exit is reported via the result so the scaffold still succeeds and
  * the user can install manually.
  */
-export function installDeps(dir: string, run = true, extraArgs: string[] = []): InstallResult {
+export function installDeps(dir: string, run = true, extraArgs: string[] = [], holdErrors = false): InstallResult {
   if (!run) return { ok: true, skipped: true, message: 'install skipped (--no-install)' };
   if (!existsSync(join(dir, 'package.json'))) {
     return { ok: true, skipped: true, message: 'no package.json — nothing to install' };
@@ -192,4 +209,21 @@ export function installScaffold(
     isWorkspaceMember(projectDir, packageDir) || isFileLinkedFromProject(projectDir, packageDir);
   const dir = atRoot ? projectDir : packageDir;
   return { ...installDeps(dir, run), dir };
+}
+
+/**
+ * `npm uninstall <name>` in `dir`: drops the dependency from package.json, the
+ * lockfile and node_modules. Same never-throw contract as `installPackages`.
+ */
+export function uninstallPackage(dir: string, name: string): InstallResult {
+  if (!NPM_PACKAGE_RE.test(name)) return { ok: false, message: `refusing to uninstall "${name}": not an npm package name` };
+  const res = spawnSync(...npmCommand(['uninstall', '--ignore-scripts', name]), {
+    cwd: dir,
+    stdio: 'inherit',
+    env: process.env,
+    shell: npmNeedsShell(),
+  });
+  if (res.error) return { ok: false, message: `npm uninstall failed to start: ${res.error.message}` };
+  if (res.status !== 0) return { ok: false, message: `npm uninstall exited with code ${res.status}.` };
+  return { ok: true };
 }

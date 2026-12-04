@@ -37,6 +37,9 @@
     box-sizing: border-box;
     max-width: var(--mdk-dialog-max-width);
     max-height: calc(100vh - 2rem);
+    /* The height with the browser's bars shown: on a phone 100vh includes them, so the bottom was
+       cut off. svh rather than dvh, so a dialog at the cap does not resize as the bars hide */
+    max-height: calc(100svh - 2rem);
     overflow-y: auto;
     translate: -50% -50%;
     animation-duration: 200ms;

@@ -2,10 +2,10 @@
 #
 # STATUS: Not in use. No build step reads this file today. When completed,
 # a docs aggregator would walk backend/workers/**/mdk-contract.json and
-# ui/dist/registry.json, emit dist/facets.json for catalogue membership,
+# ui/dist/registry.json, emit dist/facets.json for catalog membership,
 # and use this file as a display-label overlay (slug → pretty name) and
 # as the source of integration-kinds browse groupings. Until that aggregator
-# is built, this file is a planning artefact only. The final destination for live 
+# is built, this file is a planning artifact only. The final destination for live 
 # consumer it anticipates (tbd docs.mdk.tether.io or mdk.tether.io) is not determined.
 # 
 # See docs/reference/maintainers/ia.md#derived-vocabulary for the full design.
@@ -20,7 +20,7 @@
 #
 # This file does two things:
 #
-#   1. Slug → display-label mappings, so the docs catalogue can pretty-print
+#   1. Slug → display-label mappings, so the docs catalog can pretty-print
 #      values that appear in contracts and JSDoc (e.g. "microbt" → "MicroBT").
 #      Adding a new contract or a new UI export does NOT require touching
 #      this file. A missing label falls back to the slug.
@@ -77,7 +77,7 @@ providers:
     label: F2Pool
 
 # metadata.modelsSupported[] is per-contract. No central overlay — each
-# mdk-contract.json declares the models it supports, and the docs catalogue
+# mdk-contract.json declares the models it supports, and the docs catalog
 # aggregates them at build time.
 
 # ─────────────────────────────────────────────
@@ -145,7 +145,7 @@ kernel-capabilities:
     label: Device management
 
 # ─────────────────────────────────────────────
-# Catalogue browse — docs-only roll-ups
+# Catalog browse — docs-only roll-ups
 # ─────────────────────────────────────────────
 
 # Faceted-browse groupings used under docs/maintainers/integrations/. This

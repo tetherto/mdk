@@ -5,13 +5,13 @@ Antminer, and SealMiner workers, Ocean, EMCD, SpiderPool, and Foundry pool worke
 
 ## What you get
 
-- **Kernel + Gateway** — the orchestration layer and its HTTP API, on `:3000`. The site app
+- **Kernel + Gateway**: the orchestration layer and its HTTP API, on `:3000`. The site app
   ([`backend/gateway-plugins/site`](./backend/gateway-plugins/site/mdk-app.yaml)) runs in its own `app-site` process under
   `@tetherto/mdk-app-runtime`, and the Gateway forwards each request to it, mounted at `/` because the UI calls `/site/*`
-- **Whatsminer worker** — mock miners, seeded from `config/devices.json`, hosted from the external
+- **Whatsminer worker**: mock miners, seeded from `config/devices.json`, hosted from the external
   [`whatsminer-mdk-worker`](https://github.com/whatsminer/whatsminer-mdk-worker) plugin
   ([`backend/whatsminer-adapter.js`](./backend/whatsminer-adapter.js))
-- **Antminer worker** — mock miners, seeded from `config/devices.json`, hosted from the external
+- **Antminer worker**: mock miners, seeded from `config/devices.json`, hosted from the external
   [`antminer-mdk-worker`](https://github.com/bitmain-official/antminer-mdk-worker) plugin
   ([`backend/antminer-adapter.js`](./backend/antminer-adapter.js))
 - **SealMiner worker**: mock miners, seeded from `config/devices.json`, hosted from the external
@@ -20,15 +20,15 @@ Antminer, and SealMiner workers, Ocean, EMCD, SpiderPool, and Foundry pool worke
 - **Ocean pool worker**: mock pool stats from the external
   [`ocean-mdk-worker`](https://github.com/OCEAN-xyz/mdk-wrk-minerpool-ocean) plugin, against its bundled API mock
   ([`backend/ocean-adapter.js`](./backend/ocean-adapter.js))
-- **EMCD, SpiderPool, and Foundry pool workers** — mock pool stats from the external
+- **EMCD, SpiderPool, and Foundry pool workers**: mock pool stats from the external
   [`emcd-mdk-worker`](https://github.com/emcdio/emcd-mdk-worker),
   [`spiderpool-mdk-worker`](https://github.com/SpiderPool-New/spiderpool-mdk-worker), and
   [`foundry-mdk-worker`](https://github.com/foundryservices/foundry-mdk-worker) plugins, each against its package's
   bundled API mock ([`backend/pool-adapter.js`](./backend/pool-adapter.js))
-- **SATEC powermeter worker** — mock power readings, scaled to the seeded miner count
-- **MDK React UI** — Dashboard, Containers, Miners, Monitoring, Pools, Control, and Activity pages, served
+- **SATEC powermeter worker**: mock power readings, scaled to the seeded miner count
+- **MDK React UI**: Dashboard, Containers, Miners, Power & Sensors, Pools, Control, and Activity pages, served
   from the Gateway behind a sign-in page
-- **Users and permissions** — demo users, from a read-only viewer to a hosting client scoped to their own
+- **Users and permissions**: demo users, from a read-only viewer to a hosting client scoped to their own
   miners, each checked by the Gateway on every route and by the Kernel on every device
   (`rbac` in [`config/site.deploy.json`](./config/site.deploy.json.example))
 
@@ -40,15 +40,16 @@ Antminer, and SealMiner workers, Ocean, EMCD, SpiderPool, and Foundry pool worke
 > [the policy step](../../docs/guides/security/index.md#step-4-write-the-policy-and-put-identity-in-the-gateway)
 > explains.
 
-- **One MCP surface, two tool sources** — a standalone MCP process (`--role mcp`) serves both a hand-authored tool set
+- **One MCP surface, two tool sources**: a standalone MCP process (`--role mcp`) serves both a hand-authored tool set
   ([`backend/mcp-plugins/site`](./backend/mcp-plugins/site/)), with agent-contract metadata and curated granularity, and the
   site app's own HTTP routes, read off the same route table the Gateway forwards and converted into tools whose calls go
-  to the site app's runtime, as the Gateway's requests do. The Gateway itself hosts no MCP server. Listed in [`.mcp.json.example`](./.mcp.json.example).
-- **Independent processes** — every component above runs as its own PM2-supervised OS process
+  to the site app's runtime, as the Gateway's requests do. The Gateway itself hosts no MCP server. Listed in
+  [`.mcp.json.example`](./.mcp.json.example).
+- **Independent processes**: every component above runs as its own PM2-supervised OS process
 
 ## Prerequisites
 
-- Node.js >= 24
+- Node.js [>= 24](../../docs/reference/setup/environment.md#nodejs-support)
 - PM2 (`npm install -g pm2`, once per machine)
 - Network access to npm and GitHub, where `npm run setup` fetches the Worker packages
 
@@ -60,10 +61,10 @@ Antminer, and SealMiner workers, Ocean, EMCD, SpiderPool, and Foundry pool worke
 
 ```bash
 cd examples/mvp-site
-npm run setup   
-npm run setup:config
-# installs backend/core, backend/workers, this example + its UI
+npm run setup   # copies the config examples into place, then installs backend/core, backend/workers, this example + its UI
 ```
+
+`npm run setup:config` runs only the config step, for example to restore a deleted config file.
 
 ## Start the site
 
@@ -72,7 +73,7 @@ npm start
 ```
 
 [`start.js`](./start.js) generates a local `deploy/ecosystem.config.js` (not committed) from
-[`config/site.deploy.json`](./config/site.deploy.json.example), starts the PM2 apps, then exits — PM2 itself keeps
+[`config/site.deploy.json`](./config/site.deploy.json.example), starts the PM2 apps, then exits; PM2 itself keeps
 the processes running in the background.
 
 ```bash
@@ -95,20 +96,30 @@ entirely on one machine, so `config/site.deploy.json.example` ships a **private 
 internet access at all:
 
 ```json
-"dht": { "host": "127.0.0.1", "port": 49737 }
+"dht": { "host": "127.0.0.1", "port": 31737 }
 ```
 
-Remove that section to join the public HyperDHT through the `*.hyperdht.org` bootstrap nodes instead — which needs outbound UDP
-to those hosts. On a network that blocks it, every role still reports `online` and `MDK_READY` while no Kernel call ever
-completes: the Gateway's sign-in routes answer `503 ERR_MDK_CLIENT_UNAVAILABLE: CHANNEL_CLOSED` and the site app's routes `400`
-with the same code, MCP tools return `ERR_MDK_STATUS_TIMEOUT`, and `mdk status` reports the Kernel unreachable. Keep the private bootstrap unless you need roles on more than one host.
+Remove that section to join the public HyperDHT through the `*.hyperdht.org` bootstrap nodes instead, which needs outbound UDP
+to those hosts. On a network that blocks it, every role still reports `online` and `MDK_READY`, but no Worker registers with the
+Kernel and no Kernel call completes:
+
+- Gateway sign-in answers `503 ERR_MDK_CLIENT_UNAVAILABLE`.
+- The site app's routes answer `401 ERR_AUTH_UNAUTHORIZED`, even with a valid token.
+- MCP tools return `ERR_MDK_REQUEST_TIMEOUT` from the site's own tools, and `ERR_APP_RUNTIME_UNAVAILABLE` from the tools built
+  from the site app's routes.
+
+See [Workers never register with the Kernel](#workers-never-register-with-the-kernel). Keep the private bootstrap unless you need
+roles on more than one host.
 
 | `dht` value                                   | What runs                                                                            |
 | --------------------------------------------- | ------------------------------------------------------------------------------------ |
 | `{ "host", "port" }` (the shipped default)    | A `dht-bootstrap` role serves `host:port`; every role joins it and binds `host`      |
 | No `dht` section                              | Every role joins the public HyperDHT; needs outbound UDP to `*.hyperdht.org`         |
-| `{ "host", "bootstrap": ["10.0.0.5:49737"] }` | Every role joins the listed bootstrap and binds `host`; no `dht-bootstrap` role runs |
-| `{ "bootstrap": ["10.0.0.5:49737"] }`         | Every role joins the listed bootstrap and binds every interface                      |
+| `{ "host", "bootstrap": ["10.0.0.5:31737"] }` | Every role joins the listed bootstrap and binds `host`; no `dht-bootstrap` role runs |
+| `{ "bootstrap": ["10.0.0.5:31737"] }`         | Every role joins the listed bootstrap and binds every interface                      |
+
+`dht.host` is an IP address, not a hostname, and an IPv4 one when the `dht-bootstrap` role runs. Any other value stops
+`npm start` with `ERR_MDK_DHT_HOST_INVALID`.
 
 > [!NOTE]
 > The bootstrap binds `127.0.0.1`, so the roles must share a host. Spreading them across machines means setting `dht.host` to a
@@ -202,7 +213,7 @@ deleted.
 > the Kernel warns that no users are configured and nobody can sign in: copy the `rbac` block from
 > [`config/site.deploy.json.example`](./config/site.deploy.json.example), or delete your copy and rerun `npm run setup:config`.
 
-The UI asks `GET /site/access` what the signed-in user may do, and shows only those pages, actions and miners. That is
+The UI asks `GET /site/access` what the signed-in user may do, and shows only those pages, actions, and miners. That is
 advice for the UI: on the Control page, switch on **Include miners I may not control** and send a command to watch the
 Kernel refuse it, then find the refusal on the Activity page.
 
@@ -211,8 +222,8 @@ first start under `.site-data/credentials/` (0600):
 
 | Service account | Role          | What it may do                                                                                                                  |
 | --------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `app:site`      | `app-site`    | What [`mdk-app.yaml`](./backend/gateway-plugins/site/mdk-app.yaml) requests: list workers, read and write devices, read the command log and the policy |
-| `mvp-gateway`   | `gateway`     | Read the policy, to sign users in and check every route                                                                         |
+| `app:site`      | `app-site`    | What [`mdk-app.yaml`](./backend/gateway-plugins/site/mdk-app.yaml) requests: list workers, read and write devices, and read the command log and the policy |
+| `mvp-gateway`   | `gateway`     | Read the policy, which it signs users in and checks every route against                                                         |
 | `mvp-mcp-tools` | `mcp-tools`   | The MCP server's tool plugins: list workers and read devices (their write tool stays withheld)                                  |
 
 Workers admit only the Kernel's key, so every device call goes through the Kernel's checks and its write-command log.
@@ -230,11 +241,11 @@ npm run stop:pm2
 ## UI pages
 
 Dashboard, Containers (list + per-container detail), Miners (every miner across
-all miner workers, with search and brand/status/container filters), Monitoring
+all miner workers, with search and brand/status/container filters), Power & Sensors
 (powermeter + sensor charts), Pools, Control, and Activity (every miner command, refused ones included, with who sent
-it) — all served from `ui/dist` via the Gateway at port `3000`. The sidebar shows Control only to users who may act on a
+it), all served from `ui/dist` via the Gateway at port `3000`. The sidebar shows Control only to users who may act on a
 miner, and Activity only to users who may read the command log; the profile menu shows the user's roles and signs out.
-The Pools page shows the Ocean, EMCD, SpiderPool, and Foundry pool stats; the Monitoring page
+The Pools page shows the Ocean, EMCD, SpiderPool, and Foundry pool stats; the Power & Sensors page
 charts the SATEC meter's power series.
 
 ## UI dev mode (hot reload)
@@ -257,51 +268,59 @@ npm run build:ui
 
 ### Seed devices
 
-`config/devices.json` is gitignored (local/per-dev config). It is an object
-keyed by device type — `miners` feed the Whatsminer worker, `antminers` the
-Antminer worker, `sealminers` the SealMiner worker, `powermeters` the SATEC worker. Copy [`config/devices.json.example`](./config/devices.json.example) and adjust.
+`config/devices.json` is gitignored (local/per-dev config). It is an object keyed by device type: `miners` feed the
+Whatsminer worker, `antminers` the Antminer worker, `sealminers` the SealMiner worker, and `powermeters` the SATEC worker.
+Copy [`config/devices.json.example`](./config/devices.json.example) and adjust.
 Nothing checks a `devices.json` left over from an earlier checkout against the example, so after pulling a new release diff
 yours against `devices.json.example` and add any key it has gained:
 
 ```json
 {
   "miners": [
-    {"info": { "serialNum": "WM-001", "container": "rack-1" }, "opts": { "address": "127.0.0.1", "port": null, "password": "admin" }},
-    {"info": { "serialNum": "WM-002", "container": "rack-1" }, "opts": { "address": "127.0.0.1", "port": null, "password": "admin" }}
+    {"info": { "serialNum": "WM-001" }, "metadata": { "container": "rack-1", "pdu": "1-1", "socket": "1" }, "opts": { "address": "127.0.0.1", "port": null, "password": "admin" }},
+    {"info": { "serialNum": "WM-002" }, "metadata": { "container": "rack-1", "pdu": "1-1", "socket": "2" }, "opts": { "address": "127.0.0.1", "port": null, "password": "admin" }}
   ],
   "antminers": [
-    {"info": { "serialNum": "AM-001", "container": "rack-1" }, "opts": { "address": "127.0.0.1", "port": null, "username": "root", "password": "admin" }}
+    {"info": { "serialNum": "AM-001" }, "metadata": { "container": "rack-1", "pdu": "2-1", "socket": "1" }, "opts": { "address": "127.0.0.1", "port": null, "username": "root", "password": "admin" }}
   ],
   "sealminers": [
-    {"info": { "serialNum": "SM-001", "container": "rack-1" }, "opts": { "address": "127.0.0.1", "port": null }}
+    {"info": { "serialNum": "SM-001" }, "metadata": { "container": "rack-1", "pdu": "3-1", "socket": "1" }, "opts": { "address": "127.0.0.1", "port": null }}
   ],
   "powermeters": [
-    {"info": { "serialNum": "SATEC-001", "pos": "site" }, "opts": { "address": "127.0.0.1", "port": null, "unitId": 1 }}
+    {"info": { "serialNum": "SATEC-001" }, "opts": { "address": "127.0.0.1", "port": null, "unitId": 1 }}
   ]
 }
 ```
 
-Leave `opts.port` as `null` — each device is assigned its own mock port
+A miner's `metadata` places it in the container detail grid. Every miner Worker declares the same
+`{ container, pdu, socket }` schema ([`backend/miner-metadata.js`](./backend/miner-metadata.js)), the Kernel keeps
+each miner's values by device id, and the overview reads them back with `mdkClient.queryDevices()` and joins them to the
+container's PDUs ([`lib/layout.js`](./backend/gateway-plugins/site/lib/layout.js)). The schema is this site's choice, not
+MDK's: another site declares the fields it places devices by. A miner with a `socket` but no `pdu` (a plain rack slot)
+or no `metadata` at all shows in an unlabelled group after the PDUs; one with no `metadata` sits in its Worker's
+`rack-<worker>` container, at its index in the Worker's list.
+
+Leave `opts.port` as `null`: each device is assigned its own mock port
 automatically (miners from `mocks.portBase`, `14031` by default; antminers
 from `antminer.mocks.portBase`, `16080` by default; SealMiner miners from
 `sealminer.mocks.portBase`, `17028` by default; powermeters from
 `satec.mocks.portBase`, `15020` by default, in `config/site.deploy.json`).
 
 To register **real devices**, set each entry's `opts.address`/`opts.port` to
-the device's LAN address — Whatsminer API port (usually `4028`) for miners,
+the device's LAN address: Whatsminer API port (usually `4028`) for miners,
 HTTP CGI port (usually `80`) plus web `username`/`password` for antminers,
 `bdminer` API port (usually `4028`, no credentials) for SealMiner miners,
-Modbus TCP address/port/`unitId` for SATEC PM180 meters. Keep `info.pos`
-`"site"` on powermeters you want aggregated into the site power figures.
+Modbus TCP address/port/`unitId` for SATEC PM180 meters. Every configured
+SATEC meter counts toward the site power figures; its `info.pos` is not read.
 
 ### Antminer config
 
 `config/site.deploy.json` under `antminer`:
 
-- `antminer.worker.id` — the worker's stable ID (`antminer-s21-telemetry-flow`).
-- `antminer.worker.type` — device type tag applied to every `antminers` entry
+- `antminer.worker.id`: the worker's stable ID (`antminer-s21-telemetry-flow`).
+- `antminer.worker.type`: device type tag applied to every `antminers` entry
   (`miner-am-s21` by default); resolves the rated J/TH the plugin reports in `snap`.
-- `antminer.mocks.portBase` / `defaultPassword` — CGI mock ports and the digest
+- `antminer.mocks.portBase` / `defaultPassword`: CGI mock ports and the digest
   password used when an entry omits `opts.password`. Going live, remove the
   `mocks-antminer` role from `pm2.roles`.
 
@@ -330,13 +349,13 @@ existed keeps working; add the `sealminer` block and the
 
 ### Pool config (Ocean)
 
-The Ocean pool is not a LAN device — its config lives in
+The Ocean pool is not a LAN device: its config lives in
 `config/site.deploy.json` under `ocean`:
 
-- `ocean.pool.apiUrl` — the pool REST API. Defaults to the local mock
+- `ocean.pool.apiUrl`: the pool REST API. Defaults to the local mock
   (`http://127.0.0.1:8010`). To go live, point it at the real Ocean API and
   remove the `mocks-ocean` role from `pm2.roles`.
-- `ocean.pool.accounts` — the pool account usernames to track. Replace
+- `ocean.pool.accounts`: the pool account usernames to track. Replace
   `sample-ocean-account` with your accounts to go live. The mock answers for any username.
 - `ocean.pool.apiRetry`: attempts per hashrate request (default `3`).
 - `ocean.pool.datumApiUrl`: optional DATUM gateway API (e.g. `http://127.0.0.1:7152`). The authenticated DATUM
@@ -380,8 +399,8 @@ These packages declare the MDK monorepo as an `@tetherto/mdk` peer dependency, w
 
 `config/site.deploy.json` under `satec`:
 
-- `satec.worker.collectSnapsItvMs` — interval the meter's 15-minute power average is sized for (demo-fast, 5s).
-- `satec.mocks.portBase` — Modbus mock ports. By default the reported power
+- `satec.worker.collectSnapsItvMs`: interval the meter's 15-minute power average is sized for (demo-fast, 5s).
+- `satec.mocks.portBase`: Modbus mock ports. By default the reported power
   scales with the number of miners (Whatsminer plus Antminer) seeded in `config/devices.json` (split
   evenly across however many `powermeters` entries you configure); set
   `satec.mocks.powerW` to override with a fixed figure instead. Going live,
@@ -403,6 +422,7 @@ Every process keeps its runtime state under one directory, `root` in `config/sit
 ├── apps/<name>/       # app runtime identity and data
 ├── gateway/           # Gateway config, identity, and store
 ├── gateway.key        # Gateway key the app runtimes admit
+├── mcp.key            # MCP server key the app runtimes admit
 └── mcp/               # MCP caller identity
 ```
 
@@ -453,15 +473,39 @@ is up. Until a fetch succeeds it has no policy, and with none it refuses every r
 **Fix**: wait a few seconds and reload. If it persists, check `pm2 logs gateway` for `policy refresh failed`, and that the
 user's role allows the route under `rbac` in [`config/site.deploy.json`](./config/site.deploy.json.example).
 
-### Kernel never prints `MDK_READY`
+### Workers never register with the Kernel
 
-**Symptom**: `pm2 list` shows `kernel` as `online`, but `pm2 logs kernel` never prints `MDK_READY kernel key=…`, or the process
-exits before it does.
+**Symptom**: `pm2 list` shows every app `online` and each prints `MDK_READY`, but sign-in answers `503 ERR_MDK_CLIENT_UNAVAILABLE`,
+and `pm2 logs kernel` repeats `worker "<name>" published an RPC key (…) but has not registered after 60s`.
 
-**Cause**: [Outbound UDP to the HyperDHT bootstrap nodes](../../docs/reference/environment.md#requirements) is blocked, so the
-Kernel's HyperDHT node cannot join the network.
+**Cause**: `config/site.deploy.json` has no `dht` section, so every role joins the public HyperDHT, and
+[outbound UDP to its bootstrap nodes](../../docs/reference/setup/environment.md#requirements) is blocked. The roles start, but
+cannot reach each other.
 
-**Fix**: Work through the [network checks](../../docs/guides/miners/troubleshooting.md#example-does-not-print-a-kernel-key).
+**Fix**: Restore the `dht` section from [`config/site.deploy.json.example`](./config/site.deploy.json.example) to use the
+[private HyperDHT bootstrap](#private-hyperdht-bootstrap), then run `npm run stop:pm2` and `npm start`. To stay on the public
+HyperDHT instead, allow outbound UDP, then work through the
+[network checks](../../docs/guides/miners/troubleshooting.md#network-checks).
+
+### `npm start` exits with `ERR_DHT_PORT_IN_USE`
+
+**Symptom**: `npm start` stops before starting PM2 with `ERR_DHT_PORT_IN_USE: UDP 127.0.0.1:31737 ... is already in use`, or
+`pm2 logs dht-bootstrap` repeats that error while `dht-bootstrap` restarts. With the role down, every other role still shows
+`online`, and sign-in answers `503`.
+
+**Cause**: another process holds the UDP port of the [private HyperDHT bootstrap](#private-hyperdht-bootstrap) (`dht.port`,
+`31737` by default), often a second MDK site or a `mdk run` stack on the same machine. On port `49737`, HyperDHT's own
+default, it is often QVAC or another HyperDHT app. Without the bootstrap, the roles cannot reach each other.
+
+**Fix**: find the process that holds the port the error names (`31737` by default):
+
+```bash
+lsof -nP -iUDP:31737
+```
+
+Stop it (for another copy of this example, run `npm run stop:pm2` in its directory), or set `dht.port` in
+[`config/site.deploy.json`](./config/site.deploy.json.example) to a free UDP port: `31737`, the default, if the file says
+`49737`, or another free port if `31737` is the one in use. Then run `npm run stop:pm2` and `npm start`.
 
 ### Port conflicts
 
@@ -478,11 +522,12 @@ lsof -nP -iTCP:5067   # Foundry mock
 lsof -nP -iTCP:15020  # SATEC mock
 lsof -nP -iTCP:16080  # first Antminer mock
 lsof -nP -iTCP:17028  # first SealMiner mock
-lsof -nP -iUDP:49737  # private DHT bootstrap (dht.port), when dht is set
+lsof -nP -iUDP:31737  # private DHT bootstrap (dht.port), when dht is set
 ```
 
-Whatsminer mock ports start at `14031`, Antminer mock ports at `16080`, SealMiner mock ports at `17028`. If another example or a previous run left processes
-running, stop them first or edit [`config/site.deploy.json`](./config/site.deploy.json.example) to use different ports.
+Whatsminer mock ports start at `14031`, Antminer mock ports at `16080`, and SealMiner mock ports at `17028`. If another
+example or a previous run left processes running, stop them first or edit
+[`config/site.deploy.json`](./config/site.deploy.json.example) to use different ports.
 
 **Fix**: Stop stale PM2 processes:
 

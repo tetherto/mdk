@@ -2,7 +2,14 @@
 title: Submit and approve write actions
 description: Expose approval-gated write actions as Gateway routes, then submit, review, approve, reject, or cancel them from a React app.
 docs@tether_slug: guides/gateway/write-actions
+lastReviewedAt: "0.15.0"
 ---
+
+## TL;DR
+
+> Run from your project folder (holding `mdk.yaml`). Runtime: `mdk run`. The Kernel key is written to `.mdk/kernel.key`.
+
+- A write runs only when both the app's grant and the operator's own `spec.rbac` rules allow it
 
 ## Overview
 
@@ -11,12 +18,17 @@ them from a React app. MDK ships no React hooks for actions: the app calls its o
 
 ## Prerequisites
 
-- The [Gateway is running][run-gateway] with an [actions app mounted](#create-an-actions-app)
-- The operator's `spec.rbac` rules grant who may stage and approve writes: the Gateway checks every actions route against them, and
-  [what a route's `auth` still does][gateway-security-model] is in the Gateway's security model
-- A Worker that accepts the action: only a Worker with the `actions` service, and the action on its allowlist, answers the
-  Kernel's `write.calls.request` with calls ([store services][worker-store-services]). A Worker without that service shows
-  in the push's `errors`; one whose allowlist or devices don't match the push is left out without an error
+- A stack that [runs with `mdk run`][run-app], with an [actions app mounted](#create-an-actions-app)
+- Operator rules in `spec.rbac` for who may stage and approve writes. The Gateway checks each route's verb on
+  `ops-actions/*` (`get` to read the queue, `create` to submit, `update` to vote, `delete` to cancel), and the Kernel then checks
+  the operator's own `actions: read`, `actions: write`, and `actions: vote` rules, and `devices: write` on the devices a push
+  targets. [What a route's `auth` still does][gateway-security-model] is in the Gateway's security model
+- A Worker that accepts the action: only a Worker with the `actions` service, and the action on its
+  [allowlist][worker-action-allowlist], answers the Kernel's `write.calls.request` with calls. The Workers `mdk run` starts from
+  packages run on `WorkerRuntimeV2` with no services, so a push to them stages nothing and ends in
+  `ERR_KERNEL_ACTION_CALLS_EMPTY`. Host a Worker on `WorkerRuntime` with an [`ActionsService`][worker-action-allowlist] for
+  the action to stage. A Worker without that service shows in the push's `errors`; one whose allowlist or devices don't match the
+  push is left out without an error
 - If present, your React app is wrapped in [`<MdkProvider apiBaseUrl={...}>`][react-adapter-surface]
 
 Create the [actions app](#create-an-actions-app) first, then [call its routes](#call-the-routes-from-a-react-app) from the UI.
@@ -33,20 +45,24 @@ their token, checks both the app's grant and the user's own `spec.rbac` rules, a
 
 ### Required routes
 
-| Method | Example Path | `req.mdk` method | Purpose |
-|--------|--------------|------------------|---------|
-| `GET` | `/auth/actions` | `queryActions()` | Query actions by lifecycle state (voting/ready/executing/done) |
-| `POST` | `/auth/actions/voting` | `pushAction()` | Submit a single action for approval |
-| `POST` | `/auth/actions/voting/batch` | `pushActionsBatch()` | Submit multiple actions for approval |
-| `PUT` | `/auth/actions/voting/:id/vote` | `voteAction()` | Cast approval/rejection vote on an action |
-| `DELETE` | `/auth/actions/voting/cancel` | `cancelActionsBatch()` | Cancel pending actions by IDs |
+| Method   | Example Path                    | Route id                 | `safety`    | `req.mdk` method       | Purpose                                                         |
+| -------- | ------------------------------- | ------------------------ | ----------- | ---------------------- | --------------------------------------------------------------- |
+| `GET`    | `/auth/actions`                 | `ops-actions.query`      | `read-only` | `queryActions()`       | Query actions by lifecycle state (voting, ready, executing, done) |
+| `POST`   | `/auth/actions/voting`          | `ops-actions.push`       | `write`     | `pushAction()`         | Submit a single action for approval                             |
+| `POST`   | `/auth/actions/voting/batch`    | `ops-actions.push-batch` | `write`     | `pushActionsBatch()`   | Submit multiple actions for approval                            |
+| `PUT`    | `/auth/actions/voting/:id/vote` | `ops-actions.vote`       | `write`     | `voteAction()`         | Cast an approval or rejection vote on an action                 |
+| `DELETE` | `/auth/actions/voting/cancel`   | `ops-actions.cancel`     | `write`     | `cancelActionsBatch()` | Cancel pending actions by IDs                                   |
+
+Each route gets its own entry in `plugin/mdk-plugin.json`, in the shape the [manifest example](#manifest-example-mdk-pluginjson)
+shows for `ops-actions.push`, and its own controller.
 
 ### App structure
 
-Start from `mdk create app actions` and replace its summary route with one controller per route:
+Start from `mdk create app ops-actions`. Don't name the app `actions`: that is a Kernel resource name, so the CLI won't grant it
+anything. Replace the scaffold's summary route, its controller and `test/summary.js`, with one controller per route:
 
 ```text
-apps/actions/
+apps/ops-actions/
 ├── mdk-app.yaml
 └── plugin/
     ├── mdk-plugin.json
@@ -56,6 +72,26 @@ apps/actions/
         ├── push-batch.js
         ├── vote.js
         └── cancel.js
+```
+
+### Grant the app
+
+The app's own service account needs Kernel access for actions, or every route answers `403 ERR_KERNEL_ACTION_FORBIDDEN`. Request
+it in `mdk-app.yaml`:
+
+```yaml
+permissions:
+  - resources: [actions]
+    verbs: [read, write, vote]
+  - resources: [devices]
+    verbs: [read, write]
+```
+
+Then replace the app's role in `spec.rbac` with the new request, and apply it if the Kernel is running:
+
+```bash
+mdk add app ops-actions --no-install --accept-permissions
+mdk rbac apply
 ```
 
 ### Example controller (push.js)
@@ -97,12 +133,13 @@ Worker took part. Returned as is, a refused push reaches the caller as `200`. Th
 
 ```json
 {
-  "name": "actions",
+  "routeTableVersion": "1",
+  "name": "ops-actions",
   "version": "1.0.0",
   "description": "Approval-gated write action APIs",
   "routes": [
     {
-      "id": "actions.push",
+      "id": "ops-actions.push",
       "handler": "./controllers/push.js",
       "auth": true,
       "http": {
@@ -139,14 +176,14 @@ Worker took part. Returned as is, a refused push reaches the caller as `200`. Th
 
 ### Mount the app
 
-Declare it in `mdk.yaml` and start the stack with `mdk run`. The React hooks call `/auth/actions*` at the Gateway root, so mount
-the app at `/` rather than the default `/apps/<name>`:
+Declare it in `mdk.yaml` and start the stack with `mdk run`. Your React code calls `/auth/actions*` at the Gateway root, so
+mount the app at `/` rather than the default `/apps/<name>`:
 
 ```yaml
 spec:
   apps:
-    - name: actions
-      package: actions
+    - name: ops-actions
+      package: ops-actions
       mount: /
 ```
 
@@ -208,34 +245,34 @@ function PendingActions() {
 Submit (`POST /auth/actions/voting`) and cancel (`DELETE /auth/actions/voting/cancel`) follow the same `useMutation` shape.
 Approved actions become command requests once the vote thresholds are met; the item then leaves the voting queue.
 
-For complete mdk-client method signatures and protocol details, see the [mdk-client README][client-readme] and [Kernel actions integration tests][actions-test].
+For complete mdk-client method signatures and protocol details, see the [mdk-client README][client-readme] and [actions integration tests][actions-test].
 
 ## Next steps
 
 - Understand the [approval-gated write architecture][approval-gated-writes] — including how approved actions become normal command requests
 - Protect your routes with [controller-level auth and permission checks][app-auth]
 - Build routes with the [app route table format][apps], including caching and manifest fields
-- Run integration coverage: [`backend/core/kernel/tests/integration/actions.test.js`][actions-test]
+- Run integration coverage: [`backend/tests/integration/tests/actions.test.js`][actions-test]
 
 ## Links
 
 [approval-gated-writes]: ../../concepts/control-plane.md#approval-gated-writes
-<!-- docs@tether.io: approval-gated-writes → https://github.com/tetherto/mdk/blob/main/docs/concepts/control-plane.md#approval-gated-writes -->
+<!-- docs@tether.io: approval-gated-writes → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/control-plane.md#approval-gated-writes -->
 
 [app-auth]: apps.md#auth-and-permissions
 <!-- docs@tether.io: app-auth → guides/gateway/apps#auth-and-permissions -->
 
 [gateway-security-model]: ../../../backend/core/gateway/README.md#security-model
-<!-- docs@tether.io: gateway-security-model → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/README.md#security-model -->
+<!-- docs@tether.io: gateway-security-model → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md#security-model -->
 
 [route-table-fields]: ../../../backend/core/app-runtime/docs/route-table-fields.md#fields
-<!-- docs@tether.io: route-table-fields → https://github.com/tetherto/mdk/blob/main/backend/core/app-runtime/docs/route-table-fields.md#fields -->
+<!-- docs@tether.io: route-table-fields → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/app-runtime/docs/route-table-fields.md#fields -->
 
-[worker-store-services]: ../../../backend/core/mdk-worker/README.md#store-services
-<!-- docs@tether.io: worker-store-services → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/README.md#store-services -->
+[worker-action-allowlist]: ../../../backend/core/mdk-worker/README.md#write-action-allowlist
+<!-- docs@tether.io: worker-action-allowlist → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#write-action-allowlist -->
 
 [app-route-errors]: ../../../backend/core/gateway/docs/http-api.md#errors-on-every-app-route
-<!-- docs@tether.io: app-route-errors → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/docs/http-api.md#errors-on-every-app-route -->
+<!-- docs@tether.io: app-route-errors → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/docs/http-api.md#errors-on-every-app-route -->
 
 [apps]: apps.md
 <!-- docs@tether.io: apps → guides/gateway/apps -->
@@ -243,18 +280,18 @@ For complete mdk-client method signatures and protocol details, see the [mdk-cli
 [apps-from-code]: apps.md#start-apps-from-code
 <!-- docs@tether.io: apps-from-code → guides/gateway/apps#start-apps-from-code -->
 
-[run-gateway]: run.md
-<!-- docs@tether.io: run-gateway → guides/gateway/run -->
+[run-app]: apps.md#run-it
+<!-- docs@tether.io: run-app → guides/gateway/apps#run-it -->
 
 [client-readme]: ../../../backend/core/client/README.md
-<!-- docs@tether.io: client-readme → https://github.com/tetherto/mdk/blob/main/backend/core/client/README.md -->
+<!-- docs@tether.io: client-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md -->
 
-[actions-test]: ../../../backend/core/kernel/tests/integration/actions.test.js
-<!-- docs@tether.io: actions-test → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/tests/integration/actions.test.js -->
+[actions-test]: ../../../backend/tests/integration/tests/actions.test.js
+<!-- docs@tether.io: actions-test → https://github.com/tetherto/mdk/blob/v0.15.0/backend/tests/integration/tests/actions.test.js -->
 
 [react-adapter]: ../../../ui/packages/react-adapter/README.md
-<!-- docs@tether.io: react-adapter → https://github.com/tetherto/mdk/blob/main/ui/packages/react-adapter/README.md -->
+<!-- docs@tether.io: react-adapter → https://github.com/tetherto/mdk/blob/v0.15.0/ui/packages/react-adapter/README.md -->
 
 [react-adapter-surface]: ../../../ui/packages/react-adapter/README.md#surface
-<!-- docs@tether.io: react-adapter-surface → https://github.com/tetherto/mdk/blob/main/ui/packages/react-adapter/README.md#surface -->
+<!-- docs@tether.io: react-adapter-surface → https://github.com/tetherto/mdk/blob/v0.15.0/ui/packages/react-adapter/README.md#surface -->
 

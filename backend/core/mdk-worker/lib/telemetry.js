@@ -7,6 +7,7 @@ const StoreFacility = require('@tetherto/hp-svc-facs-store')
 const debug = require('debug')('mdk:worker:telemetry')
 const { applyStats, tallyStats, mergeStats, getVal } = require('@tetherto/mdk-stats')
 const { isSafeKey } = require('@tetherto/mdk-stats/utils')
+const { metadataFieldType } = require('@tetherto/mdk-protocol/device-metadata')
 const { publicError } = require('./public-error')
 
 // The Worker Runtime's telemetry collector, in the order a point travels:
@@ -122,9 +123,12 @@ async function openTelemetryStore (opts) {
       return node ? node.value : null
     },
 
-    async range (deviceId, from, to) {
+    // `limit` (optional) stops the read after that many points, so a caller
+    // bounding a reply does not have to load the whole span first.
+    async range (deviceId, from, to, limit) {
       const points = []
-      for await (const { value } of bee.createReadStream(_span(deviceId, from, to))) points.push(value)
+      const span = _span(deviceId, from, to)
+      for await (const { value } of bee.createReadStream(Number.isInteger(limit) && limit > 0 ? { ...span, limit } : span)) points.push(value)
       return points
     },
 
@@ -223,6 +227,16 @@ const UNITS = { ms: 1, s: 1000, m: 60000, h: 3600000, d: 86400000 }
 const MIN_GRANULARITY_MS = 1
 const MAX_SAMPLE_STEPS = 100000
 
+// A ranged snapshot reads every stored point of every device it covers before
+// replying, and a Worker-scoped one covers the whole fleet: unbounded, one
+// read with `from: 0` holds the raw window and all rollups of every device in
+// memory at once. A device may contribute at most MAX_RANGE_POINTS_PER_DEVICE
+// stored points to a query, and the reply at most MAX_RANGE_POINTS_TOTAL
+// points across devices; beyond either the query is refused with
+// ERR_RANGE_TOO_LARGE, never silently cut short.
+const MAX_RANGE_POINTS_PER_DEVICE = 100000
+const MAX_RANGE_POINTS_TOTAL = 250000
+
 /**
  * Reads of the stored series for a set of devices, served without a device
  * call. Without `from`: the latest point per device as
@@ -243,8 +257,22 @@ async function snapshot (store, deviceIds, query) {
 
   const devices = {}
   let snapshotTs = null
+  let returned = 0
   for (const deviceId of deviceIds) {
-    const points = range ? _sample(await store.range(deviceId, range.from, range.to), range) : [await store.latest(deviceId)].filter(Boolean)
+    let points
+    if (range) {
+      const stored = await store.range(deviceId, range.from, range.to, MAX_RANGE_POINTS_PER_DEVICE + 1)
+      if (stored.length > MAX_RANGE_POINTS_PER_DEVICE) {
+        return { error: `ERR_RANGE_TOO_LARGE: device ${deviceId} has more than ${MAX_RANGE_POINTS_PER_DEVICE} stored points in range; narrow from/to` }
+      }
+      points = _sample(stored, range)
+      returned += points.length
+      if (returned > MAX_RANGE_POINTS_TOTAL) {
+        return { error: `ERR_RANGE_TOO_LARGE: more than ${MAX_RANGE_POINTS_TOTAL} points across ${deviceIds.length} devices; narrow from/to, add a granularity, or ask for fewer devices` }
+      }
+    } else {
+      points = [await store.latest(deviceId)].filter(Boolean)
+    }
     const last = points.length ? points[points.length - 1] : null
     devices[deviceId] = last ? { ts: last.ts, ..._rolled(last), metrics: range ? _series(points, wanted) : _latest(last.data, wanted) } : { ts: null, metrics: {} }
     if (last && (snapshotTs === null || last.ts > snapshotTs)) snapshotTs = last.ts
@@ -325,8 +353,9 @@ function _mark (value) {
 
 // ---- aggregate ----
 
-// Which ops a metric's declared type can support; `info.*` and `deviceId`
-// sources are untyped and get the string set. Nested ops inside
+// Which ops a source's declared type can support (a metric's, or a metadata
+// field's from the Worker's schema); `info.*` and `deviceId` sources are
+// untyped and get the string set. Nested ops inside
 // array_obj_calc / nested_obj_concat run over untyped members and only `sum`
 // accumulates correctly there (lib-stats seeds the first member's raw value).
 const OPS_BY_TYPE = {
@@ -351,17 +380,19 @@ const CACHE_MAX = 256
 
 /**
  * Check an aggregate spec ({ name: { op, src?, group?, filter?, srcs?,
- * objOps?, nestedOps? } }) against the contract's telemetry entries and
- * return `{ state }`, the lib-stats state to run it with, or `{ error }`.
- * Sources are `metrics.<name>`, `info.<key>` (the device's info block, the
- * labels its host attached) or `deviceId`; `filter` is `{ src, eq }` with a
- * primitive `eq`. The device's config block is never a source: it is the
+ * objOps?, nestedOps? } }) against the contract's telemetry entries and the
+ * Worker's metadata schema, and return `{ state }`, the lib-stats state to
+ * run it with, or `{ error }`. Sources are `metrics.<name>`,
+ * `metadata.<field>` or `metadata.<section>.<field>` (a field the schema
+ * declares, typed as declared), `deviceId`, or the deprecated `info.<key>`
+ * (the untyped label block a host may still attach); `filter` is
+ * `{ src, eq }` with a primitive `eq`. The device's config block is never a source: it is the
  * host's connection detail, credentials included. An op the
  * source's type cannot support is refused here (ERR_AGGREGATE_OP_TYPE),
  * never answered with a silently wrong number; a device whose value is
  * missing or not of the declared type is left out of that op.
  */
-function validateOps (ops, telemetry) {
+function validateOps (ops, telemetry, metadataSchema) {
   if (!ops || typeof ops !== 'object' || Array.isArray(ops) || !Object.keys(ops).length) {
     return { error: 'ERR_AGGREGATE_SPEC_INVALID: ops must be a non-empty object' }
   }
@@ -374,7 +405,7 @@ function validateOps (ops, telemetry) {
     const compiled = { op: spec.op }
     let accepts = () => true
     if (!SRC_FREE_OPS.has(spec.op)) {
-      const type = _srcType(types, spec.src)
+      const type = _srcType(types, metadataSchema, spec.src)
       if (type === null) return { error: `ERR_AGGREGATE_SRC_UNKNOWN: ${name}: ${spec.src}` }
       if (!(OPS_BY_TYPE[type] || OPS_BY_TYPE.string).includes(spec.op)) return { error: `ERR_AGGREGATE_OP_TYPE: ${name}: ${spec.op} on ${type} ${spec.src}` }
       compiled.src = spec.src
@@ -382,7 +413,7 @@ function validateOps (ops, telemetry) {
       accepts = (entry) => isType(getVal(entry, spec.src))
     }
     if (spec.op.startsWith('group')) {
-      if (_srcType(types, spec.group) === null) return { error: `ERR_AGGREGATE_GROUP_INVALID: ${name}: ${spec.group}` }
+      if (_srcType(types, metadataSchema, spec.group) === null) return { error: `ERR_AGGREGATE_GROUP_INVALID: ${name}: ${spec.group}` }
       // lib-stats drops falsy group keys, so false and 0 are grouped by name.
       compiled.group = (entry) => {
         const key = getVal(entry, spec.group)
@@ -394,7 +425,7 @@ function validateOps (ops, telemetry) {
       compiled.srcs = []
       for (const item of spec.srcs) {
         if (!item || typeof item.name !== 'string' || !isSafeKey(item.name)) return { error: `ERR_AGGREGATE_SPEC_INVALID: ${name}: srcs` }
-        if (_srcType(types, item.src) === null) return { error: `ERR_AGGREGATE_SRC_UNKNOWN: ${name}: ${item.src}` }
+        if (_srcType(types, metadataSchema, item.src) === null) return { error: `ERR_AGGREGATE_SRC_UNKNOWN: ${name}: ${item.src}` }
         compiled.srcs.push({ name: item.name, src: item.src })
       }
     }
@@ -407,7 +438,7 @@ function validateOps (ops, telemetry) {
     }
     if (spec.filter !== undefined) {
       const filter = spec.filter
-      if (!filter || typeof filter !== 'object' || _srcType(types, filter.src) === null || !_isPrimitive(filter.eq)) {
+      if (!filter || typeof filter !== 'object' || _srcType(types, metadataSchema, filter.src) === null || !_isPrimitive(filter.eq)) {
         return { error: `ERR_AGGREGATE_FILTER_INVALID: ${name}` }
       }
       const userFilter = accepts
@@ -420,13 +451,14 @@ function validateOps (ops, telemetry) {
 }
 
 // The declared type of a source keypath, 'untyped' for info fields and
-// deviceId, null when it names nothing the contract declares.
-function _srcType (types, src) {
+// deviceId, null when it names nothing the contract or schema declares.
+function _srcType (types, metadataSchema, src) {
   if (typeof src !== 'string') return null
   if (src === 'deviceId') return 'untyped'
   const [root, ...rest] = src.split('.')
   if (!rest.length || !rest.every((segment) => SEGMENT.test(segment) && isSafeKey(segment))) return null
   if (root === 'info') return 'untyped'
+  if (root === 'metadata') return metadataFieldType(metadataSchema, rest)
   if (root === 'metrics' && rest.length === 1) return types.get(rest[0]) || null
   return null
 }
@@ -446,17 +478,18 @@ function _isPrimitive (value) {
   return value === null || ['string', 'number', 'boolean'].includes(typeof value)
 }
 
-// The op input for one device from its stored point: errored metrics are
-// dropped so an op's source filter leaves the device out of that op.
-function toEntry (deviceId, data, info) {
+// The op input for one device from its stored point and its spec's labels
+// ({ info?, metadata? }): errored metrics are dropped so an op's source
+// filter leaves the device out of that op.
+function toEntry (deviceId, data, labels) {
   const metrics = {}
   for (const [name, value] of Object.entries(data)) {
     if (!_isError(value)) metrics[name] = value
   }
-  return { deviceId, metrics, info: info || {} }
+  return { deviceId, metrics, info: (labels && labels.info) || {}, metadata: (labels && labels.metadata) || {} }
 }
 
-// Runs a validated state over the entries ({ deviceId, metrics, info }).
+// Runs a validated state over the entries ({ deviceId, metrics, info, metadata }).
 // `partial` is the pre-tally pack, what the Kernel merges across workers;
 // `ops` is tallied from a merged copy so `partial` stays untouched.
 function aggregate (state, entries) {
@@ -603,6 +636,22 @@ const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.ndjson$/
  * later rollup, counts once) in ts order, and skips a torn last line left
  * by a crash mid-append.
  */
+// Removes group/other access from a directory or open file this user owns;
+// one owned by another user is left alone (chmod would fail anyway).
+const _ownedByMe = (st) => typeof process.getuid !== 'function' || st.uid === process.getuid()
+
+async function _tightenDir (dir) {
+  if (process.platform === 'win32') return
+  const st = await fsp.stat(dir)
+  if ((st.mode & 0o077) !== 0 && _ownedByMe(st)) await fsp.chmod(dir, 0o700)
+}
+
+async function _tightenHandle (handle) {
+  if (process.platform === 'win32') return
+  const st = await handle.stat()
+  if ((st.mode & 0o077) !== 0 && _ownedByMe(st)) await handle.chmod(0o600)
+}
+
 function createArchive (dir) {
   // encodeURIComponent keeps '.', so '.' and '..' would resolve outside dir
   // (and a leading dot hides the folder): leading dots are encoded too.
@@ -638,10 +687,18 @@ function createArchive (dir) {
         byDay.get(day).push(JSON.stringify({ ts: point.ts, data: point.data }))
       }
       if (!byDay.size) return
-      await fsp.mkdir(deviceDir(deviceId), { recursive: true })
+      // Archived telemetry is fleet data: owner-only, whatever the umask.
+      // `mode` only applies to what mkdir/open create, so an archive written
+      // before this, or with a looser umask, is tightened too: the archive
+      // root and device folder, and each day file through its open handle
+      // (fchmod, so a path swapped in meanwhile is not the one changed).
+      await fsp.mkdir(deviceDir(deviceId), { recursive: true, mode: 0o700 })
+      await _tightenDir(dir)
+      await _tightenDir(deviceDir(deviceId))
       for (const [day, lines] of byDay) {
-        const handle = await fsp.open(path.join(deviceDir(deviceId), `${day}.ndjson`), 'a')
+        const handle = await fsp.open(path.join(deviceDir(deviceId), `${day}.ndjson`), 'a', 0o600)
         try {
+          await _tightenHandle(handle)
           await handle.write(lines.join('\n') + '\n')
           await handle.sync()
         } finally {
@@ -680,4 +737,4 @@ function _day (ts) {
   return new Date(ts).toISOString().slice(0, 10)
 }
 
-module.exports = { sweep, openTelemetryStore, createPoller, snapshot, validateOps, aggregate, toEntry, createAggregateCache, OPS_BY_TYPE, rollup, createArchive }
+module.exports = { sweep, openTelemetryStore, createPoller, snapshot, validateOps, aggregate, toEntry, createAggregateCache, OPS_BY_TYPE, rollup, createArchive, MAX_RANGE_POINTS_PER_DEVICE, MAX_RANGE_POINTS_TOTAL }

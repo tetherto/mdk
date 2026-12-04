@@ -2,6 +2,7 @@
 title: Build a minimal single-page dashboard
 description: "[⏱️ ~15 min] From an empty directory to a running Kernel, Worker, app, Gateway, and MDK UI dashboard"
 docs@tether_slug: tutorials/build-a-dashboard
+lastReviewedAt: "0.15.0"
 ---
 
 > [!NOTE]
@@ -9,20 +10,23 @@ docs@tether_slug: tutorials/build-a-dashboard
 > first. The one Worker used here is the in-repo Avalon miner Worker (`backend/workers/miners/avalon`), run against its
 > bundled mock device, so no hardware is needed.
 
-This guide builds the smallest version of [the Starter site example][mvp-site] (`examples/mvp-site`): **one Worker, one Gateway route, one React page**. It
-teaches the same end-to-end shape, including its UI layer, `@tetherto/mdk-react-devkit`
-components driven by `@tetherto/mdk-react-adapter` hooks. However, it does so without that example's family-specific adapters,
-persistence, history, commands, multi-page router, or chart aggregation.
-
 > [!NOTE]
 > This tutorial hand-assembles every piece to teach the wiring. To scaffold a real dashboard app against a stack you
-> already have running, use [`mdk create dashboard` and `mdk run dashboard`](../reference/tooling/cli.md#mdk-create-dashboard-name) instead.
+> already have running, use [`mdk create dashboard` and `mdk run dashboard`](../reference/command-line/cli.md#mdk-create-dashboard-name) instead.
 
 ## Overview
 
-This tutorial builds the smallest version of the full MDK stack: **one Worker, one Gateway route, one React page**.
+This tutorial builds the smallest version of [the Starter site example][mvp-site] (`examples/mvp-site`): **one Worker, one Gateway
+route, one React page**.
 
 What you'll have at the end:
+
+- One mock Avalon Worker registered with a Kernel in the same process
+- A Gateway route, `GET /overview`, that lists every Worker's devices with live telemetry
+- A React page at `http://localhost:3000/` that signs in and polls that route
+- A hot-reload setup for working on the page
+
+The steps below write each of these files, then start the stack and open the page:
 
 ```text
 examples/minimal-dashboard/
@@ -49,11 +53,13 @@ examples/minimal-dashboard/
 No router, no charts, no hand-rolled CSS, just one page built from three
 `@tetherto/mdk-react-devkit` primitives (`LabeledCard`, `DataTable`, `Badge`) and one
 `@tetherto/mdk-react-adapter` hook (`useQuery`), the same building blocks [`examples/mvp-site/ui`][mvp-site-ui] uses, minus the
-parts (router, sidebar, line charts, domain panels) this single-page, single-Worker dashboard doesn't need.
+parts this single-page, single-Worker dashboard doesn't need: family-specific adapters, persistence, history, commands, router,
+sidebar, line charts, and domain panels.
 
 ## Prerequisites
 
-- Node.js `>=24`
+- [Node.js][node] [>=24][node-version]
+- `jq`, to read the access token out of the sign-in response
 - This repo checked out, with the backend and UI dependencies installed once from the repository root:
 
   ```bash
@@ -156,14 +162,15 @@ id: com.example.minimal-dashboard
 version: 0.1.0
 displayName: Minimal dashboard
 permissions:
-  - resources: [workers, devices]
-    verbs: [list, read]
-  - resources: [telemetry]
+  - resources: [workers]
+    verbs: [list]
+  - resources: [devices]
     verbs: [read]
 ```
 
 `permissions` are what the app asks the operator to grant. In a CLI-run stack `mdk add app` and `mdk rbac init` turn them
-into the app's role in `spec.rbac`; Step 4 writes the same role by hand, because this stack has no `mdk.yaml`.
+into the app's role in `spec.rbac`; Step 4 writes the same role by hand, because this stack has no `mdk.yaml`. Telemetry needs no
+rule of its own: a telemetry pull is a `devices: read`.
 
 #### 3.2 Write the route table
 
@@ -373,7 +380,7 @@ well as the operator's.
 
 Instead of hand-rolled HTML, the page is a small React + Vite app built from the same packages
 [`examples/mvp-site/ui`][mvp-site-ui] uses, so `@tetherto/mdk-react-adapter` for the provider and data hook,
-`@tetherto/mdk-ui-foundation` for the sign-in provider, `@tetherto/mdk-react-devkit`
+`@tetherto/mdk-ui-foundation` for the sign-in provider, and `@tetherto/mdk-react-devkit`
 for the components, scaled down to what one route needs: no router (one page), no charts (no history endpoint
 here), no sidebar. Three primitives do the job: `LabeledCard` for the section container, `DataTable` for the sortable
 device grid, and `Badge` to color-code `workerState`. That badge is the Worker's registry state, which says Kernel can route to the
@@ -538,10 +545,11 @@ ReactDOM.createRoot(rootElement).render(
 ```
 
 `passwordAuth({ baseUrl })` signs in at the Gateway's `POST /auth/login` and keeps the refresh token in the Gateway's
-httpOnly cookie, out of reach of page scripts. Pass its `fetcher` to `MdkProvider`, then use `getFetcher(useQueryClient())`
+httpOnly cookie, out of reach of page scripts, and the access token in memory — nothing it holds is written to
+`localStorage`, which is why the `restore()` call above is what carries a session across a reload. Pass its `fetcher` to `MdkProvider`, then use `getFetcher(useQueryClient())`
 in custom queries and mutations to renew the access token and retry when a request comes back `401`.
 `MdkProvider` stores this transport; it does not replace an explicit `queryFn` or start token-refresh polling.
-`useAuthToken()` subscribes to the shared token store, so a failed refresh or a final `401` clears the session and shows
+`useAuthToken()` subscribes to the token store its `AuthProvider` publishes, so a failed refresh or a final `401` clears the session and shows
 the sign-in form. The loading state waits for session restoration before rendering either screen.
 The [react-adapter auth presets][react-adapter-auth] cover the other providers:
 `bearerTokenAuth()` for a token you already hold, `gatewayRedirectAuth({ oauthBaseUrl })` for a backend of your own
@@ -656,6 +664,10 @@ other's plumbing. `OverviewPage` never imports `mdkClient`, and `overview.js` ne
 
 #### 6.2 Start the dashboard
 
+> Run each block from the repository root; it changes into `examples/minimal-dashboard` itself. Runtime: a host script
+> (`start.js`). Its state goes to `.mdk-data` there, with the app's key in `.mdk-data/apps/dashboard.key`, and the Kernel key is
+> written to `~/.mdk/.kernel-key`.
+
 Install each package's own dependencies, build the UI once, then boot the backend:
 
 ```bash
@@ -677,17 +689,27 @@ TOKEN=$(curl -s -X POST http://localhost:3000/auth/login \
 curl -s -H "Authorization: Bearer $TOKEN" http://localhost:3000/overview
 ```
 
-You should see JSON shaped like `{ "ts": ..., "devices": [{ "deviceId": "AV-0001", "workerId": "avalon-1", "workerState": "READY", "hashrate_avg": ..., "power": ..., "temperature": ..., ... }] }`.
+Expected output, with live values in place of `...`:
+
+```text
+{ "ts": ..., "devices": [{ "deviceId": "AV-0001", "workerId": "avalon-1", "workerState": "READY", "hashrate_avg": ..., "power": ..., "temperature": ..., ... }] }
+```
+
 `deviceId` is the id `start.js` gives the mock miner in the `WorkerRuntimeV2` `devices` list, so it is the same on every start.
 
-### Hot-reload UI development
+</Step>
+
+<Step>
+
+### Develop the UI with hot reload
 
 Vite does **not** replace the Gateway. Without hot reload you open `:3000` (Gateway serves the built `ui/dist`). With hot
 reload you still need the Gateway for `/overview`, and Vite only serves the React app and proxies that path.
 
 Keep **both** terminals running:
 
-**Terminal 1, Gateway** (do not stop this):
+**Terminal 1, Gateway** (do not stop this). If Step 6's `npm run start` is still running, that's Terminal 1; go to Terminal 2.
+Otherwise start it:
 
 ```bash
 cd examples/minimal-dashboard
@@ -710,22 +732,35 @@ Open **`http://localhost:3041/`** (the Vite port), not `:3000`. Step 5's proxy f
 
 </Steps>
 
+## What just happened
+
+1. **One process runs the whole stack.** `start.js` boots the Kernel, the Avalon Worker with its mock, the app runtime, and
+   the Gateway, and registers the Worker with the Kernel directly.
+2. **The app owns the data route.** The Gateway serves only the `GET /overview` route the app declares, and `overview.js` asks
+   the Kernel for every Worker's devices and their telemetry. A second Worker, registered in Step 2 the same way with its own
+  mock port, `trustKernel(...)`, and `kernel.registerWorker(...)`, shows up without changing the route.
+3. **Every request is checked.** Sign-in gives the page an access token, and the policy in `start.js` lets the app read the
+   fleet and `operator` call the one route.
+4. **The page is composition only.** `OverviewPage.tsx` polls the route with the adapter's `useQuery` and renders devkit
+   primitives.
+
+## Cleanup
+
+Press Ctrl+C in each terminal. To remove the state and the build, from the repository root:
+
+```bash
+rm -rf examples/minimal-dashboard/.mdk-data examples/minimal-dashboard/ui/dist
+```
+
 ## Next steps
 
-- **More Workers, zero controller changes**: `overview.js` already loops over every registered Worker generically.
-  Register a second Worker the same way (a second `WorkerRuntimeV2` pointed at another Worker package, each with its own mock port,
-  `trustKernel(...)` and `kernel.registerWorker(...)`) and it appears in `/overview` for free.
-- **A write route**: Add a second manifest entry (`POST /devices/{deviceId}/command`) calling
-  `mdkClient.sendCommand(deviceId, 'setPowerMode', { mode })`, following the `command.js` example in
-  [Gateway apps][apps], and a `Button` in `OverviewPage.tsx` that `POST`s to it. Before deploying any
-  physical write command, require narrowly scoped authorization, validate its payload and target state, apply rate
-  limits, and record an audit trail.
-- **More pages, charts, history**: Add `react-router` and a second route/page, or graduate to the domain layer
-  (`@tetherto/mdk-react-devkit/domain`'s `LineChartCard`, `MetricCard`, header stats bar) once the app
-  grows a history endpoint to feed them. Compare [`examples/mvp-site/ui/src/DashboardPage.tsx`][mvp-site-dashboard-page] and
-  [`examples/mvp-site/backend/gateway-plugins/site/controllers/history.js`][mvp-site-history-controller] for that shape.
-- **Separate processes or hosts**: Replace the direct registration in Step 2 with Local discovery for processes on
-  one machine or DHT discovery for separate hosts, as described in the [discovery model][workers-discovery].
+- [Send a command][apps-send-command]: add a `POST /devices/{deviceId}/command` route calling
+  `mdkClient.sendCommand(deviceId, 'setPowerMode', { mode })` and a `Button` that posts to it. Before deploying a physical write,
+  require narrowly scoped authorization, validate its payload and target state, apply rate limits, and record an audit trail
+- [Compare the Starter site's dashboard][mvp-site-dashboard-page]: add `react-router`, more pages, and the devkit's domain
+  charts once the app has a history endpoint like the Starter site's [`history.js`][mvp-site-history-controller]
+- [Choose a discovery mode][workers-discovery]: replace the direct registration in Step 2 with local discovery for processes on
+  one machine, or DHT discovery for separate hosts
 
 ## Troubleshooting
 
@@ -750,25 +785,25 @@ Open **`http://localhost:3041/`** (the Vite port), not `:3000`. Step 5's proxy f
 ## Links
 
 [mvp-site]: ../../examples/mvp-site/README.md
-<!-- docs@tether.io: mvp-site → https://github.com/tetherto/mdk/tree/main/examples/mvp-site -->
+<!-- docs@tether.io: mvp-site → https://github.com/tetherto/mdk/tree/v0.15.0/examples/mvp-site -->
 
 [mvp-site-overview]: ../../examples/mvp-site/backend/gateway-plugins/site/controllers/overview.js
-<!-- docs@tether.io: mvp-site-overview → https://github.com/tetherto/mdk/blob/main/examples/mvp-site/backend/gateway-plugins/site/controllers/overview.js -->
+<!-- docs@tether.io: mvp-site-overview → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/backend/gateway-plugins/site/controllers/overview.js -->
 
 [mvp-site-vite-config]: ../../examples/mvp-site/ui/vite.config.ts
-<!-- docs@tether.io: mvp-site-vite-config → https://github.com/tetherto/mdk/blob/main/examples/mvp-site/ui/vite.config.ts -->
+<!-- docs@tether.io: mvp-site-vite-config → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/ui/vite.config.ts -->
 
 [mvp-site-main-tsx]: ../../examples/mvp-site/ui/src/main.tsx
-<!-- docs@tether.io: mvp-site-main-tsx → https://github.com/tetherto/mdk/blob/main/examples/mvp-site/ui/src/main.tsx -->
+<!-- docs@tether.io: mvp-site-main-tsx → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/ui/src/main.tsx -->
 
 [mvp-site-page]: ../../examples/mvp-site/ui/src/SitePage.tsx
-<!-- docs@tether.io: mvp-site-page → https://github.com/tetherto/mdk/blob/main/examples/mvp-site/ui/src/SitePage.tsx -->
+<!-- docs@tether.io: mvp-site-page → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/ui/src/SitePage.tsx -->
 
 [mvp-site-dashboard-page]: ../../examples/mvp-site/ui/src/DashboardPage.tsx
-<!-- docs@tether.io: mvp-site-dashboard-page → https://github.com/tetherto/mdk/blob/main/examples/mvp-site/ui/src/DashboardPage.tsx -->
+<!-- docs@tether.io: mvp-site-dashboard-page → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/ui/src/DashboardPage.tsx -->
 
 [mvp-site-history-controller]: ../../examples/mvp-site/backend/gateway-plugins/site/controllers/history.js
-<!-- docs@tether.io: mvp-site-history-controller → https://github.com/tetherto/mdk/blob/main/examples/mvp-site/backend/gateway-plugins/site/controllers/history.js -->
+<!-- docs@tether.io: mvp-site-history-controller → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/backend/gateway-plugins/site/controllers/history.js -->
 
 [architecture]: ../concepts/architecture.md
 <!-- docs@tether.io: architecture → concepts/architecture -->
@@ -779,10 +814,10 @@ Open **`http://localhost:3041/`** (the Vite port), not `:3000`. Step 5's proxy f
 
 
 [discovery-model]: ../../backend/workers/docs/architecture.md#discovery-model
-<!-- docs@tether.io: discovery-model → https://github.com/tetherto/mdk/blob/main/backend/workers/docs/architecture.md#discovery-model -->
+<!-- docs@tether.io: discovery-model → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/architecture.md#discovery-model -->
 
 [workers-discovery]: ../../backend/workers/README.md
-<!-- docs@tether.io: workers-discovery → reference/worker -->
+<!-- docs@tether.io: workers-discovery → reference/workers -->
 
 [apps-auth]: ../guides/gateway/apps.md#auth-and-permissions
 <!-- docs@tether.io: apps-auth → guides/gateway/apps#auth-and-permissions -->
@@ -790,26 +825,35 @@ Open **`http://localhost:3041/`** (the Vite port), not `:3000`. Step 5's proxy f
 [apps]: ../guides/gateway/apps.md
 <!-- docs@tether.io: apps → guides/gateway/apps -->
 
-[react-adapter-auth]: ../../ui/packages/react-adapter/README.md#authentication
-<!-- docs@tether.io: react-adapter-auth → https://github.com/tetherto/mdk/blob/main/ui/packages/react-adapter/README.md#authentication -->
+[apps-send-command]: ../guides/gateway/apps.md#send-a-command
+<!-- docs@tether.io: apps-send-command → guides/gateway/apps#send-a-command -->
 
-[network-requirements]: ../reference/environment.md#requirements
-<!-- docs@tether.io: network-requirements → reference/environment#requirements -->
+[react-adapter-auth]: ../../ui/packages/react-adapter/README.md#authentication
+<!-- docs@tether.io: react-adapter-auth → https://github.com/tetherto/mdk/blob/v0.15.0/ui/packages/react-adapter/README.md#authentication -->
+
+[network-requirements]: ../reference/setup/environment.md#requirements
+<!-- docs@tether.io: network-requirements → reference/setup/environment#requirements -->
 
 [mvp-site-ui]: ../../examples/mvp-site/ui/package.json
-<!-- docs@tether.io: mvp-site-ui → https://github.com/tetherto/mdk/blob/main/examples/mvp-site/ui/package.json -->
+<!-- docs@tether.io: mvp-site-ui → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/ui/package.json -->
 
 [ui-readme]: ../../ui/README.md
-<!-- docs@tether.io: ui-readme → https://github.com/tetherto/mdk/blob/main/ui/README.md -->
+<!-- docs@tether.io: ui-readme → https://github.com/tetherto/mdk/blob/v0.15.0/ui/README.md -->
 
 [app-runtime-startup-errors]: ../../backend/core/app-runtime/README.md#errors-at-startup
-<!-- docs@tether.io: app-runtime-startup-errors → https://github.com/tetherto/mdk/blob/main/backend/core/app-runtime/README.md#errors-at-startup -->
+<!-- docs@tether.io: app-runtime-startup-errors → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/app-runtime/README.md#errors-at-startup -->
 
 [app-runtime-load-errors]: ../../backend/core/app-runtime/README.md#route-table-load-errors
-<!-- docs@tether.io: app-runtime-load-errors → https://github.com/tetherto/mdk/blob/main/backend/core/app-runtime/README.md#route-table-load-errors -->
+<!-- docs@tether.io: app-runtime-load-errors → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/app-runtime/README.md#route-table-load-errors -->
 
 [gateway-config]: ../../backend/core/gateway/README.md#configuration
-<!-- docs@tether.io: gateway-config → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/README.md#configuration -->
+<!-- docs@tether.io: gateway-config → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md#configuration -->
 
 [clean-up-mock-port]: ../guides/miners/troubleshooting.md#clean-up-a-mock-port
 <!-- docs@tether.io: clean-up-mock-port → guides/miners/troubleshooting#clean-up-a-mock-port -->
+
+[node]: https://nodejs.org/
+<!-- docs@tether.io: external link — preserve URL -->
+
+[node-version]: ../reference/setup/environment.md#nodejs-support
+<!-- docs@tether.io: node-version → reference/setup/environment#nodejs-support -->

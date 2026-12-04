@@ -88,11 +88,18 @@ prints the recommendation. That JSON is the measured envelope. Treat its
 `status`, Worker count, devices-per-Worker, and resource numbers as
 authoritative.
 
-Rebuild the envelope from committed runs, or from a run of your own:
+The envelope shipped with this skill is compiled from two published runs:
+
+| Run | Fleet | Host | MDK Version |
+| --- | --- | --- | --- |
+| [`2026-08-26-epyc7b12`](../../../../../backend/tests/benchmark/published/2026-08-26-epyc7b12/README.md) | 4,500 devices on 6 Workers: Whatsminer, Antminer and Avalon together | AMD EPYC 7B12, 4 cores, 31 GiB | 0.7.0 |
+| [`2026-10-27-m3max`](../../../../../backend/tests/benchmark/published/2026-10-27-m3max/README.md) | Avalon A1346 sweeps, 10 to 5,000 devices on 1 to 5 Workers | Apple M3 Max, 14 cores, 36 GiB | 0.12.1 |
+
+Rebuild the envelope from a clone of the repo:
 
 ```bash
-# committed: published harness runs, present in a fresh clone
-node scripts/compile-envelope.mjs --from <repo>/backend/tests/benchmark/published/2026-10-27-m3max
+# the published runs (the default)
+node scripts/compile-envelope.mjs
 
 # local: your own `npm run benchmark` output, gitignored
 node scripts/compile-envelope.mjs --from <repo>/backend/tests/benchmark/results
@@ -101,17 +108,17 @@ node scripts/compile-envelope.mjs --from <repo>/backend/tests/benchmark/results
 `results/` is gitignored, so it is empty until you run the harness yourself.
 `published/` carries the committed runs, one directory per measurement date.
 
-The envelope shipped with this skill is still compiled from
-[`eval/profiles/`](./eval/profiles/cap-100devices-2workers.json) (same schema
-as a harness profile). Label any quote from a `source: fixture` envelope as
-fixture data.
-
 ### 3. Present
 
 Use the script's `--md` output, or the same table it renders: status, tier,
 devices, Workers, devices per Worker, Kernels, Gateways, matching profile,
 RSS, CPU, p99, supported-up-to (densest **green** profile on that mix and
-tier). Repeat the script's caveats verbatim.
+tier). Runs with the site write path add Kernel action capacity and the
+fleet-wide action time. Repeat the script's caveats verbatim.
+
+Say which action p99 the profile carries: "submit to done" (`e2e`, what an
+operator waits for) or "accept under flood" (`accept`, older runs, a queueing
+number). Do not compare one with the other.
 
 **Supported** means `status: green` inside the envelope. Amber is "little spare
 capacity", not a supported-up-to bound. `beyond-envelope` and `unmeasured` are
@@ -127,9 +134,23 @@ Once the operator accepts a green (or explicit amber) layout, use
 - Match on device-family set, then reference tier (`edge` / `site-server` /
   `custom`). Custom profiles may fill a tier gap; they do not change the host
   tier you report.
+- Repeat runs of one profile (`-r1`, `-r2`, ...) count as one profile: red if
+  any run was red, otherwise the most common status, with the worst run's
+  numbers.
+- A mixed-fleet run also answers for each subset of its families: its
+  Whatsminer Workers are the measurement for a Whatsminer-only site, up to the
+  Whatsminer devices that run carried.
+- A site needs at least one Worker per device family.
+- Below the smallest measured profile, RSS and CPU sit on a line from an empty
+  MDK site (`emptySite`, measured) to that profile; p99 stays at the profile's.
+- Action capacity and fleet-wide action time are the covering profile's
+  measurement, never scaled or interpolated.
 - Covering profile = smallest profile with `deviceCount >= requested` at the
-  best pass/fail (`green` then `amber`). Worker count is
-  `ceil(requested / devices-per-Worker)` from that profile.
+  best pass/fail (`green` then `amber`). Each device family is planned with
+  `ceil(familyDevices / devices-per-Worker)` Workers (minimum 1 per family), and
+  `workerCount` is their sum, with devices-per-Worker capped at
+  `recommendations.maxDevicesPerWorker` (1,000, the published recommended
+  operating envelope).
 - Resource numbers interpolate between the next-smaller green point and the
   covering profile. Do not extrapolate past the last non-red point and call it
   green.
@@ -142,12 +163,14 @@ Full compile/lookup notes: [`references/envelope.md`](./references/envelope.md).
 ## Held-out bar
 
 The bar is that the Skill's recommendations match the measured envelope on a
-held-out set of site descriptions. Prove it:
+held-out set of site descriptions. Prove it against the shipped envelope:
 
 ```bash
-node scripts/compile-envelope.mjs
 node scripts/eval-held-out.mjs
 ```
+
+From a clone of the repo, run `node scripts/compile-envelope.mjs` first to
+rebuild the envelope from the committed run.
 
 [`eval/held-out.json`](./eval/held-out.json) is the held-out set: prose the
 train profiles never use as ids, expected windows read off the envelope.

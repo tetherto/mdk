@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -74,4 +74,36 @@ test('the committed registry covers every Worker examples/mvp-site pins, at the 
   const pkg = JSON.parse(readFileSync(path.join(REPO_ROOT, 'examples/mvp-site/package.json'), 'utf8'))
   const findings = compareRegistryToPins(registry, { ...pkg.dependencies, ...pkg.devDependencies })
   assert.deepEqual(findings, { missing: [], stale: [] }, describeFindings(findings).join('\n'))
+})
+
+// A guide that pins a registry Worker (`mdk add worker github:<owner>/<repo>#<sha>`, or a
+// github.com/<owner>/<repo>/blob/<sha>/ link) must pin the registry's commit, so a bump of
+// `ref` that misses a guide fails here rather than in a reader's install.
+const GUIDE_PIN_RE = /(?:github:|github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:#|\/blob\/)([0-9a-f]{40})\b/gi
+
+function stalePinsInText (registry, text) {
+  const refs = new Map(registry.map((e) => [ownerRepo(e.repoUrl), String(e.ref).toLowerCase()]))
+  const stale = []
+  for (const [, owner, repo, sha] of text.matchAll(GUIDE_PIN_RE)) {
+    const want = refs.get(`${owner}/${repo}`.toLowerCase())
+    if (want && want !== sha.toLowerCase()) stale.push(`${owner}/${repo}#${sha} (registry: ${want})`)
+  }
+  return stale
+}
+
+test('stalePinsInText: flags a command or blob link at another commit than the registry', () => {
+  const registry = [{ repoUrl: 'https://github.com/demo/demo-worker', ref: SHA_A }]
+  assert.deepEqual(stalePinsInText(registry, `mdk add worker github:demo/demo-worker#${SHA_A}`), [])
+  assert.equal(stalePinsInText(registry, `mdk add worker github:demo/demo-worker#${SHA_B}`).length, 1)
+  assert.equal(stalePinsInText(registry, `https://github.com/demo/demo-worker/blob/${SHA_B}/README.md`).length, 1)
+  assert.deepEqual(stalePinsInText(registry, `https://github.com/other/thing/blob/${SHA_B}/x`), [])
+})
+
+test('every guide pins registry Workers at the registry commit', () => {
+  const registry = JSON.parse(readFileSync(path.join(REPO_ROOT, 'backend/workers/external-workers.json'), 'utf8'))
+  const dir = path.join(REPO_ROOT, 'docs/guides')
+  const stale = readdirSync(dir, { recursive: true })
+    .filter((f) => f.endsWith('.md'))
+    .flatMap((f) => stalePinsInText(registry, readFileSync(path.join(dir, f), 'utf8')).map((s) => `docs/guides/${f}: ${s}`))
+  assert.deepEqual(stale, [], stale.join('\n'))
 })

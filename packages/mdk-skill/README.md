@@ -5,7 +5,7 @@ the universal Agent Skills format (`SKILL.md`), that makes any
 skills-compatible coding agent (Cursor, Claude Code, …) fluent in MDK
 conventions the moment the repo is cloned.
 
-The suite ships eleven flat skills: the `mdk` router plus full workflows for
+The suite's skills are flat: the `mdk` router plus full workflows for
 device Workers, app routes served through the Gateway, MDK Apps, app RBAC, UI pages, stack deployment, site sizing
 from a measured envelope, the pre-publish security audit, and security reviews of vendor Workers and vendor Apps. Composite prompts (e.g. "create a UI to show
 \<metric\> for \<device family\>") are routed as an ordered chain in
@@ -30,7 +30,8 @@ src/
 │   ├── mdk-site-sizing/    # Size a site from a description + measured envelope
 │   ├── mdk-publish-security/ # Pre-publish security audit: tarball scan + 18-class review
 │   ├── mdk-worker-security/  # Vendor Worker review: scan-worker.mjs + W1–W14 checklist
-│   └── mdk-app-security/     # Vendor App review: scan-app.mjs + A1–A14 checklist
+│   ├── mdk-app-security/     # Vendor App review: scan-app.mjs + A1–A14 checklist
+│   └── mdk-validation-suite/ # Local verification: run-checks.mjs + render-report.mjs -> one report
 ├── sources.map.json        # Source-of-truth -> bundle mapping (contract schema comes from backend/core/mdk-worker)
 ├── index.mjs               # Programmatic entry point (assemble / installSkills)
 ├── index.d.ts              # TypeScript types for the entry point
@@ -44,7 +45,7 @@ hand-authored. It is the devkit's `dist/registry.json` split into an `index.json
 each holding its registry entry verbatim, so an agent reads only the entries it uses. [`docs/scripts/sync-ui-registry.mjs`](../../docs/scripts/sync-ui-registry.mjs)
 writes it. Regenerate it with `npm run generate:ui-registry` from the repo root, which rebuilds the devkit registry and rewrites the folder.
 Hand-edits do not survive the next run, and a stale copy tells coding agents to use component props that no longer exist. The
-`docs-freshness` workflow watches this folder and its devkit source on PRs and
+[`docs-freshness`](../../.github/workflows/docs-freshness.yml) workflow watches this folder and its devkit source on PRs and
 fails the check when it drifts. The job summary shows what differs; fix it by running `npm run generate:ui-registry` (or
 `npm run regenerate-docs`) and committing the result.
 
@@ -110,6 +111,7 @@ prompt activates the matching skills:
 | "Security check the packages before we publish to npm"      | `mdk-publish-security`              |
 | "Is whatsminer-mdk-worker safe to install at this commit?"  | `mdk-worker-security`               |
 | "Audit mdk-app-demo before we add it to the site"           | `mdk-app-security`                  |
+| "Run the checks locally, benchmark 1280 devices, write it up" | `mdk-validation-suite`            |
 | "Create an MDK app called sentinel"                         | `mdk-create-app`                    |
 | "What permissions does the ops app need?"                   | `mdk-app-rbac`                      |
 | "What is MDK and how is it structured?"                     | `mdk` (router)                      |
@@ -132,7 +134,7 @@ pass, and brittle unit tests all green before the Worker ever meets a Kernel.
 ## Verify the site-sizing skill
 
 ```bash
-# compile eval/profiles into references/envelope.json, then the held-out bar
+# compile the published benchmark runs into references/envelope.json, then the held-out bar
 npm test --workspace=@tetherto/mdk-skill
 ```
 

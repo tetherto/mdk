@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-app-runtime",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "MDK app runtime: runs one app's controllers in its own process and serves them over HRPC",
   "main": "index.js",
   "bin": {
@@ -24,17 +24,20 @@
     "test:coverage": "NODE_ENV=test brittle --coverage 'tests/**/*.test.js'"
   },
   "dependencies": {
-    "@hyperswarm/rpc": "^3.5.0",
-    "@tetherto/mdk-client": "^0.14.0",
-    "@tetherto/mdk-rbac": "^0.14.0",
-    "@tetherto/mdk-worker": "^0.14.0",
-    "debug": "4.4.3",
+    "@hyperswarm/rpc": "3.5.1",
+    "@tetherto/mdk-client": "^0.15.0",
+    "@tetherto/mdk-rbac": "^0.15.0",
+    "@tetherto/mdk-worker": "^0.15.0",
+    "debug": "4.4.1",
     "hyperdht": "6.34.1",
-    "yaml": "^2.9.0"
+    "yaml": "2.9.1",
+    "@tetherto/mdk-identity": "^0.15.0"
   },
   "devDependencies": {
     "brittle": "3.18.0",
-    "@bitfinex/lint-js": "^1.0.0"
+    "@bitfinex/lint-js": "^1.0.0",
+    "corestore": "7.16.1",
+    "hyperbee": "2.27.3"
   },
   "repository": {
     "type": "git",
@@ -55,8 +58,10 @@
   "exports": {
     ".": "./index.js",
     "./lib/plugin-loader": "./lib/plugin-loader.js",
-    "./mdk-plugin.schema.json": "./mdk-plugin.schema.json",
+    "./lib/module-context": "./lib/module-context.js",
+    "./lib/authority": "./lib/authority.js",
     "./bin/run-app.js": "./bin/run-app.js",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./mdk-plugin.schema.json": "./mdk-plugin.schema.json"
   }
 }

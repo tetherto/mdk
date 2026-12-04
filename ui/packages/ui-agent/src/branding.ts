@@ -37,4 +37,8 @@ export const AGENT_LABELS = {
   backToConversation: 'Back to conversation',
   approvalRequired: 'Approval required',
   placeholder: 'Ask about your fleet...',
+  /** Stands in for an image in an answer. The panel never fetches one. */
+  imageNotLoaded: 'Image not loaded',
+  /** Said instead of a destination when the source was blocked before it got here. */
+  imageNoSource: 'no source',
 } as const

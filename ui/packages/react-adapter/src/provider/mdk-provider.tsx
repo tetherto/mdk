@@ -1,5 +1,5 @@
 import type { AuthProvider, Fetcher } from '@tetherto/mdk-ui-foundation'
-import { createMdkQueryClient, gatewayRedirectAuth } from '@tetherto/mdk-ui-foundation'
+import { bearerTokenAuth, createMdkQueryClient, setActiveAuthStore } from '@tetherto/mdk-ui-foundation'
 import type { QueryClient } from '@tanstack/react-query'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createContext, type FC, type ReactNode, useContext, useMemo, useRef } from 'react'
@@ -13,14 +13,29 @@ export type MdkContextValue = {
 const MdkContext = createContext<MdkContextValue | null>(null)
 
 /**
- * Fallback for auth-aware hooks rendered outside an `MdkProvider` — the
- * Gateway's redirect flow. Built once at module scope: construction has no side
- * effects, it only closes over `authStore`.
+ * The session model an app gets when it names none: a bearer token in
+ * `authStore`, cleared on a 401. Built once at module scope; construction has
+ * no side effects.
  *
- * Its `signIn` throws, because a redirect target cannot be guessed. Anything that
- * needs sign-in passes a configured provider to `MdkProvider`.
+ * Deliberately *not* `gatewayRedirectAuth()`. That provider's `bootstrap`
+ * adopts any `?authToken=` on the URL, so defaulting to it signed every app
+ * rendering a bare `<MdkProvider>` — including apps on a backend that has no
+ * Gateway — into whatever session a link handed it, and persisted it to
+ * `localStorage`. An app that wants the OAuth-redirect flow now asks for it:
+ * `auth={gatewayRedirectAuth({ oauthBaseUrl })}`.
+ *
+ * It has no `signIn`, because a redirect target cannot be guessed.
  */
-const DEFAULT_AUTH: AuthProvider = gatewayRedirectAuth()
+/*
+ * Built on first use, not at import. Constructing a provider registers the
+ * store `mdkFetch` reads, so building this one eagerly meant that merely
+ * importing this module re-pointed a live session at the `authStore`
+ * singleton — an app whose own `passwordAuth()` ran first would keep working
+ * in its hooks while every `mdkFetch` request went out unauthenticated. A
+ * fallback nobody asked for must not have side effects.
+ */
+let defaultAuth: AuthProvider | null = null
+const getDefaultAuth = (): AuthProvider => (defaultAuth ??= bearerTokenAuth())
 
 export type MdkProviderProps = {
   /**
@@ -29,11 +44,12 @@ export type MdkProviderProps = {
    */
   apiBaseUrl?: string
   /**
-   * How the session works: token source, sign-in, refresh, sign-out. Defaults to
-   * `gatewayRedirectAuth()` minus a redirect target. Pass
-   * `passwordAuth({ baseUrl })` for a dashboard on an MDK stack,
-   * `gatewayRedirectAuth({ oauthBaseUrl })` for the OAuth-redirect flow, or
-   * `noAuth()` for a fixture-backed demo: every app route on a real stack
+   * How the session works: token source, sign-in, refresh, sign-out. Defaults
+   * to `bearerTokenAuth()` — a token in `authStore`, no sign-in, no capture
+   * from the URL. Pass `passwordAuth({ baseUrl })` for a dashboard on an MDK
+   * stack, `gatewayRedirectAuth({ oauthBaseUrl })` for the OAuth-redirect flow
+   * (opt in: it is the only provider that adopts a token off the address bar),
+   * or `noAuth()` for a fixture-backed demo: every app route on a real stack
    * answers 401.
    */
   auth?: AuthProvider
@@ -78,7 +94,17 @@ export const MdkProvider: FC<MdkProviderProps> = ({
   queryClient,
   children,
 }) => {
-  const resolvedAuth = auth ?? DEFAULT_AUTH
+  const resolvedAuth = auth ?? getDefaultAuth()
+
+  /* Choosing a provider is what settles which session the module-level
+   * `mdkFetch` belongs to — and this is the only place that sees the choice
+   * when the app supplies its own `queryClient`, which skips the registration
+   * `createMdkQueryClient` does. During render, not in an effect: children
+   * can fetch on their first render, before effects run.
+   *
+   * `setActiveAuthStore` ignores a repeat of the same store, so re-rendering
+   * costs nothing and notifies nobody. */
+  if (resolvedAuth.store) setActiveAuthStore(resolvedAuth.store)
 
   const client = useMemo(
     () =>
@@ -142,10 +168,10 @@ export const useMdkContext = (): MdkContextValue => {
 /**
  * The active `AuthProvider`.
  *
- * Unlike `useMdkContext` this does not throw outside an `MdkProvider` — it falls
- * back to the bundled mining Gateway flow, so auth-aware hooks keep working in
- * isolation (and in existing specs) exactly as they did before the seam existed.
+ * Unlike `useMdkContext` this does not throw outside an `MdkProvider` — it
+ * falls back to `bearerTokenAuth()` on the `authStore` singleton, so auth-aware
+ * hooks keep working in isolation (and in existing specs).
  *
  * @category auth
  */
-export const useMdkAuth = (): AuthProvider => useContext(MdkContext)?.auth ?? DEFAULT_AUTH
+export const useMdkAuth = (): AuthProvider => useContext(MdkContext)?.auth ?? getDefaultAuth()

@@ -1,16 +1,16 @@
 # @tetherto/mdk-worker-abb
 
-MDK Worker for ABB power meters. Reads 3-phase electrical measurements via Modbus TCP. Supports B23, B24, M1M20, M4M20, and REU615 models.
+MDK Worker for ABB power meters. Reads 3-phase electrical measurements via Modbus TCP.
 
 ## Supported models
 
-| `model` value | Model |
-|--------|--------|
-| `b23` | ABB B23 |
-| `b24` | ABB B24 |
-| `m1m20` | ABB M1M20 |
-| `m4m20` | ABB M4M20 |
-| `reu615` | ABB REU615 |
+| `model` value | Model      |
+| ------------- | ---------- |
+| `b23`         | ABB B23    |
+| `b24`         | ABB B24    |
+| `m1m20`       | ABB M1M20  |
+| `m4m20`       | ABB M4M20  |
+| `reu615`      | ABB REU615 |
 
 ## Install
 
@@ -45,7 +45,7 @@ spec:
             opts: { address: 127.0.0.1, port: 15030, unitId: 0, model: b23 }
 ```
 
-In your own Node.js process, point `WorkerRuntimeV2` at the package directory with the same device list:
+In your own Node.js process, point `WorkerRuntimeV2` at the package directory, here with one real device:
 
 ```js
 const path = require('path')
@@ -115,7 +115,7 @@ code instead of returning a stale value, which is what the runtime's `health` ch
 | `current_i2`     | A    | Phase 2 current                                                          |
 | `current_i3`     | A    | Phase 3 current                                                          |
 | `active_power`   | W    | Total active (real) power                                                |
-| `reactive_power` | VAR  | Total reactive power                                                     |
+| `reactive_power` | var  | Total reactive power                                                     |
 | `snap`           |      | Full structured snapshot (stats and config), the legacy metrics shape    |
 
 The Worker Runtime polls every field above every 30 s (`telemetryPollIntervalMs` in `mdk-contract.json`) and stores the series,
@@ -128,12 +128,16 @@ interval per instance in `mdk.yaml` under `spec.workers[].config` (`null` turns 
 
 ## Errors
 
-| Code                        | Fires when                                                        | Fix                                                        |
-| --------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------- |
-| `ERR_DEVICE_CONFIG_INVALID` | A device is declared without `address`, `port` or `unitId`        | Complete the device options                                |
-| `ERR_MODEL_INVALID`         | `model` (or the `type` tag, or the worker-level default) is not a supported model | Use one of the `model` values              |
-| `ERR_METER_UNREACHABLE`     | The Modbus TCP connection fails or times out                      | Check the meter's power, address, port and network path    |
-| `ERR_METER_READ_FAILED`     | The meter answers but the register read is invalid or incomplete  | Check `unitId` and the meter model                         |
+| Code                        | Fires when                   | Fix                                  |
+| --------------------------- | ---------------------------- | ------------------------------------ |
+| `ERR_DEVICE_CONFIG_INVALID` | A device is declared without `address`, `port` or `unitId` | Complete the device options  |
+| `ERR_MODEL_INVALID`         | `model` (or the `type` tag, or the worker-level default) is not a supported model | Use one of the `model` values  |
+| `ERR_METER_UNREACHABLE`     | The Modbus TCP connection fails or times out. A register read that is not a Buffer or is too short to decode also reports this code; the detail is a JavaScript error, not an `ERR_` code. | Check the meter's power, address, port, and network path. If the detail is not an `ERR_` code, check `unitId` and the meter model |
+| `ERR_METER_READ_FAILED`     | The meter answers but the register read is invalid or incomplete | Check `unitId` and the meter model |
+
+A failed read becomes `ERR_METER_READ_FAILED` only when its detail contains `ERR_DATA_`, `ERR_ADDRESS`,
+`ERR_MODBUS_RESPONSE`, or `ERR_READ_VALUES`. Any other failure, including a JavaScript error while decoding, becomes
+`ERR_METER_UNREACHABLE`, so that code doesn't always mean the network is at fault.
 
 The Worker always passes a Modbus client, so `ERR_NO_CLIENT` reaches only a host that builds a device class from
 [`index.js`](index.js) itself.

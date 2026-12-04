@@ -68,6 +68,15 @@ $select-colored-gap: 12px;
     pointer-events: none;
   }
 
+  // The selected value (`SelectValue`): a long one is cut short with an ellipsis rather than
+  // widening the trigger, and shown whole in the trigger's hover title. Keyed on its own class,
+  // so an icon or label span a caller puts in the trigger is left alone
+  .mdk-select__value {
+    @include text_ellipsis;
+
+    min-width: 0;
+  }
+
   // Size variants
   &--lg {
     gap: $select-lg-gap;
@@ -145,8 +154,17 @@ $select-colored-gap: 12px;
 }
 
 .mdk-select__viewport {
+  /* As wide as the longest option, at least the trigger's width, and at most 360px (set
+   * `--mdk-select-menu-max-width` to change it) or the room to the screen's edge, which Radix
+   * measures. An option wider than that ends in an ellipsis. A trigger wider than the cap
+   * still sets the floor, since `min-width` wins over `max-width`. */
   &--popper {
-    width: var(--radix-select-trigger-width);
+    width: max-content;
+    min-width: var(--radix-select-trigger-width);
+    max-width: min(
+      var(--mdk-select-menu-max-width, 360px),
+      var(--radix-select-content-available-width, calc(100vw - 16px))
+    );
     max-height: min(320px, var(--radix-select-content-available-height));
     overflow-x: hidden;
     overflow-y: auto;
@@ -176,6 +194,16 @@ $select-colored-gap: 12px;
 
   &:not(:last-child) {
     border-bottom: 1px solid var(--mdk-color-white-transparent);
+  }
+
+  // The option's text (Radix's ItemText): a long one ends in an ellipsis instead of widening the
+  // menu past the screen. Matched as "the span that is not the check mark" rather than by class,
+  // because ItemText drops any className it is given (it is cloned into the trigger), and not by
+  // position, so a change in Radix's child order cannot move the ellipsis onto the check mark.
+  > span:not(.mdk-select__item-indicator) {
+    @include text_ellipsis;
+
+    min-width: 0;
   }
 
   &:hover:not([data-state='checked']) {

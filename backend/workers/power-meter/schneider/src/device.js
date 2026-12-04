@@ -3,7 +3,7 @@
 const { id, opts, config, logger } = require('@tetherto/mdk-worker/device')
 const ModbusFacility = require('@tetherto/svc-facs-modbus')
 const P3U30PowerMeter = require('../lib/models/p3u30.powermeter')
-const PM5340PowerMeter = require('../lib/models/pm5340.powemeter')
+const PM5340PowerMeter = require('../lib/models/pm5340.powermeter')
 
 // WorkerRuntimeV2 loads this module once per device into a private registry,
 // so the instance built here is that device's for the life of the process.

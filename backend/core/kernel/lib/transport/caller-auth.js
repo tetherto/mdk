@@ -19,14 +19,17 @@ const { ACTIONS } = require('../protocol/actions')
  */
 const CALLER_ACTIONS = Object.freeze([
   ACTIONS.COMMAND_STATUS,
+  ACTIONS.COMMAND_STATUS_BATCH,
   ACTIONS.TELEMETRY_PULL,
   ACTIONS.STATE_PULL,
   ACTIONS.WORKER_LIST,
   ACTIONS.DEVICE_CAPABILITIES,
+  ACTIONS.DEVICE_QUERY,
   ACTIONS.ACTION_GET,
   ACTIONS.ACTION_GET_BATCH,
   ACTIONS.ACTION_QUERY,
   ACTIONS.COMMAND_REQUEST,
+  ACTIONS.COMMAND_REQUEST_BATCH,
   ACTIONS.COMMAND_CANCEL,
   ACTIONS.COMMAND_LOG,
   ACTIONS.ACTION_PUSH,
@@ -41,6 +44,7 @@ const CALLER_ACTIONS = Object.freeze([
   ACTIONS.AUTH_TOKEN,
   ACTIONS.AUTH_LOGOUT,
   ACTIONS.AUTH_JWKS,
+  ACTIONS.AUTH_DELEGATE,
   ACTIONS.IDENTITY_USER_LIST,
   ACTIONS.IDENTITY_USER_UPSERT,
   ACTIONS.IDENTITY_USER_DELETE,
@@ -51,6 +55,10 @@ const CALLER_ACTIONS = Object.freeze([
 ])
 
 const HEX_KEY = /^[0-9a-f]{64}$/
+
+// Thrown for roles given with an admitted key, from config (an allowlist entry)
+// and at runtime (allowKey) alike.
+const ROLES_UNSUPPORTED = 'ERR_KERNEL_CALLER_ROLES_UNSUPPORTED: allowlist entries only admit a key; what it may do is set by spec.rbac'
 
 /**
  * Normalize a public key (hex string or Buffer) to lowercase hex.
@@ -63,7 +71,7 @@ function normalizeKey (key) {
 }
 
 /**
- * Parse an allowlist (`whitelist`) into a Set of hex keys. An entry with
+ * Parse an allowlist (`allowlist`) into a Set of hex keys. An entry with
  * `roles` is refused: roles no longer exist, and silently dropping them would
  * leave an operator believing a key is limited when only spec.rbac limits it.
  * @param {Array<string|Buffer|{key: string|Buffer}>} entries
@@ -71,11 +79,11 @@ function normalizeKey (key) {
 function parseAllowlist (entries) {
   const out = new Set()
   if (entries === undefined || entries === null) return out
-  if (!Array.isArray(entries)) throw new Error('ERR_KERNEL_WHITELIST_INVALID: whitelist must be an array')
+  if (!Array.isArray(entries)) throw new Error('ERR_KERNEL_ALLOWLIST_INVALID: allowlist must be an array')
   for (const entry of entries) {
     if (entry && typeof entry === 'object' && !Buffer.isBuffer(entry)) {
       if (entry.roles !== undefined) {
-        throw new Error('ERR_KERNEL_CALLER_ROLES_UNSUPPORTED: allowlist entries only admit a key; what it may do is set by spec.rbac')
+        throw new Error(ROLES_UNSUPPORTED)
       }
       out.add(normalizeKey(entry.key))
     } else {
@@ -87,6 +95,7 @@ function parseAllowlist (entries) {
 
 module.exports = {
   CALLER_ACTIONS,
+  ROLES_UNSUPPORTED,
   normalizeKey,
   parseAllowlist
 }

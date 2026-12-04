@@ -8,8 +8,17 @@ import { CHART_COLORS, COLOR } from '../constants/colors'
 import { hexToOpacity } from './chart'
 import { buildChartTooltip } from './chart-tooltip'
 import type { ChartTooltipConfig } from './chart-tooltip'
+import { FALLBACK } from './format'
 
 export { defaultChartColors }
+
+/** Units written level above a bar chart's plot, under `options.plugins.axisUnits` */
+export type AxisUnitsOptions = {
+  /** Unit of the left (`y`) axis */
+  left?: string
+  /** Unit of the right (`y1`) axis */
+  right?: string
+}
 
 /** Compute min, max, avg from a flat array of numbers */
 export const computeStats = (values: number[]): { min: number; max: number; avg: number } => {
@@ -134,6 +143,13 @@ export const colorWithAlpha = (color: string, alpha: number): string => {
 const CHART_LEGEND_FILL_ALPHA = 0.2
 const CHART_LEGEND_DISABLED_OPACITY = 0.3
 const CHART_LEGEND_LABEL_COLOR = 'rgba(255, 255, 255, 0.7)'
+/** Every legend box has a border this wide, as `ChartContainer`'s HTML legend draws it */
+const CHART_LEGEND_BORDER_WIDTH = 1
+/**
+ * The border of a dashed line's box: short, even dots. The line's own dash (6px) is near the
+ * length of a 10-12px box's side, so drawn as is it left a broken outline rather than a dash.
+ */
+const CHART_LEGEND_DASH = [2, 2]
 
 /** Fill / dimmed stroke using reference-app-style `rgba` for hex, {@link colorWithAlpha} for rgb/hsl */
 const legendColorWithAlpha = (color: string, alpha: number): string => {
@@ -217,16 +233,23 @@ const buildLegendLabels = (chart: Chart): LegendLabelItem[] => {
     const { fill: fillStyle, stroke: dimmedStrokeStyle, labelColor: fontColor } =
       getChartLegendItemStyles(strokeStyle, isHidden)
 
-    const ds = dataset as unknown as Record<string, unknown>
+    // Every box has the same 1px border whatever the series' own width: a bar's `borderWidth: 0`
+    // would leave only the faint fill, and a line's 2px would look heavier. A dashed line gets a
+    // dotted border, so the legend still tells a dashed reference from a solid series.
+    const ds = dataset as { type?: string; borderDash?: unknown }
+    const chartType = (chart.config as { type?: string } | undefined)?.type
+    const isLine = ds.type === 'line' || (ds.type === undefined && chartType === 'line')
+    const isDashed = isLine && Array.isArray(ds.borderDash) && ds.borderDash.length > 0
+    const lineDash = isDashed ? CHART_LEGEND_DASH : []
     return {
       text: (dataset.label as string) ?? '',
       fillStyle,
       strokeStyle: dimmedStrokeStyle,
-      lineWidth: (dataset.borderWidth as number) ?? 1,
-      lineDash: (ds.borderDash as number[] | undefined) ?? [],
-      lineDashOffset: (ds.borderDashOffset as number | undefined) ?? 0,
-      lineCap: (ds.borderCapStyle as CanvasLineCap | undefined) ?? 'butt',
-      lineJoin: (ds.borderJoinStyle as CanvasLineJoin | undefined) ?? 'miter',
+      lineWidth: CHART_LEGEND_BORDER_WIDTH,
+      lineDash,
+      lineDashOffset: 0,
+      lineCap: 'butt',
+      lineJoin: 'miter',
       hidden: false,
       datasetIndex: i,
       fontColor,
@@ -255,25 +278,47 @@ export const legendMarginPlugin: Plugin<any> = {
 // Bar chart data builder types & utilities
 // ---------------------------------------------------------------------------
 
+/**
+ * A series' values, in label order or keyed by label. `null` (or a missing key) leaves a gap in
+ * bars; a line joins across it unless the line sets `spanGaps: false`
+ */
+export type BarChartValues = Array<number | null> | Record<string, number | null>
+
 export type BarChartSeries = {
   label: string
-  values: number[] | Record<string, number>
+  values: BarChartValues
   color?: string
   /** Assign a stack group id to stack multiple series together */
   stack?: string
+  /**
+   * `gradient` fades the colour down the bar under a 1.5px edge in full colour; `solid` fills
+   * the bar with `color` as given (pass one with alpha for a lighter bar), with no edge
+   * @default 'gradient'
+   */
+  fill?: 'gradient' | 'solid'
   /** Gradient opacity stops (default { top: 0.3, bottom: 0.1 }) */
   gradient?: {
     top: number
     bottom: number
   }
+  /** Axis the bars are measured on: `y1` for the right axis of `buildBarChartOptions` */
+  yAxisID?: string
   categoryPercentage?: number
   barPercentage?: number
 }
 
 export type BarChartLine = {
   label: string
-  values: number[] | Record<string, number>
+  values: BarChartValues
   color?: string
+  /** Draw the line dashed (6px dashes), e.g. for a nominal or target value */
+  dashed?: boolean
+  /**
+   * Join the line across a `null` value. Set `false` to break it there, so a missing period
+   * does not look continuous
+   * @default true
+   */
+  spanGaps?: boolean
   yAxisID?: string
   tension?: number
   pointRadius?: number
@@ -341,14 +386,14 @@ export const makeBarGradient = (
   return g
 }
 
-const toArray = (values: number[] | Record<string, number>, labels: string[]): (number | null)[] =>
+const toArray = (values: BarChartValues, labels: string[]): (number | null)[] =>
   Array.isArray(values) ? values : labels.map((l) => values[l] ?? null)
 
 const deriveLabels = (input: BarChartInput): string[] => {
   if (input.labels?.length) return input.labels
 
   const set = new Set<string>()
-  const collect = (v: number[] | Record<string, number>): void => {
+  const collect = (v: BarChartValues): void => {
     if (!Array.isArray(v)) Object.keys(v).forEach((k) => set.add(k))
   }
   input.series.forEach((s) => collect(s.values))
@@ -365,10 +410,14 @@ const deriveLabels = (input: BarChartInput): string[] => {
 const DEFAULT_CATEGORY_PCT = 0.9
 const DEFAULT_BAR_PCT = 0.94
 const DEFAULT_BAR_WIDTH = 28
+const LINE_DASH = [6, 6]
 
 /**
  * Transform a declarative series/lines/constants structure into Chart.js
- * compatible `{ labels, datasets }` with gradient bar styling.
+ * compatible `{ labels, datasets }`: bars with a gradient (or a `solid` fill), lines over
+ * them (solid or `dashed`), and constant reference lines. A `null` value leaves a gap in a bar
+ * series; a line joins across it unless it sets `spanGaps: false`. A series or line with
+ * `yAxisID: 'y1'` is measured on the right axis.
  */
 export const buildBarChartData = (
   input: BarChartInput & {
@@ -396,21 +445,27 @@ export const buildBarChartData = (
   const barDatasets = series.map((s, i) => {
     const solid = pickColor(s.color, i, BAR_PALETTE)
     const gradientStops = s.gradient || { top: 0.3, bottom: 0.1 }
+    const isSolid = s.fill === 'solid'
     return {
       type: 'bar' as const,
       label: s.label,
       data: toArray(s.values, labels),
-      backgroundColor: (ctx: { chart: Chart }) => makeBarGradient(ctx, solid, gradientStops),
+      backgroundColor: isSolid
+        ? solid
+        : (ctx: { chart: Chart }) => makeBarGradient(ctx, solid, gradientStops),
       borderColor: solid,
-      borderWidth: { top: 1.5, right: 0, bottom: 0, left: 0 },
+      borderWidth: isSolid ? 0 : { top: 1.5, right: 0, bottom: 0, left: 0 },
       borderSkipped: false,
       borderRadius: 0,
       maxBarThickness: barWidth,
       categoryPercentage: s.categoryPercentage ?? categoryPercentage,
       barPercentage: s.barPercentage ?? barPercentage,
       stack: s.stack,
+      ...(s.yAxisID === undefined ? {} : { yAxisID: s.yAxisID }),
       order: 1,
       _legendColor: solid,
+      // Tells `BarChart` to keep the colour as given rather than wrap it in its gradient
+      ...(isSolid ? { _fill: 'solid' as const } : {}),
     }
   })
 
@@ -426,8 +481,9 @@ export const buildBarChartData = (
       tension: l.tension ?? 0.35,
       pointRadius: l.pointRadius ?? 3,
       pointHoverRadius: l.pointHoverRadius ?? 4,
+      ...(l.dashed === true ? { borderDash: LINE_DASH } : {}),
       fill: false,
-      spanGaps: true,
+      spanGaps: l.spanGaps ?? true,
       order: 3,
       _legendColor: color,
     }
@@ -441,7 +497,7 @@ export const buildBarChartData = (
       data: Array.from({ length: labels.length }, () => c.value),
       borderColor: color,
       backgroundColor: color,
-      borderDash: c.borderDash || [6, 6],
+      borderDash: c.borderDash || LINE_DASH,
       pointRadius: 0,
       tension: 0,
       yAxisID: c.yAxisID || 'y',
@@ -468,6 +524,13 @@ export type BuildBarChartOptionsInput = {
   /** Unit of the right axis (with `yRightTicksFormatter`), written as its title */
   yRightUnit?: string
   /**
+   * Where `yUnit` / `yRightUnit` go: `axis`, as each value axis's title, run up its side; or
+   * `top`, level above the plot, the left axis's at the top left and the right axis's at the
+   * top right (drawn by a plugin `BarChart` carries)
+   * @default 'axis'
+   */
+  yUnitPlacement?: 'axis' | 'top'
+  /**
    * Minimum gap in px between category labels; Chart.js skips labels to keep it.
    * Raise it for long ranges, where labels otherwise pack edge to edge
    */
@@ -478,6 +541,13 @@ export type BuildBarChartOptionsInput = {
    *  applies its own `tooltip` prop separately via `buildChartTooltip`.
    */
   tooltip?: ChartTooltipConfig
+  /**
+   * Units for the tooltip, by value axis: `y` for the main one (the x axis on a horizontal
+   * chart), `y1` for the right one. Each value is formatted as its axis's ticks are, then
+   * followed by its axis's unit ("1.25 PH/s"). Applies to the default tooltip and to a
+   * `tooltip` config that has no `valueFormatter` of its own
+   */
+  tooltipUnits?: { y?: string; y1?: string }
 }
 
 /**
@@ -495,13 +565,22 @@ export const buildBarChartOptions = ({
   showLegend = true,
   yUnit,
   yRightUnit,
+  yUnitPlacement = 'axis',
   categoryTicksPadding,
   tooltip: tooltipConfig,
+  tooltipUnits,
 }: BuildBarChartOptionsInput = {}): ChartOptions<'bar'> => {
   const axisTicks = { color: CHART_COLORS.axisTicks }
   const gridColor = CHART_COLORS.gridLine
+  const unitsOnTop = yUnitPlacement === 'top'
   const axisTitle = (unit: string | undefined) =>
-    unit ? { title: { display: true, text: unit, color: CHART_COLORS.axisTicks } } : {}
+    unit && !unitsOnTop
+      ? { title: { display: true, text: unit, color: CHART_COLORS.axisTicks } }
+      : {}
+  const axisUnits: AxisUnitsOptions | undefined =
+    unitsOnTop && (yUnit || yRightUnit)
+      ? { left: yUnit, right: yRightTicksFormatter ? yRightUnit : undefined }
+      : undefined
   // Chart.js hands a tick callback `string | number`; a value axis only ever yields numbers
   const tickCallback =
     (format: (value: number) => string) =>
@@ -554,11 +633,35 @@ export const buildBarChartOptions = ({
   // distance along the value axis and report whichever bar ends nearest the cursor.
   const indexAxis = isHorizontal ? 'y' : 'x'
 
+  // A value as its axis's ticks write it, then the axis's unit from `tooltipUnits`
+  const tooltipValue = (value: number, axisId: string | undefined): string => {
+    const onRight = axisId === 'y1' && yRightTicksFormatter !== null
+    const text = onRight ? yRightTicksFormatter(value) : yTicksFormatter(value)
+    const unit = onRight ? tooltipUnits?.y1 : tooltipUnits?.y
+    return unit ? `${text} ${unit}` : text
+  }
+  const customTooltip: ChartTooltipConfig | undefined =
+    tooltipConfig && tooltipUnits && !tooltipConfig.valueFormatter
+      ? {
+          ...tooltipConfig,
+          valueFormatter: (_value, item) => {
+            // Read the parsed point on the value axis: a `null` there is a gap, whether the
+            // data is a bare number or a `{ x, y }` point
+            const parsed = item.parsed as Partial<Record<'x' | 'y', number | null>> | undefined
+            const value = isHorizontal ? parsed?.x : parsed?.y
+            return typeof value === 'number' && !Number.isNaN(value)
+              ? tooltipValue(value, (item.dataset as { yAxisID?: string }).yAxisID)
+              : FALLBACK
+          },
+        }
+      : tooltipConfig
+
   return {
     responsive: true,
     maintainAspectRatio: false,
     indexAxis,
     plugins: {
+      ...(axisUnits ? { axisUnits } : {}),
       legend: {
         display: showLegend,
         position: legendPosition,
@@ -572,8 +675,8 @@ export const buildBarChartOptions = ({
           generateLabels: buildLegendLabels,
         },
       },
-      tooltip: tooltipConfig
-        ? buildChartTooltip({ axis: indexAxis, ...tooltipConfig })
+      tooltip: customTooltip
+        ? buildChartTooltip({ axis: indexAxis, ...customTooltip })
         : {
             displayColors,
             mode: 'index',
@@ -585,11 +688,9 @@ export const buildBarChartOptions = ({
                 // The datum sits on whichever axis is not the index axis: a horizontal
                 // chart parses to `{ y: <category index>, x: <value> }`.
                 const value = isHorizontal ? ctx.parsed.x : ctx.parsed.y
-                if (value == null) return `${label}: `
-                if (ctx.dataset.yAxisID === 'y1' && yRightTicksFormatter) {
-                  return `${label}: ${yRightTicksFormatter(value)}`
-                }
-                return `${label}: ${yTicksFormatter(value)}`
+                // A gap reads the same as in a custom `tooltip`: the fallback, not a blank
+                if (value == null) return `${label}: ${FALLBACK}`
+                return `${label}: ${tooltipValue(value, ctx.dataset.yAxisID)}`
               },
             },
           },

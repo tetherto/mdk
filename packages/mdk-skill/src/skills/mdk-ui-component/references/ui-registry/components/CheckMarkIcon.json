@@ -1,0 +1,1 @@
+{"name":"CheckMarkIcon","path":"src/primitives/components/icons/check-mark-icon.tsx","description":"Check mark, drawn as a line. `CoreAlert` uses it for the success type","tier":"advanced","public":true,"category":"misc","domainContext":"generic","props":[]}

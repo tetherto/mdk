@@ -13,6 +13,7 @@ import 'chartjs-adapter-date-fns'
 import ChartDataLabels from 'chartjs-plugin-datalabels'
 import type { ComponentProps } from 'react'
 import { Bar } from 'react-chartjs-2'
+import { axisUnitsPlugin } from '../../utils/axis-units-plugin'
 import { legendMarginPlugin } from '../../utils/chart-options'
 
 // Engine-bound leaf for BarChart. Isolated in its own module so the chart.js +
@@ -25,7 +26,9 @@ export type BarCanvasProps = Pick<ComponentProps<typeof Bar>, 'data' | 'options'
 }
 
 export const BarCanvas = ({ showDataLabels, ...rest }: BarCanvasProps): React.JSX.Element => {
-  const plugins = showDataLabels ? [legendMarginPlugin, ChartDataLabels] : [legendMarginPlugin]
+  const plugins = showDataLabels
+    ? [legendMarginPlugin, axisUnitsPlugin, ChartDataLabels]
+    : [legendMarginPlugin, axisUnitsPlugin]
   return <Bar {...rest} plugins={plugins} />
 }
 BarCanvas.displayName = 'BarCanvas'

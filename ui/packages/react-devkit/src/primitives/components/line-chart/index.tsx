@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import {
   autoscaleProvider,
-  buildTooltipHTML,
+  buildTooltipContent,
   getVisibleDataPointsForTimeline,
 } from './line-chart.utils'
 import { CHART_COLORS, DEFAULT_PRICE_FORMAT, GAP, LINE_STYLE, OFFSET } from './line-chart.constants'
@@ -384,7 +384,7 @@ const LightWeightLineChart = ({
       return
     }
 
-    const html = buildTooltipHTML({
+    const content = buildTooltipContent({
       seriesData: param.seriesData,
       seriesToDatasetMap: seriesToDatasetMap.current,
       yTicksFormatter,
@@ -394,13 +394,13 @@ const LightWeightLineChart = ({
       skipMinWidth,
     })
 
-    if (!html) {
+    if (!content) {
       setShowTooltip(false)
       return
     }
 
     if (toolTipRef.current) {
-      toolTipRef.current.innerHTML = html
+      toolTipRef.current.replaceChildren(content)
     }
 
     // Position tooltip relative to chart - use actual mouse position

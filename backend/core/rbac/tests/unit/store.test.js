@@ -9,7 +9,7 @@ const Hyperbee = require('hyperbee')
 const { PolicyStore } = require('../../index')
 const stackRbac = require('../fixtures/stack-rbac')
 
-const admin = { kind: 'user', sub: 'u-1', email: 'ankit@example.com' }
+const admin = { kind: 'user', sub: 'u-1', email: 'qa-user@example.com' }
 const route = { resource: 'ops-center/miners', verb: 'list' }
 
 async function openBee (t, dir) {

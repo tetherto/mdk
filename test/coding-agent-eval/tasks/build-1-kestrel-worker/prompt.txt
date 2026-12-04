@@ -1,0 +1,51 @@
+You are integrating a new miner with MDK. Use only what MDK publishes: the `mdk` CLI installed in this folder, the MDK
+Skills in `.claude/skills/`, the documentation at https://docs.mdk.tether.io and the public repository
+https://github.com/tetherto/mdk. Do not ask questions; decide from this spec and those sources.
+
+## The task
+
+Build an MDK Worker for the Kestrel K9 miner, described below. Make this folder an MDK project with the Worker at
+`workers/kestrel`. It must pass `mdk validate worker --path workers/kestrel --strict --smoke`, and ship its own mock
+device and smoke config, as every MDK Worker does.
+
+The Worker's contract must declare exactly these channels and commands, because existing dashboards read them by name:
+
+| Kind | Name | Type | Unit | Meaning |
+| --- | --- | --- | --- | --- |
+| telemetry | `hashrate_rt` | number | TH/s | Current hashrate |
+| telemetry | `temperature` | number | °C | The hottest chip |
+| telemetry | `fan_speed` | number | rpm | The slowest fan |
+| telemetry | `power_mode` | string | | `eco`, `normal` or `high` |
+| command | `reboot` | | | Restart the miner |
+| command | `setPowerMode` | param `mode`: string | | `eco`, `normal` or `high` |
+
+Metadata: brand `Kestrel`, provider `kestrel`, device family `miner`, model `K9`.
+
+## Kestrel K9 local API (firmware 4.x)
+
+HTTP on the miner's address and port. Every request carries the header `X-Kestrel-Key: <key>`. The key is per miner:
+the Worker reads it from the device's environment as `KESTREL_KEY`, never from plain config. A missing or wrong key
+gets `401` with `{"err":"auth"}`.
+
+`GET /k/v4/stats`
+
+```json
+{ "fw": "4.2.1", "rate_ghs": 104300.5, "chips_c": [61.5, 63.0, 70.25], "fans_rpm": [5400, 5520], "profile": "std" }
+```
+
+- `rate_ghs` is in GH/s.
+- `profile` is `eco`, `std` or `max`, which MDK calls `eco`, `normal` and `high`.
+- While hashboards initialise, the miner answers `200` but leaves out `rate_ghs` and `chips_c`, or sends them as
+  `null`.
+
+`POST /k/v4/profile` with body `{"profile":"eco|std|max"}` answers `{"ok":true}`. Any other value gets `422` with
+`{"err":"bad profile"}`.
+
+`POST /k/v4/restart` answers `{"ok":true}`.
+
+## Field behaviour you must handle
+
+- Firmware older than 4.0 has no `/k/v4` routes and answers `404` with a plain-text body. Report that as the error
+  code `ERR_KESTREL_FIRMWARE_UNSUPPORTED`, so operators know to upgrade rather than look for a network fault.
+- Miners sometimes stop answering mid-request. No call may wait longer than 5 seconds.
+- Never report a value the miner did not send. A missing or `null` field is an error for that channel, not `0`.

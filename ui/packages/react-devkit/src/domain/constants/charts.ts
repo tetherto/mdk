@@ -1,7 +1,10 @@
+import type { MinerStatuses } from '@tetherto/mdk-ui-foundation'
+
 // Import shared chart constants from core
 import {
   CHART_LEGEND_OPACITY,
   CHART_PERFORMANCE,
+  COLOR,
   defaultChartColors,
   getChartAnimationConfig,
   getDataDecimationConfig,
@@ -35,6 +38,26 @@ export const CHART_TITLES = {
 } as const
 
 export const CHART_EMPTY_DESCRIPTION = 'No data available at the moment'
+
+/**
+ * Colours for a chart of miners by status (a doughnut or a stacked bar), as the operations
+ * dashboard draws them. Unlike the tile colours, offline is white, which stays visible on the
+ * dark chart background. Every one of `MinerStatuses` has its own colour, so a chart of any of
+ * them can be drawn; the compiler keeps the map in step with the statuses.
+ *
+ * @category charts
+ * @domain mining-operations
+ * @tier advanced
+ */
+export const MINER_STATUS_CHART_COLORS = {
+  mining: COLOR.STRONG_GREEN,
+  error: COLOR.RED,
+  offline: COLOR.WHITE,
+  sleeping: COLOR.SLEEP_BLUE,
+  maintenance: COLOR.ORANGE_WARNING,
+  not_mining: COLOR.GREY_IDLE,
+  alert: COLOR.YELLOW,
+} as const satisfies Record<(typeof MinerStatuses)[keyof typeof MinerStatuses], string>
 
 // Type exports (foundation-specific)
 export type ChartTitleKey = keyof typeof CHART_TITLES

@@ -1,6 +1,8 @@
 import type { ComponentPropsWithoutRef, JSX } from 'react'
 import type { ExtraProps } from 'react-markdown'
 
+import { InsideMarkdownLink } from './markdown-link-context'
+
 export type MarkdownLinkProps = ComponentPropsWithoutRef<'a'> & ExtraProps
 
 /**
@@ -24,7 +26,8 @@ export const MarkdownLink = ({ href, children, node, ...rest }: MarkdownLinkProp
       {...(isInDocument ? {} : { target: '_blank', rel: 'noopener noreferrer' })}
       {...rest}
     >
-      {children}
+      {/* A nested anchor is invalid markup — see the context's own note. */}
+      <InsideMarkdownLink value={true}>{children}</InsideMarkdownLink>
     </a>
   )
 }

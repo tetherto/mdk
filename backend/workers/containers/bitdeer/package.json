@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-worker-bitdeer",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "private": true,
   "description": "MiniContainer Bitdeer",
   "keywords": [
@@ -21,16 +21,18 @@
     "test:coverage": "NODE_ENV=test brittle --coverage 'tests/**/*.test.js'"
   },
   "dependencies": {
-    "@bitfinex/lib-js-util-base": "^2.1.0",
-    "@bitfinex/lib-js-util-promise": "^1.1.0",
-    "@bitfinex/lib-js-util-task-queue": "^1.0.0",
+    "@bitfinex/lib-js-util-base": "2.1.0",
+    "@bitfinex/lib-js-util-promise": "1.1.0",
+    "@bitfinex/lib-js-util-task-queue": "1.0.1",
     "aedes": "1.1.1",
-    "mqtt": "5.15.2"
+    "@tetherto/mdk-worker": "^0.15.0",
+    "debug": "4.4.1",
+    "@tetherto/mdk-worker-mock": "^0.15.0"
   },
   "devDependencies": {
     "brittle": "3.18.0",
     "@bitfinex/lint-js": "^1.0.0",
-    "yargs": "17.7.2"
+    "mqtt": "5.15.2"
   },
   "overrides": {
     "brace-expansion": "5.0.9",

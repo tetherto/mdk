@@ -10,17 +10,17 @@
 //   node eval/analyse.mjs --gate --baseline <id> [--run <id>]
 
 import { readFileSync, existsSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import process from 'node:process'
 import { parseArgs } from '../src/args.js'
 import { sha256 } from '../src/manifest.js'
 import { readChain, verifyChain } from '../src/ledger.js'
 import { byCase, rollup, gate, coverage } from '../src/analyse.js'
+import { evalDir } from '../src/eval-dir.js'
 
 // The ledger normally sits beside this script. MDK_EVAL_DIR points it at another one, which is
 // what lets a test drive the real CLI over a fixture instead of over the operator's own history.
-const HERE = process.env.MDK_EVAL_DIR ? `${resolve(process.env.MDK_EVAL_DIR)}/` : fileURLToPath(new URL('./', import.meta.url))
+const HERE = `${evalDir()}/`
 const LEDGER = join(HERE, 'ledger.ndjson')
 const RUNS = join(HERE, 'runs')
 const DIFFICULTY = JSON.parse(readFileSync(join(HERE, 'difficulty.json'), 'utf8'))

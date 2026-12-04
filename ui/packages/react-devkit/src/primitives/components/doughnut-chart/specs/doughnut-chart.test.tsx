@@ -1,4 +1,5 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { forwardRef, useImperativeHandle } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { DoughnutChart } from '../index'
@@ -17,11 +18,20 @@ type CanvasProps = {
 
 // The real canvas needs Chart.js and a 2D context; record what it was given instead.
 const canvas = vi.hoisted(() => ({ props: undefined as CanvasProps | undefined }))
+// It stands in for the chart's slice visibility too, which the legend toggles through the ref.
 vi.mock('../doughnut-canvas', () => ({
-  default: (props: CanvasProps) => {
+  default: forwardRef((props: CanvasProps, ref) => {
     canvas.props = props
+    useImperativeHandle(ref, () => {
+      const hidden = new Set<number>()
+      return {
+        toggleDataVisibility: (i: number) => (hidden.has(i) ? hidden.delete(i) : hidden.add(i)),
+        getDataVisibility: (i: number) => !hidden.has(i),
+        update: () => undefined,
+      }
+    }, [])
     return null
-  },
+  }),
 }))
 
 const data = [
@@ -53,5 +63,53 @@ describe('DoughnutChart minSliceAngle', () => {
 
     await waitFor(() => expect(canvas.props).toBeDefined())
     expect(canvas.props!.data.datasets[0]!.data).toEqual([199, 1])
+  })
+})
+
+describe('DoughnutChart with every slice hidden', () => {
+  const toggle = (label: string) =>
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(label) }))
+
+  it('says so in the ring once the legend hides every slice', async () => {
+    render(<DoughnutChart data={data} />)
+    await waitFor(() => expect(canvas.props).toBeDefined())
+
+    toggle('Subsidy')
+    expect(screen.queryByText('All slices hidden')).not.toBeInTheDocument()
+    toggle('Fees')
+    expect(screen.getByText('All slices hidden')).toBeInTheDocument()
+    toggle('Fees')
+    expect(screen.queryByText('All slices hidden')).not.toBeInTheDocument()
+  })
+
+  it('counts a slice with no value as hidden already', async () => {
+    render(
+      <DoughnutChart
+        data={[
+          { label: 'Subsidy', value: 5 },
+          { label: 'Fees', value: 0 },
+        ]}
+      />,
+    )
+    await waitFor(() => expect(canvas.props).toBeDefined())
+
+    toggle('Subsidy')
+    expect(screen.getByText('All slices hidden')).toBeInTheDocument()
+  })
+
+  it('takes a message of its own, or none', async () => {
+    const { rerender } = render(<DoughnutChart data={data} allHiddenMessage="Pick a slice" />)
+    await waitFor(() => expect(canvas.props).toBeDefined())
+    toggle('Subsidy')
+    toggle('Fees')
+    expect(screen.getByText('Pick a slice')).toBeInTheDocument()
+
+    rerender(<DoughnutChart data={data} allHiddenMessage={null} />)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('shows nothing for a chart with no data', async () => {
+    render(<DoughnutChart data={[]} />)
+    expect(screen.queryByText('All slices hidden')).not.toBeInTheDocument()
   })
 })

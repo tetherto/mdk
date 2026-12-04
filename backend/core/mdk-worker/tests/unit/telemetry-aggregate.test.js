@@ -3,6 +3,13 @@
 const test = require('brittle')
 const { validateOps, aggregate, toEntry, createAggregateCache } = require('../../lib/telemetry')
 
+const METADATA_SCHEMA = {
+  container: { type: 'string' },
+  socket: { type: 'number' },
+  spare: { type: 'boolean' },
+  pdu: { id: { type: 'string' } }
+}
+
 const TELEMETRY = [
   { name: 'hashrate_rt', type: 'number' },
   { name: 'status', type: 'string' },
@@ -13,19 +20,19 @@ const TELEMETRY = [
 
 // Stored points as the collector writes them: a failed metric is `{ error }`.
 const ENTRIES = [
-  toEntry('a', { hashrate_rt: 100, status: 'mining', online: true, temps: [60, 61], pools: { p1: 1 } }, { container: 'c1' }),
-  toEntry('b', { hashrate_rt: 50, status: 'mining', online: true, temps: [70], pools: { p1: 2 } }, { container: 'c1' }),
-  toEntry('c', { hashrate_rt: { error: 'ERR_TELEMETRY_FAILED' }, status: 'sleeping', online: false, temps: [], pools: {} }, { container: 'c2' }),
+  toEntry('a', { hashrate_rt: 100, status: 'mining', online: true, temps: [60, 61], pools: { p1: 1 } }, { info: { container: 'c1' }, metadata: { container: 'c1', socket: 1, spare: false, pdu: { id: 'p1' } } }),
+  toEntry('b', { hashrate_rt: 50, status: 'mining', online: true, temps: [70], pools: { p1: 2 } }, { info: { container: 'c1' }, metadata: { container: 'c1', socket: 2, spare: false, pdu: { id: 'p1' } } }),
+  toEntry('c', { hashrate_rt: { error: 'ERR_TELEMETRY_FAILED' }, status: 'sleeping', online: false, temps: [], pools: {} }, { info: { container: 'c2' }, metadata: { container: 'c2', socket: 1, spare: true, pdu: { id: 'p2' } } }),
   toEntry('d', { hashrate_rt: 20, status: 'mining', online: true }, {})
 ]
 
 function rejects (t, ops, code, why) {
-  const { error, state } = validateOps(ops, TELEMETRY)
+  const { error, state } = validateOps(ops, TELEMETRY, METADATA_SCHEMA)
   t.ok(error && error.startsWith(code) && !state, why || `${code}: ${JSON.stringify(ops)} -> ${error}`)
 }
 
 function accepts (ops) {
-  const { state, error } = validateOps(ops, TELEMETRY)
+  const { state, error } = validateOps(ops, TELEMETRY, METADATA_SCHEMA)
   if (error) throw new Error(error)
   return state
 }
@@ -107,9 +114,9 @@ test('aggregate - computes ops over the latest entries; errored or missing metri
 
 test('aggregate - a value that is null or not of the declared type is left out of that op; falsy group keys still group', (t) => {
   const entries = [
-    toEntry('a', { hashrate_rt: null, online: false, status: 'mining' }, { port: 0 }),
-    toEntry('b', { hashrate_rt: 'abc', online: true, status: 'mining' }, { port: 0 }),
-    toEntry('c', { hashrate_rt: 0, online: false, status: 'sleeping' }, { port: 1 }),
+    toEntry('a', { hashrate_rt: null, online: false, status: 'mining' }, { info: { port: 0 } }),
+    toEntry('b', { hashrate_rt: 'abc', online: true, status: 'mining' }, { info: { port: 0 } }),
+    toEntry('c', { hashrate_rt: 0, online: false, status: 'sleeping' }, { info: { port: 1 } }),
     toEntry('d', { hashrate_rt: 30, online: true, status: 'mining' }, {})
   ]
   const { ops } = aggregate(accepts({
@@ -153,4 +160,28 @@ test('aggregate - cache serves an identical spec within the TTL and recomputes a
   for (let i = 0; i < 300; i++) cache.set({ ops: { n: i } }, i)
   t.is(cache.get({ ops: { n: 0 } }), undefined, 'the oldest entries are evicted past the cap')
   t.is(cache.get({ ops: { n: 299 } }), 299)
+})
+
+test('aggregate - metadata sources are the fields the schema declares, typed as declared', (t) => {
+  rejects(t, { x: { op: 'group_cnt', group: 'metadata.rack' } }, 'ERR_AGGREGATE_GROUP_INVALID', 'an undeclared field')
+  rejects(t, { x: { op: 'group_cnt', group: 'metadata.pdu' } }, 'ERR_AGGREGATE_GROUP_INVALID', 'a section is not a field')
+  rejects(t, { x: { op: 'group_cnt', group: 'metadata.pdu.slot' } }, 'ERR_AGGREGATE_GROUP_INVALID', 'an undeclared field in a section')
+  rejects(t, { x: { op: 'group_cnt', group: 'metadata.container.x' } }, 'ERR_AGGREGATE_GROUP_INVALID', 'a field has no fields')
+  rejects(t, { x: { op: 'group_cnt', group: 'metadata.__proto__' } }, 'ERR_AGGREGATE_GROUP_INVALID')
+  rejects(t, { x: { op: 'sum', src: 'metadata.container' } }, 'ERR_AGGREGATE_OP_TYPE', 'a string field takes the string ops')
+  rejects(t, { x: { op: 'sum', src: 'metadata.spare' } }, 'ERR_AGGREGATE_OP_TYPE')
+  rejects(t, { x: { op: 'cnt', filter: { src: 'metadata.rack', eq: 'r1' } } }, 'ERR_AGGREGATE_FILTER_INVALID')
+  const { error } = validateOps({ x: { op: 'group_cnt', group: 'metadata.container' } }, TELEMETRY)
+  t.ok(error && error.startsWith('ERR_AGGREGATE_GROUP_INVALID'), 'without a schema no metadata field is a source')
+
+  const { ops } = aggregate(accepts({
+    by_container: { op: 'group_sum', src: 'metrics.hashrate_rt', group: 'metadata.container' },
+    by_pdu: { op: 'group_cnt', group: 'metadata.pdu.id' },
+    sockets: { op: 'sum', src: 'metadata.socket' },
+    spares: { op: 'cnt', filter: { src: 'metadata.spare', eq: true } }
+  }), ENTRIES)
+  t.alike({ ...ops.by_container }, { c1: 150 }, 'the errored device is left out of the sum')
+  t.alike({ ...ops.by_pdu }, { p1: 2, p2: 1 }, 'a device without metadata is left out of the group')
+  t.is(ops.sockets, 4, 'a number field sums')
+  t.is(ops.spares, 1)
 })

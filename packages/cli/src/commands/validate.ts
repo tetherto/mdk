@@ -6,6 +6,7 @@ import { resolvePackageDir } from '../lib/runtime.js';
 import { appGrantProblems } from '../lib/rbac.js';
 import { loadStackSpec, STACK_FILE } from '../lib/spec.js';
 import { validateWorker } from '../lib/worker-package.js';
+import { contractPollInterval, noTelemetryStoreWarning, pollingTurnedOff, storesTelemetry } from '../lib/worker-telemetry.js';
 import { runWorkerSmoke } from '../lib/worker-smoke.js';
 import { examples } from '../lib/help.js';
 import { theme, tick } from '../lib/theme.js';
@@ -29,6 +30,12 @@ function resolveDeclared(kind: Kind, name: string, projectDir: string): string {
     );
   }
   return resolvePackageDir(projectDir, entry.package);
+}
+
+/** The `config` block `mdk.yaml` gives the worker named `name`, if it declares one. */
+function declaredWorkerConfig(name: string, projectDir: string): unknown {
+  const entries: Array<{ name: string; config?: unknown }> = loadStackSpec(projectDir).spec.workers;
+  return entries.find((e) => e.name === name)?.config;
 }
 
 /** The problems found, and how to describe the package when there are none. */
@@ -93,6 +100,20 @@ export async function runValidate(kind: Kind, name: string | undefined, opts: Va
     // Kernel refuses is not ready to run. A --path check has no mdk.yaml to ask.
     if (kind === 'app' && name && outcome.errors.length === 0) {
       outcome.errors.push(...appGrantProblems(opts.dir ?? '.', name, outcome.permissions ?? []));
+    }
+    // A valid worker that will store nothing once it runs. Only for a worker
+    // mdk.yaml declares: a --path check has no instance config to read.
+    if (kind === 'worker' && name && outcome.errors.length === 0) {
+      const config = declaredWorkerConfig(name, opts.dir ?? '.');
+      if (!storesTelemetry(contractPollInterval(dir), config) && !pollingTurnedOff(config)) {
+        outcome.warnings = [...(outcome.warnings ?? []), noTelemetryStoreWarning(name)];
+      }
+      // Deliberately no check here for device options the entry is missing
+      // against the package's example config: reading that config runs the
+      // package's own `setup()`, and checking a package must never be a way to
+      // execute it — least of all for someone who added it with
+      // `--no-seed-opts` precisely to avoid that. `mdk run` carries that
+      // warning instead, where the plugin is hosted anyway.
     }
     // Behavioural checks only on a statically valid package — a partner fixes
     // contract problems before behaviour, and smoke needs a loadable contract.

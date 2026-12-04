@@ -59,7 +59,6 @@ test('Api', { timeout: 90000 }, async (main) => {
     }
     fs.writeFileSync(`./${baseDir}/config/common.json`, JSON.stringify(commonConf))
     fs.writeFileSync(`./${baseDir}/config/facs/net.config.json`, JSON.stringify({ r0: {} }))
-    fs.writeFileSync(`./${baseDir}/config/facs/httpd.config.json`, JSON.stringify({ h0: {} }))
   }
 
   // The gateway worker's net facility joins the public HyperDHT unless it is
@@ -79,6 +78,9 @@ test('Api', { timeout: 90000 }, async (main) => {
       port: gatewayPort,
       kernelBootstrap: testnet.bootstrap,
       kernelDhtHost: '127.0.0.1',
+      // No authority and no authVerifier: this test exercises the bare
+      // forwarding path, which a Gateway refuses unless told it is a test.
+      allowUnauthenticated: true,
       apps: [...DECLARED_APPS, { name: 'secured', appDir: SECURED_PLUGIN, keyFile: path.join(SECURED_PLUGIN, 'runtime.key'), mount: '/' }]
     })
 

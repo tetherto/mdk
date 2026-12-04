@@ -1,0 +1,19 @@
+// The design's rack table is denser than the DataTable default (16px cells,
+// 50px header), so it fits inside a container card.
+.mdk-rack-table {
+  th,
+  td {
+    height: auto;
+    padding: 8px 12px;
+    white-space: nowrap;
+  }
+
+  // The whole card is the click target: rack rows get no hover state or
+  // pointer of their own.
+  .mdk-table__body-row,
+  .mdk-table__body-row:hover,
+  .mdk-table__body-row:hover > td {
+    background: transparent;
+    cursor: inherit;
+  }
+}

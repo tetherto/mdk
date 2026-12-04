@@ -112,9 +112,8 @@ describe('applyStackRbac', () => {
     expect(await applyStackRbac(project(RBAC_YAML, false))).toMatchObject({
       ok: false,
       kernel: 'down',
-      message: expect.stringMatching(/no Kernel key at .*the Kernel applies it when it next starts/),
-    });
-    mockClient.connect.mockRejectedValue(new Error('ERR_MDK_STATUS_TIMEOUT\nstack'));
+      message: 'spec.rbac is valid; the Kernel has not started yet and applies it when `mdk run` starts it.',
+    });    mockClient.connect.mockRejectedValue(new Error('ERR_MDK_STATUS_TIMEOUT\nstack'));
     expect((await applyStackRbac(project())).message).toMatch(/^Kernel unreachable \(ERR_MDK_STATUS_TIMEOUT\)/);
     expect(mockClient.close).toHaveBeenCalled();
   });

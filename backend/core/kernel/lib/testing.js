@@ -11,9 +11,21 @@ const { KernelAuthorizer } = require('./transport/authorizer')
 // talk to a Kernel over HRPC sign in as a service account the policy binds to
 // an ordinary wildcard role, exactly as a real stack would. Nothing here is
 // used by the Kernel itself.
+//
+// TESTS ONLY. grantTestAdmin and grantTestToken replace the Kernel's spec.rbac
+// with one that gives a service account every permission, and FAST_SCRYPT is
+// far too weak for real passwords. They refuse to run when NODE_ENV is
+// `production`, so a test helper wired into a deployment fails loudly instead
+// of silently granting full access.
 
 const FAST_SCRYPT = Object.freeze({ N: 1024, r: 8, p: 1 })
 const ADMIN_RULES = Object.freeze([{ resources: ['*'], verbs: ['*'] }])
+
+function _assertNotProduction (helper) {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(`ERR_KERNEL_TESTING_IN_PRODUCTION: ${helper} from @tetherto/mdk-kernel/testing grants full access and is for tests only`)
+  }
+}
 
 /** `spec.rbac` binding each named service account to a full-access role. */
 function adminPolicy (names = ['test-admin']) {
@@ -28,6 +40,7 @@ function adminPolicy (names = ['test-admin']) {
  * access. Returns the credential for createMdkClient({ kernelCredential }).
  */
 async function grantTestAdmin (kernel, name = 'test-admin') {
+  _assertNotProduction('grantTestAdmin')
   const cred = generateCredential()
   await kernel.identity.upsertServiceAccount({ name, publicKey: cred.publicKey })
   const current = kernel.rbac.info()
@@ -56,6 +69,7 @@ async function grantTestToken (kernel, name) {
  * (with mock modules). `close()` removes the temporary store.
  */
 async function createTestAuth ({ registry = {}, stateMachine, name = 'test-admin', policy } = {}) {
+  _assertNotProduction('createTestAuth')
   const Corestore = require('corestore')
   const Hyperbee = require('hyperbee')
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mdk-test-auth-'))
@@ -86,4 +100,14 @@ async function createTestAuth ({ registry = {}, stateMachine, name = 'test-admin
   }
 }
 
-module.exports = { adminPolicy, grantTestAdmin, grantTestToken, mintToken, createTestAuth, FAST_SCRYPT }
+// The Kernel's caller-facing HRPC listener, for tests that run a client against
+// the real transport. Loaded on access so the other helpers stay light.
+module.exports = {
+  adminPolicy,
+  grantTestAdmin,
+  grantTestToken,
+  mintToken,
+  createTestAuth,
+  FAST_SCRYPT,
+  get HRPCListener () { return require('./transport/hrpc-listener').HRPCListener }
+}

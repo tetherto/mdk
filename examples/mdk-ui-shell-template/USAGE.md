@@ -99,7 +99,7 @@ inline.**
                                                                 │
               ┌─────────────────────────────────────────────────┘
               │ 4. backend redirects to:
-              ▼   http://localhost:3030/?authToken=<jwt>
+              ▼   http://localhost:3030/?authToken=<jwt>&state=<nonce>
        ┌────────────┐ 5. useAuthToken    ┌─────────────────┐
        │ MDK UI Shell   │ extracts token,    │ authStore       │
        │ root URL   │──────────────────► │ token = <jwt>   │
@@ -123,7 +123,8 @@ To add a second OAuth provider (e.g. Microsoft):
 
 1. Serve the second provider from your identity app: an
    `/oauth/microsoft` start endpoint that redirects back to the UI with
-   `?authToken=`, mirroring the Google route. To implement OAuth in MDK
+   `?authToken=` and the `state` nonce it was given, mirroring the Google
+   route. To implement OAuth in MDK
    [build an app](../../docs/guides/gateway/apps.md).
 2. Add a `SignInMicrosoftButton` in the foundation package, mirroring
    `SignInGoogleButton`. Do **not** inline the OAuth redirect in the
@@ -158,8 +159,9 @@ never imports an app. `mdk run dashboard` hands the apps to
 | Piece | Where |
 | --- | --- |
 | All apps' pages, under `/app/<name>/…` | The catch-all route in [`router.tsx`](./src/router.tsx) → [`src/apps/InstalledAppPage.tsx`](./src/apps/InstalledAppPage.tsx) |
-| Sidebar entries for app pages (one group per app, a nested group per route `section` with the icon from the app's `sections`; a lone app's sections go top-level) | `appPageSidebarItems` in [`src/apps/paths.ts`](./src/apps/paths.ts), used by [`App.tsx`](./src/App.tsx) |
-| The highlighted sidebar entry (the page's path, whatever its own query; an entry keyed by a query, like `/app/<name>/list?view=open`, while the URL has those params) | `sidebarActiveId` in [`src/sidebar-active-id.ts`](./src/sidebar-active-id.ts), used by [`App.tsx`](./src/App.tsx) |
+| Sidebar entries for app pages (one group per app, a nested group per route `section` with the icon from the app's `sections`; a lone app's sections go top-level) | `appPageSidebarItems` from `@tetherto/mdk-react-devkit`, used by [`App.tsx`](./src/App.tsx) |
+| The highlighted sidebar entry (the page's path, whatever its own query; an entry keyed by a query, like `/app/<name>/list?view=open`, while the URL has those params) | `sidebarActiveId` from `@tetherto/mdk-react-devkit`, used by [`App.tsx`](./src/App.tsx) |
+| The header brand (the MDK lockup with an installed app's `displayName` on its own pages, or on every page for a lone app; else the lockup with the shell's own name) | `headerBrandApp` in [`src/apps/brand.ts`](./src/apps/brand.ts), rendered by [`src/components/HeaderBrand.tsx`](./src/components/HeaderBrand.tsx) in [`App.tsx`](./src/App.tsx) |
 | Panels on a shell page | `<AppPanels slot={MDK_APP_PANEL_SLOT.HOME} />` ([`src/apps/AppPanels.tsx`](./src/apps/AppPanels.tsx)), fed by `useInstalledAppPanels` |
 | React and the MDK packages shared with apps | The import map from [`vite/mdk-shared-modules.ts`](./vite/mdk-shared-modules.ts) |
 

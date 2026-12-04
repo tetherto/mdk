@@ -301,3 +301,50 @@ test('discoverWorkerKeys - a healthy worker never warns', async (t) => {
   await new Promise((resolve) => setTimeout(resolve, 250))
   t.alike(warnings, [])
 })
+
+test('trusted-keys dir - publishing refuses a dir others can write, or a symlink', { skip: process.platform === 'win32' }, (t) => {
+  const { publishTrustedKey, watchTrustedKeys } = require('../../lib/local-discovery')
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mdk-trust-dir-'))
+  t.teardown(() => fs.rmSync(base, { recursive: true, force: true }))
+  const key = 'ab'.repeat(32)
+
+  const open = path.join(base, 'open')
+  fs.mkdirSync(open, { mode: 0o777 })
+  fs.chmodSync(open, 0o777)
+  t.exception(() => publishTrustedKey(open, 'gateway', key), /ERR_KEYS_DIR_UNSAFE: .* is group\/world-writable/)
+  t.exception(() => watchTrustedKeys(open, () => {}), /ERR_KEYS_DIR_UNSAFE/)
+
+  const real = path.join(base, 'real')
+  fs.mkdirSync(real, { mode: 0o700 })
+  const link = path.join(base, 'link')
+  fs.symlinkSync(real, link)
+  t.exception(() => publishTrustedKey(link, 'gateway', key), /ERR_KEYS_DIR_UNSAFE: .* is not a directory/)
+
+  const ok = path.join(base, 'ok')
+  t.is(publishTrustedKey(ok, 'gateway', key), key)
+  t.is(fs.statSync(ok).mode & 0o777, 0o700)
+})
+
+test('public key files - written atomically through a symlink-safe rename, read back only when safe', { skip: process.platform === 'win32' }, (t) => {
+  const { writePublicKeyFile, readPublicKeyFile } = require('../../lib/local-discovery')
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mdk-pubkey-'))
+  t.teardown(() => fs.rmSync(base, { recursive: true, force: true }))
+  const key = 'cd'.repeat(32)
+  const file = path.join(base, '.kernel-key')
+
+  // A symlink planted at the path is replaced, not written through.
+  const target = path.join(base, 'victim')
+  fs.writeFileSync(target, 'untouched')
+  fs.symlinkSync(target, file)
+  writePublicKeyFile(file, key)
+  t.is(fs.readFileSync(target, 'utf8'), 'untouched')
+  t.absent(fs.lstatSync(file).isSymbolicLink())
+  t.is(fs.statSync(file).mode & 0o777, 0o644, 'a public key stays readable')
+  t.is(readPublicKeyFile(file), key)
+
+  fs.chmodSync(file, 0o666)
+  t.is(readPublicKeyFile(file), null, 'a world-writable key file is not trusted')
+  fs.chmodSync(file, 0o644)
+  fs.writeFileSync(file, 'garbage')
+  t.is(readPublicKeyFile(file), null)
+})

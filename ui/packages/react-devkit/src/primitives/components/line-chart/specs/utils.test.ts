@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { CHART_COLORS, COLOR, UNITS } from '@tetherto/mdk-react-devkit/primitives'
 import {
   autoscaleProvider,
-  buildTooltipHTML,
+  buildTooltipContent,
   getTooltipPosition,
   getVisibleDataPointsForTimeline,
 } from '../line-chart.utils'
@@ -201,213 +201,222 @@ describe('autoscaleProvider', () => {
   })
 })
 
-describe('buildTooltipHTML', () => {
-  it('builds tooltip HTML for visible datasets', () => {
-    const mockSeries = new Map() as any
-    const mockDataset = {
-      label: 'Series 1',
-      visible: true,
-      borderColor: COLOR.RED,
-    }
-    const seriesToDatasetMap = new Map()
-    const mockSeriesApi = {} as any
+describe('buildTooltipContent', () => {
+  /**
+   * One dataset's worth of wiring, so a test says what it is about rather than
+   * rebuilding three maps each time.
+   */
+  const tooltipFor = (
+    dataset: Record<string, unknown>,
+    point: Record<string, unknown>,
+    params: Record<string, unknown> = {},
+  ): HTMLDivElement => {
+    const seriesApi = {} as any
+    const seriesToDatasetMap = new Map([[seriesApi, dataset]]) as any
+    const seriesData = new Map([[seriesApi, point]]) as any
+    const host = document.createElement('div')
+    const content = buildTooltipContent({ seriesData, seriesToDatasetMap, ...params } as any)
+    if (content) host.appendChild(content)
+    return host
+  }
 
-    seriesToDatasetMap.set(mockSeriesApi, mockDataset)
-    mockSeries.set(mockSeriesApi, { time: 1234567890, value: 42 })
+  it('builds tooltip content for visible datasets', () => {
+    const host = tooltipFor(
+      { label: 'Series 1', visible: true, borderColor: COLOR.RED },
+      { time: 1234567890, value: 42 },
+    )
 
-    const result = buildTooltipHTML({
-      seriesData: mockSeries,
-      seriesToDatasetMap,
-    })
-
-    expect(result).toContain('Series 1')
-    expect(result).toContain('42')
-    expect(result).toContain(COLOR.RED)
+    expect(host.textContent).toContain('Series 1')
+    expect(host.textContent).toContain('42')
+    expect(host.innerHTML).toContain(COLOR.RED)
   })
 
   it('skips invisible datasets', () => {
-    const mockSeries = new Map() as any
-    const mockDataset = {
-      label: 'Invisible',
-      visible: false,
-      borderColor: COLOR.RED,
-    }
-    const seriesToDatasetMap = new Map()
-    const mockSeriesApi = {} as any
+    const host = tooltipFor(
+      { label: 'Invisible', visible: false, borderColor: COLOR.RED },
+      { time: 1234567890, value: 42 },
+    )
 
-    seriesToDatasetMap.set(mockSeriesApi, mockDataset)
-    mockSeries.set(mockSeriesApi, { time: 1234567890, value: 42 })
-
-    const result = buildTooltipHTML({
-      seriesData: mockSeries,
-      seriesToDatasetMap,
-    })
-
-    expect(result).not.toContain('Invisible')
+    expect(host.textContent).not.toContain('Invisible')
   })
 
   it('uses custom yTicksFormatter', () => {
-    const mockSeries = new Map() as any
-    const mockDataset = {
-      label: 'Series',
-      visible: true,
-      borderColor: CHART_COLORS.green,
-    }
-    const seriesToDatasetMap = new Map()
-    const mockSeriesApi = {} as any
+    const host = tooltipFor(
+      { label: 'Series', visible: true, borderColor: CHART_COLORS.green },
+      { time: 1234567890, value: 123.456 },
+      { yTicksFormatter: (v: number) => v.toFixed(2) },
+    )
 
-    seriesToDatasetMap.set(mockSeriesApi, mockDataset)
-    mockSeries.set(mockSeriesApi, { time: 1234567890, value: 123.456 })
-
-    const result = buildTooltipHTML({
-      seriesData: mockSeries,
-      seriesToDatasetMap,
-      yTicksFormatter: (v) => v.toFixed(2),
-    })
-
-    expect(result).toContain('123.46')
+    expect(host.textContent).toContain('123.46')
   })
 
   it('appends unit to value', () => {
-    const mockSeries = new Map() as any
-    const mockDataset = {
-      label: 'Hashrate',
-      visible: true,
-      borderColor: CHART_COLORS.blue,
-    }
-    const seriesToDatasetMap = new Map()
-    const mockSeriesApi = {} as any
+    const host = tooltipFor(
+      { label: 'Hashrate', visible: true, borderColor: CHART_COLORS.blue },
+      { time: 1234567890, value: 100 },
+      { unit: UNITS.HASHRATE_TH_S },
+    )
 
-    seriesToDatasetMap.set(mockSeriesApi, mockDataset)
-    mockSeries.set(mockSeriesApi, { time: 1234567890, value: 100 })
-
-    const result = buildTooltipHTML({
-      seriesData: mockSeries,
-      seriesToDatasetMap,
-      unit: UNITS.HASHRATE_TH_S,
-    })
-
-    expect(result).toContain(`100 ${UNITS.HASHRATE_TH_S}`)
+    expect(host.textContent).toContain(`100 ${UNITS.HASHRATE_TH_S}`)
   })
 
   it('shows date when showDateInTooltip is true', () => {
-    const mockSeries = new Map() as any
-    const mockDataset = {
-      label: 'Series',
-      visible: true,
-      borderColor: CHART_COLORS.purple,
-    }
-    const seriesToDatasetMap = new Map()
-    const mockSeriesApi = {} as any
+    const host = tooltipFor(
+      { label: 'Series', visible: true, borderColor: CHART_COLORS.purple },
+      { time: 1704067200, value: 50 },
+      { showDateInTooltip: true },
+    )
 
-    seriesToDatasetMap.set(mockSeriesApi, mockDataset)
-    mockSeries.set(mockSeriesApi, { time: 1704067200, value: 50 })
-
-    const result = buildTooltipHTML({
-      seriesData: mockSeries,
-      seriesToDatasetMap,
-      showDateInTooltip: true,
-    })
-
-    expect(result).toContain('01-01-2024')
+    expect(host.textContent).toContain('01-01-2024')
   })
 
-  it('returns empty string when no visible series or crosshair point', () => {
-    const result = buildTooltipHTML({
-      seriesData: new Map(),
-      seriesToDatasetMap: new Map(),
-    })
-
-    expect(result).toBe('')
+  it('returns null when no visible series or crosshair point', () => {
+    expect(
+      buildTooltipContent({ seriesData: new Map(), seriesToDatasetMap: new Map() } as any),
+    ).toBeNull()
   })
 
   it('includes series when visible is undefined (default visible)', () => {
-    const mockSeries = new Map() as any
-    const mockDataset = {
-      label: 'Network Hashrate',
-      borderColor: COLOR.COLD_ORANGE,
-    }
-    const seriesToDatasetMap = new Map()
-    const mockSeriesApi = {} as any
+    const host = tooltipFor(
+      { label: 'Network Hashrate', borderColor: COLOR.COLD_ORANGE },
+      { time: 1704067200, value: 38_000_000_000_000 },
+      { yTicksFormatter: () => `38 ${UNITS.HASHRATE_EH_S}` },
+    )
 
-    seriesToDatasetMap.set(mockSeriesApi, mockDataset)
-    mockSeries.set(mockSeriesApi, { time: 1704067200, value: 38_000_000_000_000 })
-
-    const result = buildTooltipHTML({
-      seriesData: mockSeries,
-      seriesToDatasetMap,
-      yTicksFormatter: () => `38 ${UNITS.HASHRATE_EH_S}`,
-    })
-
-    expect(result).toContain('Network Hashrate')
-    expect(result).toContain(`38 ${UNITS.HASHRATE_EH_S}`)
+    expect(host.textContent).toContain('Network Hashrate')
+    expect(host.textContent).toContain(`38 ${UNITS.HASHRATE_EH_S}`)
   })
 
   it('does not duplicate unit when yTicksFormatter already includes it', () => {
-    const mockSeries = new Map() as any
-    const mockDataset = {
-      label: 'Daily Average Hashrate',
-      visible: true,
-      borderColor: CHART_COLORS.blue,
-    }
-    const seriesToDatasetMap = new Map()
-    const mockSeriesApi = {} as any
+    const host = tooltipFor(
+      { label: 'Daily Average Hashrate', visible: true, borderColor: CHART_COLORS.blue },
+      { time: 1704067200, value: 18_727 },
+      {
+        yTicksFormatter: (v: number) => `${v} ${UNITS.HASHRATE_PH_S}`,
+        unit: UNITS.HASHRATE_PH_S,
+      },
+    )
 
-    seriesToDatasetMap.set(mockSeriesApi, mockDataset)
-    mockSeries.set(mockSeriesApi, { time: 1704067200, value: 18_727 })
-
-    const result = buildTooltipHTML({
-      seriesData: mockSeries,
-      seriesToDatasetMap,
-      yTicksFormatter: (v) => `${v} ${UNITS.HASHRATE_PH_S}`,
-      unit: UNITS.HASHRATE_PH_S,
-    })
-
-    expect(result).toContain(`18727 ${UNITS.HASHRATE_PH_S}`)
-    expect(result).not.toContain(`${UNITS.HASHRATE_PH_S} ${UNITS.HASHRATE_PH_S}`)
+    expect(host.textContent).toContain(`18727 ${UNITS.HASHRATE_PH_S}`)
+    expect(host.textContent).not.toContain(`${UNITS.HASHRATE_PH_S} ${UNITS.HASHRATE_PH_S}`)
   })
 
   it('uses customLabel when provided', () => {
-    const mockSeries = new Map() as any
-    const mockDataset = {
-      visible: true,
-      borderColor: CHART_COLORS.yellow,
-    }
-    const seriesToDatasetMap = new Map()
-    const mockSeriesApi = {} as any
+    const host = tooltipFor(
+      { visible: true, borderColor: CHART_COLORS.yellow },
+      { time: 1234567890, value: 75 },
+      { customLabel: 'Custom Label' },
+    )
 
-    seriesToDatasetMap.set(mockSeriesApi, mockDataset)
-    mockSeries.set(mockSeriesApi, { time: 1234567890, value: 75 })
-
-    const result = buildTooltipHTML({
-      seriesData: mockSeries,
-      seriesToDatasetMap,
-      customLabel: 'Custom Label',
-    })
-
-    expect(result).toContain('Custom Label')
+    expect(host.textContent).toContain('Custom Label')
   })
 
   it('handles timestamp as object', () => {
-    const mockSeries = new Map() as any
-    const mockDataset = {
-      label: 'Series',
-      visible: true,
-      borderColor: COLOR.RED,
-    }
-    const seriesToDatasetMap = new Map()
-    const mockSeriesApi = {} as any
+    const host = tooltipFor(
+      { label: 'Series', visible: true, borderColor: COLOR.RED },
+      { time: { timestamp: 1704067200 }, value: 100 },
+      { showDateInTooltip: true },
+    )
 
-    seriesToDatasetMap.set(mockSeriesApi, mockDataset)
-    mockSeries.set(mockSeriesApi, { time: { timestamp: 1704067200 }, value: 100 })
+    expect(host.textContent).toContain('01-01-2024')
+  })
 
-    const result = buildTooltipHTML({
-      seriesData: mockSeries,
-      seriesToDatasetMap,
-      showDateInTooltip: true,
+  /**
+   * Every field here is attacker-controlled in a deployment: a dataset label is
+   * a device, container or pool name read back from the fleet, and the tooltip
+   * renders inside the operator's authenticated session. The tooltip used to be
+   * assembled as an HTML string and assigned to `innerHTML`, so each payload
+   * below produced a live element — `innerHTML` will not run `<script>`, but it
+   * does attach `onerror` / `onload`, and those fire.
+   */
+  /**
+   * Any `on*` attribute on any node the tooltip produced. Reads parsed
+   * attributes rather than `innerHTML`, which re-serialises escaped text and so
+   * still spells `onerror` inside `&lt;img onerror=…&gt;` — exactly the safe
+   * case — and would fail a passing test.
+   */
+  const eventHandlerAttrs = (host: HTMLElement): string[] =>
+    [...host.querySelectorAll('*')].flatMap((el) =>
+      [...el.attributes].map((a) => a.name).filter((n) => n.startsWith('on')),
+    )
+
+  describe('untrusted values are rendered as text', () => {
+    const PAYLOAD = '<img src=x onerror="PWNED">Miner 1'
+
+    it('does not build an element out of a dataset label', () => {
+      const host = tooltipFor(
+        { label: PAYLOAD, visible: true, borderColor: COLOR.RED },
+        { time: 1704067200, value: 42 },
+      )
+
+      expect(host.querySelector('img')).toBeNull()
+      expect(eventHandlerAttrs(host)).toEqual([])
+      expect(host.textContent).toContain(PAYLOAD)
     })
 
-    expect(result).toContain('01-01-2024')
+    it('does not build an element out of customLabel', () => {
+      const host = tooltipFor(
+        { visible: true, borderColor: COLOR.RED },
+        { time: 1704067200, value: 42 },
+        { customLabel: PAYLOAD },
+      )
+
+      expect(host.querySelector('img')).toBeNull()
+      expect(host.textContent).toContain(PAYLOAD)
+    })
+
+    it('does not build an element out of the unit', () => {
+      const host = tooltipFor(
+        { label: 'Hashrate', visible: true, borderColor: COLOR.RED },
+        { time: 1704067200, value: 42 },
+        { unit: '<b>TH/s</b>' },
+      )
+
+      expect(host.querySelector('b')).toBeNull()
+      expect(host.textContent).toContain('<b>TH/s</b>')
+    })
+
+    it('does not build an element out of a formatted value', () => {
+      const host = tooltipFor(
+        { label: 'Hashrate', visible: true, borderColor: COLOR.RED },
+        { time: 1704067200, value: 42 },
+        { yTicksFormatter: () => '<svg onload="PWNED"></svg>' },
+      )
+
+      expect(host.querySelector('svg')).toBeNull()
+      expect(eventHandlerAttrs(host)).toEqual([])
+    })
+
+    it('does not build an element out of extraTooltipData', () => {
+      const host = tooltipFor(
+        {
+          label: 'Hashrate',
+          visible: true,
+          borderColor: COLOR.RED,
+          extraTooltipData: { 1704067200: '<svg onload="PWNED"></svg>' },
+        },
+        { time: 1704067200, value: 42 },
+      )
+
+      expect(host.querySelector('svg')).toBeNull()
+      expect(eventHandlerAttrs(host)).toEqual([])
+      expect(host.textContent).toContain('<svg onload="PWNED"></svg>')
+    })
+
+    /**
+     * `borderColor` landed inside a `style="color: …"` attribute, where a quote
+     * closed the attribute and opened an event handler. Assigning through CSSOM
+     * makes the parser discard a value that is not a colour.
+     */
+    it('does not let borderColor escape the style attribute', () => {
+      const host = tooltipFor(
+        { label: 'Series', visible: true, borderColor: 'red" onmouseover="PWNED' },
+        { time: 1704067200, value: 42 },
+      )
+
+      expect(eventHandlerAttrs(host)).toEqual([])
+      expect(host.innerHTML).not.toContain('PWNED')
+    })
   })
 })
 

@@ -1,5 +1,4 @@
 import {
-  authStore,
   type AuthStore,
   devicesStore,
   type DevicesStore,
@@ -10,13 +9,22 @@ import {
 } from '@tetherto/mdk-ui-foundation'
 import { useStore } from 'zustand'
 
+import { useAuthStoreValue } from './use-auth-store'
+
+const selectAuthState = (state: AuthStore): AuthStore => state
+
 /**
- * React-bound view of the headless `authStore`.
- * Equivalent of `useStore(authStore)` — exposed as a hook for ergonomic callsites.
+ * React-bound view of the session store — token, permissions and their actions.
+ *
+ * Reads the store the active `AuthProvider` publishes, so
+ * `auth={bearerTokenAuth({ store: createAuthStore() })}` is honoured here and
+ * in everything built on this hook (`useCheckPerm`, `useHasPerms`,
+ * `RequireAuth`). Outside an `MdkProvider`, or under a provider that holds no
+ * store, it reads the `authStore` singleton as before.
  *
  * @category store
  */
-export const useAuth = (): AuthStore => useStore(authStore)
+export const useAuth = (): AuthStore => useAuthStoreValue(selectAuthState)
 
 /**
  * React-bound view of the headless `devicesStore` (miners, containers, PDUs).

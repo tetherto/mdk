@@ -5,7 +5,7 @@
 //   - the Gateway's own routes, from the route objects createAuthRoutes returns
 //     (backend/core/gateway/workers/lib/auth-routes.js), called with a stub
 //     authority so no handler runs;
-//   - each app in docs/api-reference.config.json, from its route table;
+//   - each app in docs/scripts/api-reference.config.json, from its route table;
 //   - the route-table field reference, from app-runtime's mdk-plugin.schema.json.
 //
 // The Gateway and each app get openapi.json (OpenAPI 3.1) and http-api.md. The
@@ -26,7 +26,7 @@ import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const CONFIG_PATH = path.join(REPO_ROOT, 'docs/api-reference.config.json')
+const CONFIG_PATH = path.join(REPO_ROOT, 'docs/scripts/api-reference.config.json')
 const SELF = 'docs/scripts/generate-api-reference.mjs'
 
 const { routeTableToOpenApi, fastifyRoutesToOpenApi, renderReference, renderRouteTableFields } = require('../../backend/core/app-runtime/lib/route-table-openapi')

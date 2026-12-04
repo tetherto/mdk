@@ -2,13 +2,16 @@
 title: Run the CLI with npx
 description: "[⏱️ ~2 min] Run one `mdk` command from the registry without installing it"
 docs@tether_slug: guides/cli/run-with-npx
-lastReviewedAt: "0.14.0"
+lastReviewedAt: "0.15.0"
 ---
 
 ## TL;DR
 
+> Run project commands from your project folder (holding `mdk.yaml`). Runtime: `mdk run`, started through `npx`. The Kernel
+> key is written to `.mdk/kernel.key`; `npx` keeps the CLI in npm's cache (`~/.npm/_npx`), not your project.
+
 - `npx --yes @tetherto/mdk-cli <command>` runs one `mdk` command with nothing installed on your PATH
-- Pin an exact version in CI so every run executes the same build, for example `npx --yes @tetherto/mdk-cli@0.14.0 status`
+- Pin an exact version in CI so every run executes the same build, for example `npx --yes @tetherto/mdk-cli@0.15.0 status`
 - The authorization gate still applies: a stack runs `mdk rbac init` before its first `mdk run`, however the CLI was started
 
 ## Overview
@@ -16,14 +19,14 @@ lastReviewedAt: "0.14.0"
 `npx` fetches the published CLI into the npm cache and runs it once. That suits commands that need no project, such as
 `mdk skill add` or `mdk create worker`, checks in CI against a committed `mdk.yaml`, and trying a version before you adopt it.
 For day-to-day operation of a stack, [install the CLI][cli-install] instead: every `npx` call resolves the package again, and
-`mdk run` keeps the terminal in the foreground for as long as the stack is up.
+`mdk run` keeps the terminal in the foreground, by default, for as long as the stack is up.
 
 Packages scaffolded this way depend on the published MDK packages, so the project's own `npm install` reaches the registry.
 That differs from a source checkout, where `mdk create worker` links the packages in the checkout.
 
 ## Prerequisites
 
-- [Node.js][node] >=24 (LTS)
+- [Node.js][node] [>=24][node-version]
 - npm 11 [(< 12)][npm-version]
 - Network access to the npm registry on the first run of each version
 
@@ -44,10 +47,10 @@ input is not a terminal.
 > Without a version, `npx` runs the newest published release, unless the project has `@tetherto/mdk-cli` installed. When
 > `mdk onboard` or `mdk create` creates the project's `package.json`, it lists the CLI in `devDependencies`, so `npx`
 > runs that installed copy. Neither adds or updates the CLI dependency in an existing `package.json`. To run a specific
-> release either way, add its version after the package name, for example `npx --yes @tetherto/mdk-cli@0.14.0 status`.
+> release either way, add its version after the package name, for example `npx --yes @tetherto/mdk-cli@0.15.0 status`.
 
-Commands that write into a project, such as `mdk onboard`, `mdk create` and `mdk skill add`, run from the directory you are
-working in; the rest take `--dir <path>` to point at a project elsewhere. Only `mdk --version` and `mdk version` are global.
+`mdk onboard` runs in the directory you are working in; every other project command also takes `--dir <path>` to point at a
+project elsewhere. Only `mdk --version` and `mdk version` are global.
 
 ## Choose the binary explicitly
 
@@ -63,10 +66,11 @@ Pin an exact version. A tag such as `@latest` or a caret range can resolve to a 
 runners can execute different builds from the same workflow line; an exact version forces one build everywhere. The repo's
 own [link checker][linkinator-pin] is pinned for the same reason.
 
-Replace `<version>` with the exact published CLI version your workflow uses, for example `0.14.0`:
+Replace `<version>` with the exact published CLI version your workflow uses, for example `0.15.0`. The detached run, `status --wait`,
+and `mdk stop` steps below need 0.15.0 or later:
 
 ```bash
-npx --yes @tetherto/mdk-cli@<version> validate worker rig
+npx --yes @tetherto/mdk-cli@<version> validate worker <worker-name>   # a Worker named in mdk.yaml
 npx --yes @tetherto/mdk-cli@<version> status
 ```
 
@@ -84,6 +88,9 @@ criteria give it.
 - Pass `--prefer-online` when a run must re-check the registry rather than trust the cache
 - Run only non-interactive commands: `mdk validate`, `mdk status`, and `mdk run` against a committed `mdk.yaml`.
   Run `mdk onboard` interactively before committing the configuration.
+- Start the stack with `mdk run --detach` so it does not block the job, wait for it with `mdk status --wait`, run your
+  checks, then stop it with `mdk stop`. A detached run needs `pm2` on the runner's `PATH`: [running in the background][cli-run]
+  covers the rest.
 
 ## What still applies
 
@@ -97,7 +104,8 @@ npx --yes @tetherto/mdk-cli run
 ```
 
 Then, from a second terminal, [create the first operator][first-operator] the same way:
-`npx --yes @tetherto/mdk-cli user add <name> --admin`. The [site security blueprint][site-security] covers what
+`npx --yes @tetherto/mdk-cli user add <name> --admin`. It prompts for the password; with no terminal, as in CI, pipe it in with
+`--password-stdin`. The [site security blueprint][site-security] covers what
 `spec.rbac` holds and how to go beyond the starter policy.
 
 ## Troubleshooting
@@ -110,14 +118,30 @@ Expected output from `mdk status` when `mdk.yaml` is missing:
 
 ```text
 MDK status  (no stack)
+<directory>
 
 Environment
   Node             v24.x.x     ok
+  npm              v11.x.x     ok
   Package manager  npm
   Spec             mdk.yaml    missing
+  Dependencies     0 declared  ok
+  PM2              x.x.x       ok
     No mdk.yaml found in <directory>.
     Run `mdk onboard` to create one.
+
+Stack
+  Running  not running
+  Kernel   down  not running
+  Gateway  down  no mdk.yaml — gateway port unknown
+  Workers  0/0 registered  0 devices
+  Apps     0/0 running
+
+! Health: down
 ```
+
+`mdk status` exits with a non-zero code here. Without pm2 installed, the PM2 row reads `not found` and names
+`npm install -g pm2` as the fix for `mdk run --detach`.
 
 Running `mdk run` or `mdk rbac init` without `mdk.yaml` fails:
 
@@ -139,14 +163,8 @@ Onboarding interactively creates `mdk.yaml` and `package.json`. It creates a new
 
 ### Kernel refuses to start because the policy binds nobody
 
-Run `mdk rbac init` before starting a fresh stack. Without an initial policy binding, `mdk run` refuses to boot the Kernel.
-
-Expected error:
-
-```text
-spec.rbac binds nobody, so the Kernel would boot with nobody able to administer it: `mdk rbac init` would be refused.
-Run `mdk rbac init` first, then `mdk run`.
-```
+Run `mdk rbac init` before starting a fresh stack. Without an initial policy binding, `mdk run`
+[refuses to boot the Kernel][cli-run] with an error that starts `spec.rbac binds`.
 
 Initialize the policy, then start the stack from the project directory:
 
@@ -189,11 +207,8 @@ Stay on npm 11 to avoid [npm 12 restrictions on Git dependencies][npm-version]. 
 [cli-install]: install.md
 <!-- docs@tether.io: cli-install → guides/cli/run-with-npm -->
 
-[node]: https://nodejs.org/
-<!-- docs@tether.io: external link — preserve URL -->
-
-[npm-version]: ../../reference/environment.md#why-npm-stays-below-12
-<!-- docs@tether.io: npm-version → reference/environment -->
+[npm-version]: ../../reference/setup/environment.md#why-npm-stays-below-12
+<!-- docs@tether.io: npm-version → reference/setup/environment -->
 
 [linkinator-pin]: ../../reference/maintainers/linters.md#nightly-and-pr-diff-link-verification--linkinator
 <!-- docs@tether.io: no parity link -->
@@ -204,8 +219,17 @@ Stay on npm 11 to avoid [npm 12 restrictions on Git dependencies][npm-version]. 
 [try-the-demo]: ../../tutorials/run-a-site.md
 <!-- docs@tether.io: try-the-demo → tutorials/run-a-site -->
 
-[cli-reference]: ../../reference/tooling/cli.md
-<!-- docs@tether.io: cli-reference → reference/tooling/cli -->
+[cli-reference]: ../../reference/command-line/cli.md
+<!-- docs@tether.io: cli-reference → reference/command-line/cli -->
+
+[cli-run]: ../../reference/command-line/cli.md#mdk-run-target-name
+<!-- docs@tether.io: cli-run → reference/command-line/cli#mdk-run-target-name -->
 
 [first-operator]: ../security/create-the-first-operator.md
 <!-- docs@tether.io: first-operator → guides/security/create-the-first-operator -->
+
+[node]: https://nodejs.org/
+<!-- docs@tether.io: external link — preserve URL -->
+
+[node-version]: ../../reference/setup/environment.md#nodejs-support
+<!-- docs@tether.io: node-version → reference/setup/environment#nodejs-support -->

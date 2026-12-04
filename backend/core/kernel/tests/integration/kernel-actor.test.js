@@ -2,8 +2,8 @@
 
 // An app acting for an operator, through the Kernel's own issuer, authorizer,
 // router, dispatcher and write-command log: the app's token in `auth`, the
-// operator's in `actor`. Both must be allowed, and the log names the operator
-// via the app.
+// operator's in `actor` — delegated to the app (auth.delegate), as the Gateway
+// forwards it. Both must be allowed, and the log names the operator via the app.
 
 const test = require('brittle')
 const path = require('path')
@@ -56,12 +56,25 @@ test('kernel-actor - the operator is authorized and logged, via the app', async 
   const send = (action, { deviceId, payload, actor } = {}) =>
     routeEnvelope(build({ action, type: MESSAGE_TYPES.REQUEST, sender: 'gateway', deviceId, payload, auth: appToken, ...(actor ? { actor } : {}) }), deps, CALLER)
 
+  // What the Gateway does before forwarding: a public action, authorized by the
+  // operator's token itself, sent with no caller token.
+  const delegated = async (username) => {
+    const res = await routeEnvelope(build({ action: ACTIONS.AUTH_DELEGATE, type: MESSAGE_TYPES.REQUEST, sender: 'gateway', payload: { token: await login(username), to: 'app:console' } }), deps, CALLER)
+    t.ok(res.accessToken, `delegated ${username}`)
+    return res.accessToken
+  }
+  const refused = await routeEnvelope(build({ action: ACTIONS.AUTH_DELEGATE, type: MESSAGE_TYPES.REQUEST, sender: 'gateway', payload: { token: appToken, to: 'app:console' } }), deps, CALLER)
+  t.ok(refused.error.startsWith('ERR_IDENTITY_DELEGATE_INVALID'), 'a service account token cannot be delegated')
+
   // No worker owns the device, so the dispatcher rejects it, but only after the
   // authorizer allowed both; the attempt is logged either way.
-  const alice = await send(ACTIONS.COMMAND_REQUEST, { deviceId: 'AM-001', payload: { command: 'reboot' }, actor: await login('alice') })
+  const alice = await send(ACTIONS.COMMAND_REQUEST, { deviceId: 'AM-001', payload: { command: 'reboot' }, actor: await delegated('alice') })
   t.ok(alice.error.startsWith('ERR_DEVICE_NOT_FOUND'), 'past the authorizer, to the dispatcher')
 
-  const bob = await send(ACTIONS.COMMAND_REQUEST, { deviceId: 'AM-001', payload: { command: 'reboot' }, actor: await login('bob') })
+  const raw = await send(ACTIONS.COMMAND_REQUEST, { deviceId: 'AM-001', payload: { command: 'reboot' }, actor: await login('alice') })
+  t.ok(raw.error.startsWith('ERR_KERNEL_ACTOR_INVALID'), 'the operator\'s own access token is not accepted from an app')
+
+  const bob = await send(ACTIONS.COMMAND_REQUEST, { deviceId: 'AM-001', payload: { command: 'reboot' }, actor: await delegated('bob') })
   t.is(bob.error, 'ERR_KERNEL_ACTION_FORBIDDEN: bob (via app:console) may not write devices')
 
   const forged = await send(ACTIONS.COMMAND_REQUEST, { deviceId: 'AM-001', payload: { command: 'reboot' }, actor: appToken })
@@ -73,6 +86,7 @@ test('kernel-actor - the operator is authorized and logged, via the app', async 
     ['alice', 'app:console', ['operator'], 'ERR_DEVICE_NOT_FOUND'],
     ['bob', 'app:console', ['observer'], 'ERR_KERNEL_ACTION_FORBIDDEN'],
     // An unverifiable operator is never named: the attempt is the app's own.
+    ['app:console', undefined, ['app-console'], 'ERR_KERNEL_ACTOR_INVALID'],
     ['app:console', undefined, ['app-console'], 'ERR_KERNEL_ACTOR_INVALID']
   ].sort())
 })

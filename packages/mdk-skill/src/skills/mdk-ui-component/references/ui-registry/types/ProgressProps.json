@@ -1,0 +1,1 @@
+{"name":"ProgressProps","path":"src/primitives/components/progress/index.tsx","kind":"type","description":"","public":true,"definition":"Omit< ComponentPropsWithoutRef<typeof ProgressPrimitive.Root>, 'children' | 'value' | 'max' > & { /** * How far along, from 0 to `max`. `null` (or omitted) shows an indeterminate bar, as does a * value that is not a finite number (`done /…"}

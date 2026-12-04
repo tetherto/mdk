@@ -112,3 +112,26 @@ test('missing sections load as empty handler maps', (t) => {
   t.is(loaded.handlers.telemetry.size, 0)
   t.is(loaded.handlers.commands.size, 0)
 })
+
+test('a handler path must stay inside the plugin directory', (t) => {
+  const fs = require('fs')
+  const os = require('os')
+  for (const handler of ['../plugin-loader.test.js', '/etc/hosts', 'node_modules/x/index.js', '.']) {
+    t.exception(
+      () => loadPlugin(pluginWith(contractWith({ telemetry: [{ name: 'h', handler }], commands: [] }))),
+      /ERR_PLUGIN_HANDLER_OUTSIDE_PLUGIN/,
+      handler
+    )
+  }
+
+  // A symlink inside the plugin that points outside it is refused too.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mdk-plugin-confine-'))
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'mdk-plugin-outside-'))
+  t.teardown(() => { fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(outside, { recursive: true, force: true }) })
+  fs.writeFileSync(path.join(outside, 'evil.js'), 'module.exports = () => 1\n')
+  fs.symlinkSync(path.join(outside, 'evil.js'), path.join(dir, 'h.js'))
+  t.exception(
+    () => loadPlugin({ contract: contractWith({ telemetry: [{ name: 'h', handler: 'h.js' }], commands: [] }), dir, connect: async () => ({}) }),
+    /ERR_PLUGIN_HANDLER_OUTSIDE_PLUGIN: telemetry.h: h.js resolves outside the plugin/
+  )
+})

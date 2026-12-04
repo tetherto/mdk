@@ -1,0 +1,1 @@
+{"keyStarter": "bootstrap", "mdk": [["create", "worker", "fennec"], ["create", "app", "coolant"]], "overlayTo": ".", "after": [["rbac", "init"]]}

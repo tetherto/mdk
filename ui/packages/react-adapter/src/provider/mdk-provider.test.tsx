@@ -1,4 +1,13 @@
-import { type AuthProvider, authStore, MdkFetchError, noAuth } from '@tetherto/mdk-ui-foundation'
+import {
+  type AuthProvider,
+  authStore,
+  bearerTokenAuth,
+  createAuthStore,
+  getActiveAuthStore,
+  MdkFetchError,
+  noAuth,
+  setActiveAuthStore,
+} from '@tetherto/mdk-ui-foundation'
 import { QueryClient, useQueryClient } from '@tanstack/react-query'
 import { render, renderHook } from '@testing-library/react'
 import type { ReactElement } from 'react'
@@ -144,22 +153,40 @@ describe('MdkProvider', () => {
       ).not.toThrow()
     })
 
-    it('falls back to the bundled Gateway flow when no provider is passed', () => {
+    it('falls back to a plain bearer-token session when no provider is passed', () => {
       const wrapper = ({ children }: { children: React.ReactNode }) => (
         <MdkProvider>{children}</MdkProvider>
       )
 
       const { result } = renderHook(() => useMdkAuth(), { wrapper })
 
-      /* The Gateway provider is the one that knows about refresh cadence and
-       * role parsing; `noAuth` and a bare provider do not. */
-      expect(result.current.refreshIntervalMs).toBe(250_000)
-      expect(result.current.getRoles?.('session:a:roles:admin')).toEqual(['admin'])
+      /* Deliberately *not* the Gateway provider: that one captures
+       * `?authToken=` off the address bar, and an app that named no provider
+       * never asked for that. No bootstrap, no refresh cadence, no sign-in. */
+      expect(result.current.bootstrap).toBeUndefined()
+      expect(result.current.signIn).toBeUndefined()
+      expect(result.current.refreshIntervalMs).toBeUndefined()
+    })
+
+    it('does not adopt ?authToken= from the URL under the default provider', () => {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: { ...window.location, pathname: '/', search: '?authToken=tok-from-a-link', hash: '' },
+      })
+
+      render(
+        <MdkProvider>
+          <span>x</span>
+        </MdkProvider>,
+      )
+
+      expect(authStore.getState().token).toBeNull()
     })
 
     it('useMdkAuth works outside a provider, unlike useMdkContext', () => {
       const { result } = renderHook(() => useMdkAuth())
-      expect(result.current.refreshIntervalMs).toBe(250_000)
+      expect(result.current.getToken()).toBeNull()
+      expect(result.current.bootstrap).toBeUndefined()
     })
 
     it('forwards onSessionExpired and signs out through the provider on a 401', () => {
@@ -278,5 +305,41 @@ describe('MdkProvider', () => {
       expect(seen).toBe(supplied)
       expect(seenAuth).toBe(provider)
     })
+  })
+})
+
+/**
+ * `mdkFetch` is a module-level singleton, so it reads whichever store was
+ * last registered rather than one handed to it. Choosing a provider here is
+ * the only signal of the app's intent when the app also supplies its own
+ * `queryClient` — that path skips `createMdkQueryClient`, which is where the
+ * registration otherwise happens.
+ */
+describe('selecting a provider settles which session requests use', () => {
+  afterEach(() => {
+    setActiveAuthStore(authStore)
+    authStore.getState().reset()
+  })
+
+  it('registers the chosen provider even when a queryClient is supplied', () => {
+    // An in-memory provider built earlier and not chosen — `passwordAuth()`
+    // in an app that then decides to run on a plain bearer token. It claims a
+    // private store at construction, because that is a store `mdkFetch` could
+    // not otherwise find.
+    const unchosen = createAuthStore()
+    unchosen.getState().setToken('a session nobody selected')
+    setActiveAuthStore(unchosen)
+
+    // The provider the app actually passes resolves to the singleton, so it
+    // claims nothing at construction. Supplying a `queryClient` skips
+    // `createMdkQueryClient`, so this render is the only place the choice is
+    // visible.
+    render(
+      <MdkProvider auth={bearerTokenAuth()} queryClient={new QueryClient()}>
+        <span />
+      </MdkProvider>,
+    )
+
+    expect(getActiveAuthStore(), 'requests must follow the chosen session').toBe(authStore)
   })
 })

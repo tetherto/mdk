@@ -1,10 +1,10 @@
 'use strict'
 
-const { Miner } = require('@tetherto/mdk-core')
+const { Miner } = require('@tetherto/mdk-worker/kit')
 const utils = require('./utils')
 const async = require('async')
 const assert = require('assert')
-const { STATUS, POWER_MODE } = require('@tetherto/mdk-core').constants
+const { STATUS, POWER_MODE } = require('@tetherto/mdk-worker/kit').constants
 
 function isResOk (res) {
   return res.Code === '119' || res.Code === '118'

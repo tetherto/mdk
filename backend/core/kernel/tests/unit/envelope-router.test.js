@@ -41,6 +41,7 @@ function createDeps (actionManagerOverrides = {}) {
       dispatcher: {
         dispatch: async () => ({ status: 'QUEUED' }),
         recordAttempt: async (envelope, requester, result) => { calls.logged.push({ envelope, requester, result }) },
+        splitBatch: (envelope) => envelope.payload.deviceIds.map((deviceId) => ({ ...envelope, action: ACTIONS.COMMAND_REQUEST, deviceId })),
         getLog: async (query) => ({ entries: [{ query }] })
       },
       telemetryCollector: { pull: async () => ({}), pullState: async () => ({}) },
@@ -48,6 +49,10 @@ function createDeps (actionManagerOverrides = {}) {
         listWorkers: () => [{ workerId: 'w-1' }],
         getCapabilities: () => ({ commands: [] }),
         terminate: async () => {}
+      },
+      deviceMetadata: {
+        schemaOf: () => null,
+        delete: async () => {}
       },
       actionManager
     }
@@ -131,6 +136,8 @@ test('envelope router - still routes worker and command envelopes', async (t) =>
   const { deps } = createDeps()
   let terminated = null
   deps.registry.terminate = async (workerId) => { terminated = workerId }
+  let forgotten = null
+  deps.deviceMetadata.delete = async (workerId) => { forgotten = workerId }
 
   const workers = await routeEnvelope(build({
     action: ACTIONS.WORKER_LIST,
@@ -146,6 +153,7 @@ test('envelope router - still routes worker and command envelopes', async (t) =>
     payload: { workerId: 'w-1' }
   }), deps)
   t.is(terminated, 'w-1')
+  t.is(forgotten, 'w-1', 'its device metadata goes with it')
   t.is(terminateRes.status, 'TERMINATED')
 })
 
@@ -172,6 +180,19 @@ test('envelope router - rejects oversized arrays', async (t) => {
     payload: { ids: new Array(5000).fill(1) }
   }), deps)
   t.ok(/ERR_PAYLOAD_IDS_TOO_MANY/.test(res.error))
+})
+
+test('envelope router - a batch needs a command and distinct devices', async (t) => {
+  const { deps } = createDeps()
+  const send = (payload) => routeEnvelope(build({ action: ACTIONS.COMMAND_REQUEST_BATCH, type: MESSAGE_TYPES.REQUEST, sender: 'gateway', payload }), deps)
+  t.is((await send({ deviceIds: ['d1'] })).error, 'ERR_PAYLOAD_COMMAND_REQUIRED')
+  t.is((await send({ command: 'reboot', deviceIds: [] })).error, 'ERR_PAYLOAD_DEVICE_IDS_REQUIRED')
+  t.is((await send({ command: 'reboot', deviceIds: ['d1', ''] })).error, 'ERR_PAYLOAD_DEVICE_ID_INVALID at index 1')
+  t.is((await send({ command: 'reboot', deviceIds: ['d1', 'd1'] })).error, 'ERR_PAYLOAD_DEVICE_ID_DUPLICATE at index 1', 'a device listed twice would get it twice')
+  t.ok(/ERR_PAYLOAD_DEVICE_IDS_TOO_MANY/.test((await send({ command: 'reboot', deviceIds: Array.from({ length: 1001 }, (_, i) => `d${i}`) })).error))
+  const status = (payload) => routeEnvelope(build({ action: ACTIONS.COMMAND_STATUS_BATCH, type: MESSAGE_TYPES.REQUEST, sender: 'gateway', payload }), deps)
+  t.is((await status({})).error, 'ERR_PAYLOAD_COMMAND_IDS_REQUIRED')
+  t.is((await status({ commandIds: [] })).error, 'ERR_PAYLOAD_COMMAND_IDS_REQUIRED', 'an empty list would answer settled: true')
 })
 
 test('envelope router - a caller is authorized per request; a denial never reaches the module', async (t) => {
@@ -212,6 +233,37 @@ test('envelope router - worker.list hands a worker RPC key only to callers that 
   await list({ actor: 'alice' })
   t.alike(asked.slice(2), [['w-1', 'alice'], ['w-2', 'alice']], 'the operator is checked too')
   t.alike((await list({}, null)).workers.map((w) => w.rpcKey), ['aa', 'bb'], 'in-process callers keep every key')
+  deps.deviceMetadata.schemaOf = (workerId) => workerId === 'w-2' ? { container: { type: 'string' } } : null
+  t.alike((await list({}, null)).workers.map((w) => w.metadataSchema), [undefined, { container: { type: 'string' } }], 'the schema a worker declared')
+})
+
+test('envelope router - device.query answers only with devices the caller may read', async (t) => {
+  const { WorkerRegistry } = require('../../lib/modules/worker-registry')
+  const { DeviceMetadataStore } = require('../../lib/modules/device-metadata/store')
+  const store = { async put () {}, async del () {} }
+  const registry = new WorkerRegistry({ store, capabilityStore: store })
+  await registry.register({ workerId: 'w-1', deviceIds: ['m1', 'm2', 'm3'], rpcKey: 'aa', channel: null })
+  const deviceMetadata = new DeviceMetadataStore({ store, registry })
+  await deviceMetadata.set('w-1', {
+    metadataSchema: { container: { type: 'string' } },
+    metadata: { m1: { container: 'c1' }, m2: { container: 'c1' }, m3: { container: 'c2' } }
+  })
+  const { deps } = createDeps()
+  deps.registry = registry
+  deps.deviceMetadata = deviceMetadata
+  const asked = []
+  deps.authorizer = fakeAuthorizer({ canReadDevice: (deviceId, actor) => { asked.push([deviceId, actor && actor.sub]); return deviceId !== 'm2' } })
+  const query = (payload, extra, caller = { publicKey: CALLER_KEY }) =>
+    routeEnvelope(build({ action: ACTIONS.DEVICE_QUERY, type: MESSAGE_TYPES.REQUEST, sender: 'x', payload, ...extra }), deps, caller)
+
+  const res = await query({ query: { 'metadata.container': 'c1' } })
+  t.alike(res.devices, [{ deviceId: 'm1', workerId: 'w-1', metadata: { container: 'c1' } }], 'm2 is left out, not refused')
+  await query({}, { actor: 'alice' })
+  t.alike(asked.slice(3), [['m1', 'alice'], ['m2', 'alice'], ['m3', 'alice']], 'the operator is checked too')
+  t.alike((await query({ fields: { deviceId: 1 } }, {}, null)).devices, [{ deviceId: 'm1' }, { deviceId: 'm2' }, { deviceId: 'm3' }], 'in-process callers read every device')
+
+  t.ok((await query({ query: { $where: 'true' } })).error.startsWith('ERR_QUERY_INVALID'), 'an unsafe operator is an error reply')
+  t.is((await query({ query: [] })).error, 'ERR_PAYLOAD_QUERY_INVALID')
 })
 
 test('envelope router - a caller with no authorizer is refused', async (t) => {
@@ -267,6 +319,16 @@ test('envelope router - a refused command is logged as the operator, via the app
     action: ACTIONS.COMMAND_REQUEST, type: MESSAGE_TYPES.REQUEST, sender: 'x', deviceId: 'd', payload: { command: 'reboot' }, auth: 't', actor: 'bob'
   }), deps, { publicKey: CALLER_KEY })
   t.alike(calls.logged[0].requester, { requesterId: 'bob', roles: ['operator'], via: { requesterId: 'app:test', roles: ['test'] } })
+})
+
+test('envelope router - a refused batch is logged once per device', async (t) => {
+  const { calls, deps } = createDeps()
+  deps.authorizer = fakeAuthorizer({ allow: () => false })
+  const res = await routeEnvelope(build({
+    action: ACTIONS.COMMAND_REQUEST_BATCH, type: MESSAGE_TYPES.REQUEST, sender: 'x', payload: { command: 'reboot', deviceIds: ['d1', 'd2'] }, auth: 't'
+  }), deps, { publicKey: CALLER_KEY })
+  t.ok(res.error)
+  t.alike(calls.logged.map((l) => [l.envelope.action, l.envelope.deviceId]), [[ACTIONS.COMMAND_REQUEST, 'd1'], [ACTIONS.COMMAND_REQUEST, 'd2']])
 })
 
 test('envelope router - command.log needs commands: read', async (t) => {

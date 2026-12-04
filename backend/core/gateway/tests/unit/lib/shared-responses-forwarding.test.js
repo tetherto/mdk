@@ -17,10 +17,11 @@ const { identityFor, startEcho, connectClient } = require('../../../../app-runti
 // status. The Gateway answers with the error's statusCode (plugin-adapter.js
 // errorResponse), so the client's error is what the HTTP caller receives.
 //
-// The 503 of ERR_APP_RUNTIME_UNAVAILABLE is raised in the Gateway, before any
-// call to the runtime (plugin-adapter.js, the runtime's key file), so
-// shared-responses.test.js binds it.
-const BOUND_IN_GATEWAY = new Set(['503 ERR_APP_RUNTIME_UNAVAILABLE'])
+// The 503 of ERR_APP_RUNTIME_UNAVAILABLE and ERR_GATEWAY_ACTOR_UNAVAILABLE are
+// raised in the Gateway, before any call to the runtime (plugin-adapter.js:
+// the runtime's key file, then the operator's delegated token), so
+// shared-responses.test.js binds them.
+const BOUND_IN_GATEWAY = new Set(['503 ERR_APP_RUNTIME_UNAVAILABLE', '503 ERR_GATEWAY_ACTOR_UNAVAILABLE'])
 
 const FORWARDING = SHARED_RESPONSES.filter(s => s.stage === 'Forwarding')
 const failure = (call) => call.then(() => { throw new Error('expected a failure') }, (err) => err)
@@ -74,7 +75,7 @@ test('shared responses: every forwarding code arrives with its declared status',
     }
   }
 
-  await suite.test('only the 503 is left to the Gateway', (t) => {
+  await suite.test('only the 503s are left to the Gateway', (t) => {
     const declared = FORWARDING.flatMap(s => s.errors.map(e => `${s.status} ${e.code}`))
     for (const key of BOUND_IN_GATEWAY) t.ok(declared.includes(key), `${key} is declared`)
   })

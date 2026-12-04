@@ -2,15 +2,15 @@
 
 The `mdk` command-line tool. Built with Commander.js and `@clack/prompts`; the implemented commands are:
 `mdk onboard` (a guided wizard that detects the environment, asks the setup
-questions and writes [`mdk.yaml`](../../docs/reference/mdk-yaml.md)), `mdk create` (`worker`, `app`, `dashboard`
+questions and writes [`mdk.yaml`](../../docs/reference/setup/mdk-yaml.md)), `mdk create` (`worker`, `app`, `dashboard`
 — each self-registering in the spec), `mdk add` (`app`, `worker` from npm or
-GitHub), `mdk validate` (`app`, `worker`), `mdk run` (boots the stack from the
-spec), `mdk status` (environment + component health) and `mdk skill add`
+GitHub), `mdk remove app` (undoes `mdk add app`), `mdk validate` (`app`, `worker`), `mdk run` (boots the stack from the
+spec), `mdk stop` (stops it), `mdk restart` (restarts a stack run under PM2), `mdk status` (environment + component health) and `mdk skill add`
 (installs the `@tetherto/mdk-skill` suite).
 
 ## Stack
 
-- **Runtime:** Node.js >= 24, TypeScript, ESM
+- **Runtime:** Node.js [>= 24](../../docs/reference/setup/environment.md#nodejs-support), TypeScript, ESM
 - **Framework:** [Commander.js](https://github.com/tj/commander.js) for the
 command tree, parsing, and help; `[@clack/prompts](https://github.com/bombshell-dev/clack)`
 for interactive wizard steps
@@ -93,10 +93,12 @@ CLI=/path/to/mdk/packages/cli/dist/index.js
 # Install the MDK Developer Skill (via the @tetherto/mdk-skill entry point)
 node "$CLI" skill add --client all --dir .
 ls .cursor/skills .claude/skills   # mdk, mdk-app-rbac, mdk-app-routes, mdk-app-security, mdk-create-app, mdk-deployment,
-                                   # mdk-publish-security, mdk-site-sizing, mdk-ui-component, mdk-worker, mdk-worker-security
+                                   # mdk-publish-security, mdk-site-sizing, mdk-ui-component, mdk-validation-suite,
+                                   # mdk-worker, mdk-worker-security
 
 # Scaffold the MDK UI shell into apps/my-dashboard. Pass a name here: with no name, create reads
-# the stack name from mdk.yaml, which only `onboard` (below) writes
+# the stack name from mdk.yaml, which only `onboard` (below) writes. It runs npm install: add
+# --no-install to skip it, or set NPM="sfw npm" (any wrapper) to run it through a wrapper
 node "$CLI" create dashboard my-dashboard --dir .
 ls apps/my-dashboard               # src/, vite.config.ts, package.json, ...
 ```
@@ -106,9 +108,9 @@ piped). It writes `mdk.yaml`, the root [`package.json`](./package.json), `.gitig
 [`README.md`](./README.md), optionally installs the skill + scaffolds the UI shell, and prints
 the run commands. Answers to `secret` plugin-setup questions are not written to `mdk.yaml`
 (which you commit): the spec gets a `${MDK_<PLUGIN>_<KEY>}` placeholder and the value goes to
-the project's gitignored, owner-only `.env`. `mdk run` resolves `${VAR}` in
-`spec.gateway.config`, `spec.apps[].config` and `spec.workers[].env` from the
-process environment first, then `.env`:
+the project's gitignored, owner-only `.env`. The CLI
+[resolves these placeholders](../../docs/reference/setup/environment.md#variables-in-mdkyaml) whenever it
+loads `mdk.yaml`. Run the wizard:
 
 ```bash
 cd /tmp/mdk-try && node "$CLI" onboard
@@ -134,8 +136,8 @@ that's just which commands you type, not a spec setting.
 
 A **Worker** is a plugin package (contract + handlers) that the CLI hosts on
 `WorkerRuntimeV2` — the same "caller hosts the plugin" split the monorepo examples
-use. Reference one in `mdk.yaml` by **local path** (what `mdk create worker`
-writes) or by installed package name (what `mdk add worker` writes), and describe
+use. Reference one in `mdk.yaml` by **local path** (what `mdk create worker` and
+`mdk add worker --path <dir>` write) or by installed package name (what `mdk add worker` writes), and describe
 its seed devices under the plugin-defined `config`:
 
 ```yaml
@@ -145,19 +147,22 @@ spec:
       package: ./workers/my-miner      # local path (or an installed npm name)
       config:
         mock: true                     # start the plugin's mock/server.js per device
+        metadata:                      # the label fields devices may carry
+          rack: { type: string }
         devices:
           - id: v3-0
             opts: { host: 127.0.0.1, port: 18080, serial: WM3-DEMO-0, hashrateThs: 200, powerW: 3500 }
-            info: { rack: rack-1 }     # labels aggregate reads group and filter on
+            metadata: { rack: rack-1 } # labels aggregate reads group and filter on
           - id: v3-1
             opts: { host: 127.0.0.1, port: 18081, serial: WM3-DEMO-1, hashrateThs: 180, powerW: 3300 }
-            info: { rack: rack-2 }
+            metadata: { rack: rack-2 }
 ```
 
 `config.devices[].opts` is the plugin's own per-device config (opaque to the CLI).
-`config.devices[].info` is optional: an object of labels, such as `rack` or `container`, that
-[aggregate reads group and filter on](../../backend/core/mdk-worker/README.md#telemetry-collector) as `info.<key>`. The
-plugin never sees it.
+`config.devices[].metadata` is optional: labels such as `rack` or `container`, each a field the Worker's `config.metadata`
+declares, which the plugin never receives. The Kernel's [device metadata rules](../../backend/core/kernel/README.md#device-metadata)
+cover the schema, how the labels are stored, and how to query them.
+[Aggregate reads group and filter on](../../backend/core/mdk-worker/README.md#telemetry-collector) them as `metadata.<field>`.
 With `mock: true` the CLI starts one simulator from `<package>/mock/server.js` per device so the Worker
 talks to a mock instead of hardware. Set `mock` to a module path inside the package
 (`mock: mock/cgi-server.js`) when the simulator is named differently.
@@ -177,8 +182,8 @@ spec:
     - name: agent
       package: "@tetherto/mdk-app-agent"           # installed from GitHub: mdk add app github:tetherto/mdk-app-agent; the UI calls it at /agent
       mount: /                                        # serve at the root, not /apps/agent
-    - name: demo
-      package: "@tetherto/mdk-app-demo"            # installed from GitHub: mdk add app github:tetherto/mdk-app-demo
+    - name: reporting-tool
+      package: "@tetherto/mdk-app-reporting-tool"  # installed from GitHub: mdk add app github:tetherto/mdk-app-reporting-tool
     - name: site
       package: ./apps/site                            # or a local path
       config:
@@ -225,12 +230,22 @@ exit — check for a forgotten foreground `mdk run` in another terminal
 (`ps -o pid,stat,etime,command -p <pid>`; a `+` in `STAT` means it is still the
 foreground job of a live tab).
 
-Each Kernel, Worker and app runs once per project. `mdk run` takes a lock for
+`mdk run --detach` hands the same run to PM2 (`npm install -g pm2`), so the stack outlives the terminal; `mdk stop` and
+`mdk restart` manage it and `mdk status` reports on it. The CLI reference covers the
+[PM2 process name, logs and CI pattern](../../docs/reference/command-line/cli.md#mdk-run-target-name) and [how `mdk stop` ends each kind of run](../../docs/reference/command-line/cli.md#mdk-stop).
+
+`mdk run --file <spec>` runs a second stack from the same project (an app alone
+on its mock site, say) with its state under `.mdk/stacks/<name>/`, so it shares
+no store, key or lock with the `mdk.yaml` stack. `mdk status` and `mdk stop` take
+the same `--file`.
+
+Each Kernel, Worker, and app runs once per project. `mdk run` takes a lock for
 every one it starts (`.mdk/run/<component>.pid`) and refuses a second copy with
 the pid of the first: two copies of a Worker or app share its identity keys and
 store, so the second takes over the first one's network key and the first goes
-unreachable. A lock left behind by a process that is gone is taken over. The
-Gateway and the MCP server are covered by their port check instead.
+unreachable. A lock left behind by a process that is gone is taken over. A
+standalone Gateway or MCP server takes one too, so `mdk stop` finds it; its port
+check already refuses a second copy.
 
 `mdk run` does not pass over a Worker the Kernel refuses. In place of its ready line it prints
 `! worker <name> not registered with the Kernel (<error>)`; where the refused Worker registered from
@@ -249,15 +264,15 @@ spec:
   network:
     dht:
       host: 127.0.0.1        # interface every DHT node binds (default 127.0.0.1; every interface with bootstrap)
-      port: 49737            # UDP port of the bootstrap mdk run starts (default 49737)
-      # bootstrap: [10.20.0.5:49737]  # join an existing private bootstrap instead
+      port: 31737            # UDP port of the bootstrap mdk run starts (default 31737)
+      # bootstrap: [10.20.0.5:31737]  # join an existing private bootstrap instead
 ```
 
 Without `bootstrap`, the process that runs the Kernel (`mdk run` or `mdk run kernel`) also runs the bootstrap at `host:port`
 and stops it after the Kernel. The other targets and every command that calls the Kernel (`mdk status`, `mdk user`, `mdk rbac`)
 join it. A bootstrap list that names a public HyperDHT node is refused. The
-[local and air-gapped profile](../../docs/guides/deployment/private-dht.md) covers PM2, Docker and isolated LANs.
-Where outbound UDP to the public bootstrap is blocked, the Kernel, apps and Gateway still start and no
+[local and air-gapped profile](../../docs/guides/deployment/private-dht.md) covers PM2 and isolated local networks.
+Where outbound UDP to the public bootstrap is blocked, the Kernel, apps, and Gateway still start and no
 Worker registers. The process that runs the Kernel (`mdk run` or `mdk run kernel`) warns about each Worker it could not
 reach, including one hosted in another process (`the Kernel could not reach the worker at …`). It adds a hint once per
 run: on the public DHT it names the blocked UDP and this setting, and on a private one it names the bootstrap a Worker
@@ -299,6 +314,8 @@ Every `create` command installs dependencies by default (`--no-install` to skip)
 a Worker or app installs from the project root, so npm links it through its `file:`
 dependency, while the dashboard installs in place. If the project has no root
 [`package.json`](./package.json) yet, `mdk create worker` and `mdk create app` write one.
+Every npm the CLI runs (`create`, `add`, `onboard`, `run dashboard`) goes through `NPM` when it is set, split on
+spaces as the app setup scripts' `$NPM` is, so `NPM="sfw npm"` routes it through Socket Firewall.
 When npm fails a dashboard install, it is retried once with `--legacy-peer-deps` and the retry is
 reported; a second failure is a warning naming npm's exit code, with the scaffold left in place to
 `npm install` by hand.
@@ -351,7 +368,7 @@ Tools that are not declared read-only (`"safety": "read-only"` on the route, as 
 `mdk status` is a one-shot report — it never starts, stops, or repairs
 anything. Its one write is the CLI's own caller key, published to
 `.mdk/trusted-keys/cli.pub` so the fail-closed Kernel answers its probe. It covers
-the **environment** (Node 24 or newer, package manager, `mdk.yaml` validity, and
+the **environment** (Node 24 or newer, npm within the CLI's `engines.npm`, package manager, `mdk.yaml` validity, and
 whether every declared Worker and app package actually resolves) and the **stack**
 (Kernel, Gateway, each Worker with its state, health, and device count, and each app).
 
@@ -367,15 +384,8 @@ HTTP on its configured port (any answer below `500` counts). An app runtime acce
 calls from the Gateway's key only, so an app counts as running while a live
 process holds its run lock.
 
-Exit codes make it scriptable (`mdk status && deploy…`):
-
-| Exit code | Fires when                                                             | Fix                                 |
-| --------- | ---------------------------------------------------------------------- | ----------------------------------- |
-| `0`       | Environment checks pass and every component reports `healthy`          | None                                |
-| `1`       | `collectStatus` throws while gathering the report, an unexpected error | Check the printed error message and the project directory (`--dir`) |
-| `2`       | `--output` names a format outside `table`/`json`/`yaml`                | Pass one of `table`, `json`, `yaml` |
-| `4`       | An environment precondition fails: old Node, a missing or invalid `mdk.yaml`, or a declared package that doesn't resolve | Fix the precondition the report names |
-| `5`       | The stack isn't fully up: Kernel or Gateway unreachable, a declared Worker not registered/serving, or a declared app not running; or the Kernel is up but the session ran out or the account may not list Workers, so they were not checked | Check the component the report marks unhealthy; for a refusal, `mdk login` again or bind the account to a role that may list Workers |
+Its [exit codes](../../docs/reference/command-line/cli.md#mdk-status) make it scriptable (`mdk status && deploy…`), and `--wait` keeps checking until the
+stack is up.
 
 Notes:
 
@@ -386,19 +396,11 @@ published
 [`examples/mdk-ui-shell-template`](../../examples/mdk-ui-shell-template/README.md) (a real, runnable
 Vite app that doubles as the template). **Inside the monorepo** it copies that template locally (no network)
 and rewrites the template's `file:` MDK deps to absolute links into the
-monorepo's `ui/packages/*`. **Standalone**, it downloads the same subtree from
-GitHub (`tetherto/mdk .../examples/mdk-ui-shell-template`) via `degit`, which
-needs network access, and pins MDK deps to a published range. Either way it
-lands in `apps/dashboard`, takes the package + `APP_NAME` from
-`<stack>-dashboard`, and copies
+monorepo's `ui/packages/*`. **Standalone**, it copies the template from `MDK_DASHBOARD_TEMPLATE_DIR` when that is
+set, and otherwise downloads the same subtree from GitHub (`tetherto/mdk .../examples/mdk-ui-shell-template`) via
+`degit`, which needs network access, and pins MDK deps to a published range. Either way it copies
 `.env.example` → `.env` with `VITE_GATEWAY_URL` pointed at this stack's gateway
-port. Passing a name puts the app in `apps/<name>` instead.
-
-| Flag           | Status   | Type     | Default  | Description                                     |
-| -------------- | -------- | -------- | -------- | ----------------------------------------------- |
-| `--ref`        | Optional | `string` | `v<cli version>` | Branch/tag/SHA to scaffold from; ignored in monorepo (local template always wins), applies only to the standalone GitHub path |
-| `--force`      | Optional | `boolean` | `false` | Overwrite the target directory; recursively deletes it first, no confirmation prompt |
-| `--no-install` | Optional | `boolean` | `false` | Skip the post-scaffold dependency install       |
+port. The [command's flags and target directory](../../docs/reference/command-line/cli.md#mdk-create-dashboard-name) are in the CLI reference.
 
 - The scaffolded dashboard is a normal Vite app: `npm run build` inside it
 produces a `dist/` you serve however you serve static assets. `mdk create dashboard`
@@ -429,6 +431,7 @@ mdk add app @your-org/mdk-app-ops-center@^1
 mdk add worker @your-org/mdk-worker-rig
 # From GitHub: github:owner/repo[#ref], owner/repo or a github.com URL
 mdk add app github:me/my-app#v0.2.0 --name ops
+mdk remove app ops            # the reverse of `mdk add app`
 
 mdk validate app ops          # the app mdk.yaml lists as `ops` under spec.apps
 mdk validate worker rig --json
@@ -437,7 +440,7 @@ mdk validate app --path . --smoke --strict --json   # a partner's app repo in CI
 
 `mdk add` runs `npm install --ignore-scripts --save-exact <source>` in the project (so npm records the exact version in
 `package.json`, and no install script of an unchecked package runs; for a GitHub source, `mdk add` then writes the
-commit the lockfile resolved into the dependency spec in `package.json` and into the lockfile's root entry,
+commit the lockfile resolved into the dependency spec in `package.json` and into the root entry of the lockfile,
 `github:<owner>/<repo>#<sha>`), checks the installed package with the same
 rules as `mdk validate`, and only then adds it under `spec.apps` / `spec.workers` in `mdk.yaml`, keeping the file's
 comments and formatting. A refused package leaves `mdk.yaml` untouched and puts `package.json` and the lockfile back, so
@@ -445,8 +448,10 @@ it neither stays installed nor replaces a version an app already runs. Adding th
 the name it already has; giving it another `--name` adds it as a second app. A GitHub source has to be installed (no
 `--no-install`), because its package name is only known after npm has fetched it. A Worker whose package ships `mock/server.js` is added with
 `mock: true`; one that ships its simulator under another single `mock/*server*.js` name is added with that
-path, and one with no bundled mock is added without `mock`, so fill in `config.devices[].opts` with the
-address of your hardware.
+path, and one with no bundled mock is added without `mock`. `mdk add worker` seeds each device's
+`config.devices[].opts` from the package's `smoke.config.js`; without a mock, that gives the option keys with `null`
+values for you to fill in with your hardware's address. The CLI reference covers
+[the seeding rules, `--seed-opts` / `--no-seed-opts`, and `--path <dir>` for a package already on disk](../../docs/reference/command-line/cli.md#mdk-add-app-source-and-mdk-add-worker-source).
 
 An app runs as its own service account, `app:<name>`, which `mdk add app` records on its `spec.apps` entry, with a new credential in
 `.mdk/credentials/apps/<name>.json` that stays in this instance and never ships in the package. Install also writes a role
@@ -460,9 +465,12 @@ access, `mdk add app` shows both rule sets and refuses until you pass one of the
 | `--accept-permissions` | Replaces the role with the new request, dropping any narrowing you made   |
 | `--keep-permissions`   | Keeps the role as it is and records the new request as seen               |
 
+`mdk remove app <name>` undoes `mdk add app` and prints what it removed. The CLI reference lists
+[what it removes, what it keeps, and when it refuses](../../docs/reference/command-line/cli.md#mdk-remove-app-name).
+
 `mdk validate app <name>` and `mdk validate worker <name>` take the name the component has in `mdk.yaml` (as
 `mdk run app <name>` does), from the project in `--dir` (default `.`), and check the package that entry resolves to.
-`mdk validate app` checks `mdk-app.yaml`, its version against `package.json`, the permission rules and the
+`mdk validate app` checks `mdk-app.yaml`, its version against `package.json`, the permission rules, and the
 route table (`plugin/mdk-plugin.json`, else `mdk-plugin.json` at the package root), by the same rules the app
 runtime and the Gateway apply at boot: a reverse-DNS `id`, a semver `version`, and handlers that resolve inside
 the plugin directory, paths that start with `/` and appear once per method, and handlers (and `main`) that compile. Permission
@@ -472,7 +480,8 @@ and `permissions` must be there (`[]` when the app makes no Kernel call). An app
 for `app:<name>` each fail the check with the command that fixes it, since the Kernel would refuse the app's calls.
 The route table is then checked against the [route-table schema](../../backend/core/app-runtime/docs/route-table-fields.md): its
 rules for the OpenAPI-shaped form are warnings, or errors in a table that declares `routeTableVersion`, and a route without a
-`description` gets a warning, since an HTTP reference generated from the table would show its purpose as "Not declared". `--strict` turns these
+`description` gets a warning, since its MCP tool falls back to the app's description and, unless `http.description` is set,
+an HTTP reference generated from the table would show its purpose as "Not declared". `--strict` turns these
 warnings into errors, as it does every warning.
 Unknown `mdk-app.yaml` keys are reported, so a typo does not pass silently. It warns, without failing, about a route
 that sets `permissions` (`spec.rbac` never reads them) and about a request body schema that would lose a JSON `null` to
@@ -496,7 +505,7 @@ which requirements sit at that tier.
 name the flags a Worker or app has to pass with before it is listed. For an app, `--smoke`
 loads the app's routes and `main` through the app runtime's own loader and calls every route against an in-memory
 Kernel that serves a mock fleet and grants the app exactly its `mdk-app.yaml` `permissions`, as `mdk add app` would.
-No Kernel, Gateway or DHT runs. `--strict` turns every warning into an error, including install scripts in
+No Kernel, Gateway, or DHT runs. `--strict` turns every warning into an error, including install scripts in
 `package.json` (which `mdk add` never runs) and a route `--smoke` could not call.
 
 | Smoke check                                                  | Fails when                                                                      |
@@ -505,7 +514,7 @@ No Kernel, Gateway or DHT runs. `--strict` turns every warning into an error, in
 | `main` runs to completion                                    | `main` rejects, throws or does not settle within `--timeout`                    |
 | Each route answers with JSON or an `ERR_*`                   | The route throws a non-`ERR_*` error, returns a value JSON cannot encode, or hangs |
 | Each route stays within the permissions in `mdk-app.yaml`    | The route makes a Kernel call the declared rules, `resourceNames` included, do not grant |
-| A read-only route makes no Kernel write                      | A route the Gateway authorizes as `get` or `list`, or marked `safety: read-only`, sends a command or another write |
+| A read-only route makes no Kernel write                      | A route the Gateway authorizes as `get` or `list` (or one marked `safety: read-only`) sends a command or another write |
 | Each route answers with JSON or an `ERR_*` while the Kernel is down | The route hangs or crashes once every Kernel call fails with `ERR_MDK_CLIENT_UNAVAILABLE` |
 
 `smoke.config.js` at the app root is optional. Its `setup()` returns these fields, and `--smoke-config` takes the same object
@@ -586,8 +595,8 @@ sign in at `POST /auth/login` (a scaffolded dashboard does this with a password 
 The CLI acts as a user once you sign in:
 
 ```bash
-mdk login ankit@example.com   # prompts for the password; or --password-stdin
-mdk whoami                    # ankit@example.com, until the session runs out
+mdk login qa-user@example.com   # prompts for the password; or --password-stdin
+mdk whoami                    # qa-user@example.com, until the session runs out
 mdk logout                    # back to mdk-cli
 ```
 
@@ -622,7 +631,7 @@ The CLI raises these codes itself. A code from the Kernel, a Worker, or an app i
 | Group            | Commands                                                                                                  |
 | ---------------- | --------------------------------------------------------------------------------------------------------- |
 | Set up           | `mdk onboard`                                                                                             |
-| Build            | `mdk create worker <name>`, `mdk create app <name>`, `mdk create dashboard [name]`, `mdk add app <source>`, `mdk add worker <source>`, `mdk validate app <name>`, `mdk validate worker <name>` |
+| Build            | `mdk create worker <name>`, `mdk create app <name>`, `mdk create dashboard [name]`, `mdk add app <source>`, `mdk add worker <source>`, `mdk remove app <name>`, `mdk validate app <name>`, `mdk validate worker <name>` |
 | Run              | `mdk run [target] [name]` (target: `all`\|`kernel`\|`gateway`\|`mcp`\|`worker <name>`\|`app <name>`\|`dashboard [name]`), `mdk status` |
 | Auth             | `mdk rbac init`, `mdk rbac apply`, `mdk rbac show`, `mdk user …`, `mdk serviceaccount …`, `mdk login`, `mdk logout`, `mdk whoami` |
 | Agent enablement | `mdk skill add`                                                                                           |

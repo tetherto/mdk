@@ -4,7 +4,7 @@
 
 MDK Workers wrap an upstream source — a hardware device, a pool API, or an external data service — and expose it via the MDK Protocol.
 
-| Kind | Catalogue |
+| Kind | Catalog |
 |------|-----------|
 | Hardware | [`hardware/`](hardware/index.md) |
 | Pool integrations | [`pools.md`](pools.md) |

@@ -14,11 +14,11 @@ Use these guides to choose a site deployment shape.
 
 ## Choose a guide
 
-- Run a multi-Worker site as separate, PM2-supervised processes, from one machine up to a cross-host deployment, using [supervised services][all-workers]
+- Run a multi-Worker site as separate, PM2-supervised processes, on one machine, using [supervised services][all-workers]
 - Configure MDK on managed infrastructure with the [hosted-site reference configuration][hosted-site]: networks, allowlists, a
   monitoring-only and a delegated-writes profile, and MCP off or on loopback
 - Keep every process off the public HyperDHT with the [local and air-gapped profile][private-dht]: private bootstrap nodes and an
-  explicit bind interface, on one machine, an isolated LAN or Docker
+  explicit bind interface, on one machine or an isolated LAN
 
 ## Next steps
 
@@ -34,7 +34,7 @@ Use these guides to choose a site deployment shape.
 <!-- docs@tether.io: terminology → reference/glossary -->
 
 [deployment-topologies]: ../../concepts/deployment-topologies.md
-<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/main/docs/concepts/deployment-topologies.md -->
+<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/deployment-topologies.md -->
 
 [all-workers]: run-all-workers-site.md
 <!-- docs@tether.io: all-workers → guides/deployment/run-all-workers-site -->
@@ -52,16 +52,16 @@ Use these guides to choose a site deployment shape.
 <!-- docs@tether.io: benchmark-results → guides/deployment/benchmark-results -->
 
 [mdk-functions]: ../../../backend/core/mdk/README.md
-<!-- docs@tether.io: mdk-functions → https://github.com/tetherto/mdk/blob/main/backend/core/mdk/README.md -->
+<!-- docs@tether.io: mdk-functions → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md -->
 
 [kernel-concept]: ../../../backend/core/kernel/README.md
-<!-- docs@tether.io: kernel-concept → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md -->
+<!-- docs@tether.io: kernel-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md -->
 
 [workers-concept]: ../../../backend/workers/README.md
-<!-- docs@tether.io: workers-concept → https://github.com/tetherto/mdk/blob/main/backend/workers/README.md -->
+<!-- docs@tether.io: workers-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/README.md -->
 
 [gateway-concept]: ../../../backend/core/gateway/README.md
-<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/README.md -->
+<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->
 
 [security-blueprint]: ../security/index.md
 <!-- docs@tether.io: security-blueprint → guides/security -->

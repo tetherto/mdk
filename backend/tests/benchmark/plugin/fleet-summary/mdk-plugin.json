@@ -137,7 +137,7 @@
       "description": "Single-device write/action submit through the Gateway (Client → Gateway → Kernel accept), mirroring mdkClient.sendCommand but reachable over HTTP — lets the benchmark harness measure the write path with the Gateway in the loop.",
       "constraints": [
         "Requires the MDK client to be connected to a Kernel instance.",
-        "The target action must be whitelisted by the owning Worker."
+        "The target action must be allowlisted by the owning Worker."
       ],
       "examples": [
         {

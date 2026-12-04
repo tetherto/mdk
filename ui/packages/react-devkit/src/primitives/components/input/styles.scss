@@ -110,7 +110,7 @@ $input-medium-padding: 6px 12px;
   font-family: inherit;
   border: 1px solid transparent;
   padding: $input-default-padding;
-  color: var(--mdk-color-text-disabled);
+  color: var(--mdk-color-white);
   background-color: var(--mdk-color-white-transparent);
 
   &[aria-invalid='true'] {
@@ -137,6 +137,7 @@ $input-medium-padding: 6px 12px;
 
   &:disabled {
     cursor: not-allowed;
+    color: var(--mdk-color-text-disabled);
   }
 
   /* Hide number input spinner arrows */

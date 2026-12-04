@@ -1,0 +1,57 @@
+{
+  "name": "@tetherto/mdk-protocol",
+  "version": "0.15.0",
+  "description": "MDK Protocol — the message envelope, action set, payload and parameter validators, command states and device metadata rules shared by the Kernel, Workers and clients",
+  "main": "index.js",
+  "keywords": [
+    "tether",
+    "mdk",
+    "protocol"
+  ],
+  "author": "Tether",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "lint": "bfx-lint-js .",
+    "lint:fix": "bfx-lint-js . --fix",
+    "test": "npm run lint && npm run test:unit",
+    "test:unit": "NODE_ENV=test brittle tests/unit/*.test.js",
+    "test:coverage": "NODE_ENV=test brittle --coverage 'tests/**/*.test.js'"
+  },
+  "devDependencies": {
+    "brittle": "3.18.0",
+    "@bitfinex/lint-js": "^1.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tetherto/mdk.git",
+    "directory": "backend/core/protocol"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "index.js",
+    "actions.js",
+    "envelope.js",
+    "schemas.js",
+    "params.js",
+    "command-states.js",
+    "device-metadata.js",
+    "README.md",
+    "dht.js"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./actions": "./actions.js",
+    "./envelope": "./envelope.js",
+    "./schemas": "./schemas.js",
+    "./params": "./params.js",
+    "./command-states": "./command-states.js",
+    "./device-metadata": "./device-metadata.js",
+    "./dht": "./dht.js",
+    "./package.json": "./package.json"
+  }
+}

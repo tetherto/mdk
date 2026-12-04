@@ -11,8 +11,8 @@ optional page-size selector.
 | `className` | Optional | `string` | - | Custom className for the root element |
 | `current` | Optional | `number` | `1` | Current active page number |
 | `disabled` | Optional | `boolean` | `false` | Disable pagination |
-| `onChange` | Optional | `((page: number, pageSize: number) => void)` | - | Callback when page number or page size changes |
-| `onSizeChange` | Optional | `((current: number, size: number) => void)` | - | Callback when page size changes |
+| `onChange` | Optional | `(page: number, pageSize: number) => void` | - | Callback when page number or page size changes |
+| `onSizeChange` | Optional | `(current: number, size: number) => void` | - | Callback when page size changes |
 | `pageSize` | Optional | `number` | `20` | Number of items per page |
 | `pageSizeOptions` | Optional | `number[]` | `[10, 20, 50, 100]` | Page size options for the select dropdown |
 | `showSizeChanger` | Optional | `boolean` | `true` | Show page size changer |
@@ -41,3 +41,5 @@ const [pageSize, setPageSize] = useState(20);
 - For server-side pagination, pass `current`/`total` from your fetch state and
   refetch in `onChange`
 - Pair with `DataTable` by reading the table's `pagination` state
+- `showTotal` renders the fixed text `Showing {start}-{end} of {total}` (e.g. `Showing 1-10 of 16`). There is no label or formatter prop; set
+  `showTotal={false}` and render your own text next to the component when you need wording such as "16 miners"

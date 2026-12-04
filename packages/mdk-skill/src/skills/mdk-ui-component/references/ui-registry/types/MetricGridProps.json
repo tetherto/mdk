@@ -1,0 +1,1 @@
+{"name":"MetricGridProps","path":"src/domain/components/container/side-panel/index.tsx","kind":"type","description":"","public":true,"definition":"{ rows: MetricRow[] /** Additional class names. */ className?: string }"}

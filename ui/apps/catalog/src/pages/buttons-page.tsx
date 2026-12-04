@@ -1,4 +1,4 @@
-import { Button } from '@tetherto/mdk-react-devkit/primitives'
+import { Button, ExpandIcon } from '@tetherto/mdk-react-devkit/primitives'
 import { PlusIcon } from '@radix-ui/react-icons'
 
 import type { JSX } from 'react'
@@ -25,6 +25,8 @@ export const ButtonsPage = (): JSX.Element => {
             <Button variant="tertiary">Tertiary</Button>
             <Button variant="link">Link</Button>
             <Button variant="icon" icon={<PlusIcon />} iconPosition="left" />
+            <Button variant="ghost" aria-label="Expand" icon={<ExpandIcon />} />
+            <Button variant="ghost">Ghost</Button>
           </div>
         </div>
         <div>
@@ -54,6 +56,30 @@ export const ButtonsPage = (): JSX.Element => {
               Link
             </Button>
             <Button variant="icon" disabled icon={<PlusIcon />} iconPosition="left" />
+            <Button variant="ghost" aria-label="Expand" disabled icon={<ExpandIcon />} />
+          </div>
+        </div>
+        <div>
+          <p className="demo-section__label">Buttons - Sizes</p>
+          {/* A sized button is a fixed height, so its label has to fit in one:
+              the long one is here on purpose — it used to wrap to two lines
+              and spill over both edges of a small button. */}
+          <div className="demo-section__buttons">
+            <Button variant="secondary" size="sm">
+              Small
+            </Button>
+            <Button variant="secondary" size="md">
+              Medium
+            </Button>
+            <Button variant="secondary" size="lg">
+              Large
+            </Button>
+            <Button variant="primary" size="sm">
+              Inlet temperature
+            </Button>
+            <Button variant="secondary" size="sm" icon={<PlusIcon />} iconPosition="left">
+              Small with an icon
+            </Button>
           </div>
         </div>
       </div>

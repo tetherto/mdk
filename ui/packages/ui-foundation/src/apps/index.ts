@@ -15,6 +15,14 @@
  * @category apps
  */
 
+export {
+  APP_PAGES_BASE,
+  APP_PAGES_ROUTE,
+  appNameAt,
+  buildAppPagePath,
+  isAppIndexPath,
+  toRouterPath,
+} from './page-paths.js'
 export { MDK_APP_SHARED_MODULES, type MdkAppSharedModule } from './shared-modules.js'
 export { MDK_APP_UI_BASE, MDK_APP_UI_MANIFEST } from './ui-paths.js'
 

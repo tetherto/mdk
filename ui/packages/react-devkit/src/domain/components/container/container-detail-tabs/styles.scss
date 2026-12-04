@@ -1,0 +1,13 @@
+.mdk-container-detail-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+
+  // More tabs than fit scroll sideways rather than spilling off the page —
+  // which is also what gives `useActiveTabInView` something to scroll. The
+  // scrollbar is left to the browser: it appears only where the strip really
+  // does overflow, and hiding it would leave a mouse with no way to know.
+  .mdk_tabs__list {
+    overflow-x: auto;
+  }
+}

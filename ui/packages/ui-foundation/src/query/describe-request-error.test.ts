@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest'
 
-import { MdkFetchError } from '../types/api-mining.types'
+import { MdkFetchError, MdkParseError } from '../types/api-mining.types'
 import { describeRequestError } from './describe-request-error'
 
 const url = '/apps/ops/status'
 
 describe('describeRequestError', () => {
+  it('says when the body does not match the contract', () => {
+    expect(describeRequestError(new MdkParseError(url, new TypeError('bad')), url)).toBe(
+      '/apps/ops/status answered with a body that does not match the contract.',
+    )
+  })
+
   it("prefers the app's own ERR_ message", () => {
     const error = new MdkFetchError(400, 'HTTP 400: Bad Request', {
       statusCode: 400,

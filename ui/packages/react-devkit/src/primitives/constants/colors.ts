@@ -77,7 +77,17 @@ export const COLOR = {
   GREY_IDLE: '#6B7280',
   SOCKET_ON_GREEN: '#2C5B3C',
   LOW_YELLOW: '#F6EE5C',
-  PURPLE_HIGH: '#8B5CF6',
+  // Lightened from #8B5CF6, which failed WCAG AA wherever it is painted as
+  // text on a tint of itself: 4.06:1 on a MinersActivityChart tile, 4.14:1 on
+  // a purple Indicator, against a 4.5 threshold for text this size. This
+  // reaches 6.00 and 6.22.
+  //
+  // The value changes for every consumer, deliberately: this token means "high
+  // power mode", and splitting it into a label colour and a fill colour would
+  // leave the same status two different purples across the system. Reach for
+  // `CHART_COLORS.VIOLET` for an arbitrary chart series — that is a palette
+  // entry, which is what a series needs, and carries no status meaning.
+  PURPLE_HIGH: '#A78BFA',
 
   // Greys
   GRAY: '#424242',

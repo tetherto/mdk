@@ -51,9 +51,8 @@ The template is the model to follow because it is the package
 [`packages/cli/templates/worker/`](../../../../cli/templates/worker/README.md)), in the
 directory-loaded shape `mdk run` hosts together with its mock. Do **not** model
 a new Worker on the MDK monorepo's shipped device families by default: each is
-built around its own mining use case, and some use the module-exporting
-`plugin/` layout (for example, Antspace), which neither the template nor
-`mdk create worker` produces. Only when the user **explicitly asks** to follow
+built around its own mining use case, and carries protocol handling and
+conventions the template leaves out. Only when the user **explicitly asks** to follow
 the existing MDK Worker families and their structure (e.g. contributing a Worker into this
 monorepo, or deliberately mirroring a shipped family's protocol handling)
 should you read [`references/device-families.md`](./references/device-families.md)

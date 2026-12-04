@@ -4,7 +4,7 @@ const {
   isCurrentMonth,
   convertMsToSeconds,
   getTimeRanges
-} = require('@tetherto/mdk-core/lib/services/pool-utils/time')
+} = require('@tetherto/mdk-worker/kit').poolUtils.time
 
 /**
  * @typedef {Object} Worker

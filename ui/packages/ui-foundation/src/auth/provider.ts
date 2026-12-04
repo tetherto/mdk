@@ -19,6 +19,7 @@
 
 import type { QueryClient } from '@tanstack/query-core'
 
+import { claimActiveAuthStore } from '../store/active-auth-store.js'
 import { authStore } from '../store/auth-store.js'
 import { MdkFetchError } from '../types/api-mining.types.js'
 
@@ -49,10 +50,18 @@ export const isSessionExpiredError = (error: unknown): boolean =>
 export type AuthTokenStore = {
   getState: () => {
     token: string | null
+    permissions: unknown | null
     setToken: (token: string | null) => void
     setPermissions: (permissions: unknown | null) => void
     reset: () => void
   }
+  /**
+   * Zustand's subscription. Required so a React binding can re-render on a
+   * token or permission change in *this* store rather than falling back to the
+   * singleton — without it, `{ store }` would be honoured by the provider and
+   * silently ignored by every hook.
+   */
+  subscribe: (listener: () => void) => () => void
 }
 
 /**
@@ -107,10 +116,28 @@ export type AuthProvider = {
   getPermissions?: (token: string) => unknown
   /** Whether an error means the backend ended the session. Defaults to a 401 test. */
   isSessionEnded?: (error: unknown) => boolean
+  /**
+   * The store this provider reads and writes. React bindings (`useAuth`,
+   * `useAuthToken`, and everything built on them — `useCheckPerm`,
+   * `useHasPerms`, `RequireAuth`) subscribe to it.
+   *
+   * Publishing it is what makes `{ store: createAuthStore() }` mean something
+   * end to end: without it the provider honoured the option while every hook
+   * kept reading the `authStore` singleton, so an in-memory session was written
+   * to one store and read from another. A provider that keeps its token
+   * somewhere other than a store omits this, and the hooks fall back to the
+   * singleton.
+   */
+  store?: AuthTokenStore
 }
 
 export type BearerTokenAuthOptions = {
-  /** Token store. Defaults to the persisted `authStore` singleton. */
+  /**
+   * Token store. Defaults to the persisted `authStore` singleton. Published as
+   * {@link AuthProvider.store}, so the React hooks bind to it rather than to
+   * the singleton — pass a `createAuthStore()` to keep a session out of
+   * `localStorage` entirely.
+   */
   store?: AuthTokenStore
   /** Override the session-ended test (e.g. a backend that signals 403). */
   isSessionEnded?: (error: unknown) => boolean
@@ -131,6 +158,7 @@ export type BearerTokenAuthOptions = {
  */
 export const bearerTokenAuth = (options: BearerTokenAuthOptions = {}): AuthProvider => {
   const store = options.store ?? authStore
+  claimActiveAuthStore(store)
 
   return {
     getToken: () => store.getState().token,
@@ -138,6 +166,7 @@ export const bearerTokenAuth = (options: BearerTokenAuthOptions = {}): AuthProvi
       store.getState().reset()
     },
     isSessionEnded: options.isSessionEnded ?? isSessionExpiredError,
+    store,
     ...(options.getPermissions ? { getPermissions: options.getPermissions } : {}),
   }
 }
@@ -151,6 +180,10 @@ export const bearerTokenAuth = (options: BearerTokenAuthOptions = {}): AuthProvi
  * this needs to render its content outside that guard (or seed a placeholder
  * token) — `noAuth` deliberately does not fake one, because a fake token would
  * be sent as a real `Authorization` header.
+ *
+ * Publishes no `store`: there is no session to hold. The React hooks therefore
+ * fall back to the `authStore` singleton, which is what a catalog-style demo
+ * seeding that singleton directly expects.
  *
  * @category auth
  */

@@ -32,7 +32,7 @@
 // stale in this repo, which tracks none of them — but the docs site reads them out of a local
 // checkout of it, where nothing rebuilds them. `npm run regenerate-docs` refreshes them there.
 //
-// This script orchestrates. Each generator runs where it lives: the hardware catalogue sits beside
+// This script orchestrates. Each generator runs where it lives: the hardware catalog sits beside
 // the contracts it reads and calls engineering's schema validator. Placement and whose validator a
 // generator calls are not the same question as who maintains it — these generators are maintained
 // with the docs they feed.
@@ -56,15 +56,15 @@ export const TARGETS = [
     key: 'hardware',
     label: 'Supported Workers page',
     cwd: '.',
-    command: ['npm', ['run', 'generate:catalogue']],
-    paths: ['backend/workers/docs/supported-workers.md', 'backend/workers/docs/catalogue.json']
+    command: ['npm', ['run', 'generate:catalog']],
+    paths: ['backend/workers/docs/supported-workers.md', 'backend/workers/docs/catalog.json']
   },
   {
     key: 'packages',
     label: 'Package reference page',
     cwd: '.',
     command: ['npm', ['run', 'generate:package-catalog']],
-    paths: ['docs/reference/packages.md']
+    paths: ['docs/reference/setup/packages.md']
   },
   {
     key: 'api-reference',

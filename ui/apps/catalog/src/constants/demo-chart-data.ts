@@ -3,7 +3,11 @@
  * Used by LineChart, BarChart, and AreaChart demos in App.tsx.
  */
 
-import { COLOR, UNITS } from '@tetherto/mdk-react-devkit/primitives'
+// Series colours come from CHART_COLORS, not from a status token like
+// COLOR.PURPLE_HIGH: these slices are arbitrary demo categories, and a
+// semantic token borrowed as a palette entry changes under them whenever the
+// status it names is restyled.
+import { CHART_COLORS, COLOR, UNITS } from '@tetherto/mdk-react-devkit/primitives'
 import { WEBAPP_DISPLAY_NAME } from '@tetherto/mdk-react-devkit/domain'
 
 export const LINE_CHART_REVENUE_BASIC = {
@@ -120,7 +124,7 @@ export const BAR_CHART_HORIZONTAL_MINERS = {
         COLOR.GREEN,
         COLOR.SLEEP_BLUE,
         COLOR.COLD_ORANGE,
-        COLOR.PURPLE_HIGH,
+        CHART_COLORS.VIOLET,
         COLOR.BLUE_SEA,
         COLOR.RED,
       ],
@@ -128,7 +132,7 @@ export const BAR_CHART_HORIZONTAL_MINERS = {
         COLOR.GREEN,
         COLOR.SLEEP_BLUE,
         COLOR.COLD_ORANGE,
-        COLOR.PURPLE_HIGH,
+        CHART_COLORS.VIOLET,
         COLOR.BLUE_SEA,
         COLOR.RED,
       ],
@@ -222,7 +226,7 @@ export const DOUGHNUT_CHART_MINER_STATUS = [
 export const DOUGHNUT_CHART_MINER_TYPES = [
   { label: 'Antminer S19XP', value: 54, color: COLOR.SLEEP_BLUE },
   { label: 'Antminer S19XP H', value: 4, color: '#C084FC' },
-  { label: 'Avalon A1346', value: 48, color: COLOR.PURPLE_HIGH },
+  { label: 'Avalon A1346', value: 48, color: CHART_COLORS.VIOLET },
   { label: 'Whatsminer M30SP', value: 81, color: '#BEF264' },
   { label: 'Whatsminer M53S', value: 5, color: COLOR.BRICK_RED },
   { label: 'Whatsminer M56S', value: 79, color: COLOR.GRASS_GREEN },

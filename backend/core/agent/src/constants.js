@@ -96,8 +96,12 @@ const READ_VERBS = Object.values(VERB).filter((v) => v !== VERB.ACT)
  * name — guessing from a verb is the fallback for a server that said nothing, not a way to
  * overrule one that spoke. readOnlyHint stays authoritative where both are present.
  */
+//
+// No descriptor at all means the tool was never admitted (the loop refuses those before it gets
+// here): that is gated too, never decided from a name the model chose.
 export function requiresApproval (name, tool) {
-  const hints = tool?.annotations ?? {}
+  if (!tool) return true
+  const hints = tool.annotations ?? {}
   if (hints.readOnlyHint === true) return false // server says read-only
   if (hints.readOnlyHint === false) return true // server says it writes
   if (hints.destructiveHint === true) return true // said only that it is destructive

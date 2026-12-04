@@ -8,9 +8,11 @@ import { permissionsFromToken } from './constants/permissions'
 // One object describes the whole auth flow. Two ship with the shell:
 //
 //   password  An MDK stack's Gateway: user name and password, checked by the
-//             Kernel's token issuer. The access token stays in memory, the
-//             refresh token in an httpOnly cookie the page cannot read; the
-//             session is renewed silently and restored after a reload.
+//             Kernel's token issuer. The access token stays in memory — never
+//             in localStorage — and the refresh token in an httpOnly cookie the
+//             page cannot read; the session is renewed silently, and restored
+//             after a reload by the `restore()` call in main.tsx, which is what
+//             carries it across rather than anything on disk.
 //   oauth     The mining Gateway's Google redirect, capturing the
 //             `?authToken=` it redirects back with.
 //

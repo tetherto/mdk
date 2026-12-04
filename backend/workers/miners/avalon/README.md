@@ -41,7 +41,9 @@ spec:
             opts: { address: 127.0.0.1, port: 14030, password: admin, type: miner-av-a1346 }
 ```
 
-In your own Node.js process, point `WorkerRuntimeV2` at the package directory with the same device list:
+In your own Node.js process, point `WorkerRuntimeV2` at the package directory, here with one real device.
+The sample reads the miner's password from `AVALON_PASSWORD`, exported or loaded with `node --env-file=.env`; with it unset, the Worker fails to start with an error that includes
+[`ERR_DEVICE_CONFIG_INVALID`](#errors).
 
 ```js
 const path = require('path')
@@ -54,7 +56,7 @@ const runtime = new WorkerRuntimeV2(path.dirname(require.resolve('@tetherto/mdk-
   workerId: 'avalon-rack-3',
   storeDir: './store/avalon-rack-3',
   allowedKeys: [kernel.getClientPublicKey()],
-  devices: [{ deviceId: 'AV-001', config: { address: '192.168.1.30', port: 4028, password: 'admin' } }],
+  devices: [{ deviceId: 'AV-001', config: { address: '192.168.1.30', port: 4028, password: process.env.AVALON_PASSWORD } }],
   ...dhtFromProject(projectDir)
 })
 await runtime.start()
@@ -108,11 +110,11 @@ reached fails the channel with an error code instead of returning a stale value.
 | -------------- | ---- | ------------------------------------------------------------------------ |
 | `hashrate_avg` | TH/s | Average hashrate                                                         |
 | `power`        | W    | Current power draw                                                       |
-| `temperature`  | C    | Average chip temperature                                                 |
-| `fan_speed`    | RPM  | Average fan speed                                                        |
+| `temperature`  | °C   | Average chip temperature                                                 |
+| `fan_speed`    | rpm  | Average fan speed                                                        |
 | `status`       |      | `mining` or `sleeping`                                                   |
 | `uptime`       | s    | Seconds since last boot                                                  |
-| `efficiency`   | W/TH | Power efficiency                                                         |
+| `efficiency`   | J/TH | Power efficiency, i.e. W per TH/s (`efficiency_w_ths` in `snap`)         |
 | `power_mode`   |      | `sleep`, `normal` or `high`                                              |
 | `snap`         |      | Full structured snapshot (stats and config), the legacy metrics shape    |
 
@@ -125,7 +127,7 @@ interval per instance in `mdk.yaml` under `spec.workers[].config` (`null` turns 
 | Command        | Parameters         | Description                                                            |
 | -------------- | ------------------ | ---------------------------------------------------------------------- |
 | `reboot`       |                    | Restart the miner (fire-and-forget: a rebooting miner never answers)   |
-| `setPowerMode` | `mode: string`     | `sleep`, `normal` or `high` (fire-and-forget, the miner reboots)       |
+| `setPowerMode` | `mode: string`     | `sleep`, `normal`, or `high`, declared as the param's `enum` (fire-and-forget; `normal` and `high` reboot the miner) |
 | `setLED`       | `enabled: boolean` | Toggle the locate LED                                                  |
 | `setupPools`   | `pools: object`    | Configure pools; without `pools`, applies the configured `conf.pools`  |
 
@@ -140,7 +142,7 @@ interval per instance in `mdk.yaml` under `spec.workers[].config` (`null` turns 
 | `ERR_DEVICE_CONFIG_INVALID` | A device is declared without `address` or `password`                                       | Complete the device options                             |
 | `ERR_MINER_UNREACHABLE`     | The CGMiner API connection fails or times out                                              | Check the miner's power, address, port and network path |
 | `ERR_MINER_READ_FAILED`     | The miner answers but the response cannot be read                                          | Check the firmware version                              |
-| `ERR_INVALID_MODE`          | `setPowerMode` is called with a mode other than `sleep`, `normal` or `high`                | Pass a supported mode                                   |
+| `ERR_INVALID_MODE`          | `setPowerMode` reaches the device with a mode other than `sleep`, `normal`, or `high` (a direct call that skips the contract `enum` check) | Pass a supported mode |
 | `ERR_SET_POWER_MODE_INVALID` | `validateWriteAction()` checks a `setPowerMode` action whose mode is not `sleep`, `normal` or `high` | Pass a supported mode                                   |
 | `ERR_INVALID_ARG_TYPE`      | `setLED` reaches the device with an `enabled` value that is not a boolean                  | Pass `enabled` as `true` or `false`                     |
 | `ERR_COMMAND_ARG_INVALID`   | A pool, password, network or fan-speed parameter contains `,`, `\|` or a control character | Remove the character; the CGMiner API cannot carry it   |

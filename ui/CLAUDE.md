@@ -12,7 +12,7 @@ npm run dev            # watch all packages + catalog app
 npm run test           # vitest, all packages
 npm run lint           # oxlint, all packages
 npm run typecheck      # tsc --noEmit, all packages
-npm run fullcheck      # build + lint + typecheck + format + check:agent-ready + check:api-surface + test:coverage
+npm run fullcheck      # build + lint + typecheck + format + check:packaging + check:html-sinks + check:agent-ready + check:api-surface + test:coverage
 npm run check:agent-ready --workspace @tetherto/mdk-react-devkit  # after devkit export changes
 ```
 

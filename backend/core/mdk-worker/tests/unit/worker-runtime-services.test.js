@@ -3,7 +3,7 @@
 const test = require('brittle')
 const { WorkerRuntime } = require('../..')
 const simPlugin = require('../fixtures/sim-plugin')
-const { ACTIONS, MESSAGE_TYPES, PROTOCOL_VERSION } = require('../../../kernel/lib/protocol/actions')
+const { ACTIONS, MESSAGE_TYPES, PROTOCOL_VERSION } = require('@tetherto/mdk-protocol/actions')
 
 const DEVICES = [
   { deviceId: 'SIM-001', config: { hashrate: 100, power: 3000 } },
@@ -468,4 +468,83 @@ test('built-in command params are validated against their published contract ent
   t.is(reg.payload.error, 'ERR_PARAM_TYPE: opts must be object')
 
   t.is(services.calls.length, 0, 'invalid params never reach the service')
+})
+
+// ─── Worker-wide built-ins and comment authorship ───
+
+test('Worker-wide built-ins are refused when addressed to a device', async (t) => {
+  const services = createServicesStub()
+  const runtime = await createRuntime(services)
+
+  for (const [name, params] of [['registerThing', { id: 'SIM-009', opts: { address: '169.254.169.254' } }], ['saveSettings', {}]]) {
+    const res = await runtime.handleRequest(command(name, params, 'SIM-001'))
+    t.is(res.payload.status, 'FAILED', `${name} addressed to a device`)
+    t.ok(res.payload.error.startsWith('ERR_COMMAND_WORKER_SCOPE_REQUIRED'), res.payload.error)
+  }
+  t.is(services.calls.length, 0, 'neither reached its service')
+
+  const ok = await runtime.handleRequest(command('registerThing', { id: 'SIM-009', opts: {} }))
+  t.is(ok.payload.status, 'SUCCESS', 'still allowed Worker-scoped')
+})
+
+test('forgetThings addressed to a device forgets that device only, whatever query it sends', async (t) => {
+  const services = createServicesStub()
+  const runtime = await createRuntime(services)
+
+  const res = await runtime.handleRequest(command('forgetThings', { query: {} }, 'SIM-001'))
+  t.is(res.payload.status, 'SUCCESS')
+  t.alike(services.calls[0], ['forgetThings', { query: { id: 'SIM-001' } }])
+
+  await runtime.handleRequest(command('forgetThings', { query: { id: 'SIM-002' } }))
+  t.alike(services.calls[1], ['forgetThings', { query: { id: 'SIM-002' } }], 'a Worker-scoped forget keeps its query')
+})
+
+function commentsRecorder () {
+  const calls = []
+  const record = (name) => (req, ctx) => { calls.push([name, req, ctx]); return 1 }
+  return {
+    calls,
+    comments: { saveThingComment: record('save'), editThingComment: record('edit'), deleteThingComment: record('delete') }
+  }
+}
+
+test('a comment author is the requester the Kernel forwards, never the user param', async (t) => {
+  const { calls, comments } = commentsRecorder()
+  const runtime = await createRuntime({ comments })
+
+  const save = command('saveComment', { comment: 'hi', user: 'someone-else' }, 'SIM-001')
+  save.payload.requesterId = 'alice'
+  t.is((await runtime.handleRequest(save)).payload.status, 'SUCCESS')
+  t.alike(calls[0], ['save', { comment: 'hi', thingId: 'SIM-001' }, { user: 'alice' }])
+
+  const del = command('deleteComment', { id: 'c1', user: 'bob' }, 'SIM-001')
+  del.payload.requesterId = 'alice'
+  await runtime.handleRequest(del)
+  t.alike(calls[1], ['delete', { id: 'c1', thingId: 'SIM-001' }, { user: 'alice' }])
+})
+
+test('without a forwarded requester the comments service gets no authenticated user', async (t) => {
+  const { calls, comments } = commentsRecorder()
+  const runtime = await createRuntime({ comments })
+  await runtime.handleRequest(command('saveComment', { comment: 'hi', user: 'op' }, 'SIM-001'))
+  t.alike(calls[0], ['save', { comment: 'hi', user: 'op', thingId: 'SIM-001' }, undefined])
+})
+
+test('the real comments service can no longer be spoofed through the user param', async (t) => {
+  const CommentsService = require('../../lib/kit/services/comments.service')
+  const thing = { id: 'SIM-001', comments: [{ id: 'c1', ts: 1, comment: 'mine', user: 'alice' }] }
+  const comments = new CommentsService({
+    loadThing: async () => thing,
+    saveThing: async () => {},
+    checkThingExists: () => {},
+    generateId: () => 'c2'
+  })
+  const runtime = await createRuntime({ comments })
+
+  const forged = command('deleteComment', { id: 'c1', user: 'alice' }, 'SIM-001')
+  forged.payload.requesterId = 'mallory'
+  const res = await runtime.handleRequest(forged)
+  t.is(res.payload.status, 'FAILED')
+  t.is(res.payload.error, 'ERR_COMMENT_ACCESS_DENIED')
+  t.is(thing.comments.length, 1, 'alice\'s comment survives')
 })

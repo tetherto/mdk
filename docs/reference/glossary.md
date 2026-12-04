@@ -1,5 +1,5 @@
 ---
-title: Terminology
+title: Glossary
 description: "The vocabulary you need before running anything: Kernel, Worker, Gateway, HRPC and the access control terms, and how they compose"
 docs@tether_slug: reference/glossary
 ---
@@ -25,7 +25,7 @@ This section explains the terms you need to familiarize yourself with, using an 
 | **Worker contract** | The declarative [`mdk-contract.json`][contract-schema] alone, as read, validated, published, rendered, or queried | [`backend/workers/miners/avalon/mdk-contract.json`][avalon-contract] |
 | **Contract version** | The `contractVersion` stamp at the top of a [`mdk-contract.json`][contract-schema]. A stamped contract is held to the v1 requirements as errors, canonical units and numeric parameter bounds among them; an unstamped one reports those gaps as warnings unless strict mode is requested | [contract validation][contract-validation] |
 | **Driver class** | The JavaScript class a Worker exports, one per device family (for example `AvalonMiner`), not one per model. Drives every device that Worker registers. | [`backend/workers/miners/avalon/lib/avalon.miner.js`][avalon-worker] |
-| **Thing** | Deprecated: one registered device instance on the legacy [store services surface][worker-runtime-store]. Created by sending a `registerThing` command to the Worker's provisioning service, not by calling a driver-class method directly. Identified by a generated `deviceId`. A `WorkerRuntimeV2` Worker has no Things: its device list is fixed at construction. | [`backend/core/mdk/lib/services/provisioning.service.js`][provisioning-service] |
+| **Thing** | Deprecated: one registered device instance on the legacy [store services surface][worker-runtime-store]. Created by sending a `registerThing` command to a provisioning service the host injects, not by calling a driver-class method directly. Identified by a generated `deviceId`. A `WorkerRuntimeV2` Worker has no Things: its device list is fixed at construction. The `Thing` class family in `@tetherto/mdk-worker/kit` is the device-driver base, not a registered instance. | [`backend/core/mdk-worker/lib/kit/things/thing.js`][thing-class] |
 | **MCP** (Model Context Protocol) | The protocol AI agents use to discover and call tools. `@tetherto/mdk-mcp` runs as its own standalone process, deriving tools from an app's routes; the Gateway hosts no MCP itself | [`backend/core/mcp/`][mcp-package] |
 | **HyperDHT** | The peer-to-peer network HRPC rides on. Every Kernel, Worker, Gateway and client starts a HyperDHT node in every deployment shape, so each process needs outbound UDP to the bootstrap nodes | [`hyperdht`][hyperdht-repo] |
 | **Bootstrap nodes** | The well-known peers a HyperDHT node contacts on start to join the network. The public set is the default; a private DHT network supplies its own bootstrap list to each component, as in the [local and air-gapped profile](../guides/deployment/private-dht.md) | [`backend/core/mdk/README.md`][mdk-readme] |
@@ -146,55 +146,55 @@ contacts its bootstrap nodes, so a same-host deployment needs that outbound reac
 <!-- docs@tether.io: architecture-scaling → concepts/scalability -->
 
 [kernel-package]: ../../backend/core/kernel/README.md
-<!-- docs@tether.io: kernel-package → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md -->
+<!-- docs@tether.io: kernel-package → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md -->
 
 [gateway-package]: ../../backend/core/gateway/README.md
-<!-- docs@tether.io: gateway-package → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/README.md -->
+<!-- docs@tether.io: gateway-package → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->
 
 [mcp-package]: ../../backend/core/mcp/README.md
-<!-- docs@tether.io: mcp-package → https://github.com/tetherto/mdk/blob/main/backend/core/mcp/README.md -->
+<!-- docs@tether.io: mcp-package → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mcp/README.md -->
 
 [worker-readme]: ../../backend/workers/README.md
-<!-- docs@tether.io: worker-readme → reference/worker -->
+<!-- docs@tether.io: worker-readme → reference/workers -->
 
 [worker-install]: ../../backend/workers/docs/install-pattern.md
-<!-- docs@tether.io: worker-install → https://github.com/tetherto/mdk/blob/main/backend/workers/docs/install-pattern.md -->
+<!-- docs@tether.io: worker-install → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/install-pattern.md -->
 
 [build-a-worker]: ../guides/workers/build-a-worker.md
 <!-- docs@tether.io: build-a-worker → guides/workers/build-a-worker -->
 
 [avalon-worker]: ../../backend/workers/miners/avalon/lib/avalon.miner.js
-<!-- docs@tether.io: avalon-worker → https://github.com/tetherto/mdk/blob/main/backend/workers/miners/avalon/lib/avalon.miner.js -->
+<!-- docs@tether.io: avalon-worker → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/miners/avalon/lib/avalon.miner.js -->
 
 [app-manifest]: ../guides/gateway/apps.md#create-an-app
 <!-- docs@tether.io: app-manifest → guides/gateway/apps#create-an-app -->
 
 [mvp-site-app]: ../../examples/mvp-site/backend/gateway-plugins/site/mdk-app.yaml
-<!-- docs@tether.io: mvp-site-app → https://github.com/tetherto/mdk/blob/main/examples/mvp-site/backend/gateway-plugins/site/mdk-app.yaml -->
+<!-- docs@tether.io: mvp-site-app → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/backend/gateway-plugins/site/mdk-app.yaml -->
 
 [mvp-site-app-manifest]: ../../examples/mvp-site/backend/gateway-plugins/site/mdk-plugin.json
-<!-- docs@tether.io: mvp-site-app-manifest → https://github.com/tetherto/mdk/blob/main/examples/mvp-site/backend/gateway-plugins/site/mdk-plugin.json -->
+<!-- docs@tether.io: mvp-site-app-manifest → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/backend/gateway-plugins/site/mdk-plugin.json -->
 
 [avalon-plugin]: ../../backend/workers/miners/avalon/src/device.js
-<!-- docs@tether.io: avalon-plugin → https://github.com/tetherto/mdk/blob/main/backend/workers/miners/avalon/src/device.js -->
+<!-- docs@tether.io: avalon-plugin → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/miners/avalon/src/device.js -->
 
 [contract-schema]: ../../backend/core/mdk-worker/mdk-contract.schema.json
-<!-- docs@tether.io: contract-schema → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/mdk-contract.schema.json -->
+<!-- docs@tether.io: contract-schema → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/mdk-contract.schema.json -->
 
 [contract-validation]: ../../backend/core/mdk-worker/README.md#contract-validation
-<!-- docs@tether.io: contract-validation → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/README.md#contract-validation -->
+<!-- docs@tether.io: contract-validation → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#contract-validation -->
 
 [worker-runtime-store]: ../../backend/core/mdk-worker/README.md#store-services
-<!-- docs@tether.io: worker-runtime-store → https://github.com/tetherto/mdk/blob/main/backend/core/mdk-worker/README.md#store-services -->
+<!-- docs@tether.io: worker-runtime-store → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#store-services -->
 
-[provisioning-service]: ../../backend/core/mdk/lib/services/provisioning.service.js
-<!-- docs@tether.io: provisioning-service → https://github.com/tetherto/mdk/blob/main/backend/core/mdk/lib/services/provisioning.service.js -->
+[thing-class]: ../../backend/core/mdk-worker/lib/kit/things/thing.js
+<!-- docs@tether.io: thing-class → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/lib/kit/things/thing.js -->
 
 [worker-discovery]: ../../backend/workers/docs/architecture.md#discovery-model
-<!-- docs@tether.io: worker-discovery → https://github.com/tetherto/mdk/blob/main/backend/workers/docs/architecture.md#discovery-model -->
+<!-- docs@tether.io: worker-discovery → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/architecture.md#discovery-model -->
 
 [avalon-contract]: ../../backend/workers/miners/avalon/mdk-contract.json
-<!-- docs@tether.io: avalon-contract → https://github.com/tetherto/mdk/blob/main/backend/workers/miners/avalon/mdk-contract.json -->
+<!-- docs@tether.io: avalon-contract → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/miners/avalon/mdk-contract.json -->
 
 [hrpc-repo]: https://github.com/holepunchto/rpc
 <!-- docs@tether.io: external link — preserve URL -->
@@ -203,19 +203,19 @@ contacts its bootstrap nodes, so a same-host deployment needs that outbound reac
 <!-- docs@tether.io: external link — preserve URL -->
 
 [mdk-readme]: ../../backend/core/mdk/README.md
-<!-- docs@tether.io: mdk-readme → https://github.com/tetherto/mdk/blob/main/backend/core/mdk/README.md -->
+<!-- docs@tether.io: mdk-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md -->
 
 [worker-health]: ../concepts/control-plane.md#worker-health-is-not-device-liveness
-<!-- docs@tether.io: worker-health → https://github.com/tetherto/mdk/blob/main/docs/concepts/control-plane.md#worker-health-is-not-device-liveness -->
+<!-- docs@tether.io: worker-health → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/control-plane.md#worker-health-is-not-device-liveness -->
 
 [identity-package]: ../../backend/core/identity/README.md
-<!-- docs@tether.io: identity-package → https://github.com/tetherto/mdk/blob/main/backend/core/identity/README.md -->
+<!-- docs@tether.io: identity-package → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/identity/README.md -->
 
 [rbac-package]: ../../backend/core/rbac/README.md
-<!-- docs@tether.io: rbac-package → https://github.com/tetherto/mdk/blob/main/backend/core/rbac/README.md -->
+<!-- docs@tether.io: rbac-package → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/rbac/README.md -->
 
 [rbac-vocabulary]: ../../backend/core/rbac/README.md#vocabulary
-<!-- docs@tether.io: rbac-vocabulary → https://github.com/tetherto/mdk/blob/main/backend/core/rbac/README.md#vocabulary -->
+<!-- docs@tether.io: rbac-vocabulary → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/rbac/README.md#vocabulary -->
 
 [security-blueprint]: ../guides/security/index.md
 <!-- docs@tether.io: security-blueprint → guides/security -->

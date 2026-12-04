@@ -134,3 +134,16 @@ test('a tool whose capability floor exceeds the model is withheld', async (t) =>
   t.is(admitTools(tools, { capability: CAPABILITY.SMALL }).admitted.length, 0, 'hidden from a small model')
   t.is(admitTools(tools, { capability: CAPABILITY.MID }).admitted.length, 1, 'shown to a mid model')
 })
+
+// @tetherto/mdk-mcp answers an untokened call with a bare 401; the SDK alone reports that as
+// "Error POSTing to endpoint: " with nothing after the colon.
+test('connectMcp names the reason when the server answers 401 with no body', async (t) => {
+  const httpServer = http.createServer((req, res) => res.writeHead(401, { 'www-authenticate': 'Bearer' }).end())
+  await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve))
+  t.teardown(async () => {
+    httpServer.closeAllConnections()
+    await new Promise((resolve) => httpServer.close(resolve))
+  })
+  const url = `http://127.0.0.1:${httpServer.address().port}/mcp`
+  await t.exception(connectMcp(url), new RegExp(`${url} answered 401: that MCP server requires an access token`))
+})

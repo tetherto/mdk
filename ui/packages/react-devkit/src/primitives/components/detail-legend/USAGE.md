@@ -9,7 +9,7 @@ An enhanced chart legend that displays color swatches, current values, units, an
 |------|--------|----------------|---------|-------------|
 | `items` | Required | `DetailLegendItem[]` | - | Legend items to display |
 | `className` | Optional | `string` | - | Custom class name |
-| `onToggle` | Optional | `((label: string, index: number) => void)` | - | Callback when a legend item is toggled |
+| `onToggle` | Optional | `(label: string, index: number) => void` | - | Callback when a legend item is toggled |
 
 ### `DetailLegendItem`
 

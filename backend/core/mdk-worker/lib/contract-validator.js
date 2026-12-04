@@ -103,7 +103,7 @@ function _semanticChecks (contract, dir, errors) {
  * telemetry, the unit vocabulary, min/max on number params, the version stamp
  * itself — as warnings instead. strict: true forces them to errors regardless
  * (the enforcement flip). Pass semantic: false for schema-only conformance
- * (the catalogue generator's mode). ok means no errors; warnings never fail a
+ * (the catalog generator's mode). ok means no errors; warnings never fail a
  * contract.
  */
 function validateContract (contract, opts = {}) {

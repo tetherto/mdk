@@ -3,10 +3,16 @@ import { examples } from '../lib/help.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
-import { createDashboard, dashboardNameFromStack, defaultTemplateRef, LEGACY_PEER_DEPS_RETRY_NOTICE } from '../lib/dashboard.js';
+import {
+  createDashboard,
+  dashboardNameFromStack,
+  defaultTemplateRef,
+  LEGACY_PEER_DEPS_RETRY_NOTICE,
+  TEMPLATE_DIR_ENV,
+} from '../lib/dashboard.js';
 import { NAME_RE } from '../lib/names.js';
 import { createWorker } from '../lib/worker-scaffold.js';
-import { deviceId, deviceSerial } from '../lib/spec.js';
+import { deviceId, formatFlowOpts, placeholderDeviceOpts } from '../lib/spec.js';
 import { createApp } from '../lib/app-scaffold.js';
 import { grantLine } from '../lib/grant-report.js';
 import { DIRS } from '../lib/project.js';
@@ -125,7 +131,7 @@ export function registerCreate(program: Command): void {
               `        mock: true\n` +
               `        devices:\n` +
               `          - id: ${deviceId(name)}\n` +
-              `            opts: { host: 127.0.0.1, port: ${result.mockPort}, serial: ${deviceSerial(name)} }`,
+              `            opts: ${formatFlowOpts(placeholderDeviceOpts(name, result.mockPort!))}`,
           )}\n`;
 
         switch (result.stackFile) {
@@ -175,6 +181,7 @@ export function registerCreate(program: Command): void {
         `into <dir>/${DIRS.apps}/<name>, link it into package.json and add it to mdk.yaml under spec.apps.`,
     )
     .option('--org <scope>', 'Names the npm package @<scope>/<name> and the app id com.<scope>.<name> in mdk-app.yaml')
+    .option('--id <id>', 'Reverse-DNS app id for mdk-app.yaml, e.g. io.your-org.ops-center (overrides the id --org derives)')
     .option('--dir <path>', 'Project directory', '.')
     .option(
       '--flat',
@@ -187,18 +194,23 @@ export function registerCreate(program: Command): void {
     .option('--no-stack-entry', 'Do not add the app to mdk.yaml')
     .addHelpText(
       'after',
-      examples('mdk create app ops-center', 'mdk create app ops-center --org your-org', 'mdk create app ops-center --flat'),
+      examples(
+        'mdk create app ops-center',
+        'mdk create app ops-center --org your-org --id io.your-org.ops-center',
+        'mdk create app ops-center --flat',
+      ),
     )
     .action(
       (
         name: string,
-        opts: { org?: string; dir: string; flat: boolean; force: boolean; install: boolean; stackEntry: boolean },
+        opts: { org?: string; id?: string; dir: string; flat: boolean; force: boolean; install: boolean; stackEntry: boolean },
       ) => {
         const result = createApp({
           name,
           parentDir: opts.dir,
           flat: opts.flat,
           org: opts.org,
+          id: opts.id,
           force: opts.force,
           install: opts.install,
           updateStackFile: opts.stackEntry,
@@ -330,11 +342,16 @@ export function registerCreate(program: Command): void {
               `${theme.warn('warning')}: ${result.installWarning} ` +
                 `${theme.muted(`(run \`npm install\` in ${result.appPath})`)}\n`,
             );
+            if (result.installRetried) process.exitCode = 1;
           } else if (result.installRetried) {
             process.stderr.write(`${theme.muted(LEGACY_PEER_DEPS_RETRY_NOTICE)}\n`);
           }
           const from =
-            result.source === 'monorepo' ? 'local monorepo template' : 'GitHub template';
+            result.source === 'monorepo'
+              ? 'local monorepo template'
+              : result.source === 'dir'
+                ? `${TEMPLATE_DIR_ENV} template`
+                : 'GitHub template';
           const steps = [
             ...(result.uiPackagesHint ? [result.uiPackagesHint] : []),
             `Edit ${theme.value(`${result.appPath}/.env`)} if you need a different Gateway/OAuth URL.`,

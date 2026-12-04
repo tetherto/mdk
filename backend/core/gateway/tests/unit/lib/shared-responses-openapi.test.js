@@ -51,6 +51,7 @@ test('shared responses: the fixed set, each code with the status it arrives with
     '400 ERR_APP_ROUTE_IS_STREAM',
     '400 ERR_APP_ROUTE_NOT_STREAM',
     '401 ERR_AUTH_UNAUTHORIZED',
+    '401 ERR_GATEWAY_ACTOR_REFUSED',
     '403 ERR_AUTH_FORBIDDEN',
     '403 ERR_GATEWAY_HOST_NOT_ALLOWED',
     '404 ERR_APP_ROUTE_NOT_FOUND',
@@ -58,6 +59,7 @@ test('shared responses: the fixed set, each code with the status it arrives with
     '502 ERR_APP_PROTOCOL_VERSION',
     '502 ERR_APP_RUNTIME_UNAVAILABLE',
     '503 ERR_APP_RUNTIME_UNAVAILABLE',
+    '503 ERR_GATEWAY_ACTOR_UNAVAILABLE',
     '504 ERR_APP_RUNTIME_TIMEOUT'
   ])
   for (const s of FIXED) {

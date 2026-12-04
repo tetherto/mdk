@@ -189,25 +189,25 @@ Learn more about:
 [ai-agents-section]: #ai-ready-with-unified-intelligence
 
 [mdk-client]: ../../backend/core/client/README.md
-<!-- docs@tether.io: mdk-client → https://github.com/tetherto/mdk/blob/main/backend/core/client/README.md -->
+<!-- docs@tether.io: mdk-client → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md -->
 
 [client-paths]: ../../backend/core/client/README.md#when-to-use-which-client-path
-<!-- docs@tether.io: client-paths → https://github.com/tetherto/mdk/blob/main/backend/core/client/README.md#when-to-use-which-client-path -->
+<!-- docs@tether.io: client-paths → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md#when-to-use-which-client-path -->
 
 [kernel-concept]: ../../backend/core/kernel/README.md
-<!-- docs@tether.io: kernel-concept → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md -->
+<!-- docs@tether.io: kernel-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md -->
 
 [gateway-concept]: ../../backend/core/gateway/README.md
-<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/README.md -->
+<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->
 
 [capability-contract]: ../../backend/workers/README.md#3-mdk-contractjson
-<!-- docs@tether.io: capability-contract → https://github.com/tetherto/mdk/blob/main/backend/workers/README.md#3-mdk-contractjson -->
+<!-- docs@tether.io: capability-contract → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/README.md#3-mdk-contractjson -->
 
 [architecture-kernel]: ../../backend/core/kernel/README.md
-<!-- docs@tether.io: architecture-kernel → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md -->
+<!-- docs@tether.io: architecture-kernel → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md -->
 
 [kernel-modules]: ../../backend/core/kernel/README.md#architecture
-<!-- docs@tether.io: kernel-modules → https://github.com/tetherto/mdk/blob/main/backend/core/kernel/README.md#architecture -->
+<!-- docs@tether.io: kernel-modules → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#architecture -->
 
 [storage-recovery]: the-storage-model.md#whats-authoritative-and-whats-cached
 <!-- docs@tether.io: storage-recovery → concepts/the-storage-model#whats-authoritative-and-whats-cached -->
@@ -219,16 +219,16 @@ Learn more about:
 <!-- docs@tether.io: app-auth → guides/gateway/apps#auth-and-permissions -->
 
 [app-toolkit]: app-toolkit.md
-<!-- docs@tether.io: app-toolkit → https://github.com/tetherto/mdk/blob/main/docs/concepts/app-toolkit.md -->
+<!-- docs@tether.io: app-toolkit → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/app-toolkit.md -->
 
 [ui-foundation]: ../../ui/packages/ui-foundation/README.md
 <!-- docs@tether.io: ui-foundation → reference/ui -->
 
 [mcp-readme]: ../../backend/core/mcp/README.md
-<!-- docs@tether.io: mcp-readme → https://github.com/tetherto/mdk/blob/main/backend/core/mcp/README.md -->
+<!-- docs@tether.io: mcp-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mcp/README.md -->
 
 [react-get-started]: ../../ui/README.md
-<!-- docs@tether.io: react-get-started → https://github.com/tetherto/mdk/blob/main/ui/README.md -->
+<!-- docs@tether.io: react-get-started → https://github.com/tetherto/mdk/blob/v0.15.0/ui/README.md -->
 <!-- mdk-monorepo: tutorials/ui/react parked on the docs site; restore the slug rewrite when it is unparked -->
 
 [mdk-stack]: architecture.md#the-stack
@@ -238,10 +238,10 @@ Learn more about:
 <!-- docs@tether.io: round-trip → concepts/architecture#the-round-trip -->
 
 [discovery-model]: ../../backend/workers/docs/architecture.md#discovery-model
-<!-- docs@tether.io: discovery-model → https://github.com/tetherto/mdk/blob/main/backend/workers/docs/architecture.md#discovery-model -->
+<!-- docs@tether.io: discovery-model → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/architecture.md#discovery-model -->
 
 [ai-agents-docs]: ../../backend/core/mcp/README.md
-<!-- docs@tether.io: ai-agents-docs → https://github.com/tetherto/mdk/blob/main/backend/core/mcp/README.md -->
+<!-- docs@tether.io: ai-agents-docs → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mcp/README.md -->
 
 [scaling]: scalability.md
 <!-- docs@tether.io: scaling → concepts/scalability -->
@@ -250,16 +250,16 @@ Learn more about:
 <!-- docs@tether.io: architecture → concepts/architecture -->
 
 [dashboard-runtime]: ../../examples/mdk-ui-shell-template/README.md
-<!-- docs@tether.io: dashboard-runtime → https://github.com/tetherto/mdk/blob/main/examples/mdk-ui-shell-template/README.md -->
+<!-- docs@tether.io: dashboard-runtime → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mdk-ui-shell-template/README.md -->
 
 [app-development]: ../guides/gateway/apps.md
 <!-- docs@tether.io: app-development → guides/gateway/apps -->
 
 [worker-runtime]: ../../backend/workers/README.md
-<!-- docs@tether.io: worker-runtime → https://github.com/tetherto/mdk/blob/main/backend/workers/README.md -->
+<!-- docs@tether.io: worker-runtime → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/README.md -->
 
-[cli-reference]: ../reference/tooling/cli.md
-<!-- docs@tether.io: cli-reference → reference/tooling/cli -->
+[cli-reference]: ../reference/command-line/cli.md
+<!-- docs@tether.io: cli-reference → reference/command-line/cli -->
 
 [site-security]: ../guides/security/index.md
 <!-- docs@tether.io: site-security → guides/security -->

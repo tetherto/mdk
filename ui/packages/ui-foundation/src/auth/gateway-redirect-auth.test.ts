@@ -11,6 +11,21 @@ const freshStore = () => createAuthStore()
  * and what the refresh call echoes back. */
 const TOKEN = 'session:abc:roles:admin:site_manager'
 
+const NONCE = 'nonce-1234'
+
+/* The nonce `signIn` parks in the tab and `bootstrap` checks on the way back.
+ * A `Map` rather than a stub object so a test can watch it being consumed. */
+const stubSessionStorage = (initial: string | null = null) => {
+  const entries = new Map<string, string>()
+  if (initial !== null) entries.set('mdk:auth:oauth-state', initial)
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => entries.set(key, value),
+    removeItem: (key: string) => entries.delete(key),
+  })
+  return entries
+}
+
 const stubLocation = (search: string) => {
   const replaceState = vi.fn()
   vi.stubGlobal('window', {
@@ -23,12 +38,14 @@ const stubLocation = (search: string) => {
 describe('gatewayRedirectAuth', () => {
   beforeEach(() => {
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
   })
 
   describe('bootstrap', () => {
-    it('captures a token off the redirect and scrubs it from the URL', () => {
+    it('captures a token whose state matches the pending nonce, and scrubs both from the URL', () => {
       const store = freshStore()
-      const replaceState = stubLocation(`?authToken=${TOKEN}&tab=live`)
+      stubSessionStorage(NONCE)
+      const replaceState = stubLocation(`?authToken=${TOKEN}&state=${NONCE}&tab=live`)
 
       gatewayRedirectAuth({ store }).bootstrap?.()
 
@@ -36,18 +53,108 @@ describe('gatewayRedirectAuth', () => {
       expect(replaceState).toHaveBeenCalledWith(null, '', '/dashboard?tab=live')
     })
 
-    it('drops the query string entirely when the token was the only param', () => {
+    it('drops the query string entirely when the token and state were the only params', () => {
       const store = freshStore()
-      const replaceState = stubLocation(`?authToken=${TOKEN}`)
+      stubSessionStorage(NONCE)
+      const replaceState = stubLocation(`?authToken=${TOKEN}&state=${NONCE}`)
 
       gatewayRedirectAuth({ store }).bootstrap?.()
 
       expect(replaceState).toHaveBeenCalledWith(null, '', '/dashboard')
     })
 
+    it('refuses a token nobody asked for — the login-CSRF case — but still scrubs the URL', () => {
+      const store = freshStore()
+      stubSessionStorage(null) // no sign-in started in this tab
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const replaceState = stubLocation(`?authToken=${TOKEN}`)
+
+      gatewayRedirectAuth({ store }).bootstrap?.()
+
+      expect(store.getState().token).toBeNull()
+      expect(replaceState).toHaveBeenCalledWith(null, '', '/dashboard')
+      expect(warn).toHaveBeenCalledOnce()
+    })
+
+    it('refuses a token whose state does not match the pending nonce', () => {
+      const store = freshStore()
+      stubSessionStorage(NONCE)
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      stubLocation(`?authToken=${TOKEN}&state=someone-elses-nonce`)
+
+      gatewayRedirectAuth({ store }).bootstrap?.()
+
+      expect(store.getState().token).toBeNull()
+    })
+
+    it('consumes the nonce, so a replayed callback URL no longer works', () => {
+      const entries = stubSessionStorage(NONCE)
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+      const first = freshStore()
+      stubLocation(`?authToken=${TOKEN}&state=${NONCE}`)
+      gatewayRedirectAuth({ store: first }).bootstrap?.()
+      expect(first.getState().token).toBe(TOKEN)
+      expect(entries.has('mdk:auth:oauth-state')).toBe(false)
+
+      const replayed = freshStore()
+      stubLocation(`?authToken=${TOKEN}&state=${NONCE}`)
+      gatewayRedirectAuth({ store: replayed }).bootstrap?.()
+      expect(replayed.getState().token).toBeNull()
+    })
+
+    /* A rejected callback still has to be cleaned up. Leaving it on the URL
+     * puts a token in history, and `RequireAuth` persists the current path to
+     * sessionStorage on its way past — which is how a token ends up somewhere
+     * it was never meant to go. */
+    it('scrubs a malformed token from the URL instead of leaving it there', () => {
+      const store = freshStore()
+      stubSessionStorage(NONCE)
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const replaceState = stubLocation(`?authToken=abc%20def&state=${NONCE}&tab=live`)
+
+      gatewayRedirectAuth({ store }).bootstrap?.()
+
+      expect(store.getState().token).toBeNull()
+      expect(replaceState).toHaveBeenCalledWith(null, '', '/dashboard?tab=live')
+      expect(warn.mock.calls[0]?.[0]).toMatch(/malformed/)
+    })
+
+    it('spends the pending nonce on a malformed token, so it cannot be reused', () => {
+      const entries = stubSessionStorage(NONCE)
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      stubLocation(`?authToken=${'a'.repeat(5000)}&state=${NONCE}`)
+
+      gatewayRedirectAuth({ store: freshStore() }).bootstrap?.()
+
+      expect(entries.has('mdk:auth:oauth-state')).toBe(false)
+    })
+
+    it('leaves a URL with no callback on it completely alone', () => {
+      const entries = stubSessionStorage(NONCE)
+      const replaceState = stubLocation('?tab=live')
+
+      gatewayRedirectAuth({ store: freshStore() }).bootstrap?.()
+
+      expect(replaceState).not.toHaveBeenCalled()
+      expect(entries.get('mdk:auth:oauth-state'), 'an unrelated navigation must not spend it')
+        .toBe(NONCE)
+    })
+
+    it('adopts an unverified token when requireState is explicitly disabled', () => {
+      const store = freshStore()
+      stubSessionStorage(null)
+      stubLocation(`?authToken=${TOKEN}`)
+
+      gatewayRedirectAuth({ store, requireState: false }).bootstrap?.()
+
+      expect(store.getState().token).toBe(TOKEN)
+    })
+
     it('is a no-op with no token on the URL, leaving a rehydrated session intact', () => {
       const store = freshStore()
       store.getState().setToken('rehydrated')
+      stubSessionStorage(null)
       const replaceState = stubLocation('?tab=live')
 
       gatewayRedirectAuth({ store }).bootstrap?.()
@@ -56,19 +163,10 @@ describe('gatewayRedirectAuth', () => {
       expect(replaceState).not.toHaveBeenCalled()
     })
 
-    it('does not rewrite history when the URL token already matches the stored one', () => {
-      const store = freshStore()
-      store.getState().setToken(TOKEN)
-      const replaceState = stubLocation(`?authToken=${TOKEN}`)
-
-      gatewayRedirectAuth({ store }).bootstrap?.()
-
-      expect(replaceState).not.toHaveBeenCalled()
-    })
-
     it('applies getPermissions to the captured token', () => {
       const store = freshStore()
-      stubLocation(`?authToken=${TOKEN}`)
+      stubSessionStorage(NONCE)
+      stubLocation(`?authToken=${TOKEN}&state=${NONCE}`)
 
       gatewayRedirectAuth({
         store,
@@ -80,31 +178,151 @@ describe('gatewayRedirectAuth', () => {
   })
 
   describe('signIn', () => {
-    it('redirects to the Google OAuth path', () => {
-      const location = { href: '', search: '', pathname: '/', hash: '' }
+    /**
+     * `href` is a real absolute URL, as a browser's always is. It is what a
+     * same-origin `oauthBaseUrl` resolves against, so an empty-string stub
+     * would be testing a page that cannot exist.
+     */
+    const stubRedirectTarget = () => {
+      const location = {
+        href: 'https://app.test/dashboard',
+        search: '',
+        pathname: '/dashboard',
+        hash: '',
+      }
       vi.stubGlobal('window', { location, history: { state: null, replaceState: vi.fn() } })
+      vi.stubGlobal('crypto', { randomUUID: () => NONCE })
+      return location
+    }
+
+    it('redirects to the Google OAuth path carrying a state nonce', () => {
+      const location = stubRedirectTarget()
+      const entries = stubSessionStorage()
 
       gatewayRedirectAuth({ oauthBaseUrl: 'https://oauth.test' }).signIn?.()
 
-      expect(location.href).toBe('https://oauth.test/oauth/google')
+      expect(location.href).toBe(`https://oauth.test/oauth/google?state=${NONCE}`)
+      expect(entries.get('mdk:auth:oauth-state')).toBe(NONCE)
+    })
+
+    it('ends the current session before leaving, so the return is a sign-in', () => {
+      // Reaching the sign-in page with a token still held is ordinary. Letting
+      // `bootstrap` write the new identity's token over the old one would make
+      // an account change look like a refresh to anything watching the store —
+      // and `@tetherto/mdk-ui-agent` keys its transcript's lifetime on that.
+      stubRedirectTarget()
+      stubSessionStorage()
+      const store = freshStore()
+      store.getState().setToken('someone-elses-token')
+
+      gatewayRedirectAuth({ oauthBaseUrl: 'https://oauth.test', store }).signIn?.()
+
+      expect(store.getState().token).toBeNull()
     })
 
     it('trims trailing slashes off the base URL', () => {
-      const location = { href: '', search: '', pathname: '/', hash: '' }
-      vi.stubGlobal('window', { location, history: { state: null, replaceState: vi.fn() } })
+      const location = stubRedirectTarget()
+      stubSessionStorage()
 
       gatewayRedirectAuth({ oauthBaseUrl: 'https://oauth.test///' }).signIn?.()
 
-      expect(location.href).toBe('https://oauth.test/oauth/google')
+      expect(location.href).toBe(`https://oauth.test/oauth/google?state=${NONCE}`)
+    })
+
+    it('round-trips: the nonce signIn parked is the one bootstrap accepts', () => {
+      const location = stubRedirectTarget()
+      stubSessionStorage()
+      const provider = gatewayRedirectAuth({ oauthBaseUrl: 'https://oauth.test' })
+
+      provider.signIn?.()
+      const returned = new URL(location.href).searchParams.get('state')
+
+      const store = freshStore()
+      stubLocation(`?authToken=${TOKEN}&state=${returned}`)
+      gatewayRedirectAuth({ store }).bootstrap?.()
+
+      expect(store.getState().token).toBe(TOKEN)
     })
 
     it('throws a directive error when no oauthBaseUrl was configured', () => {
+      stubRedirectTarget()
+      stubSessionStorage()
+
+      expect(() => gatewayRedirectAuth().signIn?.()).toThrow(/oauthBaseUrl/)
+    })
+
+    /* `''` is not a missing config — it is the same-origin deployment, where
+     * the Gateway sits behind the UI's own host. That is what `apiBaseUrl: ''`
+     * already means, what the SameSite=Strict refresh cookie needs, and what
+     * `<SignInGoogleButton oauthBaseUrl="" />` has always passed. Demanding an
+     * absolute URL here threw on click and took those deployments' sign-in
+     * down entirely. */
+    it("treats '' as this origin rather than a missing config", () => {
+      const location = stubRedirectTarget()
+      const entries = stubSessionStorage()
+
+      gatewayRedirectAuth({ oauthBaseUrl: '' }).signIn?.()
+
+      expect(location.href).toBe(`https://app.test/oauth/google?state=${NONCE}`)
+      expect(entries.get('mdk:auth:oauth-state'), 'the nonce is still minted').toBe(NONCE)
+    })
+
+    it('resolves a path-only base against this origin too', () => {
+      const location = stubRedirectTarget()
+      stubSessionStorage()
+
+      gatewayRedirectAuth({ oauthBaseUrl: '/gateway' }).signIn?.()
+
+      expect(location.href).toBe(`https://app.test/gateway/oauth/google?state=${NONCE}`)
+    })
+
+    it('still lets an absolute base win over the current origin', () => {
+      const location = stubRedirectTarget()
+      stubSessionStorage()
+
+      gatewayRedirectAuth({ oauthBaseUrl: 'https://id.example' }).signIn?.()
+
+      expect(location.href).toBe(`https://id.example/oauth/google?state=${NONCE}`)
+    })
+
+    /* `crypto.randomUUID` is secure-context only, and a Gateway on a site LAN
+     * is reached over plain http — `http://10.0.0.4:3000`. Without a fallback
+     * the click throws before the nonce is stored or the page leaves, which
+     * takes sign-in down on exactly those deployments. */
+    it('mints a nonce on an insecure origin, where randomUUID does not exist', () => {
+      const location = {
+        href: 'https://app.test/dashboard',
+        search: '',
+        pathname: '/dashboard',
+        hash: '',
+      }
+      vi.stubGlobal('window', { location, history: { state: null, replaceState: vi.fn() } })
+      vi.stubGlobal('crypto', {
+        getRandomValues: (array: Uint8Array) => {
+          for (let i = 0; i < array.length; i += 1) array[i] = i
+          return array
+        },
+      })
+      const entries = stubSessionStorage()
+
+      gatewayRedirectAuth({ oauthBaseUrl: 'https://oauth.test' }).signIn?.()
+
+      const state = new URL(location.href).searchParams.get('state')
+      expect(state).toBe('000102030405060708090a0b0c0d0e0f')
+      expect(entries.get('mdk:auth:oauth-state')).toBe(state)
+    })
+
+    it('refuses to start sign-in rather than use a guessable nonce', () => {
       vi.stubGlobal('window', {
         location: { href: '', search: '', pathname: '/', hash: '' },
         history: { state: null, replaceState: vi.fn() },
       })
+      vi.stubGlobal('crypto', {})
+      stubSessionStorage()
 
-      expect(() => gatewayRedirectAuth().signIn?.()).toThrow(/oauthBaseUrl/)
+      expect(() =>
+        gatewayRedirectAuth({ oauthBaseUrl: 'https://oauth.test' }).signIn?.(),
+      ).toThrow(/WebCrypto/)
     })
   })
 

@@ -1,6 +1,6 @@
 'use strict'
 
-const { templates } = require('@tetherto/mdk-core')
+const { templates } = require('@tetherto/mdk-worker/kit')
 
 const { conf, specs } = templates.stats
 

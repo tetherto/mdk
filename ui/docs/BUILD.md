@@ -1,4 +1,4 @@
-# Build system, scripts and watch mode
+# Build system, scripts, and watch mode
 
 The MDK UI monorepo compiles TypeScript and SCSS across three packages (`mdk-ui-foundation`, `mdk-react-adapter`,
 `mdk-react-devkit`) and a catalog app. Turborepo orchestrates the dependency order and caches
@@ -18,7 +18,7 @@ npm run dev        # watch everything and start the catalog app
 ## Stack
 
 - **Monorepo tool**: Turborepo
-- **Package manager**: npm 11 workspaces [(< 12)](../../docs/reference/environment.md#why-npm-stays-below-12); no pnpm, no yarn
+- **Package manager**: npm 11 workspaces [(< 12)](../../docs/reference/setup/environment.md#why-npm-stays-below-12); no pnpm, no yarn
 - **Build tools**:
   - TypeScript compiler (`tsc`) for `.ts/.tsx`. All three TypeScript
     packages are **pre-built** — `tsc` emits ESM JS + `.d.ts`
@@ -186,15 +186,15 @@ All root scripts proxy to Turborepo, which fans out across workspaces.
 | `npm run watch:ts`     | Watch only TypeScript across workspaces                 |
 | `npm run watch:scss`   | Watch only SCSS across workspaces                       |
 | `npm run preview:catalog` | Preview the catalog app's production build           |
-| `npm run lint`         | oxlint across workspaces                                |
-| `npm run lint:fix`     | oxlint with `--fix`                                     |
-| `npm run format`       | oxlint `--fix` (Prettier formats on commit)             |
+| `npm run lint`         | `oxlint` across workspaces                              |
+| `npm run lint:fix`     | `oxlint` with `--fix`                                   |
+| `npm run format`       | `oxlint --fix` (Prettier formats on commit)             |
 | `npm run typecheck`    | `tsc --noEmit` across workspaces                        |
 | `npm run test`         | Vitest once across workspaces                           |
 | `npm run test:watch`   | Vitest in watch mode                                    |
 | `npm run test:coverage`| Vitest with coverage (writes to `coverage/`)            |
 | `npm run check`        | `turbo check` (lint + format + typecheck)               |
-| `npm run fullcheck`    | `build` + `lint` + `typecheck` + `format` + `check:agent-ready` + `check:api-surface` + coverage (see [`AGENT_FIRST.md`](./AGENT_FIRST.md#gate-1-checkagent-ready)) |
+| `npm run fullcheck`    | `build` + `lint` + `typecheck` + `format` + `check:packaging` + `check:html-sinks` + `check:agent-ready` + `check:api-surface` + coverage (see [`AGENT_FIRST.md`](./AGENT_FIRST.md#gate-1-checkagent-ready)) |
 | `npm run size`         | Bundle-size report via [`scripts/bundle-size.mjs`](../scripts/bundle-size.mjs)        |
 | `npm run size:consumer`| Tree-shake check — simulates a consumer bundle to catch accidental side-effect imports ([`scripts/treeshake-check.mjs`](../scripts/treeshake-check.mjs)) |
 | `npm run size:check`   | Full size audit: `build` + `size` + `size:consumer`     |
@@ -209,7 +209,7 @@ All root scripts proxy to Turborepo, which fans out across workspaces.
 > cd examples/mdk-ui-shell-template && npm install && npm run dev
 > ```
 >
-> [`mdk create dashboard`](../../packages/cli/README.md) reads that same
+> [`mdk create dashboard`](../../docs/reference/command-line/cli.md#mdk-create-dashboard-name) reads that same
 > directory and fills in the app-specific gaps (package name, dependency
 > protocol, `.gitignore`), so editing the example is editing the template.
 
@@ -346,7 +346,7 @@ Outputs are cached between runs.
    `test`, `typecheck`) so the root-level `turbo <script>` invocations
    work everywhere.
 6. **Use `npm run fullcheck` before pushing** when in doubt — it runs
-   build, lint, typecheck, format and coverage in one shot.
+   build, lint, typecheck, format, and coverage in one shot.
 
 ## Troubleshooting
 

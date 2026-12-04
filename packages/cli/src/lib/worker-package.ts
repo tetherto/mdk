@@ -16,11 +16,16 @@ export interface WorkerValidation {
   version?: string;
   telemetry: number;
   commands: number;
+  /** The contract's own sweep interval, when it declares one; else the runtime stores no series. */
+  telemetryPollIntervalMs?: number;
 }
 
 interface MdkWorkerLoader {
   loadContract(dir: string): {
-    contract: { capabilities?: { commands?: Array<{ name?: string; params?: unknown }> } };
+    contract: {
+      telemetryPollIntervalMs?: number;
+      capabilities?: { commands?: Array<{ name?: string; params?: unknown }> };
+    };
     entries: { telemetry: Map<string, string>; commands: Map<string, string> };
   };
   validateContract(
@@ -79,6 +84,7 @@ export function validateWorker(dir: string, opts: { strict?: boolean } = {}): Wo
     const { contract, entries } = loader.loadContract(dir);
     result.telemetry = entries.telemetry.size;
     result.commands = entries.commands.size;
+    result.telemetryPollIntervalMs = contract.telemetryPollIntervalMs;
     if (result.telemetry + result.commands === 0) {
       errors.push(`${WORKER_CONTRACT}: declares no telemetry and no commands`);
     }

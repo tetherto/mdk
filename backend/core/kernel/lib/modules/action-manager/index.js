@@ -1,6 +1,7 @@
 'use strict'
 
 const async = require('async')
+const crypto = require('crypto')
 const mingo = require('mingo')
 const {
   ACTION_NEG_VOTES_THRESHOLD,
@@ -13,15 +14,7 @@ const { redactSecrets } = require('./redact')
 
 const isNil = (value) => value === null || value === undefined
 
-// The device ids in an action's targets (`{ workerId: { calls: [{ id }] } }`)
-// that `canWrite` refuses.
-function _deniedCalls (targets, canWrite) {
-  const denied = []
-  for (const workerId in targets || {}) {
-    for (const call of targets[workerId].calls || []) if (!canWrite(call.id)) denied.push(call.id)
-  }
-  return denied
-}
+const AUTHZ_PREFIX = 'authz!'
 
 /**
  * Action Manager
@@ -35,25 +28,58 @@ class ActionManager {
    * @param {object} opts
    * @param {import('@tetherto/svc-facs-action-approver')} opts.actionApprover
    * @param {import('./action-caller')} opts.actionCaller
+   * @param {object} [opts.authzStore] - a Hyperbee (sub) keeping, per action,
+   *   the principals whose push or approving vote spec.rbac allowed. Without
+   *   it (or without `canWriteAs`) approved actions are not re-checked when
+   *   they execute.
+   * @param {(principal: { identity: object, actor?: object|null }, deviceId: string|undefined) => boolean} [opts.canWriteAs]
+   *   - whether the principal may write the device under the policy in force now
    */
   constructor (opts) {
     this._actionApprover = opts.actionApprover
     this._actionCaller = opts.actionCaller
     this._store = opts.store
     this._actionIntvlMs = opts.actionIntvlMs
+    this._authzStore = opts.authzStore || null
+    this._canWriteAs = opts.canWriteAs || null
   }
 
   async start () {
     await this._actionApprover.initDb(this._store)
-    this._actionApprover.initWrk(createActionCallerProxy(this._actionCaller))
+    this._actionApprover.initWrk(createActionCallerProxy(this._actionCaller, {
+      beforeCall: (action, params, targets) => this._reauthorize(action, params, targets)
+    }))
     this._actionApprover.startInterval(this._actionIntvlMs)
   }
 
   /**
+   * The devices in an action's targets (`{ workerId: { calls: [{ id }] } }`)
+   * that `canWrite` refuses. Each call is checked against the devices it
+   * really writes (ActionCaller.writeTargets): its own device, or every
+   * device of the Worker a rack action runs on.
+   */
+  _deniedCalls (action, targets, canWrite) {
+    const denied = new Set()
+    for (const workerId in targets || {}) {
+      for (const call of targets[workerId].calls || []) {
+        const devices = this._actionCaller.writeTargets(action, workerId, call)
+        if (devices.length === 0) {
+          if (!canWrite(undefined)) denied.add(`worker ${workerId}`)
+          continue
+        }
+        for (const deviceId of devices) if (!canWrite(deviceId)) denied.add(deviceId)
+      }
+    }
+    return [...denied]
+  }
+
+  /**
    * @param {object} req
-   * @param {{ canWrite?: (deviceId: string) => boolean }} [opts] - the caller's
-   *   device rule from spec.rbac: a push reaching any device it may not write is
-   *   refused whole. Without it (in-process calls) every device may be written.
+   * @param {{ canWrite?: (deviceId: string) => boolean, principal?: { identity: object, actor?: object|null } }} [opts]
+   *   - the caller's device rule from spec.rbac: a push reaching any device it
+   *   may not write is refused whole. Without it (in-process calls) every
+   *   device may be written. `principal` is recorded so the action is checked
+   *   again, against the policy then in force, when it executes.
    */
   async pushAction (req, opts = {}) {
     const { query, action, params, voter, batchActionUID } = req
@@ -61,7 +87,7 @@ class ActionManager {
     const { targets, requiredPerms } = await this._actionCaller.getWriteCalls(query, action, params)
 
     if (opts.canWrite) {
-      const denied = _deniedCalls(targets, opts.canWrite)
+      const denied = this._deniedCalls(action, targets, opts.canWrite)
       if (denied.length) return { id: null, errors: [`ERR_KERNEL_ACTION_FORBIDDEN: may not write ${denied.join(', ')}`] }
     }
 
@@ -91,6 +117,7 @@ class ActionManager {
       reqVotesNeg: ACTION_NEG_VOTES_THRESHOLD,
       batchActionUID
     })
+    if (opts.principal) await this._recordPrincipal(data.id, opts.principal)
     return { id: data.id, data, errors }
   }
 
@@ -154,21 +181,82 @@ class ActionManager {
 
   /**
    * @param {object} req
-   * @param {{ canWrite?: (deviceId: string) => boolean }} [opts] - the voter's
-   *   device rule from spec.rbac: a vote on an action that writes any device the
-   *   voter may not write is refused. Without it (in-process calls) every vote
-   *   is allowed.
+   * @param {{ canWrite?: (deviceId: string) => boolean, principal?: { identity: object, actor?: object|null } }} [opts]
+   *   - the voter's device rule from spec.rbac: a vote on an action that writes
+   *   any device the voter may not write is refused. Without it (in-process
+   *   calls) every vote is allowed. An approving voter's `principal` is
+   *   recorded, like the pusher's, for the check at execution.
    */
   async voteAction (req, opts = {}) {
     const { id, voter, approve } = req
     const { data } = await this._actionApprover.getAction('voting', id)
     if (opts.canWrite) {
-      const denied = _deniedCalls(data.payload[1], opts.canWrite)
+      const denied = this._deniedCalls(data.action, data.payload[1], opts.canWrite)
       if (denied.length) throw new Error(`ERR_KERNEL_ACTION_FORBIDDEN: may not write ${denied.join(', ')}`)
     }
 
+    if (approve && opts.principal) await this._recordPrincipal(id, opts.principal)
     await this._actionApprover.voteAction({ id, voter, approve })
     return 1
+  }
+
+  // ─── Authorization at execution ───────────────────────────────
+  //
+  // spec.rbac is checked when an action is pushed and on each vote, but an
+  // approved action can wait for votes and then for the approver's interval.
+  // The principals those checks allowed are kept per action, and checked
+  // again against the policy in force when the action executes: a policy
+  // narrowed in between stops it. An action pushed in-process (no principal)
+  // has nothing to re-check. Each principal is the identity (and the operator
+  // an app acted for) as its token named it at push or vote time.
+
+  // Each principal is its own key, `authz!<actionId>!<digest>`: a single put,
+  // never a read-modify-write of a shared record, so two approving votes that
+  // arrive together both land (a shared record lost one of them, and that voter
+  // then went unchecked at execution). The digest of the principal makes a
+  // repeated vote by the same caller rewrite its own key rather than add one.
+  async _recordPrincipal (actionId, principal) {
+    if (!this._authzStore || !this._canWriteAs || isNil(actionId)) return
+    const entry = { identity: principal.identity, actor: principal.actor || null }
+    const value = JSON.stringify(entry)
+    const digest = crypto.createHash('sha256').update(value).digest('hex').slice(0, 32)
+    await this._authzStore.put(`${this._authzPrefix(actionId)}${digest}`, Buffer.from(value))
+  }
+
+  _authzPrefix (actionId) {
+    return `${AUTHZ_PREFIX}${actionId}!`
+  }
+
+  /**
+   * Called by the approver, through the caller proxy, before an approved
+   * action runs. Throws ERR_KERNEL_ACTION_FORBIDDEN when a recorded
+   * principal may no longer write a device the action targets; the approver
+   * then marks the action FAILED and nothing reaches a Worker.
+   */
+  async _reauthorize (action, params, targets) {
+    if (!this._authzStore || !this._canWriteAs) return
+    const opts = Array.isArray(params) ? params[params.length - 1] : null
+    const actionId = opts && typeof opts === 'object' ? opts.actionId : undefined
+    if (isNil(actionId)) return
+
+    const prefix = this._authzPrefix(actionId)
+    const principals = []
+    const keys = []
+    for await (const node of this._authzStore.createReadStream({ gt: prefix, lt: `${prefix}\xff` })) {
+      keys.push(node.key)
+      principals.push(JSON.parse(node.value.toString()))
+    }
+    if (!principals.length) return
+    // Executed once: the records are not needed again whatever the outcome.
+    for (const key of keys) await this._authzStore.del(key)
+
+    for (const principal of principals) {
+      const denied = this._deniedCalls(action, targets, (deviceId) => this._canWriteAs(principal, deviceId))
+      if (denied.length) {
+        const who = principal.actor ? `${principal.actor.sub} (via ${principal.identity.sub})` : principal.identity.sub
+        throw new Error(`ERR_KERNEL_ACTION_FORBIDDEN: ${who} may no longer write ${denied.join(', ')}`)
+      }
+    }
   }
 
   async queryActions (req) {

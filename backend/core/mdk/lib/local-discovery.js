@@ -163,7 +163,8 @@ function _safeName (name) {
 function publishTrustedKey (dir, name, key) {
   const hex = _keyHex(key)
   const file = path.join(dir, `${_safeName(name)}.pub`)
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  // Anyone who can write this dir is admitted: it must be ours and private.
+  _ensurePrivateDir(dir)
   _writeKeyFile(file, hex)
   debug('published trusted key %s %s…', name, hex.slice(0, 16))
   return hex
@@ -183,11 +184,13 @@ function _ensurePrivateDir (dir) {
   }
 }
 
-// Atomic 0600 write through an unpredictable temp name created exclusively.
-function _writeKeyFile (file, hex) {
+// Atomic write (0600 unless `mode` says otherwise) through an unpredictable
+// temp name created exclusively; a symlink at `file` is replaced, not followed.
+function _writeKeyFile (file, hex, mode = 0o600) {
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`
   try {
-    fs.writeFileSync(tmp, hex, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+    fs.writeFileSync(tmp, hex, { encoding: 'utf8', mode, flag: 'wx' })
+    fs.chmodSync(tmp, mode)
     fs.renameSync(tmp, file)
   } catch (err) {
     try { fs.unlinkSync(tmp) } catch {}
@@ -235,7 +238,7 @@ function readTrustedKeys (dir) {
 
 // Calls onKey(hex, name) once per new key now and whenever one appears.
 function watchTrustedKeys (dir, onKey, { rescanMs = 2000 } = {}) {
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  _ensurePrivateDir(dir)
   const seen = new Set()
   const scan = () => {
     for (const { name, key } of readTrustedKeys(dir)) {
@@ -332,7 +335,26 @@ function callerKeyPair (dir) {
   return { publicKey, secretKey: Buffer.concat([seed, publicKey]) }
 }
 
+/**
+ * A public key file outside a keys dir (the Kernel's well-known key file):
+ * written atomically, world-readable by default since it is a public key, and
+ * read back only as a regular file, not a symlink, owned by this user, not
+ * group/world-writable and holding a 32-byte hex key. Null when unreadable or
+ * unsafe.
+ */
+function writePublicKeyFile (file, key, mode = 0o644) {
+  const hex = _keyHex(key)
+  _writeKeyFile(file, hex, mode)
+  return hex
+}
+
+function readPublicKeyFile (file) {
+  return _readKeyFile(file)
+}
+
 module.exports = {
+  writePublicKeyFile,
+  readPublicKeyFile,
   keysDir,
   publishWorkerKey,
   discoverWorkerKeys,

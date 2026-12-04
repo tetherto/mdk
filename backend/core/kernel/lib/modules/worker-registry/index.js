@@ -30,13 +30,27 @@ class WorkerRegistry {
     this._deviceIndex = new Map()
     // In-memory index: workerId → { state, deviceIds, channel, rpcKey }
     this._workerIndex = new Map()
+    // deviceId → Set of workerIds: devices recover() found claimed by more
+    // than one stored Worker. Bound to none of them; see recover().
+    this._contested = new Map()
     // Called with a workerId whose bindings shrank outside a registration:
     // terminate() released the id and its devices, or syncDeviceIds() dropped
     // devices. Discovery retries the Workers those bindings refused.
     this._onRelease = opts.onRelease || null
   }
 
+  /**
+   * Rebuild both indexes from the store. A device claimed by exactly one
+   * stored Worker is bound to it. A device claimed by more than one (a store
+   * written before syncDeviceIds stopped persisting other Workers' devices,
+   * or edited by hand) is bound to none: binding it to whichever Worker the
+   * store happens to list last would let a Worker take over another's
+   * devices by picking a workerId that sorts later. It stays contested,
+   * refusing every Worker that claims it, until worker.terminate releases
+   * all but one claim.
+   */
   async recover () {
+    const claims = new Map()
     for await (const node of this.store.createReadStream()) {
       const worker = JSON.parse(node.value.toString())
       const stored = await this.capabilityStore.get(worker.workerId)
@@ -48,13 +62,27 @@ class WorkerRegistry {
         deviceFamily: contract?.metadata?.deviceFamily || null,
         brand: contract?.metadata?.brand || null
       })
-      if (worker.deviceIds) {
-        for (const deviceId of worker.deviceIds) {
-          this._deviceIndex.set(deviceId, { workerId: worker.workerId, channel: null })
-        }
+      for (const deviceId of worker.deviceIds || []) {
+        if (!claims.has(deviceId)) claims.set(deviceId, new Set())
+        claims.get(deviceId).add(worker.workerId)
+      }
+    }
+    for (const [deviceId, owners] of claims) {
+      if (owners.size === 1) {
+        this._deviceIndex.set(deviceId, { workerId: [...owners][0], channel: null })
+      } else {
+        this._contested.set(deviceId, owners)
+        debug(`deviceId ${deviceId} is claimed by ${[...owners].join(', ')} in the store: bound to none until all but one are terminated`)
       }
     }
     debug(`recovered ${this._workerIndex.size} workers from store`)
+  }
+
+  /** Whether `workerId` may hold `deviceId`: it is unbound, or already bound to it, and not contested. */
+  _canHold (deviceId, workerId) {
+    if (this._contested.has(deviceId)) return false
+    const entry = this._deviceIndex.get(deviceId)
+    return !entry || entry.workerId === workerId
   }
 
   /**
@@ -66,7 +94,8 @@ class WorkerRegistry {
    *   deviceId is bound to the first workerId that registered it.
    *   `ownerPending` means the owner's claim was loaded by recover() and the
    *   owner has not registered this run: it may still come back without the
-   *   device.
+   *   device. `{ deviceId, contested, ownerId: null }` instead names the
+   *   Workers that all claimed the device in the store (see recover()).
    * Both bindings survive restarts and a Worker going offline. worker.terminate
    * of the bound workerId releases both; the owner itself releases a device by
    * no longer listing it (here, or in syncDeviceIds).
@@ -78,6 +107,14 @@ class WorkerRegistry {
     if (existingWorker && existingWorker.rpcKey && rpcKey && existingWorker.rpcKey !== rpcKey) {
       debug(`workerId conflict: ${workerId} is bound to ${String(existingWorker.rpcKey).slice(0, 16)}..., rejecting ${String(rpcKey).slice(0, 16)}...`)
       return { registered: false, error: 'ERR_WORKER_KEY_CONFLICT', workerId }
+    }
+
+    for (const deviceId of deviceIds) {
+      const contested = this._contested.get(deviceId)
+      if (contested) {
+        debug(`deviceId conflict: ${deviceId} is contested by ${[...contested].join(', ')}`)
+        return { registered: false, error: 'ERR_WORKER_DEVICE_CONFLICT', workerId, deviceId, ownerId: null, contested: [...contested] }
+      }
     }
 
     for (const deviceId of deviceIds) {
@@ -138,7 +175,8 @@ class WorkerRegistry {
 
     for (const deviceId of worker.deviceIds) {
       const entry = this._deviceIndex.get(deviceId)
-      if (entry) entry.capabilities = contract.capabilities
+      // Only devices bound to this Worker take its contract.
+      if (entry && entry.workerId === workerId) entry.capabilities = contract.capabilities
     }
 
     debug(`worker ready: ${workerId}`)
@@ -150,6 +188,14 @@ class WorkerRegistry {
 
     for (const deviceId of worker.deviceIds) {
       this._unmapDevice(deviceId, workerId)
+    }
+    // Withdraw its claim on contested devices; one left with a single
+    // claimant is bound to that Worker, as recover() would have bound it.
+    for (const [deviceId, owners] of this._contested) {
+      if (!owners.delete(workerId) || owners.size > 1) continue
+      this._contested.delete(deviceId)
+      const [remaining] = owners
+      if (remaining) this._deviceIndex.set(deviceId, { workerId: remaining, channel: this._workerIndex.get(remaining)?.channel || null })
     }
 
     await this.store.del(workerId)
@@ -164,6 +210,12 @@ class WorkerRegistry {
    * Called by DHTListener.refreshAll() to keep the registry current
    * after devices are added/removed from workers post-discovery.
    *
+   * A device bound to another Worker is left out, in memory and in the store:
+   * a Worker listing it again and again must not get it persisted as its own,
+   * or recover() would find two claims for it. It is picked up on a later
+   * refresh once its owner releases it. A contested device this Worker
+   * already claimed stays in its list, still bound to nobody.
+   *
    * An unchanged device list is a no-op: the store is append-only, so
    * rewriting it on every refresh grows the kernel-db (and its block cache)
    * without bound.
@@ -171,6 +223,13 @@ class WorkerRegistry {
   async syncDeviceIds (workerId, newDeviceIds, channel) {
     const worker = this._workerIndex.get(workerId)
     if (!worker) return
+
+    const claimed = [...new Set(newDeviceIds)]
+    const held = claimed.filter((id) => this._canHold(id, workerId) || this._contested.get(id)?.has(workerId))
+    if (held.length < claimed.length) {
+      debug(`syncDeviceIds: ${workerId} lists ${claimed.length - held.length} device(s) bound to another worker; ignored`)
+    }
+    newDeviceIds = held
 
     const oldDeviceIds = worker.deviceIds || []
     const oldSet = new Set(oldDeviceIds)
@@ -189,7 +248,7 @@ class WorkerRegistry {
 
     // Add new device mappings
     for (const id of newDeviceIds) {
-      if (!this._deviceIndex.has(id)) {
+      if (!this._deviceIndex.has(id) && !this._contested.has(id)) {
         this._deviceIndex.set(id, {
           workerId,
           channel,

@@ -1,11 +1,14 @@
 ---
 title: Create the first operator and sign in
-description: "[⏱️ ~5 min] Create the first user with `mdk user add --admin` while the Kernel runs, then sign in at the dashboard, over HTTP, or with `mdk login`"
+description: "[⏱️ ~5 min] Create the first user with `mdk user add --admin`, then sign in at the dashboard, over HTTP, or with `mdk login`"
 docs@tether_slug: guides/security/create-the-first-operator
-lastReviewedAt: "0.13.1"
+lastReviewedAt: "0.15.0"
 ---
 
 ## TL;DR
+
+> Run from your project folder (holding `mdk.yaml`). Runtime: `mdk run`. Users are stored in `.mdk/kernel/store`, and
+> `mdk login` writes its session to `.mdk/session.json`.
 
 - Users live in the Kernel's identity store, so the stack runs first: `mdk rbac init` once, then `mdk run`
 - In a second terminal, `mdk user add <name> --admin` creates the operator, writes the `admin` role if it is missing, and binds the user to it
@@ -13,10 +16,10 @@ lastReviewedAt: "0.13.1"
 
 ## Overview
 
-`mdk rbac init` binds only service accounts: the CLI's own account and each app. It creates no user, so a fresh stack boots
+`mdk rbac init` binds only service accounts: the CLI's own account, the Gateway, the MCP server, and each app. It creates no user, so a fresh stack boots
 with nobody able to sign in. The first person is created with `mdk user add <name> --admin`, and that one binding is what opens
-the dashboard and every app route. This page creates that operator and shows the three ways to sign in as them. Every other
-MDK path that needs a signed-in user, the tutorials, the agent guides and the hosted-site profiles, delegates this step here.
+the dashboard and every app route. This page creates that operator and shows the ways to sign in as them: the dashboard, HTTP, and the CLI. Every other
+MDK path that needs a signed-in user, the tutorials, the agent guides, and the hosted-site profiles, delegates this step here.
 
 ## Prerequisites
 
@@ -79,6 +82,9 @@ first when `spec.rbac` has none. Confirm with `mdk user list`, which prints the 
 ### Sign in
 
 #### A. In the dashboard
+
+Signing in here needs a dashboard app in the project. `mdk onboard` scaffolds one when you accept its UI dashboard prompt;
+in any other project, [scaffold the dashboard][cli-create-dashboard] first with `mdk create dashboard`. Then start it:
 
 ```bash
 mdk run dashboard
@@ -144,17 +150,22 @@ prompts differed; run the command again.
 ### No terminal to prompt for a password
 
 `No terminal to prompt for a password: pipe it in with --password-stdin.` appears in CI and piped shells. Pass the password on
-`stdin` as the TIP shows.
+`stdin` with `--password-stdin`, as [Create the operator](#create-the-operator) shows.
 
 ### Every route answers 403 after signing in
 
-The user was created without `--admin`, so no rule names them. Run `mdk user add <name> --admin` again: it prints
-`Updated user` and adds the binding.
+The user was created without `--admin`, so no rule names them. Run `mdk user add <name> --admin --no-password` to keep
+the current password: it prints `Updated user` and adds the binding.
 
 ### `mdk run` refuses to start because the policy binds nobody
 
 Run `mdk rbac init` first. `mdk user add` cannot run against a Kernel that is not up, so the policy has to let the stack boot
 before the first user exists.
+
+### `mdk run dashboard` finds no dashboard app
+
+`No dashboard app found under <dir>. Scaffold one first: mdk create dashboard` means the project has no dashboard yet. Run
+`mdk create dashboard`, then `mdk run dashboard` again.
 
 ### The CLI session has expired
 
@@ -176,11 +187,14 @@ sign in again with `mdk login`.
 [security-policy]: index.md#step-4-write-the-policy-and-put-identity-in-the-gateway
 <!-- docs@tether.io: security-policy → guides/security#step-4-write-the-policy-and-put-identity-in-the-gateway -->
 
-[cli-users]: ../../reference/tooling/cli.md#auth
-<!-- docs@tether.io: cli-users → reference/tooling/cli#auth -->
+[cli-users]: ../../reference/command-line/cli.md#auth
+<!-- docs@tether.io: cli-users → reference/command-line/cli#auth -->
+
+[cli-create-dashboard]: ../../reference/command-line/cli.md#mdk-create-dashboard-name
+<!-- docs@tether.io: cli-create-dashboard → reference/command-line/cli#mdk-create-dashboard-name -->
 
 [gateway-security]: ../../../backend/core/gateway/README.md#security-model
-<!-- docs@tether.io: gateway-security → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/README.md#security-model -->
+<!-- docs@tether.io: gateway-security → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md#security-model -->
 
 [first-app]: ../../tutorials/build-your-first-app.md
 <!-- docs@tether.io: first-app → tutorials/build-your-first-app -->

@@ -6,6 +6,8 @@
  * `@tetherto/mdk-react-devkit` (which would create a circular dependency).
  */
 
+export type { QueryGate, QueryGateOptions } from './create-query-gate'
+export { createQueryGate } from './create-query-gate'
 export type { ControlTooltip } from './keyboard-shortcut-utils'
 export { getControlSectionsTooltips } from './keyboard-shortcut-utils'
 export { type QueryView, toQueryView } from './query-view'

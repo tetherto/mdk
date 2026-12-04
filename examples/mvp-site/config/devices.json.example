@@ -1,21 +1,21 @@
 {
   "miners": [
-    {"info": { "serialNum": "WM-001", "container": "rack-1" }, "opts": { "address": "127.0.0.1", "port": null, "password": "admin" }},
-    {"info": { "serialNum": "WM-002", "container": "rack-1" }, "opts": { "address": "127.0.0.1", "port": null, "password": "admin" }},
-    {"info": { "serialNum": "WM-003", "container": "rack-1" }, "opts": { "address": "127.0.0.1", "port": null, "password": "admin" }},
-    {"info": { "serialNum": "WM-004", "container": "rack-1" }, "opts": { "address": "127.0.0.1", "port": null, "password": "admin" }},
-    {"info": { "serialNum": "WM-005", "container": "rack-1" }, "opts": { "address": "127.0.0.1", "port": null, "password": "admin" }}
+    {"info": { "serialNum": "WM-001" }, "metadata": { "container": "rack-1", "pdu": "1-1", "socket": "1" }, "opts": { "address": "127.0.0.1", "port": null, "password": "admin" }},
+    {"info": { "serialNum": "WM-002" }, "metadata": { "container": "rack-1", "pdu": "1-1", "socket": "10" }, "opts": { "address": "127.0.0.1", "port": null, "password": "admin" }},
+    {"info": { "serialNum": "WM-003" }, "metadata": { "container": "rack-1", "pdu": "1-1", "socket": "2" }, "opts": { "address": "127.0.0.1", "port": null, "password": "admin" }},
+    {"info": { "serialNum": "WM-004" }, "metadata": { "container": "rack-1", "pdu": "1-2", "socket": "1" }, "opts": { "address": "127.0.0.1", "port": null, "password": "admin" }},
+    {"info": { "serialNum": "WM-005" }, "metadata": { "container": "rack-1", "pdu": "1-3", "socket": "1" }, "opts": { "address": "127.0.0.1", "port": null, "password": "admin" }}
   ],
   "antminers": [
-    {"info": { "serialNum": "AM-001", "container": "rack-1" }, "opts": { "address": "127.0.0.1", "port": null, "username": "root", "password": "admin" }},
-    {"info": { "serialNum": "AM-002", "container": "rack-1" }, "opts": { "address": "127.0.0.1", "port": null, "username": "root", "password": "admin" }},
-    {"info": { "serialNum": "AM-003", "container": "rack-1" }, "opts": { "address": "127.0.0.1", "port": null, "username": "root", "password": "admin" }}
+    {"info": { "serialNum": "AM-001" }, "metadata": { "container": "rack-1", "pdu": "2-1", "socket": "1" }, "opts": { "address": "127.0.0.1", "port": null, "username": "root", "password": "admin" }},
+    {"info": { "serialNum": "AM-002" }, "metadata": { "container": "rack-1", "pdu": "2-1", "socket": "2" }, "opts": { "address": "127.0.0.1", "port": null, "username": "root", "password": "admin" }},
+    {"info": { "serialNum": "AM-003" }, "metadata": { "container": "rack-1", "pdu": "2-2", "socket": "1" }, "opts": { "address": "127.0.0.1", "port": null, "username": "root", "password": "admin" }}
   ],
   "sealminers": [
-    {"info": { "serialNum": "SM-001", "container": "rack-1" }, "opts": { "address": "127.0.0.1", "port": null }},
-    {"info": { "serialNum": "SM-002", "container": "rack-1" }, "opts": { "address": "127.0.0.1", "port": null }}
+    {"info": { "serialNum": "SM-001" }, "metadata": { "container": "rack-1", "pdu": "3-1", "socket": "1" }, "opts": { "address": "127.0.0.1", "port": null }},
+    {"info": { "serialNum": "SM-002" }, "metadata": { "container": "rack-1", "pdu": "3-1", "socket": "2" }, "opts": { "address": "127.0.0.1", "port": null }}
   ],
   "powermeters": [
-    {"info": { "serialNum": "SATEC-001", "pos": "site" }, "opts": { "address": "127.0.0.1", "port": null, "unitId": 1 }}
+    {"info": { "serialNum": "SATEC-001" }, "opts": { "address": "127.0.0.1", "port": null, "unitId": 1 }}
   ]
 }

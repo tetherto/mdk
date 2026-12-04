@@ -12,15 +12,15 @@ An input that stores typed or selected values as removable tag chips, with an op
 | `disabled` | Optional | `boolean` | `false` | Disabled state |
 | `dropdownMaxHeight` | Optional | `string` | `"12rem"` | Maximum height of the dropdown (CSS value, e.g. '300px', '20rem') |
 | `dropdownMinHeight` | Optional | `string` | - | Minimum height of the dropdown (CSS value, e.g. '100px', '6rem') |
-| `filterOptions` | Optional | `((options: TagInputOption[], query: string) => TagInputOption[])` | `case-insensitive includes` | Filter options by input value. Receives options and query, returns filtered options. When undefined, filters by case-insensitive includes |
+| `filterOptions` | Optional | `(options: TagInputOption[], query: string) => TagInputOption[]` | `case-insensitive includes` | Filter options by input value. Receives options and query, returns filtered options. When undefined, filters by case-insensitive includes |
 | `id` | Optional | `string` | `auto-generated` | HTML id for the input |
 | `label` | Optional | `string` | - | Label for the input |
-| `onInputChange` | Optional | `((value: string) => void)` | - | Callback when input value changes (typing). Receives current input value. Useful for async option loading or custom filtering |
-| `onSubmit` | Optional | `((tags: string[]) => void)` | - | Callback when user presses Enter (submit). Receives current tags. Called after adding a tag from selection or typed text, if applicable |
-| `onTagsChange` | Optional | `((tags: string[]) => void)` | - | Callback when tags change (add/remove) |
+| `onInputChange` | Optional | `(value: string) => void` | - | Callback when input value changes (typing). Receives current input value. Useful for async option loading or custom filtering |
+| `onSubmit` | Optional | `(tags: string[]) => void` | - | Callback when user presses Enter (submit). Receives current tags. Called after adding a tag from selection or typed text, if applicable |
+| `onTagsChange` | Optional | `(tags: string[]) => void` | - | Callback when tags change (add/remove) |
 | `options` | Optional | `TagInputOption[]` | `[]` | Options to show in the dropdown when input is focused |
 | `placeholder` | Optional | `string` | `"Search..."` | Placeholder when input is empty |
-| `renderDropdown` | Optional | `((props: TagInputDropdownProps) => React.ReactNode)` | - | Render custom dropdown content. When provided, replaces the default dropdown. Use this to apply your own styling or structure |
+| `renderDropdown` | Optional | `(props: TagInputDropdownProps) => React.ReactNode` | - | Render custom dropdown content. When provided, replaces the default dropdown. Use this to apply your own styling or structure |
 | `size` | Optional | `"sm" \| "md" \| "lg"` | `"lg"` | Size of the tag input — matches Select sizes - `sm`: 24px height - `md`: 32px height - `lg`: 40px height |
 | `value` | Optional | `string[]` | `[]` | Controlled tags (array of tag values) |
 | `variant` | Optional | `"search" \| "default"` | `"search"` | Input variant; `'search'` shows a magnifying-glass icon that doubles as a clear-all button |

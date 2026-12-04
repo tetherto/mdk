@@ -68,6 +68,12 @@ test('kernel-manager - start throws if not initialized', async (t) => {
   }
 })
 
+test('kernel-manager - allowKey refuses roles before anything else, as the allowlist config does', (t) => {
+  const kernel = new KernelManager({}, {})
+  t.exception(() => kernel.allowKey('cd'.repeat(32), ['admin']), /ERR_KERNEL_CALLER_ROLES_UNSUPPORTED/)
+  t.exception(() => kernel.allowKey('cd'.repeat(32)), /ERR_KERNEL_NO_HRPC/, 'without roles, the key reaches the listener check')
+})
+
 test('kernel-manager - start and stop lifecycle', async (t) => {
   const tmpDir = createTmpDir(t)
 
@@ -137,11 +143,26 @@ test('kernel-manager - getPublicKey returns null when HRPC disabled', async (t) 
   await kernel.stop()
 })
 
-test('kernel-manager - with HRPC config starts listener', async (t) => {
+test('kernel-manager - init refuses the renamed hrpc.whitelist config key', async (t) => {
   const tmpDir = createTmpDir(t)
 
   fs.writeFileSync(path.join(tmpDir, 'config', 'kernel.json'), JSON.stringify({
     hrpc: { whitelist: [] }
+  }))
+
+  const kernel = new KernelManager({}, {
+    storeDir: path.join(tmpDir, 'store'),
+    root: tmpDir
+  })
+
+  await t.exception(() => kernel.init(), /ERR_KERNEL_WHITELIST_RENAMED/)
+})
+
+test('kernel-manager - with HRPC config starts listener', async (t) => {
+  const tmpDir = createTmpDir(t)
+
+  fs.writeFileSync(path.join(tmpDir, 'config', 'kernel.json'), JSON.stringify({
+    hrpc: { allowlist: [] }
   }))
 
   const kernel = new KernelManager({}, {
@@ -169,6 +190,9 @@ test('kernel-manager - with HRPC config starts listener', async (t) => {
   t.ok(kernel.revokeKey(callerHex))
   t.absent(kernel.hrpcListener.isAllowed(callerHex))
   t.exception(() => kernel.allowKey('nothex'), /ERR_KERNEL_CALLER_KEY_INVALID/)
+  t.exception(() => kernel.allowKey(callerHex, ['admin']), /ERR_KERNEL_CALLER_ROLES_UNSUPPORTED/, 'roles are refused at runtime, as in config')
+  t.absent(kernel.hrpcListener.isAllowed(callerHex), 'a refused call admits nothing')
+  t.is(kernel.allowKey(callerHex, undefined), callerHex, 'an absent roles argument is no roles')
 
   await kernel.stop()
 })
@@ -194,7 +218,7 @@ test('createKernel - factory returns a valid KernelManager', async (t) => {
   const kernel = createKernel({
     db: path.join(tmpDir, 'store'),
     listeners: { hrpc: false },
-    auth: { whitelist: [] }
+    auth: { allowlist: [] }
   })
 
   t.ok(kernel instanceof KernelManager, 'returns an KernelManager instance')
@@ -215,15 +239,16 @@ test('createKernel - factory returns a valid KernelManager', async (t) => {
   t.absent(kernel._started, 'stopped')
 })
 
-test('createKernel - auth.whitelist populates hrpc whitelist', (t) => {
+test('createKernel - auth.allowlist populates hrpc allowlist', (t) => {
   const kernel = createKernel({
-    auth: { whitelist: ['aabbcc'] },
+    auth: { allowlist: ['aabbcc'] },
     listeners: { hrpc: {} }
   })
 
-  t.is(kernel.conf.kernel.hrpc.whitelist[0], 'aabbcc', 'whitelist forwarded to hrpc config')
+  t.is(kernel.conf.kernel.hrpc.allowlist[0], 'aabbcc', 'allowlist forwarded to hrpc config')
   t.absent('allowAll' in kernel.conf.kernel.hrpc, 'there is no allowAll')
   t.exception(() => createKernel({ auth: { allowAll: true } }), /ERR_KERNEL_ALLOW_ALL_REMOVED/)
+  t.exception(() => createKernel({ auth: { whitelist: ['aabbcc'] } }), /ERR_KERNEL_WHITELIST_RENAMED/)
 })
 
 test('createKernel - cadences forwarded to conf', (t) => {

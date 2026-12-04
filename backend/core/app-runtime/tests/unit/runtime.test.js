@@ -28,7 +28,7 @@ test('runtime', { timeout: 120000 }, async (suite) => {
     allowedKeyFiles: [lateFile],
     kernelKey: Buffer.from(kernelKey, 'hex'),
     kernelBootstrap: [{ host: '127.0.0.1', port: 1234 }],
-    config: { greeting: 'howdy', kernelKeyPair: 'not-a-keypair', kernelKey: 'cd'.repeat(32), kernelBootstrap: [{ host: 'elsewhere', port: 1 }] }
+    config: { greeting: 'howdy', history: { sampleIntervalMs: 500 }, tags: ['c'], kernelKeyPair: 'not-a-keypair', kernelKey: 'cd'.repeat(32), kernelBootstrap: [{ host: 'elsewhere', port: 1 }] }
   })
   const client = await connectClient(suite, testnet, publicKey, caller)
   const failure = (call) => call.catch((err) => err)
@@ -90,6 +90,8 @@ test('runtime', { timeout: 120000 }, async (suite) => {
   await suite.test('operator config overrides manifest defaults; the Kernel client is the runtime\'s own', async (t) => {
     const conf = await client.invoke('config', {})
     t.alike([conf.greeting, conf.limit], ['howdy', 5], 'operator config wins, manifest defaults remain')
+    t.alike(conf.history, { retentionDays: 10, sampleIntervalMs: 500 }, 'nested blocks merge key by key')
+    t.alike(conf.tags, ['c'], 'arrays are replaced whole')
     t.ok(conf.hasMdkClient, 'plugins get a Kernel client')
     for (const k of ['kernelKey', 'kernelKeyPair', 'kernelBootstrap', 'kernelCredential']) t.absent(k in conf, `no ${k} in config, even when the operator sets one`)
     t.ok(conf.configFrozen)

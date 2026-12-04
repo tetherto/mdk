@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanupTmpDirs, makeTmpDir } from '../helpers.js';
 
@@ -45,12 +45,20 @@ vi.mock('../../src/lib/spec.js', async (importOriginal) => {
   };
 });
 
-const { collectStatus } = await import('../../src/lib/status.js');
+const npmVersionMock = vi.hoisted(() => vi.fn((): string | null => '11.13.0'));
+vi.mock('../../src/lib/npm.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/lib/npm.js')>()),
+  npmVersion: npmVersionMock,
+}));
+
+const { collectStatus, isLive } = await import('../../src/lib/status.js');
 const { kernelKeyFile, trustedKeysDir } = await import('../../src/lib/runtime.js');
 const { appChildFile, runLockFile, writeAppChildFile } = await import('../../src/lib/run-lock.js');
 const { sessionFile } = await import('../../src/lib/session.js');
 // The unpatched loader, for the one test that checks the real client.
 const realRequire = (await vi.importActual<typeof import('node:module')>('node:module')).createRequire(import.meta.url);
+// The header the Gateway's logger checks; the probe must send this same name.
+const { STATUS_PROBE_HEADER } = realRequire('@tetherto/mdk-gateway/workers/lib/logger') as { STATUS_PROBE_HEADER: string };
 
 afterEach(() => {
   cleanupTmpDirs();
@@ -79,6 +87,20 @@ describe('collectStatus', () => {
     expect(report.health).toBe('down');
     expect(report.ok).toBe(false);
     expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it("checks npm against the CLI's engines.npm", async () => {
+    const dir = makeTmpDir();
+    vi.stubGlobal('fetch', vi.fn());
+    const npm = async (version: string | null) => {
+      npmVersionMock.mockReturnValueOnce(version);
+      return (await collectStatus(dir)).environment.npm;
+    };
+    expect(await npm('11.6.2')).toEqual({ version: '11.6.2', ok: true, required: '>=11 <12' });
+    expect(await npm('12.0.0')).toEqual({ version: '12.0.0', ok: false, required: '>=11 <12' });
+    expect(await npm('10.9.9')).toMatchObject({ ok: false });
+    expect(await npm(null)).toEqual({ version: null, ok: false, required: '>=11 <12' });
+    expect(npmVersionMock).toHaveBeenCalledWith(resolve(dir));
   });
 
   it('rethrows a non-StackSpecError raised while loading the spec', async () => {
@@ -171,6 +193,19 @@ describe('collectStatus', () => {
     let report = await collectStatus(dir);
     expect(report.stack.gateway.state).toBe('up');
     expect(report.stack.gateway.error).toBeNull();
+    // No token file (no Gateway that wrote one): the probe goes untagged.
+    expect(vi.mocked(globalThis.fetch).mock.calls[0]![1]).not.toHaveProperty('headers');
+
+    // The running Gateway's token: sent so it keeps the probe's 404 out of the `mdk run` log.
+    mkdirSync(join(dir, '.mdk', 'gateway'), { recursive: true });
+    writeFileSync(join(dir, '.mdk', 'gateway', 'status-probe.token'), 'abc123\n');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200 }));
+    report = await collectStatus(dir);
+    expect(report.stack.gateway.state).toBe('up');
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      'http://127.0.0.1:3847/',
+      expect.objectContaining({ headers: { [STATUS_PROBE_HEADER]: 'abc123' } }),
+    );
 
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1:3847')));
     report = await collectStatus(dir);
@@ -509,6 +544,20 @@ describe('collectStatus', () => {
     expect(report.health).toBe('degraded');
   });
 
+  it('treats a worker the Kernel has not pinged yet (health UNKNOWN) as not serving', async () => {
+    const dir = makeTmpDir();
+    writeSpec(dir, 'kind: Stack\napiVersion: mdk/v1\nspec:\n  gateway:\n    port: 3847\n  workers:\n    - name: a\n      package: ./workers/a\n');
+    mkdirSync(join(dir, '.mdk'), { recursive: true });
+    writeFileSync(kernelKeyFile(dir), 'deadbeef', 'utf8');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200 }));
+    mockClient.connect.mockResolvedValue(undefined);
+    mockClient.getStatus.mockResolvedValue({
+      workers: [{ workerId: 'a', state: 'READY', healthState: 'UNKNOWN', deviceCount: 1 }],
+      totalDevices: 1,
+    });
+    expect((await collectStatus(dir)).health).toBe('degraded');
+  });
+
   it.each(['STARTING', 'STOPPED'])('treats a worker the Kernel has in state %s as not serving', async (state) => {
     const dir = makeTmpDir();
     writeSpec(dir, 'kind: Stack\napiVersion: mdk/v1\nspec:\n  gateway:\n    port: 3847\n  workers:\n    - name: a\n      package: ./workers/a\n');
@@ -546,5 +595,16 @@ describe('collectStatus', () => {
     ]);
     await client.close().catch(() => {});
     expect(outcome).not.toBe('ERR_MDK_CLIENT_UNAVAILABLE');
+  });
+});
+
+describe('isLive', () => {
+  const base = { pid: null, name: 'mdk-x-1a2b3c4d', uptimeMs: null, restarts: null } as const;
+  it('counts an online PM2 process or any lock holder, not a stopped or errored PM2 entry', () => {
+    expect(isLive({ ...base, mode: 'pm2', status: 'online', components: [] })).toBe(true);
+    expect(isLive({ ...base, mode: 'pm2', status: null, components: ['kernel'] })).toBe(true);
+    expect(isLive({ ...base, mode: 'foreground', name: null, status: null, components: ['kernel'] })).toBe(true);
+    expect(isLive({ ...base, mode: 'pm2', status: 'stopped', components: [] })).toBe(false);
+    expect(isLive({ ...base, mode: 'pm2', status: 'errored', components: [] })).toBe(false);
   });
 });

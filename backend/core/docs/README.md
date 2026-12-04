@@ -6,7 +6,7 @@ See the [architecture overview](../../../docs/concepts/architecture.md) to under
 |---|---|---|
 | `@tetherto/mdk-kernel` | Kernel | [`backend/core/kernel/`](../kernel/index.js) |
 | `@tetherto/mdk-gateway` | Gateway Node.js server | [`backend/core/gateway/`](../gateway/worker.js) |
-| `@tetherto/mdk-core` | Bootstrap utilities and SDK entry | [`backend/core/mdk/`](../mdk/index.js) |
+| `@tetherto/mdk-core` | Lifecycle: starts the Kernel, the Gateway, and the services | [`backend/core/mdk/`](../mdk/index.js) |
 | `@tetherto/mdk-worker` | Worker Runtime: hosts a Worker Plugin's devices behind one HRPC channel to Kernel | [`backend/core/mdk-worker/`](../mdk-worker/lib/worker-runtime.js) |
 | `@tetherto/mdk-client` | Client / protocol transport | [`backend/core/client/`](../client/index.js) |
 | `@tetherto/mdk-mcp` | MCP server: exposes MDK data/actions to AI agents as tools | [`backend/core/mcp/`](../mcp/README.md) |
@@ -61,14 +61,15 @@ module.exports = async function metrics (req) {
 
 ## MDK (`@tetherto/mdk-core`)
 
-Lives in [`backend/core/mdk/`](../mdk/index.js). Bootstrap utilities and the SDK entry point. Exposes [`getKernel()`, `startGateway()`,
-and `waitForDiscovery()`](../mdk/index.js). Worker boot itself is per-package: each Worker exports its own boot function
-around [`WorkerRuntime`](../mdk-worker/lib/worker-runtime.js), and there is no single generic `startWorker`.
+Lives in [`backend/core/mdk/`](../mdk/index.js). Lifecycle only: starts the Kernel, the Gateway, and the services. Exposes [`getKernel()`, `startGateway()`,
+and `waitForDiscovery()`](../mdk/index.js). There is no single generic `startWorker`: a host points
+[`WorkerRuntimeV2`](../mdk-worker/lib/worker-runtime-v2.js) at a Worker package's directory.
 
 ## Worker runtime (`@tetherto/mdk-worker`)
 
 Lives in [`backend/core/mdk-worker/`](../mdk-worker/lib/worker-runtime.js). Hosts a Worker Plugin's devices behind one HRPC channel to
-Kernel. Every Worker package (miners, containers, power meters, …) constructs a `WorkerRuntime` from its own boot function.
+Kernel. Every in-repo Worker package (miners, containers, power meters, …) is a directory `WorkerRuntimeV2` loads. Its
+`@tetherto/mdk-worker/kit` subpath holds the device classes, store-backed services, templates and `HttpClient`.
 
 ## Client (`@tetherto/mdk-client`)
 

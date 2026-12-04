@@ -10,7 +10,14 @@ const installScaffoldMock = vi.hoisted(() =>
 );
 vi.mock('../../src/lib/npm.js', () => ({ installScaffold: installScaffoldMock }));
 
-const { createWorker } = await import('../../src/lib/worker-scaffold.js');
+const { createWorker, addWorkerToStackFile } = await import('../../src/lib/worker-scaffold.js');
+
+/** An otherwise empty project whose mdk.yaml lists no workers yet. */
+function stackProject(): string {
+  const dir = makeTmpDir();
+  writeFileSync(join(dir, 'mdk.yaml'), ['kind: Stack', 'apiVersion: mdk/v1', 'spec:', '  workers: []', ''].join('\n'), 'utf8');
+  return dir;
+}
 
 afterEach(() => {
   cleanupTmpDirs();
@@ -114,17 +121,14 @@ describe('createWorker', () => {
   });
 
   it('adds the worker to spec.workers in mdk.yaml when present', () => {
-    const dir = makeTmpDir();
-    writeFileSync(
-      dir + '/mdk.yaml',
-      ['kind: Stack', 'apiVersion: mdk/v1', 'spec:', '  workers: []', ''].join('\n'),
-      'utf8',
-    );
+    const dir = stackProject();
     const result = createWorker({ name: 'demo-miner', parentDir: dir });
     expect(result.stackFile).toBe('added');
     const content = readFileSync(join(dir, 'mdk.yaml'), 'utf8');
     expect(content).toContain('demo-miner');
     expect(content).toContain('mock: true');
+    // The bundled template contract declares the interval, so the entry carries none.
+    expect(content).not.toContain('telemetryPollIntervalMs');
   });
 
   it('reports "exists" when the worker is already declared, and picks the next free mock port', () => {
@@ -171,5 +175,21 @@ describe('createWorker', () => {
     writeFileSync(join(dir, 'mdk.yaml'), '{ not: valid: yaml', 'utf8');
     const result = createWorker({ name: 'demo-miner', parentDir: dir });
     expect(result.stackFile).toBe('error');
+  });
+});
+
+describe('addWorkerToStackFile', () => {
+  it('writes the sweep interval into the config when given one', () => {
+    const dir = stackProject();
+    const { update } = addWorkerToStackFile(dir, 'rig', '@your-org/mdk-worker-rig', { telemetryPollIntervalMs: 60000 });
+    expect(update).toBe('added');
+    // Between `mock` and the device list, so the device block stays last.
+    expect(readFileSync(join(dir, 'mdk.yaml'), 'utf8')).toMatch(/mock: true\n\s+telemetryPollIntervalMs: 60000\n\s+devices:/);
+  });
+
+  it('leaves the entry as it was when no interval is given', () => {
+    const dir = stackProject();
+    expect(addWorkerToStackFile(dir, 'rig', '@your-org/mdk-worker-rig').update).toBe('added');
+    expect(readFileSync(join(dir, 'mdk.yaml'), 'utf8')).not.toContain('telemetryPollIntervalMs');
   });
 });

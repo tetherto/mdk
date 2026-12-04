@@ -2,7 +2,16 @@
 title: Deploy the agent behind the Gateway
 description: Mount the conversational operator agent behind the Gateway as a chat API, and drive a session through an approval-gated write
 docs@tether_slug: guides/agent/gateway-deployment
+lastReviewedAt: "0.15.0"
 ---
+
+## TL;DR
+
+> Run from your project folder (holding `mdk.yaml`). Runtime: `mdk run`, plus `mdk run mcp` in a second terminal.
+> `mdk sa add` writes the agent's private key to `.mdk/credentials/agents/<name>.json`; the Kernel holds only its public key.
+
+- Point `agent.mcp.url` at `mdk run mcp` (the Gateway's port plus 100) and `agent.mcp.credential.file` at the agent's key file;
+  without the credential, every session fails with a 401 from the MCP server
 
 ## Overview
 
@@ -20,14 +29,22 @@ just reached over sessions instead of a REPL.
 ## Prerequisites
 
 - The [Gateway is running][run-gateway]
-- A model is [served on this machine, or reachable on another][serve-the-model], because the app dials the provider rather than starting one
-- An [MCP tool server][mcp-server] is reachable, so the agent has fleet tools to call: `mdk run mcp` in this stack, or another stack's
+- A model is [served on this machine, or reachable on another][serve-the-model]
+- An [MCP tool server][mcp-server] is reachable, so the agent has fleet tools to call. This guide uses `mdk run mcp` in this
+  stack, which turns the routes of the stack's apps into tools, so the stack needs an app besides the agent: `mdk create app ops`
+  scaffolds one
+- If `spec.network.dht.port` in `mdk.yaml` is `49737`, HyperDHT's own default that QVAC also takes, set it to `31737`, the MDK
+  default. Otherwise `mdk run` can't start its private DHT bootstrap while `qvac serve` holds the port.
+- `jq`, to read the access token out of the sign-in response in step 3
 
 > [!IMPORTANT]
-> The Gateway never starts a model. `config.agent.provider` is a URL it dials, so against a `baseURL` with nothing behind it
-> `POST /agent/sessions` still succeeds, and the first message's stream ends with an SSE `event: error` saying
-> "the assistant could not reach its model". [Serving a model locally with QVAC][serve-the-model] covers the install, the first-run
-> download, and the flags a lazily loaded model needs.
+> With `baseURL` set in `config.agent.provider`, the agent dials an already-running model server and starts none. Without
+> it, a `qvac` provider starts its own model server, which this guide does not use. Against a
+> `baseURL` with nothing behind it, `POST /agent/sessions` succeeds anyway, and after a few seconds of retries the first message's
+> stream returns a single `event: error` saying "the assistant could not reach its model". The Gateway log names the cause on a
+> `[mdk:agent] model call failed` line, such as `ECONNREFUSED` when nothing listens or `ENOTFOUND` when the host does not resolve.
+> [Serving a model locally with QVAC][serve-the-model] covers the install, the first-run download, and the flags a lazily loaded
+> model needs.
 
 <Steps>
 
@@ -49,10 +66,7 @@ It installs `@tetherto/mdk-app-agent` from [its public repository][agent-plugin-
 > The app is not on npm, so onboarding installs `github:tetherto/mdk-app-agent`. The dependency onboarding records in
 > `package.json` carries no version or ref, so the commit is pinned by your lockfile rather than by the manifest.
 > `mdk add app github:tetherto/mdk-app-agent` writes the resolved commit into `package.json` as well. Commit the
-> lockfile: without one, a later install resolves whatever that repository's default branch points at. Installing from
-> GitHub needs CLI 0.13.1 or later. The 0.13.0 CLI installs the app by package name, which fails because it is not on
-> npm: on 0.13.0, leave the app out of the wizard and run `mdk add app github:tetherto/mdk-app-agent` after onboarding,
-> which writes the same `spec.apps` entry, `mount: /` included.
+> lockfile: without one, a later install resolves whatever that repository's default branch points at.
 
 #### B Add it to an existing `mdk.yaml`
 
@@ -66,8 +80,8 @@ npm install github:tetherto/mdk-app-agent
 ```
 
 Commit the lockfile, for the reason in the note under option A. Then add this item to the `spec.apps` list of your
-[`mdk.yaml`][mdk-yaml], creating `apps:` under the existing `spec` if it has none. This one reaches across to the
-[MVP site example][mvp-site-example]'s MCP tool server:
+[`mdk.yaml`][mdk-yaml], creating `apps:` under the existing `spec` if it has none. It points the agent at this stack's
+`mdk run mcp`, on the Gateway's port plus 100:
 
 ```yaml
 - name: agent
@@ -76,7 +90,7 @@ Commit the lockfile, for the reason in the note under option A. Then add this it
   config:
     agent:
       provider: { kind: qvac, model: qwen3-4b, baseURL: http://127.0.0.1:11500/v1 }
-      mcp: { url: http://127.0.0.1:3101/mcp }
+      mcp: { url: http://127.0.0.1:3947/mcp }
       approvalTimeoutMs: 120000
 ```
 
@@ -86,7 +100,8 @@ Commit the lockfile, for the reason in the note under option A. Then add this it
 
 #### 1.2 Run it
 
-Once the `mdk.yaml` names the app, either way, write the access policy before the first run:
+Once the `mdk.yaml` names the app, either way, write the access policy before the first run. Onboarding already wrote it, so
+after option A this changes nothing:
 
 ```bash
 mdk rbac init
@@ -98,8 +113,8 @@ read policy. [Step 4 of the security blueprint][security-policy] covers what it 
 
 Then run `mdk run`. It starts the app in its own runtime process and the Gateway forwards the agent routes to it.
 
-A stack built for just this app declares no Workers, so `mdk run` boots a Kernel it never actually uses
-(it only proxies chat to the MVP site's separate MCP server) alongside the app and the Gateway.
+A stack built for this guide declares no Workers, so the agent's tools answer from an empty fleet. Add Workers, or point
+`agent.mcp.url` at another stack's MCP server, to ask about real devices.
 
 > [!IMPORTANT]
 > The agent routes are `auth: true`, so each one is checked against `spec.rbac` and needs an access token. A call without one
@@ -134,7 +149,7 @@ its public key with the running Kernel.
 
 Bind the account to a role in `mdk.yaml`, beside the roles and bindings `mdk rbac init` wrote. An MCP tool generated from
 an app route needs the route's resource, `<app>/<path>`, and verb, so this role lets the agent call every read route of
-an `ops` app:
+the `ops` app from the prerequisites:
 
 ```yaml
 spec:
@@ -201,9 +216,7 @@ mdk run mcp    # http://localhost:3947/mcp
 
 ### Create a session and send a message
 
-Use the port your `mdk.yaml` gave the gateway: `3847` in the example above. Note that
-the [MVP site][mvp-site-example]'s own gateway (`3000`) never carries the agent app; this is a separate gateway, reaching
-across to the MVP site's MCP tool server on `3101`.
+Use the port your `mdk.yaml` gave the gateway: `3847` in the example above.
 
 Sign in first. The access token comes back in the response body; every call below carries it.
 
@@ -231,11 +244,27 @@ events, each stamped with the turn's `turnId` and a monotonic `seq`.
 
 ### Approve a write
 
-A write action pauses the turn instead of running it:
+The agent can only propose a write when a write tool reaches it. `mdk run mcp` withholds every route without
+`"safety": "read-only"` unless it starts with `--allow-write` (or `spec.mcp.allowWrite: true`), and the agent's role needs the
+write verb on that route, such as `create` for a `POST`. For a write route `ops.reboot` in the `ops` app:
+
+```bash
+mdk run mcp --allow-write
+```
+
+```yaml
+      - name: ops-operator
+        rules:
+          - resources: [ops/*]
+            verbs: [get, list, create]
+```
+
+Bind the account to that role, run `mdk rbac apply`, and restart `mdk run`. A write action then pauses the turn instead of
+running it:
 
 ```text
 event: pending_approval
-data: {"type":"pending_approval","name":"act_device","args":{"ref":"whatsminer-0","action":"reboot"},"approvalId":"..."}
+data: {"type":"pending_approval","name":"ops_reboot","args":{},"approvalId":"..."}
 ```
 
 Decide it from the paused stream's `approvalId`:
@@ -249,10 +278,8 @@ curl -X POST http://localhost:<port>/agent/sessions/<id>/approvals/<approvalId> 
 
 Approving resumes the same stream: the tool runs for real, and the turn continues to its `token` and `done` events. Rejecting
 resolves to false, and the write never runs. Letting the approval window (`approvalTimeoutMs`) expire blocks the write the same
-way. With `@tetherto/mdk-agent` 0.13.1 and an `mdk-app-agent` build that depends on it, the `tool_result` then reads
-`(no operator decision — approval expired, not executed)`, and the agent says no approval arrived in time. Earlier builds,
-including the 0.13.0 agent, report an expired approval as an operator rejection. Disconnecting while an approval is pending
-ends the turn: the write never runs, and the stream sends no `tool_result`.
+way: the `tool_result` reads `(no operator decision — approval expired, not executed)`. Disconnecting while an approval is
+pending ends the turn: the write never runs, and the stream sends no `tool_result`.
 
 </Step>
 
@@ -263,6 +290,8 @@ ends the turn: the write never runs, and the stream sends no `tool_result`.
 - **Creating a session answers `503 ERR_AGENT_UNAVAILABLE: the MCP server at <url> answered 401: set mcp.credential to the
   agent's service account`.** The MCP server checks agents against `spec.rbac` and the agent sent no token. Give the agent
   [a service account](#give-the-agent-a-service-account) under `agent.mcp.credential`
+- **Creating a session answers `503 ERR_AGENT_UNAVAILABLE: createAgent: mcp.credential.file … is unreadable (ENOENT)`.**
+  Onboarding wrote `agent.mcp.credential`, but the account doesn't exist yet. Run `mdk sa add operator-agent`
 - **Creating a session answers `503 ERR_AGENT_UNAVAILABLE: ERR_IDENTITY_ASSERTION_INVALID: unknown service account`.** The
   Kernel at `agent.mcp.credential.gatewayUrl` has no such account. Run `mdk sa add <name>` against this stack, and check
   `gatewayUrl` is this stack's Gateway
@@ -276,22 +305,22 @@ ends the turn: the write never runs, and the stream sends no `tool_result`.
   config — [how to fix it][agent-plugin-troubleshooting] is in the app's troubleshooting entry
 - **The agent never calls the tools your app's routes produce.** Under the default `strictToolGating`, the agent admits
   only tools that carry an agent contract, and tools generated from app routes carry none, so it skips them. `mdk-app-agent`
-  builds after 0.13.0 log `agent skipped N MCP tool(s)` with each tool and reason when the agent is created. To admit them, set
+  logs `agent skipped N MCP tool(s)` with each tool and reason when the agent is created. To admit them, set
   `strictToolGating: false` and `capability: mid` (or `large`) under `agent`, for a model strong enough to use tools without a contract
+- **The first message's stream returns only `event: error`, saying "the assistant could not reach its model".** Nothing answers at
+  `agent.provider.baseURL`; the Gateway log's `[mdk:agent] model call failed` line names the cause, such as `ECONNREFUSED` or
+  `ENOTFOUND`. [Serve the model][serve-the-model], or point `baseURL` at a running one, then send the message again
 - **Every agent route answers `401`.** No access token on the call, or an expired one. Sign in again at
   `POST /auth/login` and resend with `Authorization: Bearer <token>`
 - **The agent routes answer `404`.** The app entry has no `mount: /`, so its routes are served under `/apps/<name>`. Add
   `mount: /` to its `spec.apps` entry
 - Every other failure (`503`, `404`, `409`, `400`) maps to a specific cause and fix in
   [the app's error reference][agent-plugin-errors]
-- **`npm ci` fails to resolve a stack that mounts only this app.** `@tetherto/mdk-app-agent` declares
-  `@tetherto/mdk-agent` as a required dependency, not an optional peer, so the agent package must be installed
-  alongside it for `npm ci` to resolve.
 
 ## Next steps
 
-- [Read the agent app's route reference][agent-plugin-readme]: session, message, and approval routes, plus the manifest's `setup` fields
-- [Get the agent app][supported-apps-availability]: its public repository, and why the onboarding catalog cannot install it yet
+- [Read the agent app's route reference][agent-plugin-routes]: session, message, and approval routes, plus the manifest's `setup` fields
+- [Get the agent app][supported-apps-availability]: its public repository, and how onboarding installs it
 - [Understand the underlying agent][agent-core-readme]: the model and its fleet tools
 - [Submit and approve write actions][write-actions] from a React app, for the UI-driven shape of this same approval gate
 
@@ -300,8 +329,8 @@ ends the turn: the write never runs, and the stream sends no `tool_result`.
 [run-gateway]: ../gateway/run.md
 <!-- docs@tether.io: run-gateway → guides/gateway/run -->
 
-[mdk-yaml]: ../../reference/mdk-yaml.md
-<!-- docs@tether.io: mdk-yaml → reference/mdk-yaml -->
+[mdk-yaml]: ../../reference/setup/mdk-yaml.md
+<!-- docs@tether.io: mdk-yaml → reference/setup/mdk-yaml -->
 
 [first-operator]: ../security/create-the-first-operator.md
 <!-- docs@tether.io: first-operator → guides/security/create-the-first-operator -->
@@ -313,13 +342,16 @@ ends the turn: the write never runs, and the stream sends no `tool_result`.
 <!-- docs@tether.io: write-actions → guides/gateway/write-actions -->
 
 [ai-agents-mcp]: ../../../backend/core/mcp/README.md#ai-agents-and-the-mcp-server
-<!-- docs@tether.io: ai-agents-mcp → https://github.com/tetherto/mdk/blob/main/backend/core/mcp/README.md#ai-agents-and-the-mcp-server -->
+<!-- docs@tether.io: ai-agents-mcp → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mcp/README.md#ai-agents-and-the-mcp-server -->
 
 [agent-plugin-readme]: https://github.com/tetherto/mdk-app-agent
 <!-- docs@tether.io: agent-plugin-readme → https://github.com/tetherto/mdk-app-agent -->
 
-[supported-apps-availability]: ../../reference/supported-apps.md#availability
-<!-- docs@tether.io: supported-apps-availability → reference/supported-apps#availability -->
+[agent-plugin-routes]: https://github.com/tetherto/mdk-app-agent#routes
+<!-- docs@tether.io: agent-plugin-routes → https://github.com/tetherto/mdk-app-agent#routes -->
+
+[supported-apps-availability]: ../../reference/apps/supported-apps.md#availability
+<!-- docs@tether.io: supported-apps-availability → reference/apps/supported-apps#availability -->
 
 [mdk-onboard]: ../cli/install.md#command-groups
 <!-- docs@tether.io: mdk-onboard → guides/cli/run-with-npm#command-groups -->
@@ -334,7 +366,7 @@ ends the turn: the write never runs, and the stream sends no `tool_result`.
 <!-- docs@tether.io: agent-plugin-errors → https://github.com/tetherto/mdk-app-agent#errors -->
 
 [agent-core-readme]: ../../../backend/core/agent/README.md
-<!-- docs@tether.io: agent-core-readme → https://github.com/tetherto/mdk/blob/main/backend/core/agent/README.md -->
+<!-- docs@tether.io: agent-core-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/agent/README.md -->
 
 [serve-the-model]: run-standalone.md#serve-the-model-with-qvac
 <!-- docs@tether.io: serve-the-model → guides/agent/run-standalone#serve-the-model-with-qvac -->
@@ -343,22 +375,22 @@ ends the turn: the write never runs, and the stream sends no `tool_result`.
 <!-- docs@tether.io: run-standalone → guides/agent/run-standalone -->
 
 [mvp-site-example]: ../../../examples/mvp-site/README.md
-<!-- docs@tether.io: mvp-site-example → https://github.com/tetherto/mdk/blob/main/examples/mvp-site/README.md -->
+<!-- docs@tether.io: mvp-site-example → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/README.md -->
 
 [connect-over-mcp]: connect-over-mcp.md
 <!-- docs@tether.io: connect-over-mcp → guides/agent/connect-over-mcp -->
 
 [mcp-server]: ../../../backend/core/mcp/README.md
-<!-- docs@tether.io: mcp-server → https://github.com/tetherto/mdk/blob/main/backend/core/mcp/README.md -->
+<!-- docs@tether.io: mcp-server → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mcp/README.md -->
 
 [ui-agent-readme]: ../../../ui/packages/ui-agent/README.md
-<!-- docs@tether.io: ui-agent-readme → https://github.com/tetherto/mdk/blob/main/ui/packages/ui-agent/README.md -->
+<!-- docs@tether.io: ui-agent-readme → https://github.com/tetherto/mdk/blob/v0.15.0/ui/packages/ui-agent/README.md -->
 
 [agent-guides-index]: index.md
 <!-- docs@tether.io: agent-guides-index → guides/agent -->
 
 [app-route-errors]: ../../../backend/core/gateway/docs/http-api.md#errors-on-every-app-route
-<!-- docs@tether.io: app-route-errors → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/docs/http-api.md#errors-on-every-app-route -->
+<!-- docs@tether.io: app-route-errors → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/docs/http-api.md#errors-on-every-app-route -->
 
 [gateway-security]: ../../../backend/core/gateway/README.md#security-model
-<!-- docs@tether.io: gateway-security → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/README.md#security-model -->
+<!-- docs@tether.io: gateway-security → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md#security-model -->

@@ -1,0 +1,1 @@
+{"name":"PanelSectionProps","path":"src/domain/components/container/side-panel/index.tsx","kind":"type","description":"","public":true,"definition":"{ title: string children: ReactNode /** Additional class names. */ className?: string }"}

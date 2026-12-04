@@ -1,8 +1,10 @@
-import { authStore } from '@tetherto/mdk-ui-foundation'
+import type { AuthStore } from '@tetherto/mdk-ui-foundation'
 import { useEffect } from 'react'
-import { useStore } from 'zustand'
 
 import { useMdkAuth } from '../provider/mdk-provider'
+import { useAuthStoreValue } from './use-auth-store'
+
+const selectToken = (state: AuthStore): string | null => state.token
 
 /**
  * Adopts whatever session the environment is offering, then returns the current
@@ -31,10 +33,9 @@ import { useMdkAuth } from '../provider/mdk-provider'
  */
 export const useAuthToken = (): string | null => {
   const auth = useMdkAuth()
-  /* Subscribes to the store rather than calling `auth.getToken()`, which is a
-   * plain read and cannot trigger a re-render. A provider keeping its token
-   * elsewhere still works — it just re-renders on its own schedule. */
-  const token = useStore(authStore, (s) => s.token)
+  /* Subscribes to the provider's own store rather than calling
+   * `auth.getToken()`, which is a plain read and cannot trigger a re-render. */
+  const token = useAuthStoreValue(selectToken)
 
   useEffect(() => {
     auth.bootstrap?.()

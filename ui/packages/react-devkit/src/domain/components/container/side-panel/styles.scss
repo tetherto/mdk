@@ -1,0 +1,117 @@
+// The frame a container view sits in: a grid (or a workbench) beside the
+// panel that describes the selection. Every consumer of the two needs this
+// arrangement, so it ships with them rather than being rebuilt per app.
+.mdk-socket-workbench {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+
+  &__body {
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+  }
+}
+
+.mdk-side-panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 16px;
+  width: 320px;
+  padding: 16px;
+  border: 1px solid var(--mdk-color-white-12);
+  background: var(--mdk-color-surface);
+
+  &__head {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  &__title {
+    color: var(--mdk-color-text-primary);
+    font-size: 16px;
+    font-weight: 600;
+  }
+
+  &__subtitle {
+    color: var(--mdk-color-text-secondary);
+    font-size: 12px;
+  }
+
+  &__section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  &__section-title {
+    margin: 0;
+    color: var(--mdk-color-text-secondary);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 16px;
+    text-transform: uppercase;
+  }
+
+  &__hint {
+    margin: 0;
+    color: var(--mdk-color-text-muted);
+    font-size: 12px;
+  }
+}
+
+.mdk-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+  margin: 0;
+
+  &__item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+
+    dt {
+      color: var(--mdk-color-text-secondary);
+      font-size: 11px;
+      text-transform: uppercase;
+    }
+
+    dd {
+      margin: 0;
+      color: var(--mdk-color-text-primary);
+      font-size: 13px;
+      overflow-wrap: anywhere;
+    }
+
+    // A status reads in its socket's colour, so the panel and the grid cannot
+    // say different things about the same miner.
+    dd[data-state='offline'] {
+      color: rgb(var(--mdk-color-grey-idle));
+    }
+
+    dd[data-state='error'] {
+      color: rgb(var(--mdk-color-error));
+    }
+
+    dd[data-state='sleep'] {
+      color: rgb(var(--mdk-color-sleep-blue));
+    }
+
+    dd[data-state='low'] {
+      color: rgb(var(--mdk-color-low-yellow));
+    }
+
+    dd[data-state='normal'],
+    dd[data-state='high'] {
+      color: rgb(var(--mdk-color-success));
+    }
+
+    dd[data-state='mining-error'] {
+      color: rgb(var(--mdk-color-orange-warning));
+    }
+  }
+}

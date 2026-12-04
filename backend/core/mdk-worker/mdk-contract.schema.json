@@ -57,7 +57,7 @@
                 "allOf": [
                   {
                     "x-mdk-strict": true,
-                    "enum": ["TH/s", "W", "kW", "J/TH", "°C", "%", "rpm", "V", "A", "Hz", "s", "count"]
+                    "enum": ["TH/s", "W", "kW", "J/TH", "°C", "%", "rpm", "V", "A", "Hz", "s", "count", "H/s", "BTC", "var", "ratio"]
                   }
                 ],
                 "description": "Canonical unit vocabulary (closed strict-tier enum, extended by PR), required on numeric telemetry so agents can aggregate across vendors. The string type itself is a base requirement, as it was before v1."
@@ -179,6 +179,22 @@
     "telemetryArchive": {
       "type": "boolean",
       "description": "Keep the raw points retention rolls up: each rolled bucket is appended to NDJSON day files under the host's telemetryArchiveDir before it is deleted, listed by the archive query type and loaded back with the restoreTelemetry command. Default false. Overridable in mdk.yaml spec.workers[].config."
+    },
+    "boot": {
+      "type": "object",
+      "description": "How a standalone boot (@tetherto/mdk-core startServices: WORKER=<package name>, TYPE=<model>, RACK=<rack>) names and configures this worker. Every field is optional.",
+      "additionalProperties": false,
+      "properties": {
+        "workerIdPrefix": {
+          "type": "string",
+          "description": "Prefix of the worker id `<prefix>-<model>-<rack>` (`<prefix>-<rack>` for a pool), which keys the worker's store and RPC seed. Default: the package name without its scope and its `mdk-worker-` prefix or `-mdk-worker` suffix."
+        },
+        "models": {
+          "type": "object",
+          "description": "TYPE value → model id passed to the plugin as config.model. Default: each metadata.modelsSupported entry, lowercased.",
+          "additionalProperties": { "type": "string" }
+        }
+      }
     }
   }
 }

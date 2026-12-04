@@ -26,10 +26,32 @@ describe('installShutdown', () => {
     vi.restoreAllMocks();
   });
 
-  it('registers SIGINT and SIGTERM handlers', () => {
+  it('registers SIGINT, SIGTERM and SIGHUP handlers', () => {
     installShutdown([]);
     expect(handlers.SIGINT).toBeInstanceOf(Function);
     expect(handlers.SIGTERM).toBeInstanceOf(Function);
+    expect(handlers.SIGHUP).toBeInstanceOf(Function);
+  });
+
+  // The dashboard's dev server runs in its own process group: closing the
+  // terminal hangs up only the CLI, which must take Vite down with it.
+  it('stops on SIGHUP without writing to the closed terminal', async () => {
+    const stop = vi.fn();
+    installShutdown([{ label: 'dashboard', stop }]);
+    handlers.SIGHUP('SIGHUP');
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(stop).toHaveBeenCalled();
+    expect(exitSpy).toHaveBeenCalledWith(130);
+    expect(stderrLines).toEqual([]);
+  });
+
+  it('hands every signal back when released', () => {
+    const off = vi.spyOn(process, 'off');
+    installShutdown([])();
+    for (const event of ['SIGINT', 'SIGTERM', 'SIGHUP', 'message']) {
+      expect(off).toHaveBeenCalledWith(event, handlers[event] ?? expect.any(Function));
+    }
   });
 
   it('stops components in the given order and exits 130 on success', async () => {
@@ -110,5 +132,35 @@ describe('installShutdown', () => {
     handlers.SIGINT('SIGINT');
 
     expect(exitSpy).toHaveBeenCalledWith(130);
+  });
+
+  it("stops on PM2's 'shutdown' message (shutdown_with_message, on Windows) when run with an IPC channel", async () => {
+    const send = process.send;
+    process.send = (() => true) as typeof process.send;
+    try {
+      const stop = vi.fn();
+      installShutdown([{ label: 'kernel', stop }]);
+      const onMessage = handlers.message as unknown as (message: unknown) => void;
+      onMessage({ type: 'other' });
+      expect(stop).not.toHaveBeenCalled();
+      onMessage('shutdown');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(stderrLines.join('')).toContain('Stopping (shutdown)');
+      expect(exitSpy).toHaveBeenCalledWith(130);
+    } finally {
+      process.send = send;
+    }
+  });
+
+  it('listens for no message without an IPC channel', () => {
+    const send = process.send;
+    process.send = undefined;
+    try {
+      installShutdown([]);
+      expect(handlers.message).toBeUndefined();
+    } finally {
+      process.send = send;
+    }
   });
 });

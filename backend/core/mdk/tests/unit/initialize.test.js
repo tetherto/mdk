@@ -84,23 +84,21 @@ test('initialize is safe to call again when mdk already exists', (t) => {
   t.ok(fs.existsSync(path.join(repoRoot, MDK_ROOT)), 'mdk still present after second init')
 })
 
-test('initialize takes explicit sources/root and fails clearly without a checkout', (t) => {
+test('initialize takes an explicit root and seeds it from the installed packages', (t) => {
   const initialize = require('../../utils/initialize')
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'm-sdk-be-init-root-'))
-  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'm-sdk-be-init-src-'))
   t.teardown(() => {
     fs.rmSync(out, { recursive: true, force: true })
-    fs.rmSync(empty, { recursive: true, force: true })
   })
 
-  t.exception(() => initialize(), /ERR_MDK_INIT_SOURCES_REQUIRED/, 'no default checkout is guessed')
-  t.exception(() => initialize({ root: out }), /ERR_MDK_INIT_SOURCES_REQUIRED/)
-  t.exception(() => initialize({ sources: empty }), /ERR_MDK_INIT_SOURCES_NOT_FOUND/)
+  t.exception(() => initialize(), /ERR_MDK_INIT_ROOT_REQUIRED/, 'no default root is guessed')
 
-  initialize({ sources: repoRoot, root: out })
+  initialize({ root: out })
   const root = path.join(out, MDK_ROOT)
   t.ok(fs.existsSync(path.join(root, 'config', 'facs')), 'tree created under opts.root')
+  t.ok(fs.existsSync(path.join(root, 'config', 'kernel.json')), 'kernel config seeded from @tetherto/mdk-kernel')
+  t.absent(fs.existsSync(path.join(root, 'types')), 'no per-vendor config dirs')
   const stub = fs.readFileSync(path.join(root, 'workers', 'http.node.wrk.js'), 'utf8')
   const rel = /require\('([^']+)'\)/.exec(stub)[1]
-  t.ok(fs.existsSync(path.resolve(root, 'workers', rel) + '.js'), 'stub resolves to the checkout gateway worker')
+  t.ok(fs.existsSync(path.resolve(root, 'workers', rel) + '.js'), 'stub resolves to the installed gateway worker')
 })

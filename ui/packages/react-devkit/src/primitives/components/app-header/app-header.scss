@@ -19,16 +19,43 @@
      * actions cluster with no way to scroll to it. min-width: 0 lets
      * the header shrink so the __main slot absorbs the squeeze. */
     min-width: 0;
-    min-height: 4.6875rem; /* 75px */
+    min-height: 4.5rem; /* 72px */
     padding: 0 1rem;
     background: var(--mdk-color-surface, #0a0a09);
     color: var(--mdk-color-text-primary, #f5f5f0);
     /* Sits above the sidebar (z-index 10) so the sidebar's top-right
-     * notch ::after tucks under the header's bottom border, forming
-     * the continuous reference-app-style L-shape. */
+     * notch ::after tucks under the header's bottom line, forming
+     * the continuous L-shape from the sidebar edge to the header. */
     position: relative;
     z-index: 11;
-    border-bottom: 0.5px solid var(--mdk-color-primary, #f7931a);
+
+    /* The bottom line. Drawn as a pseudo-element rather than a border so
+     * it can start after the logo slot: the brand lockup sits on the
+     * plain surface and the line begins where the sidebar's corner cut
+     * ends. Without a logo it spans the full width. */
+    &::after {
+      content: '';
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      left: 0;
+      height: 0.5px;
+      background: var(--mdk-color-primary, #f7931a);
+      pointer-events: none;
+    }
+
+    &--with-logo::after {
+      /* The sidebar's width plus its corner cut, so the line picks up exactly
+       * where the cut's diagonal reaches the header. A shell moves the start
+       * with `--mdk-app-header-line-inset` (e.g. for a collapsed sidebar). */
+      left: var(
+        --mdk-app-header-line-inset,
+        calc(
+          var(--mdk-shell-sidebar-width, var(--mdk-sidebar-expanded-width, 220px)) +
+            var(--mdk-sidebar-corner-cut, 14px)
+        )
+      );
+    }
 
     &--sticky {
       position: sticky;
@@ -39,15 +66,17 @@
     &__logo {
       display: flex;
       align-items: center;
-      /* Pin to the sidebar's expanded width so the leading
-       * HeaderStatDividerIcon in the stats bar starts at exactly
-       * the sidebar's right edge, forming the continuous orange
-       * stroke from sidebar to header chevron (an L-shape). */
-      width: var(--mdk-shell-sidebar-width, 220px);
+      /* At least the sidebar's expanded width, so the leading
+       * HeaderStatDividerIcon in the stats bar starts at the sidebar's
+       * right edge; a wider brand (the lockup plus an app name) grows
+       * the slot, and shrinks it back when the header runs out of room,
+       * so the actions always stay on screen and a long name ellipsises.
+       * The brand starts 30px in. */
+      min-width: var(--mdk-shell-sidebar-width, var(--mdk-sidebar-expanded-width, 220px));
       box-sizing: border-box;
-      padding: 0 0.75rem 0 0.25rem;
+      padding: 0 0.75rem 0 0.875rem;
       color: var(--mdk-color-primary);
-      flex: 0 0 auto;
+      flex: 0 1 auto;
     }
 
     &__start {
@@ -80,6 +109,11 @@
 
     @media (max-width: 768px) {
       padding-inline: 0.5rem;
+
+      /* The logo slot is hidden here, so the line spans the full width. */
+      &--with-logo::after {
+        left: 0;
+      }
 
       &__logo {
         display: none;

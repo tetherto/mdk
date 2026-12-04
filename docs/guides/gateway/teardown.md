@@ -4,6 +4,16 @@ description: How to stop Kernel, Gateway, and Workers cleanly
 docs@tether_slug: guides/gateway/teardown
 ---
 
+## TL;DR
+
+> Run the snippets from inside your MDK checkout, after its root `npm install`. Runtime: a host script. The Kernel key is
+> written to `~/.mdk/.kernel-key`.
+
+- Pass `handleSignals: true` to `getKernel()` for a clean Ctrl+C; without it MDK installs no signal handler
+- Workers are not chained to the Kernel: push `runtime.stop()` onto `kernel._cleanup` yourself
+- A signal-driven shutdown force-exits with code `1` after 3 seconds; raise it with `shutdownForceMs` or an `onShutdown`
+  handler's `forceMs`
+
 ## Overview
 
 As a library, MDK leaves your process's signals alone: `getKernel()` and `startGateway()` install `SIGINT`/`SIGTERM` handlers
@@ -30,7 +40,8 @@ extra code. This guide covers the three ways to tear down:
 `getKernel({ handleSignals: true })` registers `SIGINT`/`SIGTERM` handlers that drain the cleanup chain, stop the Kernel, and
 exit the process. Without the option no handler is installed. A Gateway started with `opts.kernel` is chained into the cleanup
 sequence automatically. Workers are **not** auto-chained: `WorkerRuntimeV2` has no `opts.kernel`, so push its `stop()` onto
-`kernel._cleanup` yourself if you want Kernel shutdown to cascade to it:
+`kernel._cleanup` yourself if you want Kernel shutdown to cascade to it. Set `AVALON_PASSWORD` to the miner's password
+before you run it: export it, or keep it in [`.env`][env-file] and start the script with `node --env-file=.env`:
 
 ```js
 const path = require('path')
@@ -44,7 +55,7 @@ const main = async () => {
     workerId: 'avalon-rack-1',
     storeDir: './data/avalon',
     allowedKeys: [kernel.getClientPublicKey()],
-    devices: [{ deviceId: 'AV-001', config: { address: '192.168.1.30', port: 4028, password: 'admin' } }]
+    devices: [{ deviceId: 'AV-001', config: { address: '192.168.1.30', port: 4028, password: process.env.AVALON_PASSWORD } }]
   })
   await runtime.start()
   await kernel.registerWorker(runtime.getPublicKey())
@@ -70,8 +81,9 @@ lifecycle rules.
 
 ### Explicit teardown in tests or scripted runs
 
-Short-lived processes — integration tests, one-shot scripts — and embedders that own their signals (the default) call `shutdown(kernel)` directly
-to drain the full cleanup chain. Pass the `kernel` object returned by `getKernel()`; passing a server object stops only the Gateway.
+Short-lived processes, such as integration tests and one-shot scripts, and applications that embed MDK and own their signals
+(the default) call `shutdown(kernel)` directly to drain the full cleanup chain. Pass the `kernel` object returned by
+`getKernel()`; passing a server object stops only the Gateway.
 
 ```js
 const { getKernel, startGateway, shutdown } = require('@tetherto/mdk-core')
@@ -119,6 +131,11 @@ The [`onShutdown` options][mdk-readme-onshutdown] set which signals the handler 
 (`forceMs`) before forcing the exit. The longest `forceMs` any handler registers applies, so this one gives the whole shutdown
 5 seconds instead of the Kernel's 3. A standalone Gateway started with `handleSignals: true` works the same way.
 
+> [!IMPORTANT]
+> A cleanup that throws or outlasts `forceMs` makes the process [exit with code `1` and print the reason to
+> stderr][mdk-readme-onshutdown]. A cleanup still running at `forceMs` also leaves the Kernel running until the forced exit, because the Kernel's
+> handler runs after yours. Bound each slow call in your cleanup (a timeout on `db.close()`) well inside `forceMs`.
+
 To fold a step into the Kernel's own handler instead, push it onto `kernel._cleanup`, as
 [automatic teardown](#automatic-teardown-with-getkernel) does for a Worker.
 
@@ -140,25 +157,28 @@ To fold a step into the Kernel's own handler instead, push it onto `kernel._clea
 - [Run the Gateway][run-gateway]
 
 [mdk-readme]: ../../../backend/core/mdk/README.md
-<!-- docs@tether.io: mdk-readme → https://github.com/tetherto/mdk/blob/main/backend/core/mdk/README.md -->
+<!-- docs@tether.io: mdk-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md -->
 
 [mdk-readme-install]: ../../../backend/core/mdk/README.md#install
-<!-- docs@tether.io: mdk-readme-install → https://github.com/tetherto/mdk/blob/main/backend/core/mdk/README.md#install -->
+<!-- docs@tether.io: mdk-readme-install → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md#install -->
 
 [mdk-readme-getkernel]: ../../../backend/core/mdk/README.md#getkernelopts--promisekernelmanager
-<!-- docs@tether.io: mdk-readme-getkernel → https://github.com/tetherto/mdk/blob/main/backend/core/mdk/README.md#getkernelopts--promisekernelmanager -->
+<!-- docs@tether.io: mdk-readme-getkernel → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md#getkernelopts--promisekernelmanager -->
 
 [mdk-readme-shutdown]: ../../../backend/core/mdk/README.md#shutdownhandle--promisevoid
-<!-- docs@tether.io: mdk-readme-shutdown → https://github.com/tetherto/mdk/blob/main/backend/core/mdk/README.md#shutdownhandle--promisevoid -->
+<!-- docs@tether.io: mdk-readme-shutdown → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md#shutdownhandle--promisevoid -->
 
 [mdk-readme-onshutdown]: ../../../backend/core/mdk/README.md#onshutdowncleanupfn-opts--handler
-<!-- docs@tether.io: mdk-readme-onshutdown → https://github.com/tetherto/mdk/blob/main/backend/core/mdk/README.md#onshutdowncleanupfn-opts--handler -->
+<!-- docs@tether.io: mdk-readme-onshutdown → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md#onshutdowncleanupfn-opts--handler -->
 
 [gateway-concept]: ../../../backend/core/gateway/README.md
-<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/main/backend/core/gateway/README.md -->
+<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->
 
 [workers-lifecycle]: ../../../backend/workers/README.md
-<!-- docs@tether.io: workers-lifecycle → https://github.com/tetherto/mdk/blob/main/backend/workers/README.md -->
+<!-- docs@tether.io: workers-lifecycle → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/README.md -->
 
 [run-gateway]: run.md
 <!-- docs@tether.io: run-gateway → guides/gateway/run -->
+
+[env-file]: ../../reference/setup/environment.md#write-a-value-in-env
+<!-- docs@tether.io: env-file → reference/setup/environment#write-a-value-in-env -->

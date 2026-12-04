@@ -1,10 +1,10 @@
 'use strict'
 
 const { HRPCClient } = require('./lib/hrpc-client')
-const { build } = require('@tetherto/mdk-kernel/protocol/envelope')
-const { ACTIONS, MESSAGE_TYPES } = require('@tetherto/mdk-kernel/protocol/actions')
+const { build } = require('@tetherto/mdk-protocol/envelope')
+const { ACTIONS, MESSAGE_TYPES } = require('@tetherto/mdk-protocol/actions')
 const { ServiceAccountTokenSource } = require('@tetherto/mdk-identity')
-const { dhtPortOpts } = require('@tetherto/mdk-kernel/dht')
+const { dhtPortOpts } = require('@tetherto/mdk-protocol/dht')
 
 /**
  * createRawMdkClient
@@ -58,7 +58,7 @@ function createRawMdkClient (opts) {
     })
     : null)
 
-  // `actor`: the operator's access token, sent beside this client's own (see withActor).
+  // `actor`: the operator's token delegated to this client's account, sent beside its own (see withActor).
   async function request (action, payload, deviceId, callOpts, actor) {
     if (action.startsWith('auth.')) return _raiseRefusal(await send(action, payload, deviceId, callOpts))
     if (!tokenSource) return _raiseRefusal(await send(action, payload, deviceId, callOpts, null, actor))
@@ -159,8 +159,9 @@ function createRawMdkClient (opts) {
 
     /**
      * The same Kernel actions, made for an operator: each request carries the
-     * operator's access token (`envelope.actor`) beside this client's own, and
-     * the Kernel allows it only when spec.rbac allows both. For an app runtime
+     * operator's token delegated to this client's service account
+     * (`envelope.actor`, see delegateToken) beside this client's own, and the
+     * Kernel allows it only when spec.rbac allows both. For an app runtime
      * serving a Gateway request (see req.mdk); the token is not readable back.
      */
     withActor (actorToken) {
@@ -183,6 +184,16 @@ function _kernelActions (request) {
 
     getCapabilities (deviceId, callOpts) {
       return request(ACTIONS.DEVICE_CAPABILITIES, {}, deviceId, callOpts)
+    },
+
+    /**
+     * queryDevices({ query?, fields?, limit? }) → `{ devices: [{ deviceId, workerId, metadata }] }`:
+     * the devices whose Worker-declared metadata matches `query` (a mingo filter,
+     * e.g. `{ 'metadata.container': 'container-1' }`), projected by `fields`,
+     * in deviceId order. Only devices this caller may read are returned.
+     */
+    queryDevices (req, callOpts) {
+      return request(ACTIONS.DEVICE_QUERY, req || {}, null, callOpts)
     },
 
     pullTelemetry (deviceId, query, callOpts) {
@@ -208,7 +219,7 @@ function _kernelActions (request) {
      * pullAggregate({ workers, ops }) → one result per op over the listed Workers' stored
      * telemetry: `{ ops: { [name]: result }, deviceCount, errors? }`. `ops` is
      * `{ name: { op, src?, group?, filter?: { src, eq }, srcs?, objOps?, nestedOps? } }` with sources
-     * `metrics.<name>`, `info.<keypath>` (the device's label block) or `deviceId`, never the device's `config`
+     * `metrics.<name>`, `metadata.<field>` (a label the Worker's metadata schema declares) or `deviceId`, never the device's `config`
      * block, which holds connection details. An op the Kernel cannot fold refuses the whole call; each Worker
      * then validates the ops against its contract's declared metric types, so a Worker whose metrics cannot
      * answer the spec lands in `errors` while the others are still merged. Each Worker returns accumulators,
@@ -238,8 +249,21 @@ function _kernelActions (request) {
       return request(ACTIONS.COMMAND_REQUEST, { command, params: params || {} }, deviceId, callOpts)
     },
 
+    /**
+     * One command to each device: `{ status, queued, rejected, results }`, `status` QUEUED (all),
+     * PARTIAL or REJECTED (none), `results` one `{ deviceId, commandId, status, error? }` per device.
+     */
+    sendCommandBatch (deviceIds, command, params, callOpts) {
+      return request(ACTIONS.COMMAND_REQUEST_BATCH, { deviceIds, command, params: params || {} }, null, callOpts)
+    },
+
     getCommandStatus (commandId, callOpts) {
       return request(ACTIONS.COMMAND_STATUS, { commandId }, null, callOpts)
+    },
+
+    /** getCommandStatus for each id: `{ commands, counts, verification, settled }`. */
+    getCommandStatusBatch (commandIds, callOpts) {
+      return request(ACTIONS.COMMAND_STATUS_BATCH, { commandIds }, null, callOpts)
     },
 
     // Write-command log, newest first; needs `commands: read`.
@@ -293,6 +317,17 @@ function _kernelActions (request) {
     /** The issuer's public keys, for verifying access tokens: `{ keys }`. */
     getJwks (callOpts) {
       return request(ACTIONS.AUTH_JWKS, {}, null, callOpts)
+    },
+
+    /**
+     * Hand an operator's authority to one app: trades the operator's access
+     * token for a short-lived one only the service account `to` (`app:<name>`)
+     * may present, as `envelope.actor` (see withActor). The Gateway and MCP
+     * server forward this to an app runtime, never the operator's own token.
+     * Resolves `{ tokenType, accessToken, expiresIn }`, or `{ error }`.
+     */
+    delegateToken (token, to, callOpts) {
+      return request(ACTIONS.AUTH_DELEGATE, { token, to }, null, callOpts)
     },
 
     // Identity administration: the list calls need `identities: read`, the rest `identities: write`.

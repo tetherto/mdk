@@ -3,7 +3,7 @@
 const test = require('brittle')
 const { WorkerRuntime } = require('../..')
 const simPlugin = require('../fixtures/sim-plugin')
-const { ACTIONS, MESSAGE_TYPES, PROTOCOL_VERSION } = require('../../../kernel/lib/protocol/actions')
+const { ACTIONS, MESSAGE_TYPES, PROTOCOL_VERSION } = require('@tetherto/mdk-protocol/actions')
 
 const DEVICES = [
   { deviceId: 'SIM-001', config: { hashrate: 100, power: 3000 } },
@@ -123,6 +123,51 @@ test('telemetry metrics without deviceId iterates every device', async (t) => {
   t.is(res.payload.devices.length, 2)
   t.alike(res.payload.devices[0], { deviceId: 'SIM-001', metrics: { hashrate_rt: 100, power: 3000, power_limit: 3500 } })
   t.alike(res.payload.devices[1], { deviceId: 'SIM-002', metrics: { hashrate_rt: 140, power: 3200, power_limit: 3500 } })
+})
+
+const METADATA_SCHEMA = { info: { container: { type: 'string', required: true }, socket: { type: 'number' } } }
+
+test('identity reports the metadata schema and each device\'s metadata', async (t) => {
+  const devices = [
+    { ...DEVICES[0], metadata: { info: { container: 'container-1', socket: 1 } } },
+    { ...DEVICES[1], metadata: { info: { container: 'container-1' } } }
+  ]
+  const runtime = await createRuntime(simPlugin, { devices, metadataSchema: METADATA_SCHEMA })
+  const res = await runtime.handleRequest(req(ACTIONS.IDENTITY_REQUEST))
+
+  t.alike(res.payload, {
+    workerId: 'sim-rack-1',
+    devices: [
+      { deviceId: 'SIM-001', metadata: { info: { container: 'container-1', socket: 1 } } },
+      { deviceId: 'SIM-002', metadata: { info: { container: 'container-1' } } }
+    ],
+    metadataSchema: METADATA_SCHEMA
+  })
+})
+
+test('identity without a metadata schema is unchanged', async (t) => {
+  const runtime = await createRuntime()
+  const res = await runtime.handleRequest(req(ACTIONS.IDENTITY_REQUEST))
+  t.alike(res.payload, { workerId: 'sim-rack-1', devices: [{ deviceId: 'SIM-001' }, { deviceId: 'SIM-002' }] })
+})
+
+test('metadata is never what the plugin sees', async (t) => {
+  const devices = [{ ...DEVICES[0], metadata: { info: { container: 'container-1' } } }]
+  const runtime = await createRuntime(simPlugin, { devices, metadataSchema: METADATA_SCHEMA })
+  const entry = runtime._devices.get('SIM-001')
+  t.absent('metadata' in entry.ctx.config)
+  t.absent('metadata' in entry.ctx)
+})
+
+test('a metadata schema or device metadata that does not check out refuses construction', (t) => {
+  const make = (opts) => () => new WorkerRuntime(simPlugin, { workerId: 'sim-rack-1', devices: DEVICES, ...opts })
+  t.exception(make({ metadataSchema: { info: { container: { type: 'date' } } } }), /ERR_METADATA_SCHEMA_INVALID: info.container.type/)
+  t.exception(make({ metadataSchema: METADATA_SCHEMA }), /ERR_DEVICE_METADATA_INVALID: info.container is required \(device SIM-001\)/)
+  t.exception(make({
+    metadataSchema: METADATA_SCHEMA,
+    devices: [{ ...DEVICES[0], metadata: { info: { container: 'c', socket: '1' } } }]
+  }), /ERR_DEVICE_METADATA_INVALID: info.socket must be a number/)
+  t.exception(make({ devices: [{ ...DEVICES[0], metadata: { info: { container: 'c' } } }] }), /"info" is not declared/, 'metadata needs a schema')
 })
 
 test('telemetry list reports deviceIds and status without device I/O', async (t) => {

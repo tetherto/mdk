@@ -44,6 +44,14 @@
         "kind": "type"
       },
       {
+        "name": "APP_PAGES_BASE",
+        "kind": "const"
+      },
+      {
+        "name": "APP_PAGES_ROUTE",
+        "kind": "const"
+      },
+      {
         "name": "appendContainerToTag",
         "kind": "function"
       },
@@ -61,6 +69,10 @@
       },
       {
         "name": "appManifestQueryKey",
+        "kind": "function"
+      },
+      {
+        "name": "appNameAt",
         "kind": "function"
       },
       {
@@ -142,6 +154,18 @@
       {
         "name": "BearerTokenAuthOptions",
         "kind": "type"
+      },
+      {
+        "name": "beginGatewayRedirect",
+        "kind": "function"
+      },
+      {
+        "name": "beginSessionEpoch",
+        "kind": "function"
+      },
+      {
+        "name": "buildAppPagePath",
+        "kind": "function"
       },
       {
         "name": "CABINET_DEVICES_TYPES_NAME_MAP",
@@ -304,8 +328,20 @@
         "kind": "function"
       },
       {
+        "name": "CsvColumn",
+        "kind": "type"
+      },
+      {
+        "name": "csvNumber",
+        "kind": "function"
+      },
+      {
         "name": "CsvValue",
         "kind": "type"
+      },
+      {
+        "name": "currentSessionEpoch",
+        "kind": "function"
       },
       {
         "name": "CUSTOM_PERIOD",
@@ -372,11 +408,19 @@
         "kind": "function"
       },
       {
+        "name": "endSessionEpoch",
+        "kind": "function"
+      },
+      {
         "name": "exportSettingsToFile",
         "kind": "function"
       },
       {
         "name": "extractAuthTokenFromUrl",
+        "kind": "function"
+      },
+      {
+        "name": "extractOauthStateFromUrl",
         "kind": "function"
       },
       {
@@ -414,6 +458,10 @@
       {
         "name": "GatewayRedirectAuthOptions",
         "kind": "type"
+      },
+      {
+        "name": "getActiveAuthStore",
+        "kind": "function"
       },
       {
         "name": "getApiBaseUrl",
@@ -456,6 +504,10 @@
         "kind": "function"
       },
       {
+        "name": "hasAuthTokenInUrl",
+        "kind": "function"
+      },
+      {
         "name": "ImportResult",
         "kind": "type"
       },
@@ -473,6 +525,10 @@
       },
       {
         "name": "isAntminer",
+        "kind": "function"
+      },
+      {
+        "name": "isAppIndexPath",
         "kind": "function"
       },
       {
@@ -549,6 +605,14 @@
       },
       {
         "name": "MdkFetchError",
+        "kind": "class"
+      },
+      {
+        "name": "mdkFetchParsed",
+        "kind": "function"
+      },
+      {
+        "name": "MdkParseError",
         "kind": "class"
       },
       {
@@ -672,6 +736,10 @@
         "kind": "type"
       },
       {
+        "name": "OAUTH_STATE_QUERY_PARAM",
+        "kind": "const"
+      },
+      {
         "name": "ONE_DAY_MS",
         "kind": "const"
       },
@@ -708,7 +776,15 @@
         "kind": "type"
       },
       {
+        "name": "PeriodQuery",
+        "kind": "type"
+      },
+      {
         "name": "periodRange",
+        "kind": "function"
+      },
+      {
+        "name": "periodSearchParams",
         "kind": "function"
       },
       {
@@ -780,12 +856,20 @@
         "kind": "const"
       },
       {
+        "name": "setActiveAuthStore",
+        "kind": "function"
+      },
+      {
         "name": "SettingsExportData",
         "kind": "type"
       },
       {
         "name": "SettingsUser",
         "kind": "type"
+      },
+      {
+        "name": "shiftDay",
+        "kind": "function"
       },
       {
         "name": "SITE_OVERVIEW_STATUSES",
@@ -814,6 +898,10 @@
       {
         "name": "SubscriberCallback",
         "kind": "type"
+      },
+      {
+        "name": "subscribeToActiveAuthStore",
+        "kind": "function"
       },
       {
         "name": "TailLogEntry",
@@ -861,6 +949,14 @@
       },
       {
         "name": "toCsv",
+        "kind": "function"
+      },
+      {
+        "name": "toCsvColumns",
+        "kind": "function"
+      },
+      {
+        "name": "toRouterPath",
         "kind": "function"
       },
       {
@@ -974,6 +1070,10 @@
         "kind": "type"
       },
       {
+        "name": "getActiveAuthStore",
+        "kind": "function"
+      },
+      {
         "name": "getTags",
         "kind": "function"
       },
@@ -1010,8 +1110,16 @@
         "kind": "function"
       },
       {
+        "name": "setActiveAuthStore",
+        "kind": "function"
+      },
+      {
         "name": "SocketData",
         "kind": "type"
+      },
+      {
+        "name": "subscribeToActiveAuthStore",
+        "kind": "function"
       },
       {
         "name": "TimezoneActions",
@@ -1080,6 +1188,10 @@
         "kind": "function"
       },
       {
+        "name": "mdkFetchParsed",
+        "kind": "function"
+      },
+      {
         "name": "MdkRuntime",
         "kind": "type"
       },
@@ -1123,6 +1235,10 @@
       },
       {
         "name": "MdkFetchError",
+        "kind": "class"
+      },
+      {
+        "name": "MdkParseError",
         "kind": "class"
       },
       {
@@ -1188,6 +1304,32 @@
       {
         "name": "MDK_APP_UI_MANIFEST",
         "kind": "const"
+      }
+    ],
+    "./app-page-paths": [
+      {
+        "name": "APP_PAGES_BASE",
+        "kind": "const"
+      },
+      {
+        "name": "APP_PAGES_ROUTE",
+        "kind": "const"
+      },
+      {
+        "name": "appNameAt",
+        "kind": "function"
+      },
+      {
+        "name": "buildAppPagePath",
+        "kind": "function"
+      },
+      {
+        "name": "isAppIndexPath",
+        "kind": "function"
+      },
+      {
+        "name": "toRouterPath",
+        "kind": "function"
       }
     ]
   }

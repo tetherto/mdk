@@ -20,10 +20,6 @@ backend/workers/<family>/<provider>/
   package.json          # vendor-specific deps
 ```
 
-The [Antspace, Bitdeer and Seneca packages](../README.md#1-worker-plugin) are still on the older module-exporting
-shape: their contract and handlers live under `plugin/`, they ship a `plugin/boot.js` boot helper on
-`WorkerRuntime` v1, and they keep `config/*.json.example` templates.
-
 [`mdk-contract.json`](../../workers/miners/avalon/mdk-contract.json) is the engineering source of truth for telemetry units,
 command shapes, and supported models.
 
@@ -54,15 +50,15 @@ await kernel.registerWorker(runtime.getPublicKey())
 `allowedKeys` is required: the Worker refuses to start without the Kernel's client key (`ERR_WORKER_ALLOWED_KEYS_REQUIRED`).
 The [Avalon](../../../docs/guides/miners/run-avalon-worker.md), [Antspace](../../../docs/guides/containers/run-antspace-worker.md)
 and [Bitdeer](../../../docs/guides/containers/run-bitdeer-worker.md) guides run this shape against each Worker's mock.
-The per-package `README.md` documents each Worker's device options and mock, and Avalon adds a `USAGE.md`. The Antspace,
-Bitdeer and Seneca packages still ship a `start<Family>Worker()` boot helper on `WorkerRuntime` v1 instead.
+The per-package `README.md` documents each Worker's device options and mock, and Avalon adds a `USAGE.md`.
 
 ### Standalone via [`worker.js`](../../core/mdk/worker.js)
 
-The core SDK ships [`backend/core/mdk/worker.js`](../../core/mdk/worker.js): a shared process entry compatible with pm2, Docker, or `node worker.js`
+`@tetherto/mdk-core` ships [`backend/core/mdk/worker.js`](../../core/mdk/worker.js): a shared process entry compatible with pm2, Docker, or `node worker.js`
 directly. It is driven by environment variables, not CLI flags — [`utils/service-bootstrap.js`](../../core/mdk/utils/service-bootstrap.js) reads `SERVICE`
 (and, for a Worker, `WORKER`/`TYPE`/`RACK`, plus `MDK_REPO_ROOT` naming the MDK source checkout) and bootstraps the matching manager.
-A directory-loaded family (Avalon, ABB, SATEC, Schneider, F2Pool) is hosted on `WorkerRuntimeV2` with its device list from
+`WORKER` names the Worker package, such as `@tetherto/mdk-worker-avalon`, and its `mdk-contract.json` says how it boots. Every
+Worker package is hosted on `WorkerRuntimeV2` with its device list from
 `MDK_WORKER_DEVICES` (a JSON array in the `mdk.yaml` `devices` shape) or `MDK_WORKER_DEVICES_FILE`, and its worker env from
 `MDK_WORKER_ENV` (a JSON object, for a secret such as `F2POOL_API_SECRET`) or `MDK_WORKER_ENV_FILE`. `startServices()` writes both files
 from a service's `devices` and `env` and sets the `_FILE` variables.
@@ -114,14 +110,10 @@ documented in each Worker's `README.md`.
 
 ## Configuration
 
-A directory-loaded Worker takes its devices from `config.devices[]` under `spec.workers` in `mdk.yaml`, or
+A Worker takes its devices from `config.devices[]` under `spec.workers` in `mdk.yaml`, or
 from the `devices` list a host hands `WorkerRuntimeV2`. There is no per-package config file to seed. The
 per-package `README.md` documents each Worker's device options, and `smoke.config.js` at the package root
 holds the device spec `mdk validate worker --smoke` runs against the bundled mock.
-
-The Antspace, Bitdeer and Seneca packages ship `config/*.json.example` templates instead. There is nothing to copy
-by hand: an active `config/*.json` is used when present, and the example is the fallback. The active copies are
-gitignored, leaving room for environment-specific overrides.
 
 ## Coverage
 

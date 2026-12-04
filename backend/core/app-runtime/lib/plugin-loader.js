@@ -2,10 +2,9 @@
 
 const path = require('path')
 const { routeAccessError } = require('@tetherto/mdk-rbac')
-// Deep import: index.js would pull the whole worker runtime (hyperswarm) into
-// the gateway process, which also loads route tables through this file, for a
-// loader that only needs fs/path/module.
-const { createModuleContext } = require('@tetherto/mdk-worker/lib/module-context')
+// A copy of @tetherto/mdk-worker's lib/module-context.js (fs/path/module only),
+// so loading an app does not install the worker runtime and device kit.
+const { createModuleContext } = require('./module-context')
 
 const VALID_METHODS = new Set(['GET', 'POST', 'PUT', 'DELETE', 'PATCH'])
 

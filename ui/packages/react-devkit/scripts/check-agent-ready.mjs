@@ -60,7 +60,7 @@ if (listOnly) {
 
 /**
  * Human-readable, one-line fix per rule id. The full rule reference lives
- * in `packages/react-devkit/AGENT_READY.md` (Error catalogue section).
+ * in `packages/react-devkit/AGENT_READY.md` (Error catalog section).
  */
 const RULE_FIX = {
   'missing-description':

@@ -7,11 +7,14 @@
 // verify a table's claimed condition/default against actual guard/fallback
 // logic. See docs/reference/maintainers/linters.md for policy and rationale.
 //
-// Known weakness: the checker tests whether the code appears anywhere in the
-// package, not whether the package emits it. A mention in a test file, a
-// comparison (err.code !== 'ERR_X'), a status map or a generated file such as
-// openapi.json passes, so a row for a code another package owns is flagged
-// only when this package never names that code.
+// Known weakness: the checker tests whether the code appears in the package's
+// source, not whether the package emits it. Tests and any openapi.json are
+// not source (see isPackageSource), so a code that only they name is
+// flagged. A code that only a comparison (err.code !== 'ERR_X'),
+// a status map, a JSON schema description or a mock server names still passes.
+// A code the package returns from another package's function, or builds from
+// a template (`ERR_X_${name}_INVALID`), is flagged unless the package also
+// spells it out; a template-built code needs a skipIdentifiers entry.
 
 import { readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -24,8 +27,12 @@ const REPO_ROOT = process.cwd()
 const CONFIG_PATH = path.join(REPO_ROOT, 'table-refs.config.json')
 
 const SEPARATOR_RE = /^\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)+\|?\s*$/
-const ERR_CODE_RE = /ERR_[A-Z0-9_]+/g
+// A wildcard row (`ERR_TANK_*_INVALID`) keeps its `*`; a bare `ERR_*` names no code and is not extracted.
+const ERR_CODE_RE = /ERR_[A-Z0-9_]+(?:\*[A-Z0-9_]*)*/g
 const IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/
+const TEST_DIR_RE = /(^|\/)(tests?|__tests__)\//
+const TEST_FILE_RE = /\.(test|spec)\.[^/]+$/
+const OPENAPI_RE = /(^|\/)openapi\.json$/
 
 // A plain substring test would pass a truncated/typo'd identifier that's a
 // prefix or infix of a real, still-present longer one (e.g. a table row
@@ -34,9 +41,12 @@ const IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/
 // A long flag's `--` is stripped during extraction (see extractIdentifiers),
 // so its real source form is always preceded by the flag's own second `-`;
 // accept that specific prefix too rather than only a fully bare token.
-function existsAsToken (identifier, source) {
-  const bare = new RegExp(`(?<![A-Za-z0-9_-])${identifier}(?![A-Za-z0-9_-])`)
-  const asLongFlag = new RegExp(`(?<![A-Za-z0-9_-])--${identifier}(?![A-Za-z0-9_-])`)
+// A `*` in an error code stands for one or more code characters, so a wildcard
+// row is checked against the codes it stands for.
+export function existsAsToken (identifier, source) {
+  const pattern = identifier.replaceAll('*', '[A-Z0-9_]+')
+  const bare = new RegExp(`(?<![A-Za-z0-9_-])${pattern}(?![A-Za-z0-9_-])`)
+  const asLongFlag = new RegExp(`(?<![A-Za-z0-9_-])--${pattern}(?![A-Za-z0-9_-])`)
   return bare.test(source) || asLongFlag.test(source)
 }
 
@@ -57,6 +67,13 @@ function loadConfig () {
 
 function isSkippedIdentifier (relFile, identifier, skipIdentifiers) {
   return skipIdentifiers.some((s) => s.file === relFile && s.identifier === identifier)
+}
+
+// Skip entries that no table row matched in this run: the row moved, was renamed or was removed, and the entry
+// would otherwise stay in the config unnoticed. `used` holds `<file>::<identifier>` keys. An entry in a skipFiles
+// file is left out: that file is never read, so its entries can't be matched and aren't stale.
+export function unusedSkips (skipIdentifiers, used, skipFiles = []) {
+  return skipIdentifiers.filter((s) => !isSkippedFile(s.file, skipFiles) && !used.has(`${s.file}::${s.identifier}`))
 }
 
 function splitRow (line) {
@@ -150,6 +167,27 @@ function findPackageDir (relFile) {
   }
 }
 
+// Decides whether a tracked file counts as package source. Markdown,
+// lockfiles, node_modules/ and dist/ never count. Neither do tests (tests/,
+// test/, __tests__/, *.test.*, *.spec.*), whose assertions spell codes the
+// package may not emit, nor any openapi.json, which describes errors without
+// throwing them (the generator copies the Gateway's shared error codes into
+// every app's file, wherever its config puts it). Everything else counts, mocks
+// and schemas included: presence is matched, not emission (see the header).
+// `file` is repo-relative, as git ls-files prints it; the rule judges it
+// relative to `packageDir`, so a package whose own directory is named test
+// or tests keeps its source.
+export function isPackageSource (packageDir, file) {
+  const relPath = path.relative(packageDir, file)
+  if (relPath.endsWith('.md')) return false
+  if (relPath.endsWith('package-lock.json')) return false
+  if (relPath.includes('/node_modules/') || relPath.startsWith('node_modules/')) return false
+  if (relPath.includes('/dist/') || relPath.startsWith('dist/')) return false
+  if (TEST_DIR_RE.test(relPath) || TEST_FILE_RE.test(relPath)) return false
+  if (OPENAPI_RE.test(relPath)) return false
+  return true
+}
+
 const packageSourceCache = new Map()
 
 function packageSource (packageDir) {
@@ -157,15 +195,8 @@ function packageSource (packageDir) {
 
   const scope = packageDir === '.' ? [] : ['--', packageDir]
   const out = execFileSync('git', ['ls-files', ...scope], { cwd: REPO_ROOT, encoding: 'utf8' })
-  // Every tracked non-Markdown file counts as source, tests and generated files
-  // included: presence is matched, not emission (see the header comment).
-  const files = out.split('\n').filter(Boolean).filter((f) => {
-    if (f.endsWith('.md')) return false
-    if (f.endsWith('package-lock.json')) return false
-    if (f.includes('/node_modules/') || f.startsWith('node_modules/')) return false
-    if (f.includes('/dist/') || f.startsWith('dist/')) return false
-    return true
-  })
+  const files = out.split('\n').filter(Boolean)
+    .filter((f) => isPackageSource(packageDir, f))
 
   let combined = ''
   for (const f of files) {
@@ -184,6 +215,7 @@ function main () {
   const config = loadConfig()
   const files = listTrackedMarkdown()
   const findingsByFile = new Map()
+  const usedSkips = new Set()
 
   for (const relFile of files) {
     if (isSkippedFile(relFile, config.skipFiles)) continue
@@ -200,7 +232,10 @@ function main () {
       for (const row of table.rows) {
         const identifiers = extractIdentifiers(table.kind, row.cells[0] || '')
         for (const identifier of identifiers) {
-          if (isSkippedIdentifier(relFile, identifier, config.skipIdentifiers)) continue
+          if (isSkippedIdentifier(relFile, identifier, config.skipIdentifiers)) {
+            usedSkips.add(`${relFile}::${identifier}`)
+            continue
+          }
           if (existsAsToken(identifier, source)) continue
 
           if (!findingsByFile.has(relFile)) findingsByFile.set(relFile, [])
@@ -210,8 +245,16 @@ function main () {
     }
   }
 
+  const unused = unusedSkips(config.skipIdentifiers, usedSkips, config.skipFiles)
+  if (unused.length > 0) {
+    console.log('check:table-refs — skipIdentifiers entries that match no table row (remove them from table-refs.config.json):\n')
+    for (const { file, identifier } of unused) console.log(`  ${file}: ${identifier}`)
+    console.log('')
+    process.exitCode = 1
+  }
+
   if (findingsByFile.size === 0) {
-    console.log('check:table-refs — no stale table references found.')
+    if (unused.length === 0) console.log('check:table-refs — no stale table references found.')
     return
   }
 

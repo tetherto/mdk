@@ -36,7 +36,7 @@ beforeEach(() => {
 })
 
 function setup(options: { idleTimeoutMs?: number } = {}) {
-  const store = createConversationStore({ storage: null })
+  const store = createConversationStore({ storage: null, session: null })
   const view = renderHook(() =>
     useAgentChat({ store, fetchImpl: fetchImpl as unknown as typeof fetch, ...options }),
   )
@@ -674,5 +674,107 @@ describe('useAgentChat — starting a conversation', () => {
     act(() => result.current.newConversation())
 
     expect(result.current.conversations.filter((c) => c.messages.length === 0)).toHaveLength(1)
+  })
+})
+
+/**
+ * The transcript can be taken away mid-turn — a sign-out here, or in another
+ * tab, which arrives as a `storage` event and empties the store under the hook.
+ * The live turn is state of its own, so it has to be told.
+ */
+describe('useAgentChat — the transcript is discarded mid-turn', () => {
+  function approvalStream() {
+    const live = controllableStream()
+    fetchImpl.mockImplementation((url: string) => {
+      const target = String(url)
+      if (target === '/agent/sessions') return Promise.resolve(jsonResponse({ sessionId: 'sess-1' }))
+      if (target.endsWith('/messages')) return Promise.resolve(sseStreamResponse(live.stream))
+      return Promise.resolve(jsonResponse({ approvalId: 'ap-1', approved: true }))
+    })
+    return live
+  }
+
+  it('drops the half-written answer and stops the stream', async () => {
+    const live = controllableStream()
+    fetchImpl.mockImplementation((url: string) =>
+      Promise.resolve(
+        String(url).endsWith('/messages')
+          ? sseStreamResponse(live.stream)
+          : jsonResponse({ sessionId: 'sess-1' }),
+      ),
+    )
+    const { result, store } = setup()
+
+    act(() => result.current.send('How many miners are there?'))
+    await waitFor(() => expect(result.current.isStreaming).toBe(true))
+    act(() => live.push({ ...envelope, type: EVENT.TOKEN, text: 'There are 8 ' }))
+    await waitFor(() => expect(result.current.live?.text).toContain('There are 8'))
+
+    act(() => store.getState().reset())
+
+    await waitFor(() => expect(result.current.live).toBeNull())
+    expect(result.current.isStreaming).toBe(false)
+    expect(result.current.canSend).toBe(true)
+  })
+
+  it('withdraws an approval the next operator must not be able to grant', async () => {
+    // A write the model proposed, left on screen with its Approve button, is the
+    // worst thing to leave behind: it reboots a device on one click.
+    const live = approvalStream()
+    const { result, store } = setup()
+
+    act(() => result.current.send('Reboot demo-miner-a-0'))
+    await waitFor(() => expect(result.current.isStreaming).toBe(true))
+    const args = { ref: 'demo-miner-a-0', action: 'reboot' }
+    act(() => {
+      live.push({ ...envelope, type: EVENT.TOOL_CALL, name: 'act_device', args })
+      live.push({ ...envelope, seq: 1, type: EVENT.PENDING_APPROVAL, name: 'act_device', args, approvalId: 'ap-1' })
+    })
+    await waitFor(() => expect(result.current.pendingApproval?.approvalId).toBe('ap-1'))
+
+    act(() => store.getState().reset())
+
+    await waitFor(() => expect(result.current.pendingApproval).toBeNull())
+    expect(result.current.live).toBeNull()
+  })
+})
+
+describe('useAgentChat — a turn unwinding after the transcript went', () => {
+  it('leaves the shared state to the send that started after it', async () => {
+    // The reset unlocks the composer while the first turn is still waiting on
+    // `createSession`. When it finally unwinds it must not clear the second
+    // turn's live answer, unlock the composer again, or drop its abort handle.
+    let releaseSession: ((value: Response) => void) | null = null
+    const live = controllableStream()
+    fetchImpl.mockImplementation((url: string) => {
+      if (String(url).endsWith('/messages')) return Promise.resolve(sseStreamResponse(live.stream))
+      if (releaseSession === null) {
+        return new Promise<Response>((resolve) => {
+          releaseSession = resolve
+        })
+      }
+      return Promise.resolve(jsonResponse({ sessionId: 'sess-2' }))
+    })
+    const { result, store } = setup()
+
+    act(() => result.current.send('first question'))
+    await waitFor(() => expect(result.current.isStreaming).toBe(true))
+
+    act(() => store.getState().reset())
+    await waitFor(() => expect(result.current.canSend).toBe(true))
+
+    // A second turn claims the shared state while the first is still parked.
+    act(() => result.current.send('second question'))
+    await waitFor(() => expect(result.current.isStreaming).toBe(true))
+
+    // The first turn's session call finally answers, and it unwinds.
+    act(() => releaseSession?.(jsonResponse({ sessionId: 'sess-1' })))
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(result.current.isStreaming).toBe(true)
+    expect(result.current.canSend).toBe(false)
+    expect(result.current.live).not.toBeNull()
   })
 })

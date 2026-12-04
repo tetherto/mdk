@@ -6,7 +6,6 @@ import type { SearchParamsState } from '../use-period'
 import { usePeriod } from '../use-period'
 
 const NOW = Date.UTC(2026, 9, 23, 12, 30)
-const DAY = 86_400_000
 
 // A stand-in for react-router's useSearchParams(), recording each update's options.
 const useFakeSearchParams = (
@@ -43,7 +42,8 @@ describe('usePeriod', () => {
     const { result } = render()
     expect(result.current.state.period).toEqual({ preset: '30d', granularity: 'day' })
     expect(result.current.state.query).toEqual({
-      start: NOW - 30 * DAY,
+      // Last 30 days: Sep 24 to Oct 23, from midnight of the first day
+      start: Date.UTC(2026, 8, 24),
       end: NOW,
       granularity: 'day',
     })

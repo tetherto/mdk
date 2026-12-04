@@ -121,3 +121,21 @@ test('loadAppTools - propagates loader errors (e.g. missing manifest)', (t) => {
 
   t.exception(() => loadAppTools({ name: 'missing', appDir, keyFile: path.join(appDir, 'runtime.key') }, fakeClient()), /ERR_PLUGIN_MANIFEST_MISSING/)
 })
+
+test('loadAppTools - a signed-in user reaches the app runtime only as their token delegated to the app', async (t) => {
+  const client = fakeClient()
+  const delegations = []
+  const authority = {
+    evaluate: () => ({ allowed: true, reason: 'matched', policyVersion: 'v1' }),
+    delegate: async (token, to) => { delegations.push([token, to]); return { accessToken: `delegated:${to}`, expiresIn: 60 } }
+  }
+  const getDevice = loadAppTools(writeApp('actor'), client, { authority }).find((tool) => tool.id === 'devices_get')
+  await getDevice._handler({ id: 'dev-1' }, { identity: { kind: 'user', sub: 'alice' }, actor: 'alice-session-token' })
+  t.alike(delegations, [['alice-session-token', 'app:actor']])
+  t.is(client.calls[0][3].actor, 'delegated:app:actor')
+  t.absent(JSON.stringify(client.calls).includes('alice-session-token'), 'the user\'s own token never reaches the runtime')
+
+  const refusing = { ...authority, delegate: async () => { throw Object.assign(new Error('ERR_IDENTITY_DELEGATE_INVALID: x'), { code: 'ERR_IDENTITY_DELEGATE_INVALID' }) } }
+  const refused = loadAppTools(writeApp('actor-refused'), fakeClient(), { authority: refusing }).find((tool) => tool.id === 'devices_get')
+  await t.exception(refused._handler({ id: 'dev-1' }, { identity: { kind: 'user', sub: 'alice' }, actor: 'tok' }), /ERR_GATEWAY_ACTOR_REFUSED/, 'never forwarded as the app alone')
+})

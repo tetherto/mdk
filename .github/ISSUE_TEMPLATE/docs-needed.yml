@@ -1,0 +1,79 @@
+name: Documentation issue
+description: Report missing, incorrect, or outdated documentation on docs.mdk.tether.io or the MDK repo.
+labels: ["docs"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this template to report a documentation issue — missing content, errors, broken examples, or anything that could be clearer.
+
+  - type: dropdown
+    id: docs-site
+    attributes:
+      label: Documentation site
+      description: Which site does this issue affect?
+      options:
+        - docs.mdk.tether.io
+        - "github.com/tetherto/mdk (README / in-repo docs)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: issue-type
+    attributes:
+      label: Issue type
+      description: What kind of problem is this?
+      options:
+        - Missing content
+        - Incorrect or outdated content
+        - Confusing or unclear explanation
+        - Missing code example
+        - Broken link
+        - Typo or grammar
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: affected-page
+    attributes:
+      label: Affected page
+      description: URL or repo path of the page with the issue.
+      placeholder: "https://docs.mdk.tether.io/... or docs/getting-started.md"
+    validations:
+      required: true
+
+  - type: input
+    id: affected-package
+    attributes:
+      label: Affected package
+      description: Which package does this relate to? Leave blank if not package-specific.
+      placeholder: "@tetherto/mdk-ui-foundation or backend/core"
+    validations:
+      required: false
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is missing or wrong?
+      description: Describe the issue clearly. Quote the inaccurate text or describe what is missing.
+      placeholder: "The page says X but the correct behavior is Y. / There is no documentation for the foo() API."
+    validations:
+      required: true
+
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested fix or addition
+      description: Optional. If you know what the correct content should be, share it here.
+      placeholder: "The docs should include... / The correct API signature is..."
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: pre-flight
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and did not find a duplicate
+          required: true

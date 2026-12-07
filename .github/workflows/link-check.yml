@@ -1,7 +1,16 @@
-# Link verification for the monorepo's .md files.
-#   - Nightly (+ manual): full sweep of every .md, opens/updates a tracking issue.
-#   - Pull request: fast gate over only the .md files in the diff, fails the check.
-# Config lives at linkinator.config.json; rationale + skip-list policy in docs/maintainers/linters.md.
+# Link verification for the tracked tree. `npm run link-check` resolves every
+# in-repo link offline against the git tree (always in full: it reads files, so
+# there is nothing to diff-scope), and hands every external URL to linkinator,
+# on two cadences:
+#   - Nightly (+ manual): every external URL in the tree, opens/updates a
+#     tracking issue on failure. This is the full-repo gate.
+#   - Pull request: only the external URLs in the .md files changed in the diff
+#     (the full sweep if the config, the checker scripts or this workflow
+#     changed, since that can expose breakage outside the diff). Fails the
+#     check, no issue opened: that's the nightly's job. Every pull request runs
+#     it, whatever it touches: renaming or deleting a source file or a folder
+#     breaks the links into it without changing a line of Markdown.
+# Config lives at linkinator.config.json; rationale + skip-list policy in docs/reference/maintainers/linters.md.
 name: Link check
 
 on:
@@ -12,10 +21,6 @@ on:
   pull_request:
     branches: [main, develop, staging, "release/**"]
     types: [opened, reopened, synchronize]
-    paths:
-      - "**/*.md"
-      - "linkinator.config.json"
-      - ".github/workflows/link-check.yml"
 
 permissions:
   contents: read
@@ -26,89 +31,244 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  linkinator:
-    name: Verify markdown links
-    # Full sweep on the nightly cron and manual runs only; PRs use the
-    # diff-scoped job below.
+  resolve-refs:
+    name: Resolve branches to sweep
+    # Nightly cron and manual runs sweep the default branch plus the latest
+    # release branch; PRs use the diff-scoped job below and skip this.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      refs: ${{ steps.compute.outputs.refs }}
+    steps:
+      - name: Compute refs
+        id: compute
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          default_branch='${{ github.event.repository.default_branch }}'
+          # Highest-versioned release/* branch (sort -V: release/0.10.0 > 0.7.0).
+          latest_release=$(gh api "repos/${{ github.repository }}/branches" \
+            --paginate --jq '.[].name' \
+            | grep -E '^release/' | sort -V | tail -1 || true)
+          # Default branch first, then the latest release branch if it exists
+          # and differs from the default. One JSON array feeds the matrix below.
+          refs="$default_branch"
+          if [ -n "$latest_release" ] && [ "$latest_release" != "$default_branch" ]; then
+            refs="$refs"$'\n'"$latest_release"
+          fi
+          json=$(printf '%s\n' "$refs" | jq -R . | jq -sc .)
+          echo "refs=$json" >> "$GITHUB_OUTPUT"
+          echo "Sweeping: $json"
+
+  linkinator:
+    name: Verify markdown links (${{ matrix.ref }})
+    # Full sweep on the nightly cron and manual runs; PRs use the
+    # diff-scoped `link-check-diff` job below.
+    needs: resolve-refs
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    # A backstop only, above the crawl step's own ceiling. The crawl is bounded on the step so a
+    # stall surfaces as a step failure, which `continue-on-error` turns into an outcome the issue
+    # steps below still read: a job-level cap would kill them with it and the sweep would go quiet.
+    # The headroom over the step covers composing the body and opening the issue.
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      # Serialize so the two branches don't race on the shared tracking issue
+      # (create-if-absent, then append).
+      max-parallel: 1
+      matrix:
+        ref: ${{ fromJSON(needs.resolve-refs.outputs.refs) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ matrix.ref }}
+          # Full history brings the release tags: a link pinned to a tag is
+          # resolved against that tag's tree, and without the tag the check
+          # falls back to this branch's tree.
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Run linkinator
         id: linkinator
+        # Bounded here rather than on the job, so a crawl that stops making progress fails this step
+        # and still reaches the issue steps: with `continue-on-error` the outcome is `failure`, the
+        # same signal broken links and a hollow sweep produce, so a quiet crawl is reported like any
+        # other finding. Matches link-check-diff's budget, since that job's fallback runs this crawl.
+        timeout-minutes: 25
         continue-on-error: true
         run: |
           set -o pipefail
-          npm run link-check | tee link-report.txt
+          # LINK_CHECK_FORMAT=json writes { passed, links } to stdout; every other
+          # line goes to stderr, and --silent keeps npm's banner off stdout.
+          status=0
+          LINK_CHECK_FORMAT=json npm run --silent link-check \
+            2> link-stderr.txt | tee link-report.json || status=$?
+          cat link-stderr.txt >&2
+          exit $status
+
+      - name: Extract broken links
+        if: ${{ steps.linkinator.outcome == 'failure' }}
+        run: |
+          # stdout is link-check's { passed, links } (broken external rows only);
+          # in-repo failures and a hollow sweep are the " -> " rows on stderr.
+          {
+            jq -r '.links[] | select(.state == "BROKEN") | "[\(.status)] \(.url) (in \(.parent))"' \
+              link-report.json 2>/dev/null || true
+            grep -F ' -> ' link-stderr.txt || true
+          } | sort -u > broken.txt
+          echo "Broken links found: $(wc -l < broken.txt | tr -d ' ')"
+          cat broken.txt
 
       - name: Compose issue body
+        # Two outcomes reach this step and a maintainer must be able to tell them apart from the
+        # first line: links came back broken, or the crawl never reported and nothing was verified.
+        # The second is the easier one to misread as "nothing found", so it leads with an alert and
+        # says outright that the result is unknown rather than clean. The issue title stays the same
+        # either way — the step below matches on it to edit one issue per branch in place.
         if: ${{ steps.linkinator.outcome == 'failure' && github.event_name == 'schedule' }}
+        env:
+          REF: ${{ matrix.ref }}
         run: |
           {
-            echo "Nightly link check at ${{ github.workflow }} reported broken links."
+            if [ -s broken.txt ]; then
+              echo "Nightly link check reported broken links on branch \`$REF\`."
+            else
+              echo "> [!WARNING]"
+              echo "> **The crawl did not report. No link on \`$REF\` was verified.**"
+              echo "> Treat this as unknown, not as passing: broken links can be present and unreported."
+              echo
+              echo "A run lands here when the check exceeds its step budget or exits non-zero without a parseable"
+              echo "report. The run log names which; a run with no closing \`link-check:\` line was cut short."
+            fi
             echo
             echo "**Run:** ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
             echo
-            echo "**Skip-list policy and fragment-check rollout:** see [\`docs/maintainers/linters.md\`](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/docs/maintainers/linters.md)."
+            echo "**Skip-list policy:** see [\`docs/reference/maintainers/linters.md\`](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/docs/reference/maintainers/linters.md)."
             echo
-            echo "### Report"
-            echo
-            echo '```'
-            tail -c 50000 link-report.txt
-            echo '```'
+            if [ -s broken.txt ]; then
+              echo "### Broken links on \`$REF\`"
+              echo
+              echo '```'
+              tail -c 50000 broken.txt
+              echo '```'
+            fi
           } > issue-body.md
 
-      - name: Open or update tracking issue
+      - name: Open or refresh tracking issue
+        # One issue per branch, always fresh: the title is stable (no date, just the branch),
+        # so a repeat failure on the same branch finds and edits that same issue's body in place
+        # (gh issue edit) rather than adding a comment — consecutive failing nights don't grow into
+        # a comment thread. Matching on branch specifically (not just the "link-check" label) keeps
+        # this matrix's parallel refs from clobbering each other's findings in a shared issue.
         if: ${{ steps.linkinator.outcome == 'failure' && github.event_name == 'schedule' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF: ${{ matrix.ref }}
         run: |
+          set -o pipefail
+          title="Nightly link check — broken links on \`$REF\`"
+          # `gh --jq` accepts only a single jq expression and does not forward jq's own flags
+          # (e.g. --arg), so the title has to be matched by a standalone `jq` call piped from
+          # plain JSON output instead of passed through gh's --jq.
           existing=$(gh issue list \
             --label "link-check" \
             --state open \
-            --json number \
-            --jq 'if length > 0 then .[0].number else "" end' \
-            --repo "${{ github.repository }}")
+            --json number,title \
+            --repo "${{ github.repository }}" \
+            | jq -r --arg title "$title" 'map(select(.title == $title)) | if length > 0 then .[0].number else "" end')
           if [ -n "$existing" ]; then
-            echo "Appending to existing tracking issue #$existing"
-            gh issue comment "$existing" \
+            echo "Refreshing existing tracking issue #$existing"
+            gh issue edit "$existing" \
               --body-file issue-body.md \
               --repo "${{ github.repository }}"
           else
             echo "Opening new tracking issue"
+            # gh refuses an unknown label: create it first if this repo lacks it (no-op otherwise)
+            gh label create link-check --color FBCA04 --description "Nightly link-check tracking issue" --repo "${{ github.repository }}" || true
             gh issue create \
-              --title "Nightly link check — broken links found ($(date -u +%Y-%m-%d))" \
+              --title "$title" \
               --body-file issue-body.md \
-              --label "docs,link-check" \
+              --label "link-check" \
               --repo "${{ github.repository }}"
           fi
+
+      # A clean nightly closes this branch's open tracking issue, so the open list only shows live
+      # findings and a later failure opens a fresh issue. It matches the same per-branch title as
+      # the step above, so a clean leg never closes another branch's issue, and only issues this
+      # workflow opened (author github-actions[bot]), never one a person filed. Schedule-only, like
+      # opening: a manual run can target any branch.
+      - name: Close tracking issue on a clean run
+        if: ${{ steps.linkinator.outcome == 'success' && github.event_name == 'schedule' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF: ${{ matrix.ref }}
+        run: |
+          set -o pipefail
+          title="Nightly link check — broken links on \`$REF\`"
+          gh issue list \
+            --label "link-check" \
+            --author "github-actions[bot]" \
+            --state open \
+            --json number,title \
+            --repo "${{ github.repository }}" \
+            | jq -r --arg title "$title" '.[] | select(.title == $title) | .number' |
+          while read -r number; do
+            echo "Closing tracking issue #$number"
+            gh issue close "$number" \
+              --comment "Resolved: the nightly run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} passed on \`$REF\`." \
+              --repo "${{ github.repository }}"
+          done
 
       - name: Surface failure in the run history
         if: ${{ steps.linkinator.outcome == 'failure' }}
         run: |
-          echo "linkinator reported broken links — see link-report.txt in the run log above"
+          if [ -s broken.txt ]; then
+            echo "linkinator reported broken links:"
+            cat broken.txt
+          else
+            echo "linkinator did not report: no parseable findings, so nothing on this ref was verified."
+            echo "The check either exceeded its step budget or failed before writing a report."
+          fi
           exit 1
 
   link-check-diff:
     name: Verify changed markdown links
-    # PR-only fast gate. Scans just the .md files in the diff and fails the
-    # check on a broken link (no issue is opened — that's the nightly's job).
+    # PR-only fast gate. Fetches just the external URLs in the diff's .md files
+    # and resolves every in-repo link in the tree, always in full. Fails the
+    # check on a broken link; no issue is opened here, that's the nightly's job.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Budgeted for the full sweep rather than the diff-scoped scan. The fallback in "Lint changed
+    # markdown links" execs `npm run link-check` whenever the diff touches the config, docs/scripts/
+    # or this workflow, which is the sweep the nightly linkinator job runs — hence the same ceiling
+    # on both. linkinator retries errors three times against a 30s per-request timeout, so one slow
+    # host alone costs a minute and a half; the ceiling clears the crawl's own runtime rather than
+    # sitting on top of it, where a sweep and a cancellation are the same run either side of a line.
+    timeout-minutes: 25
     permissions:
       contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Full history so the PR base commit is available to diff against.
+          # Full history so the PR base commit is available to diff against,
+          # and the release tags that pinned links are resolved against.
           fetch-depth: 0
           persist-credentials: false
+
+      # Guards the checkers themselves: proves a flag-only invocation still
+      # resolves to a full sweep and never collapses to an empty one, that the
+      # config holds only noted URL skips, and that in-repo links, anchors and
+      # routing comments resolve as documented. Cheap, no network, no npm install.
+      # Scoped to these two suites: the root glob also carries suites that need
+      # installed dependencies (the contract-validator parity test requires ajv) and would fail here.
+      - name: Self-test the link checkers
+        run: node --test test/link-check-scope.test.mjs test/repo-links.test.mjs
 
       - name: Lint changed markdown links
         shell: bash
@@ -119,12 +279,11 @@ jobs:
           set -euo pipefail
           git fetch origin "$BASE_SHA" --depth=1 2>/dev/null || true
 
-          # If the config or this workflow changed, skip semantics or the
-          # fragment setting may shift repo-wide — a diff-scoped run could miss
-          # newly-exposed breakage, so fall back to a full sweep.
+          # A change to the config or to any script under docs/scripts/ can
+          # expose breakage outside the diff, so it gets the nightly's full sweep.
           if git diff --name-only "${BASE_SHA}...${HEAD_SHA}" \
-               | grep -qE '^(linkinator\.config\.json|\.github/workflows/link-check\.yml)$'; then
-            echo "Config or workflow changed — running full markdown sweep."
+               | grep -qE '^(linkinator\.config\.json|docs/scripts/.*|\.github/workflows/link-check\.yml)$'; then
+            echo "Config or checker script changed — running full npm run link-check sweep."
             exec npm run link-check
           fi
 
@@ -134,22 +293,16 @@ jobs:
             git diff --name-only --diff-filter=ACMR "${BASE_SHA}...${HEAD_SHA}" -- '*.md'
           )
           if [ "${#FILES[@]}" -eq 0 ]; then
-            echo "No added/modified markdown to check."
-            exit 0
+            # Nothing to fetch, but a deleted page can still break a link into
+            # it, so the in-repo half runs regardless.
+            echo "No added/modified markdown: resolving in-repo links only."
+            exec npm run link-check -- --offline
           fi
           printf 'Checking %d changed file(s):\n' "${#FILES[@]}"
           printf '  %s\n' "${FILES[@]}"
 
-          # Explicit file list (not the **/*.md glob); the config still supplies
-          # fragment checking and the skip list.
-          #
-          # README.md is always prepended as an anchor: linkinator roots its
-          # local server at the common ancestor of the inputs, so a diff of only
-          # deep files (e.g. docs/reference/.../x.md) would root the server in
-          # that subtree and report every `../`-escaping relative link as a false
-          # 404. Including a repo-root file pins the server root to the repo root.
-          # It only adds README's own links to the scan (no full-tree crawl);
-          # de-duped if README itself is in the diff.
-          npx --yes linkinator@^7.6.0 \
-            --config linkinator.config.json \
-            README.md "${FILES[@]}"
+          # Pass the diff-scoped file list straight through to the same
+          # script the nightly job and local maintainers use: it scopes only
+          # the external fetch, and resolves in-repo links for the whole
+          # tree. See docs/scripts/link-check.mjs.
+          npm run link-check -- "${FILES[@]}"

@@ -1,0 +1,37 @@
+# Labels a PR from the Docs checkboxes in the PR template: docs-required (docs owed, lands in
+# the docs maintainer's queue) or docs-review-required (docs are in the PR and need docs review).
+# Add-only: it never removes a label, so a later body edit cannot undo a reviewer's or docs
+# maintainer's decision. Removal is a human action (see CONTRIBUTING.md). Informational only:
+# the job never fails for docs reasons and no branch protection depends on it.
+name: Docs labels
+on:
+  pull_request_target:
+    types: [opened, edited]
+permissions:
+  pull-requests: write
+  issues: write # labels are an issues-scoped resource; needed to create a missing label
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      # pull_request_target runs with a write token and never checks out or runs PR code, so a
+      # fork PR can self-declare its own docs flags safely. BODY reaches the script through the
+      # environment, never interpolated into it.
+      - run: |
+          add() {
+            # create the label first if this repo (e.g. the public mirror) lacks it
+            gh label create "$1" -R "$GITHUB_REPOSITORY" --color "$2" --description "$3" || true
+            gh pr edit "$PR" -R "$GITHUB_REPOSITORY" --add-label "$1"
+          }
+          shopt -s nocasematch # accept [x], [X], and [ x ]
+          box='-[[:space:]]+\[[[:space:]]*x[[:space:]]*\][[:space:]]*'
+          if [[ "$BODY" =~ ${box}docs-required ]]; then
+            add docs-required D93F0B "Code change shipped without its docs; a docs follow-up is owed"
+          fi
+          if [[ "$BODY" =~ ${box}docs-review ]]; then
+            add docs-review-required 0E8A16 "Docs are included in this PR and need docs maintainer review"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          BODY: ${{ github.event.pull_request.body }}

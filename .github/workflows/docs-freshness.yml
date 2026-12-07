@@ -1,0 +1,163 @@
+# Reports whether the repo's generated pages still match their sources. Some targets in this repo are
+# written by scripts rather than by people — generated pages such as Supported Workers and the
+# package reference, the component reference shipped inside the mdk-ui-component skill, and the
+# marked `## Props` sections in the devkit's USAGE.md files; the TARGETS list in
+# docs/scripts/regenerate-docs.mjs is the authoritative inventory. This job runs the
+# same `npm run regenerate-docs -- --check` a maintainer runs before a release, and annotates the
+# pull request when a page is out of date.
+#
+# Blocking. Every configured generator must run to completion and its output must already be
+# committed: a stale generated page ships facts the sources no longer support. When a source
+# change requires regenerated output, run `npm run regenerate-docs` and commit the deterministic
+# result in the same pull request.
+#
+# Runs on every pull request, with no `paths:` filter. `Check generated pages` is a required
+# status check in the branch ruleset, and a required check that never reports leaves the pull
+# request unmergeable; a path filter would do exactly that to any change outside the generated
+# pages and their sources. The check is deterministic and quick, so running it unconditionally
+# costs less than maintaining a source list that must stay in step with the TARGETS inventory.
+#
+# Rationale and the full target list: docs/reference/maintainers/single-source-of-truth.md
+name: Docs freshness
+
+on:
+  pull_request:
+    branches: [main, develop, staging, "release/**"]
+    types: [opened, reopened, synchronize]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-freshness-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs-freshness:
+    name: Check generated pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Plain setup-node and npm ci, not this repo's composite actions: the release promotion copies
+      # this workflow to the public repo, whose node-setup-cache has a different contract.
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install root dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # The component reference needs ui/'s dependencies, since build:registry runs through tsx.
+      - name: Install UI dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: ui
+
+      # The registry generator resolves the devkit's imports from mdk-ui-foundation and
+      # mdk-react-adapter through their dist/ type output. Without this build those types resolve
+      # to `any`, and the generated file never matches a copy produced from a built checkout.
+      - name: Build UI packages
+        run: npm --prefix ui run build
+
+      # Capture the exit code rather than using continue-on-error, which flattens every non-zero
+      # into one "failure" outcome. The tool distinguishes staleness (3) from breakage (1), and
+      # this job treats those very differently.
+      - name: Check generated pages
+        id: check
+        shell: bash
+        run: |
+          set +e
+          npm run regenerate-docs -- --check 2>&1 | tee regenerate-report.txt
+          echo "code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      # Exit 1 means a generator crashed, the tree was dirty, or the arguments were wrong. None of
+      # those say anything about whether the pages are current, so this blocks rather than warns.
+      # Without it a malformed mdk-contract.json would read as "the docs are out of date".
+      - name: Fail on a broken run
+        if: ${{ steps.check.outputs.code != '0' && steps.check.outputs.code != '3' }}
+        shell: bash
+        run: |
+          echo "::error::regenerate-docs exited ${{ steps.check.outputs.code }}. A generator did not run to completion, so this run did not check every generated page."
+          exit 1
+
+      # The tool reports a skipped target rather than failing on it, because installing ui/'s
+      # dependencies is a heavy ask of a docs-only checkout. In CI a skip means the UI install did
+      # not take, so it blocks here.
+      - name: Fail on a skipped generator
+        if: ${{ always() && steps.check.outputs.code != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -f regenerate-report.txt ] || exit 0
+          if grep -qE '^ *! .*: SKIPPED' regenerate-report.txt; then
+            grep -E '^ *! .*: SKIPPED' regenerate-report.txt | sed 's/^ *//;s/^/::error::/'
+            echo "::error::A generator was skipped, so this run did not check every generated page."
+            exit 1
+          fi
+
+      - name: Block on stale pages
+        if: ${{ steps.check.outputs.code == '3' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The stale paths are the indented lines after the "out of date" heading.
+          # End the range on plain text: in GNU sed a backslash-backtick is the start-of-buffer
+          # anchor, so a pattern containing one never matches and the range would run to EOF.
+          STALE=$(sed -n '/are out of date:/,/and commit the result/p' regenerate-report.txt \
+                  | grep -E '^\s{4}\S' | sed 's/^ *//' || true)
+          {
+            echo "### Generated pages are out of date"
+            echo
+            if [ -n "$STALE" ]; then
+              echo "These files no longer match the sources they are generated from:"
+              echo
+              printf '%s\n' "$STALE" | sed 's/^/- `/;s/$/`/'
+            else
+              echo "\`regenerate-docs --check\` did not pass. Full output is in the run log."
+            fi
+            echo
+            echo "Fix with \`npm run regenerate-docs\` from the repo root, then commit the result in this pull request."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # The component registry is the one target whose generator output depends on the
+          # environment (type resolution). When it is the stale file, show what actually differs:
+          # the check restored the committed copy, but the generated one is still in the devkit's
+          # dist/, so compare the two and append the leaf-level diff to the summary.
+          if grep -q 'ui-registry/' <<<"$STALE"; then
+            {
+              echo
+              node docs/scripts/diff-ui-registry.mjs
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [ -n "$STALE" ]; then
+            printf '%s\n' "$STALE" | while read -r f; do
+              echo "::error file=${f}::Generated from source and now out of date. Run \`npm run regenerate-docs\` and commit the result."
+            done
+          else
+            echo "::error::regenerate-docs --check did not pass. See the job summary and run log."
+          fi
+          exit 1
+
+      # The generated registry as this runner produced it, so a stale result can be diffed locally
+      # against the committed copy without reproducing the runner's environment.
+      - name: Upload the generated registry
+        if: ${{ always() && steps.check.outputs.code == '3' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ui-registry-generated
+          path: ui/packages/react-devkit/dist/registry.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Confirm pages are current
+        if: ${{ success() && steps.check.outputs.code == '0' }}
+        shell: bash
+        run: echo "Every generated page matches its sources." >> "$GITHUB_STEP_SUMMARY"

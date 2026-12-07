@@ -1,0 +1,42 @@
+# Prose lint for Markdown, run through the shared Vale workflow in
+# tetherto/docs-template. The style rules live in that repo and are checked out
+# beside this one at .tether-vale-source. The root .vale.ini here chooses which
+# of those rules apply to this repo and at what level (`config_path` below); it
+# defines no rules of its own.
+#
+# Deliberately non-blocking (`fail_on_error: false`): Vale produces too many
+# false positives on technical prose to gate a merge. Findings land as inline
+# annotations on the pull request from this one job, which stays green. Keep
+# this check OUT of the required status checks in branch protection.
+#
+# Both the `uses:` ref and `docs_template_ref` track the `vale` branch of
+# docs-template on purpose: that branch is the long-lived home of the shared
+# Vale workflow and style rules, so there is nothing to retarget later.
+name: Vale docs lint
+
+on:
+  pull_request:
+    branches: [main, develop, staging, "release/**"]
+    types: [opened, reopened, synchronize]
+    paths:
+      - "**/*.md"
+      - ".vale.ini"
+      - ".github/workflows/vale-docs.yml"
+
+jobs:
+  vale:
+    name: ✍️ Vale prose lint (advisory)
+    uses: tetherto/docs-template/.github/workflows/vale-docs.yml@vale
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      config_path: .vale.ini
+      docs_template_ref: vale
+      fail_on_error: false
+      # Markdown only; MDX lives in mdk-docs.
+      filepaths: "*.md,**/*.md"
+      # Mirror .markdownlint-cli2.jsonc: build output and scaffold templates
+      # copied verbatim into end-user projects are not authored prose. The
+      # docs-template checkout holds vendored style READMEs, not ours.
+      files_ignore: "**/node_modules/**,**/dist/**,**/templates/**,**/worker-template/**,.tether-vale-source/**"

@@ -1,1 +1,0 @@
-{ "overlay": "reference", "note": "Copies reference/, then these files over it. Each one breaks a rule in the brief the grader must catch." }

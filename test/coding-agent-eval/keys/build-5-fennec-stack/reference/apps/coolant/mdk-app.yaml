@@ -1,7 +1,0 @@
-id: com.example.coolant
-version: 0.1.0
-displayName: "coolant"
-permissions:
-  - { resources: [workers], verbs: [list] }
-  - { resources: [devices], verbs: [read] }
-config: {}

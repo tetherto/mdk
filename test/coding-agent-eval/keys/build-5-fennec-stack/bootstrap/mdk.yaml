@@ -1,9 +1,0 @@
-apiVersion: mdk/v1
-kind: Stack
-metadata:
-  name: fennec-site
-spec:
-  workers: []
-  gateway:
-    port: 3847
-  apps: []

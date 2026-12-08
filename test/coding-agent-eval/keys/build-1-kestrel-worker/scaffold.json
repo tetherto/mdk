@@ -1,1 +1,0 @@
-{"mdk": [["create", "worker", "kestrel"]], "overlayTo": "workers/kestrel"}

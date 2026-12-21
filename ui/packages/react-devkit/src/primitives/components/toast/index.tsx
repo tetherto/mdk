@@ -2,15 +2,20 @@ import * as ToastPrimitives from '@radix-ui/react-toast'
 
 import type { NotificationVariant } from '../../types'
 import { cn } from '../../utils'
+import { CloseIcon } from '../icons/close-icon'
+import { ErrorCircleIcon } from '../icons/error-circle-icon'
+import { InfoCircleIcon } from '../icons/info-circle-icon'
+import { SuccessCircleIcon } from '../icons/success-circle-icon'
+import { WarningTriangleIcon } from '../icons/warning-triangle-icon'
 import { type ComponentPropsWithoutRef, forwardRef, type JSX, type ReactNode } from 'react'
 
-// TODO Update this to use the correct icons
-const TOAST_ICON_MAP = {
-  success: '✅',
-  error: '❌',
-  warning: '⚠️',
-  info: 'ℹ️',
-} as const
+// Coloured by the variant in styles.scss, through `currentColor`.
+const TOAST_ICON_MAP: Record<ToastVariant, JSX.Element> = {
+  success: <SuccessCircleIcon />,
+  error: <ErrorCircleIcon />,
+  warning: <WarningTriangleIcon />,
+  info: <InfoCircleIcon />,
+}
 
 type ToastRootProps = ComponentPropsWithoutRef<typeof ToastPrimitives.Root>
 type ToastProviderProps = ComponentPropsWithoutRef<typeof ToastPrimitives.Provider>
@@ -54,10 +59,9 @@ type ToastProps = ToastRootProps & {
 /**
  * Single transient notification rendered inside the `<Toaster>` viewport.
  * Use `variant` to convey intent (`success`, `info`, `warning`,
- * `error`); pair with `<ToastTitle>` and `<ToastDescription>` for structured
- * content, or wrap a `<ToastAction>` for a single inline call-to-action. Most
- * apps will trigger toasts imperatively via the `useToast` hook rather than
- * mounting `<Toast>` directly.
+ * `error`); `title` is required and `description` adds a body line. Most
+ * apps trigger toasts imperatively with the `useNotification` hook (from
+ * `@tetherto/mdk-react-devkit`) rather than mounting `<Toast>` directly.
  *
  * @category feedback
  * @domain generic
@@ -68,27 +72,17 @@ export const Toast = forwardRef<HTMLLIElement, ToastProps>(
     const iconContent = icon ?? TOAST_ICON_MAP[variant]
 
     return (
-      <ToastPrimitives.Root ref={ref} className={cn('mdk_toast', className)} {...props}>
+      <ToastPrimitives.Root
+        ref={ref}
+        className={cn('mdk_toast', `mdk_toast--${variant}`, className)}
+        {...props}
+      >
         <div className="mdk_toast__header">
           <div className="mdk_toast__variant">{iconContent}</div>
           <div className="mdk_toast__header-content">
             <ToastPrimitives.Title className="mdk_toast__title">{title}</ToastPrimitives.Title>
-            {/* // TODO Update this to use the correct icon */}
-            <ToastPrimitives.Close className="mdk_toast__close">
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="16"
-                height="16"
-                viewBox="0 0 16 16"
-                fill="none"
-              >
-                <path
-                  d="M4.8 4.79999L11.2 11.2M4.8 11.2L11.2 4.79999"
-                  stroke="white"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
+            <ToastPrimitives.Close className="mdk_toast__close" aria-label="Close">
+              <CloseIcon />
             </ToastPrimitives.Close>
           </div>
         </div>
@@ -172,11 +166,10 @@ type ToasterProps = ToastProviderProps & {
 }
 
 /**
- * Top-level provider + viewport that hosts every toast triggered via
- * `useToast`. Mount once near the root of your app (typically inside
- * `<MdkProvider>`). Without a `<Toaster>` in the tree, `useToast` calls are
- * no-ops. Position and visual stacking are controlled by CSS tokens; no props
- * are required for the default top-left placement.
+ * Provider + viewport that hosts the `<Toast>` elements you render as its
+ * children. `useNotification` mounts its own `<Toaster>`, so you need this
+ * only when you render `<Toast>` yourself. Visual stacking is controlled by CSS
+ * tokens; `position` defaults to top-left.
  *
  * @category feedback
  * @domain generic

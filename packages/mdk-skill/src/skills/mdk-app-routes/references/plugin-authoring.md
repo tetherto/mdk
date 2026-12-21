@@ -47,6 +47,11 @@ authoring guidance the schema cannot carry; a field not listed here is fully des
 
 ## Response schema rules
 
+- A route schema may not use `pattern`, `patternProperties`, or a `format` outside the Gateway's
+  [safe list](../../../../../../backend/core/gateway/README.md#security-model), such as `email` or `uri`. In a `response`
+  schema, `pattern` and `format` count only inside `anyOf`, `oneOf` or `if`/`then`/`else`, and `patternProperties`
+  always counts. A schema that breaks the rule fails the whole app: the Gateway refuses it, the MCP server withholds all
+  its tools, and `mdk validate app` and `mdk add app` fail it. Check those in the controller instead.
 - Schema properties must match what the controller **actually returns**.
 - Prefer flat, UI-ready shapes:
 

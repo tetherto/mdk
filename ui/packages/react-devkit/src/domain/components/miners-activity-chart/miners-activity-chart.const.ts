@@ -55,22 +55,42 @@ export const MinersActivityIndicatorColors = {
   [MINER_POWER_MODE.LOW]: 'yellow',
   [MINER_POWER_MODE.NORMAL]: 'green',
   [MINER_POWER_MODE.HIGH]: 'purple',
+  [MinerStatuses.MAINTENANCE]: 'amber',
 } satisfies Record<string, IndicatorColor>
 
 /**
- * Per-status hex colours for the `tiles` variant. Kept as plain `#RRGGBB` (not
- * the CSS-var power-mode colours) so a faint tinted background can be derived.
- * Used for both the tile text and its background tint.
+ * Per-status colors of the `tiles` variant, as the site overview design draws
+ * its miner status bar: the tile text in the color, its background a tint of
+ * it (see `MinersActivityTileTints`). The tiles take them from
+ * miners-activity-chart.scss, one modifier class per status; this map mirrors
+ * that stylesheet so the contrast spec can check the palette, and the same spec
+ * fails when the two differ.
+ *
+ * Low (mint) and high (cyan) are the status bar's own pair, not the power-mode
+ * colors the container pages use (yellow and purple), and an empty socket is
+ * amber here where the socket grid paints it black.
  */
 export const MinersActivityTileColors = {
-  [MinerStatuses.OFFLINE]: COLOR.DARK_GREY,
-  [MinerStatuses.ERROR]: COLOR.BRICK_RED,
+  [MinerStatuses.OFFLINE]: COLOR.GREY_IDLE,
+  [MinerStatuses.ERROR]: COLOR.RED,
   [MINER_POWER_MODE.SLEEP]: COLOR.SLEEP_BLUE,
-  [MINER_POWER_MODE.LOW]: COLOR.YELLOW,
-  [MINER_POWER_MODE.NORMAL]: COLOR.GRASS_GREEN,
-  [MINER_POWER_MODE.HIGH]: COLOR.PURPLE_HIGH,
-  [SOCKET_STATUSES.MINER_DISCONNECTED]: COLOR.DARK_GREY,
+  [MINER_POWER_MODE.LOW]: COLOR.MINT_GREEN,
+  [MINER_POWER_MODE.NORMAL]: COLOR.GREEN,
+  [MINER_POWER_MODE.HIGH]: COLOR.OCEAN_GREEN,
+  [SOCKET_STATUSES.MINER_DISCONNECTED]: COLOR.ORANGE_WARNING,
+  [MinerStatuses.MAINTENANCE]: COLOR.ORANGE_WARNING,
 } satisfies Record<string, string>
+
+/** Opacity of a tile's background tint over its color; mirrors miners-activity-chart.scss. */
+export const MINERS_ACTIVITY_TILE_TINT = 0.2
+
+/** Statuses whose tile tint is lighter than `MINERS_ACTIVITY_TILE_TINT`, as the design draws them. */
+export const MinersActivityTileTints: Partial<
+  Record<keyof typeof MinersActivityTileColors, number>
+> = {
+  [MINER_POWER_MODE.NORMAL]: 0.1,
+  [MINER_POWER_MODE.HIGH]: 0.1,
+}
 
 export const MinerStatusColors: Partial<
   Record<(typeof MinerStatuses)[keyof typeof MinerStatuses], string>

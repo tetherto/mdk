@@ -3,6 +3,7 @@
   "version": "4.2.0",
   "private": true,
   "description": "Node crypto stand-in for crypto-js. Covers the AES-256-ECB and SHA-256 surface that whatsminer-mdk-worker requires.",
+  "license": "Apache-2.0",
   "main": "index.js",
   "engines": {
     "node": ">=24"

@@ -11,8 +11,10 @@ const { createVerifier, identityFromClaims } = require('@tetherto/mdk-identity')
 //   verify(token)            → identity        (async; throws ERR_IDENTITY_TOKEN_*)
 //   evaluate(identity, req)  → RBAC decision    (sync, against the policy in force)
 //   login / token / refresh / logout → the issuer's sign-in, as the Kernel answers it
-//   delegate(token, to)      → { accessToken, expiresIn }: an operator's token handed
-//                              to one app's service account (see forwarding.js actorToken)
+//   delegate(token, to)      → { accessToken, expiresIn }: an operator's or
+//                              service account's token handed to one app's
+//                              service account (see forwarding.js actorToken
+//                              and accountToken)
 //
 // localAuthority uses an in-process KernelManager directly. remoteAuthority
 // talks to a Kernel over HRPC as the Gateway's own service account: it

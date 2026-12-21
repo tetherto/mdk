@@ -12,7 +12,7 @@
  * here to preserve the layering would defeat that.
  */
 
-import { ERR_STREAM_IDLE, ERR_STREAM_TRUNCATED } from './sse'
+import { ERR_STREAM_IDLE, ERR_STREAM_OVERFLOW, ERR_STREAM_TRUNCATED } from './sse'
 import { AGENT_NAME } from '../branding'
 import { AGENT_ERROR } from './transport'
 
@@ -39,6 +39,7 @@ const TEXT_FOR_CODE: Record<string, string> = {
     'This stack has no agent app installed, so the gateway serves no agent routes.',
   [ERR_STREAM_TRUNCATED]: `The connection to ${AGENT_NAME} ended before the answer finished.`,
   [ERR_STREAM_IDLE]: `${AGENT_NAME} stopped responding, so the connection was assumed lost.`,
+  [ERR_STREAM_OVERFLOW]: `${AGENT_NAME} sent more than could be read as one message, so the turn was ended.`,
 }
 
 /**

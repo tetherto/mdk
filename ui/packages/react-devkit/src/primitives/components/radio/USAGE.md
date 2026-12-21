@@ -25,11 +25,11 @@ Accessible radio buttons built on Radix UI `@radix-ui/react-radio-group`. Provid
 | `value` | Required | `string` | - | Value associated with this option |
 | `children` | Optional | `React.ReactNode` | - | Children content (takes precedence over label) |
 | `className` | Optional | `string` | - | Custom className for the root element |
-| `color` | Optional | `"success" \| "warning" \| "error" \| "primary" \| "default"` | `"primary"` | Color variant when checked |
+| `color` | Optional | `"success" \| "warning" \| "error" \| "primary" \| "default"` | `"default"` | Color variant of the card |
 | `indicatorClassName` | Optional | `string` | - | Custom className for the indicator element |
 | `label` | Optional | `string` | - | Label text (or use children for custom content) |
-| `radius` | Optional | `"none" \| "small" \| "medium" \| "large" \| "full"` | `"full"` | Border radius variant (full makes it circular) |
-| `size` | Optional | `"sm" \| "md" \| "lg"` | `"md"` | Size variant of the radio |
+| `radius` | Optional | `"none" \| "small" \| "medium" \| "large" \| "full"` | `"none"` | Border radius variant of the card |
+| `size` | Optional | `"sm" \| "md" \| "lg"` | `"sm"` | Size variant of the card |
 
 ### `RadioGroup` props
 

@@ -9,6 +9,7 @@ $_prefix: 'mdk-active-incidents-card';
   border-radius: 0;
   padding: 10px 5px;
   box-sizing: border-box;
+  font-family: var(--font-mono);
   background-color: var(--mdk-color-surface);
   border: 1px solid var(--mdk-dialog-border-color);
 
@@ -97,7 +98,6 @@ $_prefix: 'mdk-active-incidents-card';
     font-size: 12px;
     font-weight: 500;
     color: var(--mdk-color-soft-gray);
-    font-family: var(--font-mono);
   }
 
   &__row-subtitle {

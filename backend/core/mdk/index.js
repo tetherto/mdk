@@ -15,6 +15,7 @@ const {
   writePublicKeyFile, readPublicKeyFile
 } = require('./lib/local-discovery')
 const { startDhtBootstrap, dhtFromEnv, dhtFromProject, parseBootstrap, parseDhtHost, resolveDhtHost } = require('./lib/dht-bootstrap')
+const { clientConfigFromProject } = require('./lib/project-client')
 
 const defaultRoot = path.join(os.homedir(), '.mdk')
 
@@ -339,14 +340,19 @@ function _normalizeApps (apps = []) {
  * @param {object}  [opts.net]           - Overrides for net.config.json
  * @param {object}  [opts.store]         - Overrides for store.config.json
  * @param {object}  [opts.logging]       - Overrides for logging.config.json
- * @param {Array}   [opts.additionalRoutes] - Extra Fastify routes to register
+ * @param {Array}   [opts.additionalRoutes] - Extra Fastify routes to register. With an authority (below),
+ *                                         each needs a bearer token and a spec.rbac rule, as an app route
+ *                                         does: its resource is its URL without the leading slash and its
+ *                                         verb follows the method, unless `config.rbac: { resource?, verb?,
+ *                                         resourceName? }` says otherwise. `config.public: true` mounts it
+ *                                         with no check. Without an authority they are mounted unchecked.
  * @param {object}  [opts.authority]     - What checks every app route against spec.rbac (see
  *                                         @tetherto/mdk-app-runtime lib/authority.js). Default: the
  *                                         in-process opts.kernel's issuer and policy, else a Kernel reached
  *                                         at opts.kernelKey as opts.gatewayCredential. With one, every app
  *                                         route needs a bearer token and a rule, and /auth/login|refresh|
  *                                         logout|me are served.
- * @param {{name: string, privateKey: string}} [opts.gatewayCredential] - The Gateway's service account,
+ * @param {{name: string, privateKey: string|function}} [opts.gatewayCredential] - The Gateway's service account,
  *                                         for a Kernel in another process: it reads the policy (`policy: read`).
  * @param {Function} [opts.authVerifier] - Without an authority only: `async (request, route) => identity | false`.
  *                                         Gates every app route whose manifest says `auth: true` (401 when
@@ -363,6 +369,12 @@ function _normalizeApps (apps = []) {
  * @param {number}  [opts.bodyLimit]     - Max request body in bytes (default: 1048576)
  * @param {object|false} [opts.rateLimit] - @fastify/rate-limit options (default: 300 per minute per IP);
  *                                          false disables
+ * @param {object|false} [opts.authRateLimit] - `{ max, timeWindow, maxPerAddress?, maxPerAccount? }` on
+ *                                          /auth/login and /auth/token, in place of rateLimit: max failed
+ *                                          sign-ins per address and account (default 10 per minute),
+ *                                          maxPerAddress requests per address (10 x max), maxPerAccount failed
+ *                                          sign-ins per username over all addresses (5 x max, /auth/login
+ *                                          only); false leaves them under rateLimit only
  * @param {object|false} [opts.helmet]   - @fastify/helmet options; false disables
  * @param {string|false} [opts.trustedKeysDir] - Where to publish the gateway's Kernel/Worker client key
  *                                         (status.rpcClientKey) as `<trustedKeyName>.pub`, so a Kernel and
@@ -461,7 +473,7 @@ async function startGateway (opts = {}) {
   if (opts.additionalRoutes) ctx.additionalRoutes = opts.additionalRoutes
   // HTTP hardening (see @tetherto/mdk-gateway workers/lib/security.js); unset
   // keys fall back to common.json, then to the gateway's safe defaults.
-  for (const key of ['authVerifier', 'allowUnauthenticated', 'allowedHosts', 'trustProxy', 'bodyLimit', 'rateLimit', 'helmet']) {
+  for (const key of ['authVerifier', 'allowUnauthenticated', 'allowedHosts', 'trustProxy', 'bodyLimit', 'rateLimit', 'authRateLimit', 'helmet']) {
     if (opts[key] !== undefined) ctx[key] = opts[key]
   }
 
@@ -670,5 +682,8 @@ module.exports = {
   dhtFromProject,
   parseBootstrap,
   parseDhtHost,
-  resolveDhtHost
+  resolveDhtHost,
+
+  // A script's client for an `mdk run` stack
+  clientConfigFromProject
 }

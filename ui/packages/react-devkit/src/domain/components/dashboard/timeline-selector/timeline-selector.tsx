@@ -11,7 +11,7 @@ export type TimelineSelectorProps = {
   onChange: (next: string) => void
   /**
    * Available options — defaults to {@link getTimelineOptions}. Pass a custom
-   * list to localise labels or restrict the range.
+   * list to localize labels or restrict the range.
    * @default getTimelineOptions()
    */
   options?: TimelineOption[]

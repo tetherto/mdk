@@ -17,7 +17,7 @@
 
 export const AGENT_NAME = 'Co-pilot'
 
-/** How the operator's own turns are labelled. */
+/** How the operator's own turns are labeled. */
 export const OPERATOR_NAME = 'Operator'
 
 const lower = AGENT_NAME.toLowerCase()

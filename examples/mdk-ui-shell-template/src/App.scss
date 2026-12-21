@@ -11,14 +11,6 @@
      * any inner content overflowing horizontally. */
     height: 100vh;
     overflow: clip;
-
-    /* The header's bottom line starts at the sidebar's corner cut. With the
-     * sidebar collapsed the line follows it in. */
-    &:has(.mdk-sidebar:not(.mdk-sidebar--expanded)) {
-      --mdk-app-header-line-inset: calc(
-        var(--mdk-sidebar-collapsed-width, 65px) + var(--mdk-sidebar-corner-cut, 14px)
-      );
-    }
   }
 
   .mdk-ui-shell-content {
@@ -67,6 +59,11 @@
     }
   }
 
+  /* A wrapper that only carries `inert` for the phone menu (App.tsx), so it adds no box. */
+  .mdk-ui-shell-behind-drawer {
+    display: contents;
+  }
+
   .mdk-ui-shell-outlet {
     display: flex;
     flex: 1 1 auto;
@@ -83,7 +80,7 @@
     background: var(--mdk-color-surface, #0a0a09);
     overflow-y: auto;
 
-    @media (max-width: 768px) {
+    @media (max-width: 1024px) {
       padding: 1rem;
     }
   }

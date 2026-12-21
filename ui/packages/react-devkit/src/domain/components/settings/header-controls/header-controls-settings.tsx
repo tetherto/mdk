@@ -22,7 +22,7 @@ export type HeaderControlsSettingsProps = {
 }
 
 /**
- * Settings panel for the global app header — toggle controls, sticky behaviour, and theme defaults.
+ * Settings panel for the global app header — toggle controls, sticky behavior, and theme defaults.
  *
  * @category settings
  * @domain device-management

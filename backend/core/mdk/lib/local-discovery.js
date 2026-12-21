@@ -144,6 +144,9 @@ function discoverWorkerKeys (kernel, dir, { rescanMs = 4000, warnAfterMs = 60000
 
 const KEY_HEX = /^[0-9a-f]{64}$/
 const KERNEL_KEY_NAME = 'kernel'
+// Default trusted-keys rescan: the longest a published key waits for admission
+// when fs.watch misses it.
+const TRUSTED_KEYS_RESCAN_MS = 2000
 
 function trustedKeysDir (root) {
   return path.join(root, '.trusted-keys')
@@ -200,27 +203,39 @@ function _writeKeyFile (file, hex, mode = 0o600) {
 
 const O_NOFOLLOW = fs.constants.O_NOFOLLOW || 0
 
-function _readKeyFile (file) {
+// { key } for a key file that passes the checks, else { reason } it is skipped.
+function _inspectKeyFile (file) {
   let fd = null
   try {
     const lst = fs.lstatSync(file)
-    if (!lst.isFile()) return null
+    if (!lst.isFile()) return { reason: 'it is not a regular file' }
     fd = fs.openSync(file, fs.constants.O_RDONLY | O_NOFOLLOW)
     const st = fs.fstatSync(fd)
-    if (!st.isFile() || st.ino !== lst.ino || st.dev !== lst.dev) return null
+    if (!st.isFile() || st.ino !== lst.ino || st.dev !== lst.dev) return { reason: 'it was replaced while being read' }
     if (process.platform !== 'win32') {
-      if (st.mode & 0o022) { debug('ignoring group/world-writable key file %s', file); return null }
-      if (typeof process.getuid === 'function' && st.uid !== process.getuid()) { debug('ignoring key file owned by another user %s', file); return null }
+      if (st.mode & 0o022) return { reason: 'it is group/world-writable' }
+      if (typeof process.getuid === 'function' && st.uid !== process.getuid()) return { reason: 'it is owned by another user' }
     }
     const buf = Buffer.alloc(128)
     const n = fs.readSync(fd, buf, 0, buf.length, 0)
     const hex = buf.subarray(0, n).toString('utf8').trim().toLowerCase()
-    return KEY_HEX.test(hex) ? hex : null
-  } catch {
-    return null
+    return KEY_HEX.test(hex) ? { key: hex } : { reason: 'it does not hold a 32-byte hex key' }
+  } catch (err) {
+    return { reason: err.message }
   } finally {
     if (fd !== null) { try { fs.closeSync(fd) } catch {} }
   }
+}
+
+function _readKeyFile (file) {
+  const { key, reason } = _inspectKeyFile(file)
+  if (!key) debug('ignoring key file %s: %s', file, reason)
+  return key || null
+}
+
+// Why readTrustedKeys (and so the Kernel) skips key file `file`, or null when it reads it.
+function trustedKeyFileProblem (file) {
+  return _inspectKeyFile(file).reason || null
 }
 
 // Returns [{ name, key }] for every valid `<name>.pub` in dir.
@@ -237,7 +252,9 @@ function readTrustedKeys (dir) {
 }
 
 // Calls onKey(hex, name) once per new key now and whenever one appears.
-function watchTrustedKeys (dir, onKey, { rescanMs = 2000 } = {}) {
+function watchTrustedKeys (dir, onKey, { rescanMs = TRUSTED_KEYS_RESCAN_MS } = {}) {
+  // _ensurePrivateDir, not a bare mkdir: it also refuses a path owned by another
+  // user or group/world-writable, which is what makes the keys it watches trusted.
   _ensurePrivateDir(dir)
   const seen = new Set()
   const scan = () => {
@@ -309,22 +326,48 @@ function trustKernel (runtime, kernel) {
   return { stop () {} }
 }
 
+function _readSeed (seedPath) {
+  let buf
+  try {
+    buf = fs.readFileSync(seedPath)
+  } catch (err) {
+    if (err.code === 'ENOENT') return null
+    throw err
+  }
+  if (buf.length !== 32) throw new Error(`ERR_CALLER_SEED_MALFORMED: ${seedPath}`)
+  return buf
+}
+
+function _createSeed (seedPath, bytes) {
+  try {
+    fs.writeFileSync(seedPath, bytes, { mode: 0o600, flag: 'wx' })
+  } catch (err) {
+    if (err.code !== 'EEXIST') throw err
+  }
+}
+
 // A persistent caller identity (MCP server, CLI client): an ed25519 keypair
 // in hyperdht's format derived from a 32-byte seed kept at <dir>/seed (0600).
 function callerKeyPair (dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   const seedPath = path.join(dir, 'seed')
-  let seed = null
-  try {
-    const buf = fs.readFileSync(seedPath)
-    if (buf.length === 32) seed = buf
-    else throw new Error(`ERR_CALLER_SEED_MALFORMED: ${seedPath}`)
-  } catch (err) {
-    if (err.code !== 'ENOENT') throw err
-  }
+  let seed = _readSeed(seedPath)
   if (!seed) {
-    seed = crypto.randomBytes(32)
-    fs.writeFileSync(seedPath, seed, { mode: 0o600, flag: 'wx' })
+    // Written whole under a temp name, then linked into place: two processes
+    // creating the same identity at once both end up with the one that won,
+    // and neither reads a half-written seed. A filesystem without hard links
+    // gets the plain exclusive create.
+    const bytes = crypto.randomBytes(32)
+    const tmp = `${seedPath}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`
+    fs.writeFileSync(tmp, bytes, { mode: 0o600, flag: 'wx' })
+    try {
+      fs.linkSync(tmp, seedPath)
+    } catch (err) {
+      if (err.code !== 'EEXIST') _createSeed(seedPath, bytes)
+    } finally {
+      fs.unlinkSync(tmp)
+    }
+    seed = _readSeed(seedPath)
   }
   const priv = crypto.createPrivateKey({
     key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]),
@@ -359,9 +402,11 @@ module.exports = {
   publishWorkerKey,
   discoverWorkerKeys,
   KERNEL_KEY_NAME,
+  TRUSTED_KEYS_RESCAN_MS,
   trustedKeysDir,
   publishTrustedKey,
   readTrustedKeys,
+  trustedKeyFileProblem,
   watchTrustedKeys,
   admitTrustedKeys,
   trustKeysFromDir,

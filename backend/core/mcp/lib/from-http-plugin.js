@@ -2,6 +2,7 @@
 
 const { z } = require('zod')
 const { routeAccess, routeRequest } = require('@tetherto/mdk-rbac')
+const { findHttpSchemaHazards, describeSchemaHazards } = require('@tetherto/mdk-app-runtime')
 
 // Cap on free-text arguments when the route's schema states no maxLength, so an
 // LLM can't push an unbounded string into a route handler.
@@ -13,8 +14,23 @@ function _zodString (schema) {
   if (Array.isArray(schema.enum)) return z.enum(schema.enum)
   let str = z.string().max(schema.maxLength !== undefined ? schema.maxLength : DEFAULT_MAX_STRING_LENGTH)
   if (schema.minLength !== undefined) str = str.min(schema.minLength)
-  if (typeof schema.pattern === 'string') str = str.regex(new RegExp(schema.pattern))
   return str
+}
+
+// A route schema's `pattern` / `patternProperties` would run, as a V8
+// backtracking regular expression, on the MCP server's one event loop for
+// every call an agent makes, so a slow one (`^(a+)+$`) stalls every tool. The
+// check is the Gateway's, shared in @tetherto/mdk-app-runtime
+// (route-schema-safety.js): no `pattern` or `patternProperties`, only the safe
+// `format`s, and every `$ref` followed, or refused when it does not resolve.
+// The route's tools are refused when they are generated, and createMcpServer
+// withholds the whole app. A controller, in the app's own runtime, can still
+// check a format it needs.
+function _assertSchemaSafe (route) {
+  const found = findHttpSchemaHazards(route)
+  if (found.length) {
+    throw new Error(`ERR_MCP_ROUTE_SCHEMA_PATTERN: route "${route.id}" schema uses ${describeSchemaHazards(found)}; route schemas may not use pattern or patternProperties, a format outside the safe list, or a $ref that cannot be followed`)
+  }
 }
 
 function _zodFromJsonSchema (schema = {}) {
@@ -72,6 +88,7 @@ function _objectShape (schema = {}) {
 // handler can reassemble the gateway route's { params, query, headers, body }
 // request shape from the flat args MCP hands it.
 function _toolShapeFromRoute (route) {
+  _assertSchemaSafe(route)
   const shape = {}
   const groups = { path: new Set(), query: new Set(), header: new Set() }
 
@@ -125,8 +142,12 @@ function _annotationsFromSafety (safety) {
 // spec.rbac exactly as the Gateway checks the same route: the resource
 // `<app>/<path>` and the route's verb, with its instance name from the declared
 // param, query or body field. The caller's identity, a verified agent token,
-// arrives per call (`_handler(args, { identity })`) and is what the app runtime
-// receives as `req._info`. `auth` and `permissions` no longer matter then.
+// arrives per call (`_handler(args, { identity, actor, account, approvedBy })`)
+// and is what the app runtime receives as `req._info`; the token (`actor` for a
+// user, `account` for a service account) and a reported `approvedBy` go to
+// `opts.call`, which delegates the token to the app before the runtime hands it
+// to the Kernel. `auth` and `permissions` no
+// longer matter then.
 //
 // Without an authority, the older static identity applies:
 // `opts.identity` travels with every call as the caller's identity (what a
@@ -190,7 +211,8 @@ function generateToolsFromGatewayPlugin (plugin, opts = {}) {
         identity = staticIdentity || {}
       }
 
-      const result = await opts.call(route.id, pluginReq, identity, (authority && ctx.actor) || null)
+      const forward = authority ? { actor: ctx.actor, account: ctx.account, approvedBy: ctx.approvedBy } : {}
+      const result = await opts.call(route.id, pluginReq, identity, forward)
       return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] }
     }
 

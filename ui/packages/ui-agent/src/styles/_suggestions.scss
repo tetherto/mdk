@@ -1,0 +1,45 @@
+/* The questions offered in an empty transcript. */
+
+.mdk-agent-suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  &__item {
+    display: flex;
+  }
+
+  /* Full width and left-aligned: these are sentences, and a centred row of
+     pills wraps into something that reads as navigation rather than as
+     questions someone might ask. */
+  &__button {
+    flex: 1 1 auto;
+    padding: 8px 12px;
+    border: 1px solid var(--mdk-agent-border);
+    border-radius: var(--mdk-agent-radius);
+    background: transparent;
+    color: var(--mdk-agent-text);
+    font: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      border-color: var(--mdk-agent-accent);
+      background: var(--mdk-agent-surface-raised);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--mdk-agent-accent);
+      outline-offset: 2px;
+    }
+
+    &:disabled {
+      color: var(--mdk-agent-text-muted);
+      cursor: not-allowed;
+    }
+  }
+}

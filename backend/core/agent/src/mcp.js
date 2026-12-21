@@ -4,6 +4,9 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { ServiceAccountTokenSource, gatewayTokenRequest } from '@tetherto/mdk-identity'
 
+// tools/call request metadata naming who approved the call; the MCP server reads the same key.
+const APPROVAL_META_KEY = 'x-mdk-approval'
+
 // @tetherto/mdk-mcp frames every text result as untrusted data:
 // `<untrusted-tool-output tool="id">\n…\n</untrusted-tool-output>\n<notice>`. The model reads the
 // framed text; code that parses the payload unwraps it first. Text without the frame passes through.
@@ -158,8 +161,10 @@ export async function connectMcp (url, auth = null) {
     },
 
     // Execute a tool; returns its result as a text string (content blocks flattened).
-    async callTool (name, args = {}) {
-      const res = await client.callTool({ name, arguments: args })
+    // `approvedBy`: the operator who approved this call, sent as its request metadata
+    // (`_meta['x-mdk-approval'].by`) for the MCP server to pass on to the Kernel's command log.
+    async callTool (name, args = {}, { approvedBy } = {}) {
+      const res = await client.callTool({ name, arguments: args, ...(approvedBy ? { _meta: { [APPROVAL_META_KEY]: { by: approvedBy } } } : {}) })
       const text = (res.content ?? [])
         .map((c) => (c.type === 'text' ? c.text : JSON.stringify(c)))
         .join('\n')

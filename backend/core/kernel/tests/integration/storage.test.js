@@ -7,6 +7,8 @@ const os = require('os')
 const Corestore = require('corestore')
 const Hyperbee = require('hyperbee')
 const { WAL } = require('../../lib/storage/wal')
+const { createStores } = require('../../lib/storage/stores')
+const { WorkerRegistry } = require('../../lib/modules/worker-registry')
 const { COMMAND_STATES } = require('../../lib/modules/command-state-machine/states')
 
 /**
@@ -30,13 +32,66 @@ async function createTestBee (t) {
   return bee
 }
 
+/**
+ * A store factory over a temporary Corestore, shaped like hp-svc-facs-store.
+ * restart() closes the Corestore and opens its directory again, so the next
+ * createStores() reads kernel-db from disk, as a restarted Kernel does.
+ */
+function createTestStoreFactory (t) {
+  const tmpDir = path.join(os.tmpdir(), `mdk-kernel-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+  fs.mkdirSync(tmpDir, { recursive: true })
+
+  let store = new Corestore(tmpDir)
+
+  t.teardown(async () => {
+    await store.close()
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  })
+
+  return {
+    getBee: (opts, beeOpts) => new Hyperbee(store.get(opts), beeOpts),
+    async restart () {
+      await store.close()
+      store = new Corestore(tmpDir)
+    }
+  }
+}
+
+function captureWarnings (t) {
+  const warnings = []
+  const warn = console.warn
+  console.warn = (msg) => warnings.push(msg)
+  t.teardown(() => { console.warn = warn })
+  return warnings
+}
+
+async function readAll (sub) {
+  const entries = {}
+  for await (const node of sub.createReadStream()) {
+    entries[node.key] = node.value.toString()
+  }
+  return entries
+}
+
+const CONTRACT_A = JSON.stringify({ metadata: { deviceFamily: 'antminer', brand: 'Bitmain' }, capabilities: { commands: { reboot: {} } } })
+const CONTRACT_B = JSON.stringify({ metadata: { deviceFamily: 'whatsminer', brand: 'MicroBT' }, capabilities: {} })
+
+// The layout a Kernel before the rename left behind: contracts under
+// 'ork-capabilities', nothing under 'kernel-capabilities'.
+async function seedLegacyCapabilities (storeFactory) {
+  const stores = await createStores(storeFactory)
+  const legacy = stores.db.sub('ork-capabilities')
+  await legacy.put('worker-a', Buffer.from(CONTRACT_A))
+  await legacy.put('worker-b', Buffer.from(CONTRACT_B))
+}
+
 // ─── Hyperbee sub-database tests ──────────────────────────────────────
 
 test('storage - Hyperbee sub-databases: put/get/del', async (t) => {
   const bee = await createTestBee(t)
 
   const registry = bee.sub('kernel-registry')
-  const capabilities = bee.sub('ork-capabilities')
+  const capabilities = bee.sub('kernel-capabilities')
   const commandWal = bee.sub('kernel-command-wal')
 
   // Put data in each sub
@@ -82,6 +137,101 @@ test('storage - Hyperbee createReadStream on sub', async (t) => {
   t.is(entries.length, 3, 'stream returns all 3 entries')
   t.is(entries[0].key, 'a')
   t.is(entries[2].key, 'c')
+})
+
+// ─── Capability store migration (MDK-DEP-0001) ────────────────────────
+
+test('stores - a fresh install writes nothing and does not warn', async (t) => {
+  const storeFactory = createTestStoreFactory(t)
+  const warnings = captureWarnings(t)
+
+  const stores = await createStores(storeFactory)
+
+  t.is(stores.db.core.length, 0, 'kernel-db is still empty')
+  t.alike(await readAll(stores.capabilities), {})
+  t.is(warnings.length, 0)
+})
+
+test('stores - ork-capabilities is copied to kernel-capabilities on the first start', async (t) => {
+  const storeFactory = createTestStoreFactory(t)
+  await seedLegacyCapabilities(storeFactory)
+  const warnings = captureWarnings(t)
+
+  const stores = await createStores(storeFactory)
+
+  t.alike(await readAll(stores.capabilities), { 'worker-a': CONTRACT_A, 'worker-b': CONTRACT_B })
+  t.alike(warnings, ['[mdk] MDK-DEP-0001: Kernel store key ork-capabilities is deprecated. Copied 2 entries to kernel-capabilities.'])
+})
+
+test('stores - the copy leaves ork-capabilities as it was', async (t) => {
+  const storeFactory = createTestStoreFactory(t)
+  await seedLegacyCapabilities(storeFactory)
+  captureWarnings(t)
+
+  const stores = await createStores(storeFactory)
+
+  t.alike(await readAll(stores.db.sub('ork-capabilities')), { 'worker-a': CONTRACT_A, 'worker-b': CONTRACT_B })
+})
+
+test('stores - a second start neither copies nor warns again', async (t) => {
+  const storeFactory = createTestStoreFactory(t)
+  await seedLegacyCapabilities(storeFactory)
+  const warnings = captureWarnings(t)
+
+  const first = await createStores(storeFactory)
+  const length = first.db.core.length
+  await storeFactory.restart()
+  const second = await createStores(storeFactory)
+
+  t.alike(await readAll(second.capabilities), { 'worker-a': CONTRACT_A, 'worker-b': CONTRACT_B }, 'the copy survives the restart')
+  t.is(second.db.core.length, length, 'nothing appended to kernel-db')
+  t.is(warnings.length, 1)
+})
+
+test('stores - a populated kernel-capabilities is kept over ork-capabilities', async (t) => {
+  const storeFactory = createTestStoreFactory(t)
+  await seedLegacyCapabilities(storeFactory)
+  const warnings = captureWarnings(t)
+
+  const first = await createStores(storeFactory)
+  await first.capabilities.put('worker-a', Buffer.from(CONTRACT_B))
+  await first.capabilities.del('worker-b')
+  await storeFactory.restart()
+  const second = await createStores(storeFactory)
+
+  t.alike(await readAll(second.capabilities), { 'worker-a': CONTRACT_B }, 'the terminated worker-b is not copied back')
+  t.is(warnings.length, 1)
+})
+
+test('stores - a Worker registered before the rename recovers its deviceFamily and brand', async (t) => {
+  const storeFactory = createTestStoreFactory(t)
+  await seedLegacyCapabilities(storeFactory)
+  captureWarnings(t)
+
+  const stores = await createStores(storeFactory)
+  await stores.registry.put('worker-a', Buffer.from(JSON.stringify({ workerId: 'worker-a', deviceIds: ['d1'], rpcKey: 'k', registeredAt: 1 })))
+  const registry = new WorkerRegistry({ store: stores.registry, capabilityStore: stores.capabilities })
+  await registry.recover()
+
+  const worker = registry._workerIndex.get('worker-a')
+  t.is(worker.deviceFamily, 'antminer')
+  t.is(worker.brand, 'Bitmain')
+})
+
+test('stores - after the copy the registry writes kernel-capabilities only', async (t) => {
+  const storeFactory = createTestStoreFactory(t)
+  await seedLegacyCapabilities(storeFactory)
+  captureWarnings(t)
+
+  const stores = await createStores(storeFactory)
+  const registry = new WorkerRegistry({ store: stores.registry, capabilityStore: stores.capabilities })
+  await registry.register({ workerId: 'worker-a', deviceIds: ['d1'], rpcKey: 'k', channel: {} })
+  await registry.setReady('worker-a', JSON.parse(CONTRACT_B))
+  await registry.register({ workerId: 'worker-b', deviceIds: ['d2'], rpcKey: 'k2', channel: {} })
+  await registry.terminate('worker-b')
+
+  t.alike(await readAll(stores.capabilities), { 'worker-a': CONTRACT_B })
+  t.alike(await readAll(stores.db.sub('ork-capabilities')), { 'worker-a': CONTRACT_A, 'worker-b': CONTRACT_B })
 })
 
 // ─── WAL tests with real Hyperbee ─────────────────────────────────────

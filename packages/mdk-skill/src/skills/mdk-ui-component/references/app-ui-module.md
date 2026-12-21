@@ -126,4 +126,4 @@ an app. Anything else the app imports (zod, say) is bundled, which is expected.
 
 `ui-src/styles.css` is built to `ui/style.css`, which the dashboard adds to the page with the app. Prefix every class
 with the app's own name so two apps never collide, style devkit components through your own class names, and reuse
-the `--mdk-color-*` variables for colour.
+the `--mdk-color-*` variables for color.

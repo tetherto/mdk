@@ -3,7 +3,7 @@ import { createIcon } from './create-icon'
 /**
  * An exclamation mark in a triangle, drawn as a line. `CoreAlert` uses it for the warning type; `AlertTriangleIcon` is the filled one.
  *
- * @category misc
+ * @category media
  * @domain generic
  * @tier advanced
  */

@@ -57,7 +57,7 @@ Form primitives built on react-hook-form. Use with a `useForm()` instance.
 
 | Prop | Status | Type / Options | Default | Description |
 |------|--------|----------------|---------|-------------|
-| `htmlFor` | Optional | `string` | - | Id of the input being labelled |
+| `htmlFor` | Optional | `string` | - | Id of the input being labeled |
 
 ### `FormRadioGroup` props
 

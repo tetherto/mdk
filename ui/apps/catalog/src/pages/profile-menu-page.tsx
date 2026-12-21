@@ -38,7 +38,7 @@ export const ProfileMenuPage = (): JSX.Element => {
         description="Identity row (email, role) on top, the timezone under a Timezone overline, Sign Out, and the version as the footer."
       >
         <ProfileMenu
-          identity={{ primary: 'operator@miningos.io', role: 'Admin' }}
+          identity={{ primary: 'operator@example.com', role: 'Admin' }}
           footer="1.8.0 · 5cf81f4"
           items={[
             {

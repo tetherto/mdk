@@ -1,8 +1,12 @@
 @use '@primitives/styles/mixins' as *;
 
 @keyframes warnBlink {
-  from { opacity: 1; }
-  to   { opacity: 0.25; }
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
 }
 
 @layer mdk {
@@ -28,7 +32,9 @@
       0 100%,
       0 10px
     );
-    transition: color 120ms ease, background 120ms ease;
+    transition:
+      color 120ms ease,
+      background 120ms ease;
 
     &:hover,
     &:focus-visible {
@@ -57,41 +63,19 @@
     }
   }
 
-  /* Bell button */
+  /* Bell button: a 2×2 severity grid (critical,
+   * high / medium, warning) on a 20% primary tint, then the bell. The bell
+   * tile's own bottom-right cut is the group's only cut corner. */
   .mdk-alarms-bell-button-group {
     position: relative;
     display: inline-flex;
-    align-items: center;
+    align-items: stretch;
+    height: 2.5rem;
     background-color: color-mix(in srgb, var(--mdk-color-primary) 20%, transparent);
-    transition: background-color 120ms ease;
-
-    /* Top-left cut. */
-    &::before {
-      content: '';
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: 0;
-      height: 0;
-      z-index: 1;
-      border-style: solid;
-      border-width: 10px 10px 0 0;
-      border-color: var(--mdk-color-background-dark) transparent transparent transparent;
-    }
-
-    &:hover {
-      background-color: color-mix(in srgb, var(--mdk-color-primary) 32%, transparent);
-    }
   }
 
   .mdk-alarms-bell-button {
-    /* Transparent icon tile — background and cut live on the group.
-     * Extra left padding reserves space for the severity badge column. */
-    width: auto;
-    min-width: 2.5rem;
-    max-width: max-content;
-    height: 2.5rem;
-    padding: 0.5rem 0rem 0.5rem 1.75rem;
+    /* Transparent icon tile — the tint lives on the group. */
     background: transparent;
     clip-path: none;
     color: var(--mdk-color-primary);
@@ -102,53 +86,71 @@
       color: var(--mdk-color-primary);
     }
 
-    .mdk-header-action-button__icon {
-      height: 40px;
-      width: 40px;
+    /* Scale the svg, not the icon span: a transform on the span would make it
+     * the containing block of its ::after corner cut and pull the cut onto
+     * the bell. */
+    .mdk-header-action-button__icon svg {
+      transition: transform 120ms ease;
     }
 
-    /* Severity numbers — absolutely positioned to the left of the icon tile. */
+    &:hover .mdk-header-action-button__icon svg {
+      transform: scale(1.1);
+    }
+
+    &:focus-visible {
+      outline: 1px solid var(--mdk-color-primary);
+      outline-offset: -2px;
+    }
+
+    /* The severity grid: two columns, 18px wide and growing with a longer
+     * count, two rows filling the tile. */
     &__badge {
-      position: absolute;
-      left: 0.375rem;
-      top: 50%;
-      transform: translateY(-50%);
-      z-index: 1;
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      /* Three 10px rows and 1px gaps (32px) leave 4px above and below in the
-       * 40px tile, clear of the corner cuts. */
-      gap: 1px;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(18px, auto));
+      grid-template-rows: 1fr 1fr;
       font-family: var(--font-mono);
       font-size: 0.5625rem;
       font-weight: 800;
       font-variant-numeric: tabular-nums;
-      letter-spacing: 0.025em;
-      pointer-events: none;
-      line-height: 10px;
+      line-height: 1;
 
       &-row {
-        background: transparent;
+        @include flex_center;
 
-        /* Highest-severity row blinks to draw the operator's eye. */
-        &:first-child {
-          animation: warnBlink 0.25s cubic-bezier(0.7, 0, 1, 1) 0s infinite alternate none running;
+        padding-inline: 2px;
+        color: var(--mdk-alarm-cell);
+        background: color-mix(in srgb, var(--mdk-alarm-cell) 25%, transparent);
+
+        &--critical {
+          --mdk-alarm-cell: rgb(var(--mdk-color-error));
+        }
+        &--high {
+          /* An orange for high; --mdk-color-severity-high (#ffa500) is
+           * too close to the medium cell's amber. */
+          --mdk-alarm-cell: #f36c2f;
+        }
+        &--medium {
+          --mdk-alarm-cell: var(--mdk-color-primary);
+        }
+        &--warning {
+          --mdk-alarm-cell: var(--mdk-color-warning);
         }
 
-        &--critical { color: var(--mdk-color-severity-critical); }
-        &--high     { color: var(--mdk-color-severity-high); }
-        &--medium   { color: var(--mdk-color-severity-medium); }
+        /* Critical alarms are open: the count blinks to draw the eye. */
+        &--blink {
+          animation: warnBlink 0.4s cubic-bezier(0.7, 0, 1, 1) infinite alternate;
+
+          @media (prefers-reduced-motion: reduce) {
+            animation: none;
+          }
+        }
 
         &--interactive {
           margin: 0;
           padding: 0;
           border: 0;
           font: inherit;
-          background: none;
-          text-align: left;
           cursor: pointer;
-          pointer-events: auto;
 
           &:hover,
           &:focus-visible {
@@ -252,7 +254,9 @@
       padding: 0.5rem 0.625rem 0.625rem;
       color: var(--mdk-color-text-primary);
 
-      &-email { font-weight: 700; }
+      &-email {
+        font-weight: 700;
+      }
 
       &-role {
         font-size: 0.8125rem;
@@ -282,7 +286,9 @@
       padding-block: 0;
     }
 
-    &__item.mdk-profile-menu__item--danger { color: var(--mdk-color-danger); }
+    &__item.mdk-profile-menu__item--danger {
+      color: var(--mdk-color-danger);
+    }
 
     &__item-icon {
       flex: 0 0 auto;

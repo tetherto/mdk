@@ -1,9 +1,10 @@
 import { createRequire } from 'node:module';
-import { randomBytes } from 'node:crypto';
+import { createPrivateKey, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { mdkDir } from './runtime.js';
 import type { StackSpec } from './spec.js';
+import { theme } from './theme.js';
 
 const require = createRequire(import.meta.url);
 
@@ -136,10 +137,37 @@ export function ensureAgentCredential(projectDir: string, name: string): Credent
   return { ...write(file, name), created: true };
 }
 
-/** What a Kernel client signs in with: the account name and its private key. */
-export function signingCredential(credential: Credential): { name: string; privateKey: string } {
-  const body = JSON.parse(readFileSync(credential.file, 'utf8')) as CredentialFile;
-  return { name: body.name, privateKey: body.privateKeyPem };
+/**
+ * What a Kernel client signs in with: the account name, and its private key,
+ * re-read at every sign-in so a running Gateway or MCP server follows `mdk sa rotate`.
+ * A file that cannot be read, holds no valid key or names another account keeps the last key, with a warning.
+ */
+export function signingCredential(credential: Credential): { name: string; privateKey: () => string } {
+  // Absolute: runGateway changes the working directory after this.
+  const file = resolve(credential.file);
+  const read = (): CredentialFile => {
+    try {
+      return JSON.parse(readFileSync(file, 'utf8')) as CredentialFile;
+    } catch (error) {
+      // JSON.parse quotes the text it choked on, which here is the private key: say only which failed.
+      const code = (error as NodeJS.ErrnoException).code;
+      throw new Error(`${file} is ${code ? `unreadable (${code})` : 'not JSON'}`);
+    }
+  };
+  const { name, privateKeyPem } = read();
+  let key = privateKeyPem;
+  const privateKey = (): string => {
+    try {
+      const next = read();
+      if (next.name !== name) throw new Error(`${file} holds the credential of ${JSON.stringify(next.name)}, not ${name}`);
+      createPrivateKey(next.privateKeyPem);
+      key = next.privateKeyPem;
+    } catch (error) {
+      process.stderr.write(`${theme.warn('warning')}: ${name} signs in with the last key read: ${(error as Error).message}\n`);
+    }
+    return key;
+  };
+  return { name, privateKey };
 }
 
 /** A new agent credential; throws when one exists (rotate it instead). */

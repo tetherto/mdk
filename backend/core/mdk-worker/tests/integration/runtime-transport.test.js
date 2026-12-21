@@ -109,3 +109,29 @@ test('runtime firewall rejects unknown callers and honours allowKey/revokeKey', 
   const revoked = deserialize(await rpc.request(runtime.getPublicKey(), 'mdk', serialize(ping)))
   t.is(revoked.error, 'ERR_WORKER_CALLER_NOT_ALLOWED', 'revocation applies to an open connection')
 })
+
+test('runtime refuses a request over maxEnvelopeBytes with ERR_ENVELOPE_TOO_LARGE before parsing it', { timeout: 60000 }, async (t) => {
+  const testnet = await createTestnet(4, t.teardown)
+  const caller = DHT.keyPair()
+  const runtime = bootRuntime(t, testnet, { allowedKeys: [caller.publicKey], maxEnvelopeBytes: 4096 })
+  await runtime.start()
+
+  const rpc = new HyperswarmRPC({ keyPair: caller, dht: testnet.createNode({ keyPair: caller }) })
+  t.teardown(() => rpc.destroy())
+  const send = async (buf) => deserialize(await rpc.request(runtime.getPublicKey(), 'mdk', buf))
+  const ping = (pad) => serialize(build({ type: MESSAGE_TYPES.REQUEST, sender: 'kernel:kernel:test', action: ACTIONS.HEALTH_PING, payload: { pad } }))
+
+  t.is((await send(ping('a'))).payload.status, 'OK', 'a request under the limit is served')
+  t.is((await send(ping('a'.repeat(4096)))).error, 'ERR_ENVELOPE_TOO_LARGE', 'an envelope over the limit is refused')
+  t.is((await send(Buffer.alloc(5000, '['))).error, 'ERR_ENVELOPE_TOO_LARGE', 'an oversized buffer is refused before JSON.parse')
+})
+
+test('runtime validates maxEnvelopeBytes at construction', (t) => {
+  const { MAX_ENVELOPE_BYTES } = require('@tetherto/mdk-protocol/envelope')
+  const base = { workerId: 'sim-rack-cap', allowedKeys: [DHT.keyPair().publicKey], devices: [{ deviceId: 'SIM-001', config: {} }] }
+  t.is(new WorkerRuntime(simPlugin, base)._maxEnvelopeBytes, MAX_ENVELOPE_BYTES, 'defaults to the protocol limit')
+  t.is(new WorkerRuntime(simPlugin, { ...base, maxEnvelopeBytes: 8192 })._maxEnvelopeBytes, 8192)
+  for (const bad of [0, 512, '8192', 1.5, 2 ** 40]) {
+    t.exception(() => new WorkerRuntime(simPlugin, { ...base, maxEnvelopeBytes: bad }), /ERR_ENVELOPE_MAX_BYTES_INVALID/, `refuses ${bad}`)
+  }
+})

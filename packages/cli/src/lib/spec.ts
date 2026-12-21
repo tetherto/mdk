@@ -271,7 +271,7 @@ function workerConfig(
 
   return {
     ...(entry.config ?? {}),
-    ...(entry.mock ? { mock: true } : {}),
+    ...(entry.mock ? { mock: entry.mock } : {}),
     // Only for a catalog package whose contract sets no interval: without one the
     // Worker polls nothing and `snapshot`/`aggregate` reads have no store to answer
     // from. A contract that sets its own is left to govern.

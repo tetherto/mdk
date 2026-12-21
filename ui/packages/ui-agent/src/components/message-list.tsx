@@ -7,6 +7,7 @@ import type { AgentTurnState, PendingApproval } from '../core/turn'
 import { MESSAGE_ROLE } from '../core/conversation-store'
 import { TURN_STATUS } from '../core/turn'
 import { AssistantMessage } from './assistant-message'
+import { Suggestions } from './suggestions'
 import { SystemMessage } from './system-message'
 import { UserMessage } from './user-message'
 
@@ -38,6 +39,12 @@ export type MessageListProps = {
   onDecide: (approved: boolean) => void
   /** Re-asks the last question. Offered on the newest failed turn only. */
   onRetry?: VoidFunction
+  /** Questions offered in the empty state. Shown only with `onSuggest`. */
+  suggestions?: readonly string[]
+  /** Sends a suggestion as the operator's own message. */
+  onSuggest?: (prompt: string) => void
+  /** False while a turn is running. Mirrors the composer, and disables the suggestions. */
+  canSend?: boolean
 }
 
 /**
@@ -55,6 +62,9 @@ export const MessageList = ({
   pendingApproval,
   isDecisionPending,
   isOnline = true,
+  suggestions,
+  onSuggest,
+  canSend = true,
   onDecide,
   onRetry,
 }: MessageListProps): JSX.Element => {
@@ -120,9 +130,12 @@ export const MessageList = ({
     >
       {isEmpty
         ? (
-            <p className="mdk-agent-messages__empty">
-              Ask about your fleet — device status, telemetry, or an action to run.
-            </p>
+            <div className="mdk-agent-messages__empty-state">
+              <p className="mdk-agent-messages__empty">
+                Ask about your fleet — device status, telemetry, or an action to run.
+              </p>
+              <Suggestions prompts={suggestions} disabled={!canSend} onPick={onSuggest} />
+            </div>
           )
         : null}
 

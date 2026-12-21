@@ -64,7 +64,7 @@ export const ExampleUsage = () => {
 }
 ```
 
-## Behaviour notes
+## Behavior notes
 
 - The popover **stays open** after toggling an option so multi-pick is
   ergonomic without re-opening on every change

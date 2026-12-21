@@ -58,7 +58,7 @@ presentational component.
 
 | Layer | Responsibility |
 | ----- | -------------- |
-| Gateway app route | Serves the data (e.g. the mvp-site `site` app's `/site/overview`). |
+| Gateway app route | Serves the data (e.g. the `site` app's `/site/overview` in the MVP site example, MDK's example mining site). |
 | App hook (`src/hooks/`) | `useQuery` against the route; `select` returns the component's prop shape. |
 | Page (`src/pages/`) | Thin glue — reads the hook, hands its output to a component. No `fetch`, no shaping. |
 | Component (`@tetherto/mdk-react-devkit`) | Props in, markup out. |
@@ -94,37 +94,51 @@ inline.**
 ```
 ┌──────────────┐ 1. click   ┌──────────────┐ 2. Google   ┌──────────┐
 │ /signin      │──────────► │ /oauth/google│────────────►│  Google  │
-│ <SignIn>     │            │ (backend)    │             └─────┬────┘
+│ <SignIn>     │            │ (your app)   │             └─────┬────┘
 └──────────────┘            └──────────────┘                   │ 3. consent
-                                                                │
-              ┌─────────────────────────────────────────────────┘
-              │ 4. backend redirects to:
-              ▼   http://localhost:3030/?authToken=<jwt>&state=<nonce>
-       ┌────────────┐ 5. useAuthToken    ┌─────────────────┐
-       │ MDK UI Shell   │ extracts token,    │ authStore       │
-       │ root URL   │──────────────────► │ token = <jwt>   │
-       └────────────┘ cleans URL         └─────────────────┘
+                                                               │
+              ┌────────────────────────────────────────────────┘
+              │ 4. your identity app signs the user in to the Gateway,
+              │    which sets an httpOnly refresh cookie (Path=/auth),
+              ▼    then redirects back to http://localhost:3030/
+       ┌──────────────┐ 5. restore()        ┌────────────────────┐
+       │ MDK UI Shell │ POST /auth/refresh  │ in-memory store    │
+       │ root URL     │───────────────────► │ accessToken        │
+       └──────────────┘ presents the cookie └────────────────────┘
                                                   │
                                                   │ 6. RequireAuth
-                                                  │    sees token,
+                                                  │    sees a token,
                                                   ▼    renders Home
                                          ┌─────────────────┐
                                          │  /home          │
                                          └─────────────────┘
-              ┌──────────────────────────────────────────┐
-              │ 7. useTokenPolling refreshes every 250 s │
-              │    via POST /auth/token. On 401/500 it   │
-              │    clears authStore and triggers         │
-              │    onSessionEnded → navigate('/signin'). │
-              └──────────────────────────────────────────┘
+              ┌──────────────────────────────────────────────┐
+              │ 7. passwordAuth renews every 4 min and on a  │
+              │    401, via POST /auth/refresh. signOut()    │
+              │    posts /auth/logout, ending the session    │
+              │    at the issuer.                            │
+              └──────────────────────────────────────────────┘
 ```
+
+**No token travels on the address bar.** Both auth modes run the same
+`passwordAuth()` session (see [`src/auth.ts`](./src/auth.ts)); only the proof of
+identity differs. The access token is held in memory — never `localStorage` —
+and the refresh token is a cookie the page cannot read, so a reload is recovered
+by `restore()` presenting the cookie rather than by anything on disk.
+
+That puts one requirement on your identity app: on the way back it must sign the
+user in to the Gateway and let it set the refresh cookie, **not** append
+`?authToken=` to the redirect. The older `?authToken=` flow needs
+`gatewayRedirectAuth()`, which is deprecated (`MDK-DEP-0007`) — it keeps the token in
+`localStorage`, signs out locally only, and renews against `POST /auth/token`,
+which on an MDK Gateway is service-account sign-in and answers `400`.
 
 To add a second OAuth provider (e.g. Microsoft):
 
 1. Serve the second provider from your identity app: an
-   `/oauth/microsoft` start endpoint that redirects back to the UI with
-   `?authToken=` and the `state` nonce it was given, mirroring the Google
-   route. To implement OAuth in MDK
+   `/oauth/microsoft` start endpoint that signs the user in to the Gateway
+   and redirects back to the UI, mirroring the Google route. To implement
+   OAuth in MDK
    [build an app](../../docs/guides/gateway/apps.md).
 2. Add a `SignInMicrosoftButton` in the foundation package, mirroring
    `SignInGoogleButton`. Do **not** inline the OAuth redirect in the
@@ -174,8 +188,8 @@ The template ships no chart page; these steps add a chart card to a page you add
 
 1. Pick / add a chart component in
    [`packages/react-devkit/src/domain/components/dashboard/`](../../ui/packages/react-devkit/src/domain/components/dashboard/index.ts).
-2. Expose the data from a route in your Gateway app (the
-   [mvp-site](../mvp-site/README.md) `site` app serves `/site/overview` and
+2. Expose the data from a route in your Gateway app (the `site` app of the
+   [MVP site example](../mvp-site/README.md) serves `/site/overview` and
    `/site/history` this way).
 3. In your page, read that route with `useQuery` from
    `@tetherto/mdk-react-adapter`, with a `select` projection that returns the

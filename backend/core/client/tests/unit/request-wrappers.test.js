@@ -102,6 +102,12 @@ test('queryActions - ACTION_QUERY forwards queries, suffix and groupBatch', asyn
   t.alike(env.payload, args)
 })
 
+test('queryActions - ACTION_QUERY forwards cursor when given', async (t) => {
+  const args = { queries: [{ type: 'done' }], cursor: true }
+  const env = await sent(t, (c) => c.queryActions(args))
+  t.alike(env.payload, { queries: [{ type: 'done' }], suffix: undefined, groupBatch: undefined, cursor: true })
+})
+
 test('voteAction - ACTION_VOTE forwards vote fields', async (t) => {
   const args = { id: 'a1', voter: 'v1', approve: true }
   const env = await sent(t, (c) => c.voteAction(args))

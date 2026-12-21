@@ -185,6 +185,14 @@ const TimelineSelectorPage = lazy(() =>
     default: module.TimelineSelectorPage,
   })),
 )
+const MeterCardPage = lazy(() =>
+  import('./pages/meter-card-page').then((module) => ({ default: module.MeterCardPage })),
+)
+const ConsumptionBreakdownPage = lazy(() =>
+  import('./pages/consumption-breakdown-page').then((module) => ({
+    default: module.ConsumptionBreakdownPage,
+  })),
+)
 const MinerMetricCardPage = lazy(() =>
   import('./pages/miner-metric-card-page').then((module) => ({
     default: module.MinerMetricCardPage,
@@ -419,6 +427,8 @@ export const router = createBrowserRouter(
         { path: 'timeframe-controls', element: withSuspense(TimeframeControlsPage) },
         { path: 'timeline-selector', element: withSuspense(TimelineSelectorPage) },
         { path: 'miner-metric-card', element: withSuspense(MinerMetricCardPage) },
+        { path: 'meter-card', element: withSuspense(MeterCardPage) },
+        { path: 'consumption-breakdown', element: withSuspense(ConsumptionBreakdownPage) },
         { path: 'generic-data-box', element: withSuspense(GenericDataBoxPage) },
         { path: 'enabled-disable-toggle', element: withSuspense(EnabledDisableTogglePage) },
         { path: 'indicators', element: withSuspense(IndicatorsExample) },

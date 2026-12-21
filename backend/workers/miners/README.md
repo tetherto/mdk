@@ -10,7 +10,7 @@ on [`WorkerRuntimeV2`][mdk-worker-runtime-v2], with its vendor device driver bui
 |-----------|---------|--------|
 | [`avalon/`](./avalon/README.md) | `@tetherto/mdk-worker-avalon` | A1346 and variants |
 
-Antminer and Whatsminer are partner-maintained, not shipped here — see [Run an Antminer Worker][run-antminer-worker]
+Antminer and Whatsminer are vendor-built, not shipped here — see [Run an Antminer Worker][run-antminer-worker]
 and [Run a Whatsminer Worker][run-whatsminer-worker] for how they're hosted.
 
 ## Package shape
@@ -108,19 +108,19 @@ list sits under the Worker's `config.devices` in `mdk.yaml`.
 ## Links
 
 [mdk-worker-runtime-v2]: ../../core/mdk-worker/lib/worker-runtime-v2.js
-<!-- docs@tether.io: mdk-worker-runtime-v2 → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/lib/worker-runtime-v2.js -->
+<!-- docs@tether.io: mdk-worker-runtime-v2 → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/lib/worker-runtime-v2.js -->
 
 [mdk-worker-kit]: ../../core/mdk-worker/README.md#device-kit-tethertomdk-workerkit
-<!-- docs@tether.io: mdk-worker-kit → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#device-kit-tethertomdk-workerkit -->
+<!-- docs@tether.io: mdk-worker-kit → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md#device-kit-tethertomdk-workerkit -->
 
 [worker-runtime-store]: ../../core/mdk-worker/README.md#store-services
-<!-- docs@tether.io: worker-runtime-store → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#store-services -->
+<!-- docs@tether.io: worker-runtime-store → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md#store-services -->
 
 [run-whatsminer-worker]: ../../../docs/guides/miners/run-whatsminer-worker.md
-<!-- docs@tether.io: run-whatsminer-worker → https://github.com/tetherto/mdk/blob/v0.15.0/docs/guides/miners/run-whatsminer-worker.md -->
+<!-- docs@tether.io: run-whatsminer-worker → https://github.com/tetherto/mdk/blob/v1.0.0/docs/guides/miners/run-whatsminer-worker.md -->
 
 [run-antminer-worker]: ../../../docs/guides/miners/run-antminer-worker.md
-<!-- docs@tether.io: run-antminer-worker → https://github.com/tetherto/mdk/blob/v0.15.0/docs/guides/miners/run-antminer-worker.md -->
+<!-- docs@tether.io: run-antminer-worker → https://github.com/tetherto/mdk/blob/v1.0.0/docs/guides/miners/run-antminer-worker.md -->
 
 [avalon-usage]: ./avalon/USAGE.md
-<!-- docs@tether.io: avalon-usage → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/miners/avalon/USAGE.md -->
+<!-- docs@tether.io: avalon-usage → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/miners/avalon/USAGE.md -->

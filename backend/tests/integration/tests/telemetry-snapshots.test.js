@@ -12,8 +12,7 @@ const { grantTestAdmin } = require('@tetherto/mdk-kernel/testing')
 const { createMdkClient } = require('@tetherto/mdk-client')
 const { WorkerRuntime } = require('@tetherto/mdk-worker')
 const polling = require('./fixtures/sim-plugin-polling')
-
-const LOOPBACK = '127.0.0.1'
+const { LOOPBACK } = require('./fixtures/dht')
 
 const WORKER_ID = 'poll-rack-1'
 const DEVICES = [

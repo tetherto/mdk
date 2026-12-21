@@ -88,7 +88,7 @@ interface MdkClientModule {
     config: {
       kernelKey: string;
       kernelKeyPair?: CallerKeyPair;
-      kernelCredential?: { name: string; privateKey: string };
+      kernelCredential?: { name: string; privateKey: string | (() => string) };
       /** Private DHT (spec.network.dht): where the client's DHT node joins and binds. */
       kernelBootstrap?: string[];
       kernelDhtHost?: string;

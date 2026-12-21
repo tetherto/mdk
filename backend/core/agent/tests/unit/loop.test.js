@@ -6,7 +6,7 @@
 
 import test from 'brittle'
 import { MockLanguageModelV3, convertArrayToReadableStream } from 'ai/test'
-import { runToolLoop, parseToolCall, extractJsonObject, buildToolSystem, leadKind, rejectedArguments, describeCallError, contractViolation, echoesQuestion, mentionsATool, leaksScaffolding } from '../../src/loop.js'
+import { runToolLoop, parseToolCall, extractJsonObject, buildToolSystem, leadKind, rejectedArguments, describeCallError, contractViolation, echoesQuestion, mentionsATool, leaksScaffolding, groundedIn, collectRefs } from '../../src/loop.js'
 import { requiresApproval } from '../../src/constants.js'
 import { EVENT } from '../../src/events.js'
 import { admitTools, renderTools, AXIS, CAPABILITY, AGENT_META_KEY, TOOL_CONTRACT_VERSION } from '../../src/tools.js'
@@ -834,4 +834,109 @@ test('repeated calls to unknown tools end the turn instead of looping', async (t
   const { model } = recordingModel(Array.from({ length: 6 }, (_, i) => `{"tool":"act_ghost${i}","args":{}}`))
   await drain(runToolLoop({ model, system: 'C', messages: [{ role: 'user', content: 'how is the site?' }], tools: LOOP_TOOLS, mcp, maxSteps: 6 }))
   t.alike(called, [])
+})
+
+// ── a declined write ──────────────────────────────────────────────────────────
+
+const writeTool = (name) => ({ ...fleetTool(name), annotations: { readOnlyHint: false } })
+const { admitted: WRITE_TOOLS } = admitTools([writeTool('act_device')])
+
+test('the write fixture is actually admitted and gated', (t) => {
+  t.is(WRITE_TOOLS.length, 1)
+  t.is(requiresApproval('act_device', WRITE_TOOLS[0]), true, 'or the rejection below never happens')
+})
+
+// Drives a turn and answers every approval card with `approved`, as the panel
+// does on its own request. Returns the events and how many times the model was
+// asked to produce something.
+async function declineWrite (model, { approved = false, maxSteps = 4 } = {}) {
+  const loop = runToolLoop({
+    model,
+    system: 'charter',
+    messages: [{ role: 'user', content: 'reboot SN500' }],
+    tools: WRITE_TOOLS,
+    mcp: { callTool: async () => ({ text: '{"summary":"queued"}', isError: false }) },
+    maxSteps
+  })
+  const events = []
+  let step = await loop.next()
+  while (!step.done) {
+    events.push(step.value)
+    step = await loop.next(step.value.type === EVENT.PENDING_APPROVAL ? approved : undefined)
+  }
+  return events
+}
+
+// The loop tells the model, in its own words, to answer a rejection "naming the
+// device and never the tool". The grounding check then reads that device id as
+// invented and throws the answer away: no tool succeeded this turn — that is
+// what a rejection means — and `asked` is the loop's own coaching prompt by
+// then, not the operator's "reboot SN500", so the id is in neither. The ref is
+// not invented: the loop sent it to the server one step earlier.
+test('a declined write may name the device it did not touch', async (t) => {
+  let calls = 0
+  const model = scriptedModel([
+    '{"tool":"act_device","args":{"ref":"SN500","action":"reboot"}}',
+    'Understood — nothing was sent to SN500.'
+  ])
+  const original = model.doStream.bind(model)
+  model.doStream = async (opts) => { calls++; return original(opts) }
+
+  const events = await declineWrite(model)
+
+  const result = events.find((e) => e.type === EVENT.TOOL_RESULT)
+  t.ok(result && /rejected by operator/.test(result.text), 'the write was declined, not executed')
+  t.is(calls, 2, 'one model call to choose the tool, one to word the refusal — not a retry round')
+  t.ok(spoken(events).includes('SN500'), 'the operator is told which device was left alone')
+})
+
+// The rule the figures check applies to an id, stated on its own. Model output
+// is deliberately not a source: an `assistant` turn grounds nothing.
+test('groundedIn counts the question and this turn\'s own calls, and nothing else', (t) => {
+  t.ok(groundedIn('SN500', 'reboot SN500'), 'the operator named it')
+  t.ok(groundedIn('sn500', 'reboot SN500'), 'and case is not what makes an id invented')
+  t.absent(groundedIn('SN999', 'reboot SN500'), 'an id from nowhere is an invention')
+  t.ok(groundedIn('SN500', 'The operator REJECTED that action.', new Set(['sn500'])),
+    'a ref this turn sent to a tool is grounded even once `asked` is a coaching prompt')
+  t.absent(groundedIn('SN500', 'The operator REJECTED that action.'),
+    'but only because the call happened — not merely because the id was once mentioned')
+})
+
+test('collectRefs finds the ids anywhere in a call\'s arguments', (t) => {
+  t.alike([...collectRefs({ ref: 'SN500', action: 'reboot' }, new Set())], ['sn500'])
+  t.alike([...collectRefs({ refs: ['SN1', 'SN2'] }, new Set())], ['sn1', 'sn2'])
+  t.alike([...collectRefs({ where: { container: 'container-7' } }, new Set())], ['container-7'])
+  t.alike([...collectRefs({ family: 'miner', limit: 5 }, new Set())], [], 'a word with no digit is not an id')
+})
+
+// The widening this fix needs is one turn deep, deliberately. Session writes
+// each turn's tool results back into `messages` as `user` turns, so grounding
+// an id against the whole conversation would let the ids from an earlier
+// list_devices pass as a current answer: the operator asks again, the model
+// replays the old list with no fresh call, and the digit check cannot see it
+// because an answer made only of ids has no digits left once they are
+// stripped. Freshness is the point of the check.
+test('ids from an earlier turn\'s tool result do not excuse a stale answer', async (t) => {
+  const model = scriptedModel([
+    'demo-miner-a-0 and demo-miner-a-1.', // replayed from the history below, no call this turn
+    '{"tool":"list_devices","args":{}}', // the nudge drives it to ask again
+    'demo-miner-a-0 and demo-miner-a-1.'
+  ])
+  const events = []
+  for await (const ev of runToolLoop({
+    model,
+    system: 'charter',
+    messages: [
+      { role: 'user', content: 'which devices are offline?' },
+      { role: 'assistant', content: '{"tool":"list_devices","args":{}}' },
+      { role: 'user', content: 'Result of list_devices:\n{"items":["demo-miner-a-0","demo-miner-a-1"]}' },
+      { role: 'assistant', content: 'demo-miner-a-0 and demo-miner-a-1.' },
+      { role: 'user', content: 'which devices are offline now?' }
+    ],
+    tools: FLEET_TOOLS,
+    mcp: LOOP_MCP,
+    maxSteps: 4
+  })) events.push(ev)
+
+  t.ok(events.some((e) => e.type === EVENT.TOOL_CALL), 'the stale list was refused and the fleet asked again')
 })

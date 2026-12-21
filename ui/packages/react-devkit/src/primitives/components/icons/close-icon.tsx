@@ -3,7 +3,7 @@ import { createIcon } from './create-icon'
 /**
  * A cross, for a button that closes or dismisses something (`CoreAlert`'s ✕).
  *
- * @category misc
+ * @category media
  * @domain generic
  * @tier advanced
  */

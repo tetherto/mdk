@@ -22,7 +22,7 @@ does. That is what every `isLoading ? <Loader /> : …` call site wants.
 
 **Pass `inline` for an indicator inside a flow of content** — a chat transcript, a row, next to
 a label. Without it the 200px applies there too, stranding the dots ~100px below the thing they
-belong to and centring them against left-aligned text, which reads as a frozen UI rather than a
+belong to and centering them against left-aligned text, which reads as a frozen UI rather than a
 working one.
 
 ## Example

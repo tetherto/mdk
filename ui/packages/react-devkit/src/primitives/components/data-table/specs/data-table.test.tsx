@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { DataTable, getDataTableColumnHelper } from '..'
@@ -174,6 +174,98 @@ describe('dataTable with onRowClick', () => {
   })
 })
 
+describe('dataTable with showRowChevron', () => {
+  it('ends each clickable row with a chevron', () => {
+    const { container } = render(
+      <DataTable data={sampleData} columns={basicColumns} onRowClick={vi.fn()} showRowChevron />,
+    )
+
+    expect(container.querySelectorAll('.mdk-table-body__row-chevron').length).toBe(
+      sampleData.length,
+    )
+    const lastCell = container.querySelector('tbody tr')!.lastElementChild!
+    expect(lastCell.querySelector('.mdk-table-body__row-chevron')).not.toBeNull()
+  })
+
+  it('still fires onRowClick when the chevron is clicked', () => {
+    const onRowClick = vi.fn()
+    const { container } = render(
+      <DataTable data={sampleData} columns={basicColumns} onRowClick={onRowClick} showRowChevron />,
+    )
+
+    fireEvent.click(container.querySelector('.mdk-table-body__row-chevron')!)
+    expect(onRowClick).toHaveBeenCalledWith(sampleData[0])
+  })
+
+  it('shows no chevron without onRowClick', () => {
+    const { container } = render(
+      <DataTable data={sampleData} columns={basicColumns} showRowChevron />,
+    )
+
+    expect(container.querySelector('.mdk-table-body__row-chevron')).toBeNull()
+  })
+
+  it('shows no chevron by default', () => {
+    const { container } = render(
+      <DataTable data={sampleData} columns={basicColumns} onRowClick={vi.fn()} />,
+    )
+
+    expect(container.querySelector('.mdk-table-body__row-chevron')).toBeNull()
+  })
+
+  it('gives the chevron column its 50px width by default', () => {
+    const { container } = render(
+      <DataTable data={sampleData} columns={basicColumns} onRowClick={vi.fn()} showRowChevron />,
+    )
+
+    const headerCell = container.querySelector('thead tr')!.lastElementChild as HTMLElement
+    const bodyCell = container.querySelector('tbody tr')!.lastElementChild as HTMLElement
+    expect(headerCell.style.width).toBe('50px')
+    expect(bodyCell.style.width).toBe('50px')
+    expect((container.querySelector('table') as HTMLElement).style.minWidth).toBe('50px')
+  })
+
+  it('takes the chevron column width from rowChevronColumnWidth', () => {
+    const { container } = render(
+      <DataTable
+        data={sampleData}
+        columns={basicColumns}
+        onRowClick={vi.fn()}
+        showRowChevron
+        rowChevronColumnWidth={78}
+      />,
+    )
+
+    const headerCell = container.querySelector('thead tr')!.lastElementChild as HTMLElement
+    const bodyCell = container.querySelector('tbody tr')!.lastElementChild as HTMLElement
+    expect(headerCell.style.width).toBe('78px')
+    expect(bodyCell.style.width).toBe('78px')
+    expect((container.querySelector('table') as HTMLElement).style.minWidth).toBe('78px')
+  })
+
+  it('marks only the chevron cell, leaving the other cells without a class', () => {
+    const { container } = render(
+      <DataTable data={sampleData} columns={basicColumns} onRowClick={vi.fn()} showRowChevron />,
+    )
+
+    const cells = Array.from(container.querySelector('tbody tr')!.children)
+    expect(cells.at(-1)!.className).toBe('mdk-table__cell--row-chevron')
+    for (const cell of cells.slice(0, -1)) expect(cell.hasAttribute('class')).toBe(false)
+  })
+
+  it('marks the chevron column header too, so its padding and sort slot can shrink', () => {
+    const { container } = render(
+      <DataTable data={sampleData} columns={basicColumns} onRowClick={vi.fn()} showRowChevron />,
+    )
+
+    const headers = Array.from(container.querySelector('thead tr')!.children)
+    expect(headers.at(-1)!.classList.contains('mdk-table__cell--row-chevron')).toBe(true)
+    for (const header of headers.slice(0, -1)) {
+      expect(header.classList.contains('mdk-table__cell--row-chevron')).toBe(false)
+    }
+  })
+})
+
 describe('dataTable with pagination', () => {
   const manyRows: Row[] = Array.from({ length: 15 }, (_, i) => ({
     id: String(i + 1),
@@ -262,6 +354,170 @@ describe('dataTable sorting', () => {
     render(<DataTable data={sampleData} columns={sortableColumns} />)
 
     expect(screen.getByText('Name')).toBeInTheDocument()
+  })
+})
+
+describe('dataTable with manualSorting', () => {
+  const namesOf = (container: HTMLElement): string[] =>
+    Array.from(container.querySelectorAll('tbody tr td:first-child'), (cell) => cell.textContent)
+
+  it('sorts the rows itself by default', () => {
+    const { container } = render(
+      <DataTable
+        data={sampleData}
+        columns={basicColumns}
+        sorting={[{ id: 'value', desc: true }]}
+      />,
+    )
+
+    expect(namesOf(container)).toEqual(['Gamma', 'Beta', 'Alpha'])
+  })
+
+  it('keeps the rows in the order given, and the header still shows the sort', () => {
+    const { container } = render(
+      <DataTable
+        data={sampleData}
+        columns={basicColumns}
+        sorting={[{ id: 'value', desc: true }]}
+        manualSorting
+      />,
+    )
+
+    expect(namesOf(container)).toEqual(['Alpha', 'Beta', 'Gamma'])
+    expect(container.querySelectorAll('th.sorted').length).toBe(1)
+  })
+
+  it('reports a header click through onSortingChange', async () => {
+    const onSortingChange = vi.fn()
+    render(
+      <DataTable
+        data={sampleData}
+        columns={basicColumns}
+        sorting={[]}
+        onSortingChange={onSortingChange}
+        manualSorting
+      />,
+    )
+
+    fireEvent.click(screen.getByText('Value'))
+    await waitFor(() => {
+      expect(onSortingChange).toHaveBeenCalledWith([{ id: 'value', desc: true }])
+    })
+  })
+})
+
+describe('dataTable with autoResetPageIndex', () => {
+  const pageOf = (start: number): Row[] =>
+    Array.from({ length: 25 }, (_, i) => ({
+      id: String(i + 1),
+      name: `Item ${start + i}`,
+      value: i,
+    }))
+
+  const goToPageTwo = async () => {
+    fireEvent.click(screen.getByLabelText('Page 2'))
+    await waitFor(() => {
+      expect(screen.getByLabelText('Page 2')).toHaveAttribute('aria-current', 'page')
+    })
+  }
+
+  it('goes back to the first page when the data changes, by default', async () => {
+    const { rerender } = render(<DataTable data={pageOf(1)} columns={basicColumns} />)
+    await goToPageTwo()
+
+    rerender(<DataTable data={pageOf(100)} columns={basicColumns} />)
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Page 1')).toHaveAttribute('aria-current', 'page')
+    })
+  })
+
+  it('stays on the page when the data changes and it is off', async () => {
+    const { rerender } = render(
+      <DataTable data={pageOf(1)} columns={basicColumns} autoResetPageIndex={false} />,
+    )
+    await goToPageTwo()
+
+    rerender(<DataTable data={pageOf(100)} columns={basicColumns} autoResetPageIndex={false} />)
+
+    await waitFor(() => {
+      expect(screen.getByText('Item 110')).toBeInTheDocument()
+    })
+    expect(screen.getByLabelText('Page 2')).toHaveAttribute('aria-current', 'page')
+  })
+})
+
+describe('dataTable when the data shrinks under the current page', () => {
+  const rowsOf = (count: number): Row[] =>
+    Array.from({ length: count }, (_, i) => ({
+      id: String(i + 1),
+      name: `Item ${i + 1}`,
+      value: i,
+    }))
+
+  it('falls back to the last page that still has rows', async () => {
+    const { rerender } = render(
+      <DataTable data={rowsOf(25)} columns={basicColumns} autoResetPageIndex={false} />,
+    )
+    fireEvent.click(screen.getByLabelText('Page 3'))
+    await waitFor(() => {
+      expect(screen.getByText('Item 21')).toBeInTheDocument()
+    })
+
+    rerender(<DataTable data={rowsOf(5)} columns={basicColumns} autoResetPageIndex={false} />)
+
+    await waitFor(() => {
+      expect(screen.getByText('Item 1')).toBeInTheDocument()
+    })
+  })
+
+  it('leaves a page that is still in range alone', async () => {
+    const { rerender } = render(
+      <DataTable data={rowsOf(35)} columns={basicColumns} autoResetPageIndex={false} />,
+    )
+    fireEvent.click(screen.getByLabelText('Page 2'))
+    await waitFor(() => {
+      expect(screen.getByText('Item 11')).toBeInTheDocument()
+    })
+
+    rerender(<DataTable data={rowsOf(25)} columns={basicColumns} autoResetPageIndex={false} />)
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Page 2')).toHaveAttribute('aria-current', 'page')
+    })
+    expect(screen.getByText('Item 11')).toBeInTheDocument()
+  })
+
+  it('keeps a restored page while the rows are still loading', async () => {
+    const onPaginationChange = vi.fn()
+    const restored = { pageIndex: 2, pageSize: 10 }
+    const { rerender } = render(
+      <DataTable
+        data={[]}
+        columns={basicColumns}
+        loading
+        pagination={restored}
+        onPaginationChange={onPaginationChange}
+        autoResetPageIndex={false}
+      />,
+    )
+    await act(async () => {})
+    expect(onPaginationChange).not.toHaveBeenCalled()
+
+    rerender(
+      <DataTable
+        data={rowsOf(25)}
+        columns={basicColumns}
+        pagination={restored}
+        onPaginationChange={onPaginationChange}
+        autoResetPageIndex={false}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Item 21')).toBeInTheDocument()
+    })
+    expect(onPaginationChange).not.toHaveBeenCalled()
   })
 })
 

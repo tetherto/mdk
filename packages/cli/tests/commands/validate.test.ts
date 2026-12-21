@@ -2,25 +2,36 @@ import { Command } from 'commander';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanupTmpDirs, makeTmpDir } from '../helpers.js';
+import { cleanupTmpDirs, makeTmpDir, mockProcessExit, ProcessExitSignal } from '../helpers.js';
 
 const validateAppMock = vi.hoisted(() => vi.fn());
 const validateWorkerMock = vi.hoisted(() => vi.fn());
 const resolvePackageMock = vi.hoisted(() => vi.fn());
 const appSmokeMock = vi.hoisted(() => vi.fn());
+const workerSmokeMock = vi.hoisted(() => vi.fn());
 vi.mock('../../src/lib/app-package.js', () => ({ validateApp: validateAppMock }));
 // WORKER_CONTRACT is the real constant: worker-telemetry.js reads the contract file by it.
 vi.mock('../../src/lib/worker-package.js', () => ({ validateWorker: validateWorkerMock, WORKER_CONTRACT: 'mdk-contract.json' }));
 vi.mock('../../src/lib/runtime.js', () => ({ resolvePackageDir: resolvePackageMock }));
 vi.mock('../../src/lib/app-smoke.js', () => ({ runAppSmoke: appSmokeMock }));
+vi.mock('../../src/lib/worker-smoke.js', () => ({ runWorkerSmoke: workerSmokeMock }));
 
-const { registerValidate } = await import('../../src/commands/validate.js');
+const { registerValidate, runValidate } = await import('../../src/commands/validate.js');
 
 function run(...args: string[]): Promise<Command> {
   const program = new Command();
   program.exitOverride();
   registerValidate(program);
   return program.parseAsync(['node', 'mdk', ...args]);
+}
+
+/** Captures a stream's writes, calling back as the stream does when one is flushed: a --smoke run waits for that before it exits. */
+function capture(stream: NodeJS.WriteStream): { text: () => string } {
+  const spy = vi.spyOn(stream, 'write').mockImplementation(((_chunk: unknown, done?: unknown) => {
+    if (typeof done === 'function') done();
+    return true;
+  }) as typeof stream.write);
+  return { text: () => spy.mock.calls.map(([chunk]) => chunk).join('') };
 }
 
 const WORKERS_LIST = [{ resources: ['workers'], verbs: ['list'] }];
@@ -33,6 +44,7 @@ afterEach(() => {
   validateWorkerMock.mockReset();
   resolvePackageMock.mockReset();
   appSmokeMock.mockReset();
+  workerSmokeMock.mockReset();
   process.exitCode = undefined;
 });
 
@@ -173,7 +185,7 @@ describe('mdk validate app', () => {
   });
 });
 
-describe('mdk validate app --path (partner CI)', () => {
+describe('mdk validate app --path (vendor CI)', () => {
   it('checks a package directory directly, reporting the manifest id', async () => {
     const dir = makeTmpDir();
     validateAppMock.mockReturnValue({ ...goodApp, errors: [], warnings: [] });
@@ -190,27 +202,31 @@ describe('mdk validate app --path (partner CI)', () => {
     const dir = makeTmpDir();
     validateAppMock.mockReturnValue({ ...goodApp, errors: [], warnings: [] });
     appSmokeMock.mockResolvedValue({ passed: 3, failures: ["smoke: route 'x' stays within the permissions"], warnings: [] });
-    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-    await run('validate', 'app', '--path', dir, '--smoke', '--timeout', '500', '--json');
+    const stdout = capture(process.stdout);
+    mockProcessExit();
+    await expect(run('validate', 'app', '--path', dir, '--smoke', '--timeout', '500', '--json')).rejects.toBeInstanceOf(ProcessExitSignal);
     expect(appSmokeMock).toHaveBeenCalledWith(dir, { config: undefined, timeoutMs: 500 });
-    expect(JSON.parse(stdout.mock.calls.join(''))).toMatchObject({ ok: false, errors: ["smoke: route 'x' stays within the permissions"] });
+    expect(JSON.parse(stdout.text())).toMatchObject({ ok: false, errors: ["smoke: route 'x' stays within the permissions"] });
     expect(process.exitCode).toBe(1);
   });
 
   it('does not run the smoke pass on a package with static errors', async () => {
     validateAppMock.mockReturnValue({ ...goodApp, errors: ['mdk-app.yaml: not found'], warnings: [] });
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const exit = mockProcessExit();
     await run('validate', 'app', '--path', makeTmpDir(), '--smoke');
     expect(appSmokeMock).not.toHaveBeenCalled();
+    expect(exit).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(1);
   });
 
   it('turns warnings into errors with --strict', async () => {
     validateAppMock.mockReturnValue({ ...goodApp, errors: [], warnings: ['package.json: scripts.postinstall does not run'] });
     appSmokeMock.mockResolvedValue({ passed: 1, failures: [], warnings: ["smoke: route 'y' takes input"] });
-    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-    await run('validate', 'app', '--path', makeTmpDir(), '--smoke', '--strict', '--json');
-    expect(JSON.parse(stdout.mock.calls.join(''))).toMatchObject({
+    const stdout = capture(process.stdout);
+    mockProcessExit();
+    await expect(run('validate', 'app', '--path', makeTmpDir(), '--smoke', '--strict', '--json')).rejects.toBeInstanceOf(ProcessExitSignal);
+    expect(JSON.parse(stdout.text())).toMatchObject({
       ok: false,
       errors: ['package.json: scripts.postinstall does not run', "smoke: route 'y' takes input"],
       warnings: [],
@@ -381,6 +397,60 @@ describe('mdk validate worker', () => {
     await run('validate', 'worker');
     expect(stderr.mock.calls.join('')).toMatch(/--path <dir>/);
     expect(process.exitCode).toBe(1);
+  });
+
+  it('exits once a --smoke run has reported, whatever the package left running', async () => {
+    const dir = makeTmpDir();
+    validateWorkerMock.mockReturnValue({ errors: [], name: 'rig', version: '0.1.0', telemetry: 1, commands: 1 });
+    workerSmokeMock.mockResolvedValue({ passed: 8, failures: [], warnings: [] });
+    const stdout = capture(process.stdout);
+    const stderr = capture(process.stderr);
+    // The verdict is flushed before the exit: process.exit() drops what a pipe has not taken yet.
+    const exit = mockProcessExit().mockImplementation(() => {
+      throw new ProcessExitSignal(stdout.text().includes('8 smoke checks passed') ? 0 : 99);
+    });
+
+    await expect(run('validate', 'worker', '--path', dir, '--smoke')).rejects.toMatchObject({ code: 0 });
+    expect(workerSmokeMock).toHaveBeenCalledWith(dir, { config: undefined, timeoutMs: 10_000 });
+    expect(exit).toHaveBeenCalledWith();
+    expect(process.exitCode).toBeUndefined();
+
+    workerSmokeMock.mockResolvedValue({ passed: 6, failures: ['smoke: ERR_SMOKE_NO_TEARDOWN: no teardown()'], warnings: [] });
+    await expect(run('validate', 'worker', '--path', dir, '--smoke')).rejects.toBeInstanceOf(ProcessExitSignal);
+    expect(stderr.text()).toContain('ERR_SMOKE_NO_TEARDOWN');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('exits after a smoke pass that threw, since setup() may already have started the mock', async () => {
+    validateWorkerMock.mockReturnValue({ errors: [], name: 'rig', version: '0.1.0', telemetry: 1, commands: 1 });
+    workerSmokeMock.mockRejectedValue(new Error('ERR_SMOKE_TIMEOUT: teardown() did not settle within 300ms'));
+    const stderr = capture(process.stderr);
+    mockProcessExit();
+    await expect(run('validate', 'worker', '--path', makeTmpDir(), '--smoke')).rejects.toBeInstanceOf(ProcessExitSignal);
+    expect(stderr.text()).toContain('ERR_SMOKE_TIMEOUT');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('runValidate reports that a smoke pass started and leaves the exit to its caller', async () => {
+    validateWorkerMock.mockReturnValue({ errors: [], name: 'rig', version: '0.1.0', telemetry: 1, commands: 1 });
+    workerSmokeMock.mockResolvedValue({ passed: 8, failures: [], warnings: [] });
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const exit = mockProcessExit();
+    expect(await runValidate('worker', undefined, { path: makeTmpDir(), smoke: true })).toBe(true);
+    expect(await runValidate('worker', undefined, { path: makeTmpDir() })).toBe(false);
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it('leaves the exit to node when no smoke pass ran', async () => {
+    validateWorkerMock.mockReturnValue({ errors: [], name: 'rig', version: '0.1.0', telemetry: 1, commands: 1 });
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const exit = mockProcessExit();
+    await run('validate', 'worker', '--path', makeTmpDir());
+    // --smoke, but the usage error ends the run before any package code does
+    await run('validate', 'worker', 'rig', '--path', makeTmpDir(), '--smoke');
+    expect(workerSmokeMock).not.toHaveBeenCalled();
+    expect(exit).not.toHaveBeenCalled();
   });
 
   it('does not look up a worker name among the apps', async () => {

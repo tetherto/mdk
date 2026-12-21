@@ -190,6 +190,34 @@ describe('lockfiles', () => {
     assert.deepEqual(t.outside, ['font@5.3.0 (OFL-1.1)'])
   })
 
+  it('ignores the empty placeholder npm writes for a file: override link target', () => {
+    const t = licenseTally(lock({
+      'node_modules/crypto-js': { resolved: 'node_modules/vendor/examples/lib/shim', link: true },
+      'node_modules/vendor/examples/lib/shim': {},
+      'node_modules/orphan': {}
+    }))
+    assert.deepEqual(t.outside, ['orphan (UNKNOWN)'], 'an empty entry nothing links to is still flagged')
+  })
+
+  it('accepts OFL-1.1 only for @fontsource scopes, and lists it as an exception', () => {
+    const t = licenseTally(lock({
+      'node_modules/@fontsource-variable/jetbrains-mono': { version: '5.3.0', license: 'OFL-1.1' },
+      'node_modules/@fontsource/inter': { version: '5.2.0', license: 'OFL-1.1' },
+      'node_modules/@fontsource/odd': { version: '1.0.0', license: 'GPL-3.0-only' },
+      'node_modules/not-a-font': { version: '1.0.0', license: 'OFL-1.1' },
+      'node_modules/@fontsource-evil/x': { version: '1.0.0', license: 'OFL-1.1' }
+    }))
+    assert.deepEqual(t.exceptions, [
+      '@fontsource-variable/jetbrains-mono@5.3.0 (OFL-1.1), webfont',
+      '@fontsource/inter@5.2.0 (OFL-1.1), webfont'
+    ])
+    assert.deepEqual(t.outside, [
+      '@fontsource-evil/x@1.0.0 (OFL-1.1)',
+      '@fontsource/odd@1.0.0 (GPL-3.0-only)',
+      'not-a-font@1.0.0 (OFL-1.1)'
+    ])
+  })
+
   it('requires every AND branch of a licence expression, and any one OR branch', () => {
     assert.equal(licenseAllowed('MIT'), true)
     assert.equal(licenseAllowed('MIT OR GPL-3.0-only'), true)
@@ -386,6 +414,25 @@ describe('renderReport', () => {
     assert.match(md, /## 6\. Extra\nBody/)
     assert.match(md, /Resolve the blueprint drift: token persisted to localStorage/)
     assert.match(md, /Re-run the 2-Worker profile/)
+  })
+
+  it('lists licences accepted by a scoped exception in the review and counts them in the summary', () => {
+    const review = {
+      baseline: 'v1.0.0',
+      licenses: [{
+        lockfile: 'ui/package-lock.json',
+        packages: 3,
+        counts: { MIT: 2, 'OFL-1.1': 1 },
+        outside: [],
+        exceptions: ['@fontsource-variable/jetbrains-mono@5.3.0 (OFL-1.1), webfont']
+      }]
+    }
+    const md = renderReport({ ...results, review })
+    assert.match(md, /- Accepted by a scoped exception: `@fontsource-variable\/jetbrains-mono@5\.3\.0 \(OFL-1\.1\), webfont`/)
+    assert.doesNotMatch(md, /Outside the allowlist, check by hand/)
+    assert.match(md, /0 licence\(s\) outside the allowlist, 1 accepted by a scoped exception, 0 unpinned action ref\(s\)/)
+    const none = renderReport({ ...results, review: { ...review, licenses: [{ ...review.licenses[0], exceptions: [] }] } })
+    assert.match(none, /0 licence\(s\) outside the allowlist, 0 unpinned action ref\(s\)/)
   })
 
   it('names the red benchmark criteria in the follow-ups', () => {

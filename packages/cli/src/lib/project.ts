@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { checkoutRoot } from './checkout.js';
 import { pkg as cliPkg } from './pkg.js';
+import { cloneCommand, cloneInstallCommand, shellArg } from './worker-clone.js';
 
 const CLI_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -218,7 +219,11 @@ const GITIGNORE_BLOCK = [
   '.env.local',
   '*.log',
   '',
+  '# Copies of a replaced mdk.yaml, kept by mdk onboard',
+  'mdk.yaml.*.bak',
+  '',
 ].join('\n');
+const BACKFILLED_IGNORES = ['.env', 'mdk.yaml.*.bak'];
 
 /**
  * Ensures the project has a `.gitignore` covering MDK runtime state and the
@@ -234,10 +239,12 @@ export function ensureProjectGitignore(targetDir: string): FileAction {
   }
   const current = readFileSync(path, 'utf8');
   if (current.includes(GITIGNORE_HEADER) || current.includes('.mdk/')) {
-    // `.env` holds secret plugin-setup answers, so it must be ignored even when
-    // an older or hand-edited MDK block left it out.
-    if (/^\/?\.env\s*$/m.test(current)) return 'present';
-    appendFileSync(path, `${current.endsWith('\n') ? '' : '\n'}.env\n`, 'utf8');
+    // `.env` holds secret plugin-setup answers and the backups sit beside a committed
+    // `mdk.yaml`, so both must be ignored even when an older or hand-edited MDK block left them out.
+    const lines = current.split('\n').map((line) => line.trimEnd().replace(/^\//, ''));
+    const missing = BACKFILLED_IGNORES.filter((entry) => !lines.includes(entry));
+    if (!missing.length) return 'present';
+    appendFileSync(path, `${current.endsWith('\n') ? '' : '\n'}${missing.join('\n')}\n`, 'utf8');
     return 'updated';
   }
   appendFileSync(path, `${current.endsWith('\n') ? '' : '\n'}\n${GITIGNORE_BLOCK}`, 'utf8');
@@ -250,6 +257,44 @@ export interface ReadmeOptions {
   workerNames: string[];
   /** Dashboard path relative to the project root, when one was scaffolded. */
   dashboardDir?: string;
+  /**
+   * Catalog workers linked from the tetherto/mdk clone, for the relink recipe:
+   * the clone's real folder, and the ref and commit the workers came from.
+   */
+  cloneWorkers?: { repoUrl: string; cloneDir: string; ref?: string; commit?: string; repoPaths: string[] };
+}
+
+/**
+ * How to restore the `file:` links to the tetherto/mdk clone. They are relative
+ * to the project folder, so moving the project to another depth, or opening it
+ * on a machine whose home directory sits elsewhere, leaves them pointing at
+ * nothing even with the clone in place; `npm install <folder>` rewrites each one
+ * relative to where the project is now.
+ */
+function cloneWorkersSection({ cloneWorkers }: ReadmeOptions): string {
+  if (!cloneWorkers?.repoPaths.length) return '';
+  const { repoUrl, cloneDir, ref, commit, repoPaths } = cloneWorkers;
+  const folders = repoPaths.map((path) => shellArg(join(cloneDir, path))).join(' ');
+  const at = [ref, commit && `commit ${commit}`].filter(Boolean).join(', ');
+  return [
+    '## Catalog workers',
+    '',
+    `Some workers come from a clone of ${repoUrl.replace(/^https:\/\//, '')} in \`${cloneDir}\`${at ? ` (${at})` : ''},`,
+    'made by `mdk onboard`. `package.json` links them with `file:` paths relative to this',
+    'folder, so the links break when the project moves to another folder depth or',
+    'to a machine whose home directory sits elsewhere, even with the clone in',
+    'place. To restore them, run this from the project folder:',
+    '',
+    '```bash',
+    `${cloneCommand({ cloneDir, ref, commit, repoUrl })}   # skip if it is already there`,
+    cloneInstallCommand(cloneDir, repoPaths),
+    `npm install --ignore-scripts ${folders}`,
+    '```',
+    '',
+    'The last command rewrites each link relative to where the project is now.',
+    '',
+    '',
+  ].join('\n');
 }
 
 function runSection({ workerNames }: ReadmeOptions): string {
@@ -319,12 +364,20 @@ apps/dashboard/    the UI dashboard (Vite app)
 .mdk/              runtime state written by \`mdk run\` — disposable, gitignored
 \`\`\`
 
-Workers, apps and bundled monorepo catalog packages are linked with relative
-\`file:\` dependencies (no \`workspaces\` key). One \`npm install\` at the project
-root wires them up so \`mdk run\` can resolve them. Component directories
-appear as you add components.
+Components are ordinary dependencies in \`package.json\` (no \`workspaces\`
+key), and where each comes from depends on its kind:
 
-## Run it
+- Workers and apps you scaffold with \`mdk create\` live in \`workers/<name>/\`
+  and \`apps/<name>/\` and are linked with relative \`file:\` paths.
+- Catalog workers from the MDK repository are \`file:\` links into its clone
+  under \`~/.mdk/src\`.
+- Vendor-built workers and catalog apps are \`github:<owner>/<repo>#<commit>\`
+  dependencies, pinned to one commit.
+
+One \`npm install\` at the project root wires them all up so \`mdk run\` can
+resolve them. Component directories appear as you add components.
+
+${cloneWorkersSection(opts)}## Run it
 
 ${runSection(opts)}
 

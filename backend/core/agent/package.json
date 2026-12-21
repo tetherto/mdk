@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-agent",
-  "version": "0.15.0",
+  "version": "1.0.0",
   "description": "MDK operator agent — headless loop over a local (QVAC) model, consuming MDK tools via MCP.",
   "type": "module",
   "files": [
@@ -8,7 +8,8 @@
     "bin/",
     "src/",
     "eval/battery.json",
-    "README.md"
+    "README.md",
+    "NOTICE"
   ],
   "publishConfig": {
     "access": "public"
@@ -22,8 +23,7 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "mdk-agent": "./bin/mdk-agent.js",
-    "qvac-cache-reaper": "./bin/qvac-cache-reaper.js"
+    "mdk-agent": "./bin/mdk-agent.js"
   },
   "repository": {
     "type": "git",
@@ -41,17 +41,18 @@
   "dependencies": {
     "@ai-sdk/openai-compatible": "3.0.97",
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@qvac/ai-sdk-provider": "0.6.2",
+    "@qvac/ai-sdk-provider": "0.12.1",
     "ai": "7.0.186",
     "zod": "4.6.7",
-    "@tetherto/mdk-identity": "^0.15.0"
+    "@tetherto/mdk-identity": "^1.0.0",
+    "@tetherto/mdk-protocol": "^1.0.0"
   },
   "devDependencies": {
     "brittle": "3.18.0",
     "@bitfinex/lint-js": "^1.0.0"
   },
   "peerDependencies": {
-    "@qvac/cli": "^0.12.0"
+    "@qvac/cli": "0.20.0"
   },
   "peerDependenciesMeta": {
     "@qvac/cli": {

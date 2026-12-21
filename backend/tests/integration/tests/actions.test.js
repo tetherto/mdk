@@ -11,12 +11,11 @@ const path = require('path')
 const createTestnet = require('hyperdht/testnet')
 const HyperswarmRPC = require('@hyperswarm/rpc')
 const { createKernel } = require('@tetherto/mdk-kernel')
-const WorkerRuntime = require('@tetherto/mdk-worker').WorkerRuntime
+const { WorkerRuntime, WorkerRuntimeV2 } = require('@tetherto/mdk-worker')
 const actionsPlugin = require('./fixtures/actions-plugin')
 const { ACTIONS, MESSAGE_TYPES } = require('@tetherto/mdk-protocol/actions')
 const { build: buildEnvelope, serialize, deserialize } = require('@tetherto/mdk-protocol/envelope')
-
-const LOOPBACK = '127.0.0.1'
+const { LOOPBACK } = require('./fixtures/dht')
 
 const ACTION_EXEC_INTERVAL_MS = 100
 
@@ -135,16 +134,17 @@ async function setupActionsFixture (t, opts = {}) {
   const fleet = createFleet(opts)
 
   // ─── Worker side ────────────────────────────────────────────────
-  const runtime = new WorkerRuntime(actionsPlugin, {
+  const runtimeOpts = {
     workerId: 'wm-rack-1',
     kernelTopic: topic.toString('hex'),
     bootstrap,
     dhtHost: LOOPBACK,
     // the worker boots before the Kernel exists, so its client key is unknown
-    allowAll: true,
-    devices: fleet.devices,
-    services: fleet.services
-  })
+    allowAll: true
+  }
+  const runtime = opts.createRuntime
+    ? opts.createRuntime(runtimeOpts)
+    : new WorkerRuntime(actionsPlugin, { ...runtimeOpts, devices: fleet.devices, services: fleet.services })
   await runtime.start()
 
   t.teardown(async () => {
@@ -229,6 +229,43 @@ test('actions - approved reboot executes through command dispatcher', async (t) 
   t.ok(finished, 'action recorded in done')
   t.is(finished.status, 'COMPLETED')
   t.ok(finished.targets['wm-rack-1'].calls[0].commandId, 'call records dispatcher command id')
+})
+
+test('actions - a WorkerRuntimeV2 Worker stages, approves and runs writes from config.writeActions alone', async (t) => {
+  const { kernel, clientRpc, orkPublicKey } = await setupActionsFixture(t, {
+    createRuntime: (runtimeOpts) => new WorkerRuntimeV2(path.join(__dirname, 'fixtures', 'actions-worker-v2'), {
+      ...runtimeOpts,
+      devices: [{ deviceId: 'aw001', config: {} }, { deviceId: 'aw002', config: {} }],
+      config: { writeActions: { reboot: 2 } }
+    })
+  })
+
+  const unlisted = await requestKernel(clientRpc, orkPublicKey, ACTIONS.ACTION_PUSH, {
+    query: { id: 'aw001' },
+    action: 'setPowerMode',
+    params: [],
+    voter: 'operator@test'
+  })
+  assertPushRejected(t, unlisted, 'an action config.writeActions does not list stages nothing')
+
+  const pushRes = await requestKernel(clientRpc, orkPublicKey, ACTIONS.ACTION_PUSH, {
+    query: { id: 'aw002' },
+    action: 'reboot',
+    params: [],
+    voter: 'operator@test'
+  })
+  t.ok(pushRes.id, 'returns action id')
+  t.is(pushRes.errors.length, 0)
+
+  const voting = await requestKernel(clientRpc, orkPublicKey, ACTIONS.ACTION_GET, { id: pushRes.id, type: 'voting' })
+  t.is(voting.status, 'VOTING', 'reboot needs the 2 votes config.writeActions sets')
+  t.alike(voting.targets['wm-rack-1'].calls.map(c => c.id), ['aw002'], 'only the queried device is targeted')
+
+  const doneP = waitForCommandDone(kernel)
+  await requestKernel(clientRpc, orkPublicKey, ACTIONS.ACTION_VOTE, { id: pushRes.id, voter: 'approver@test', approve: true })
+  const done = await doneP
+  t.is(done.state, 'SUCCESS')
+  t.alike(done.result, { rebooted: 'aw002' }, 'the approved call ran the plugin command on the target device')
 })
 
 test('actions - voteAction approves multi-vote action', async (t) => {
@@ -394,6 +431,33 @@ test('actions - getAction, vote, and cancel lifecycle', async (t) => {
     voter: 'operator@test'
   })
   t.ok(Array.isArray(cancelled))
+})
+
+async function authzRecords (kernel, id) {
+  const prefix = `authz!${id}!`
+  const keys = []
+  for await (const node of kernel.stores.actionAuthz.createReadStream({ gt: prefix, lt: `${prefix}\xff` })) keys.push(node.key)
+  return keys.length
+}
+
+test('actions - an action cancelled or voted down leaves no identities behind', async (t) => {
+  const { kernel, clientRpc, orkPublicKey } = await setupActionsFixture(t, { rebootReqVotes: 2 })
+  const push = () => requestKernel(clientRpc, orkPublicKey, ACTIONS.ACTION_PUSH, { query: { id: 'wm001' }, action: 'reboot', params: [], voter: 'operator@test' })
+
+  const cancelled = await push()
+  t.is(await authzRecords(kernel, cancelled.id), 1, 'the pusher is recorded')
+  await requestKernel(clientRpc, orkPublicKey, ACTIONS.ACTION_CANCEL_BATCH, { ids: [cancelled.id], voter: 'operator@test' })
+  t.is(await authzRecords(kernel, cancelled.id), 0, 'a cancelled action keeps no identity')
+
+  const rejected = await push()
+  await requestKernel(clientRpc, orkPublicKey, ACTIONS.ACTION_VOTE, { id: rejected.id, voter: 'rejecter@test', approve: false })
+  t.is((await requestKernel(clientRpc, orkPublicKey, ACTIONS.ACTION_GET, { id: rejected.id, type: 'done' })).status, 'DENIED')
+  t.is(await authzRecords(kernel, rejected.id), 0, 'an action voted down keeps no identity')
+
+  const refused = await push()
+  const notCreator = await requestKernel(clientRpc, orkPublicKey, ACTIONS.ACTION_CANCEL_BATCH, { ids: [refused.id], voter: 'someone@test' })
+  t.is(notCreator[0].success, false)
+  t.is(await authzRecords(kernel, refused.id), 1, 'a cancel the approver refused keeps the identity for the check at execution')
 })
 
 test('actions - rackReboot resolves rack-level target and dispatches rack scope', async (t) => {

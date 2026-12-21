@@ -8,7 +8,7 @@ controls, efficiency and hash rate, a `RackTable` and the miner status tiles.
 
 | Prop | Status | Type / Options | Default | Description |
 |------|--------|----------------|---------|-------------|
-| `card` | Required | `ContainerCardData` | - | The container, already in display units (kW, PH/s, W/TH) |
+| `card` | Required | `ContainerCardData` | - | The container, already in display units (kW, PH/s, W/TH/s) |
 | `className` | Optional | `string` | - | Additional class names |
 | `controls` | Optional | `React.ReactNode` | - | Power controls for the whole container, shown above the metrics |
 | `href` | Optional | `string` | - | Where the title links to. The devkit carries no router, so the consumer builds the URL; `titleAs` lets it swap in a router `Link` |
@@ -52,7 +52,7 @@ controls, efficiency and hash rate, a `RackTable` and the miner status tiles.
   for a client. Pair it with `PowerCommandControls`.
 
 - **Shape the data before you pass it.** `ContainerCardData` is in display
-  units — kW, PH/s, W/TH — not the base units a plugin serves. Convert in your
+  units — kW, PH/s, W/TH/s — not the base units a plugin serves. Convert in your
   query hook with `wToKw`, `thsToPhs` and `toEfficiencyWPerThs`, so the
   component stays pure presentation.
 

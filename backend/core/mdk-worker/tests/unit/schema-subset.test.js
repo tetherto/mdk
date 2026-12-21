@@ -46,7 +46,7 @@ test('validateSubset: enum, minimum, items and additionalProperties', (t) => {
 })
 
 test('validateSubset: SUBSET_KEYWORDS names what the subset implements', (t) => {
-  for (const k of ['type', 'enum', 'const', 'required', 'properties', 'additionalProperties', 'items', 'if', 'then', 'minimum', 'allOf', 'x-mdk-strict']) {
+  for (const k of ['type', 'enum', 'const', 'required', 'properties', 'additionalProperties', 'items', 'if', 'then', 'minimum', 'maximum', 'allOf', 'x-mdk-strict']) {
     t.ok(SUBSET_KEYWORDS.includes(k), k)
   }
 })

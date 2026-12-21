@@ -87,3 +87,5 @@ import {
 
 - `size` is passed via React context from `DropdownMenuContent` to all child items; you do not need to set it on each item individually
 - All named exports are also available as shorthand aliases (e.g. `Root`, `Item`, `Content`)
+- The menu draws in the mono font (`--font-mono`). It renders in a portal under `<body>`, away from the card that opens
+  it, so it sets the font itself.

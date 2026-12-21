@@ -85,12 +85,30 @@ interface ValidateOpts {
   strict?: boolean;
 }
 
-/** Runs one validation and prints it; sets the exit code to 1 when the package is not valid. */
-export async function runValidate(kind: Kind, name: string | undefined, opts: ValidateOpts = {}): Promise<void> {
+/**
+ * Ends the process once a --smoke run has reported. Smoke runs the package's
+ * own code in this process, and whatever that leaves open (a mock whose
+ * teardown() is missing or hung, a handler's socket or timer) would keep node
+ * alive after the verdict. Writes are flushed first: process.exit() drops what
+ * a pipe has not taken yet.
+ */
+async function exitAfterSmoke(): Promise<never> {
+  await Promise.all([process.stdout, process.stderr].map((stream) => new Promise((done) => stream.write('', done))));
+  process.exit();
+}
+
+/**
+ * Runs one validation and prints it; sets the exit code to 1 when the package
+ * is not valid. Resolves true when a smoke pass started: the package's code
+ * has then run in this process, and only the caller can end it.
+ */
+export async function runValidate(kind: Kind, name: string | undefined, opts: ValidateOpts = {}): Promise<boolean> {
   let dir: string | null = null;
   let outcome: Outcome;
+  // Set before the pass runs: one that throws has still run the package's setup().
+  let smokeStarted = false;
   try {
-    // --path checks the package directory itself — the partner-CI mode, where
+    // --path checks the package directory itself — the vendor-CI mode, where
     // the repo is the package and there is no mdk.yaml to declare it.
     if (opts.path && name) throw new Error(`Pass a ${STACK_FILE} name or --path, not both.`);
     if (!opts.path && !name) throw new Error(`Pass the ${kind}'s name in ${STACK_FILE}, or --path <dir> to check a package directory.`);
@@ -115,10 +133,11 @@ export async function runValidate(kind: Kind, name: string | undefined, opts: Va
       // `--no-seed-opts` precisely to avoid that. `mdk run` carries that
       // warning instead, where the plugin is hosted anyway.
     }
-    // Behavioural checks only on a statically valid package — a partner fixes
+    // Behavioural checks only on a statically valid package — a vendor fixes
     // contract problems before behaviour, and smoke needs a loadable contract.
     if (opts.smoke && outcome.errors.length === 0) {
       const smokeOpts = { config: opts.smokeConfig, timeoutMs: Number(opts.timeout) || undefined };
+      smokeStarted = true;
       const smoke = kind === 'worker' ? await runWorkerSmoke(dir, smokeOpts) : await runAppSmoke(dir, smokeOpts);
       outcome.errors.push(...smoke.failures);
       outcome.warnings = [...(outcome.warnings ?? []), ...smoke.warnings];
@@ -139,16 +158,16 @@ export async function runValidate(kind: Kind, name: string | undefined, opts: Va
   if (opts.json) {
     const reported = name ?? outcome.name ?? null;
     process.stdout.write(`${JSON.stringify({ ok: errors.length === 0, kind, name: reported, path: dir, errors, warnings })}\n`);
-    if (errors.length) process.exitCode = 1;
-    return;
-  }
-  for (const warning of warnings) process.stderr.write(`${theme.warn('warning')}: ${warning}\n`);
-  if (errors.length) {
-    for (const error of errors) process.stderr.write(`${theme.warn('error')}: ${error}\n`);
   } else {
-    process.stdout.write(`${tick} ${summary()}\n`);
+    for (const warning of warnings) process.stderr.write(`${theme.warn('warning')}: ${warning}\n`);
+    if (errors.length) {
+      for (const error of errors) process.stderr.write(`${theme.warn('error')}: ${error}\n`);
+    } else {
+      process.stdout.write(`${tick} ${summary()}\n`);
+    }
   }
   if (errors.length) process.exitCode = 1;
+  return smokeStarted;
 }
 
 // Group B — Validate
@@ -161,6 +180,9 @@ export function registerValidate(program: Command): void {
     .addHelpText('after', examples('mdk validate app ops-center', 'mdk validate worker rig --json'));
 
   const name = (section: string): string => `Its name in ${STACK_FILE} (${section})`;
+  const run = async (kind: Kind, pkg: string | undefined, opts: ValidateOpts): Promise<void> => {
+    if (await runValidate(kind, pkg, opts)) await exitAfterSmoke();
+  };
 
   validate
     .command('app')
@@ -182,7 +204,7 @@ export function registerValidate(program: Command): void {
       'after',
       examples('mdk validate app ops-center', 'mdk validate app ops-center --json', 'mdk validate app --path . --smoke --strict --json'),
     )
-    .action((app: string | undefined, opts: ValidateOpts) => runValidate('app', app, opts));
+    .action((app: string | undefined, opts: ValidateOpts) => run('app', app, opts));
 
   validate
     .command('worker')
@@ -208,5 +230,5 @@ export function registerValidate(program: Command): void {
         'mdk validate worker --path . --smoke --json',
       ),
     )
-    .action((worker: string | undefined, opts: ValidateOpts) => runValidate('worker', worker, opts));
+    .action((worker: string | undefined, opts: ValidateOpts) => run('worker', worker, opts));
 }

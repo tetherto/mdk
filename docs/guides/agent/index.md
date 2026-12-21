@@ -10,8 +10,8 @@ docs@tether_slug: guides/agent
 fleet tools over MCP, and gates writes behind human approval. [What the agent is and how it fits the stack][agent-concept]
 covers the concepts; these guides cover running it.
 
-The agent never rides on another stack's own Gateway. A model (`:11500`), an MCP tool server (`:3101` in the
-[MVP site example][mvp-site-example]), and the agent's own Gateway (`:3847`) are three separate processes
+The agent never rides on another stack's own Gateway. A model (`:11500`), an MCP tool server (`:3101` in the [MVP site example][mvp-site-example],
+MDK's example mining site in `examples/mvp-site`), and the agent's own Gateway (`:3847`) are three separate processes
 
 > [!NOTE]
 > The MVP site's own Gateway (`:3000`) has no `/agent` routes at all.
@@ -52,7 +52,7 @@ deployment path. See [Expose data to the agent][expose-data] there.
 ## Links
 
 [agent-concept]: ../../../backend/core/agent/README.md
-<!-- docs@tether.io: agent-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/agent/README.md -->
+<!-- docs@tether.io: agent-concept → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/agent/README.md -->
 
 [terminology]: ../../reference/glossary.md
 <!-- docs@tether.io: terminology → reference/glossary -->
@@ -76,7 +76,7 @@ deployment path. See [Expose data to the agent][expose-data] there.
 <!-- docs@tether.io: apps → guides/gateway/apps -->
 
 [mvp-site-example]: ../../../examples/mvp-site/README.md
-<!-- docs@tether.io: mvp-site-example → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/README.md -->
+<!-- docs@tether.io: mvp-site-example → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/README.md -->
 
 [gateway-concept]: ../../../backend/core/gateway/README.md
-<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->
+<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md -->

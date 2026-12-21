@@ -38,9 +38,10 @@ const FORMAT_LABELS: Record<ExportFormat, string> = {
 }
 
 /**
- * Split-button trigger for downloading the current dashboard state. The
- * left half labels the action (`↓ Export`); the right half opens a dropdown
- * with the available formats and invokes `onExport(format)` on selection.
+ * A two-segment button for downloading the current dashboard state. The
+ * left segment labels the action (`↓ Export`), the right segment holds the
+ * chevron, and either opens a dropdown, as wide as the button, with the
+ * available formats; it invokes `onExport(format)` on selection.
  * When the handler returns a promise, the button shows a spinner and stays
  * disabled until it settles.
  *
@@ -90,14 +91,23 @@ export const ExportButton = ({
           variant="secondary"
           disabled={disabled}
           loading={exporting}
-          icon={<DownloadIcon />}
           className={['mdk-export-button', className].filter(Boolean).join(' ')}
         >
-          <span className="mdk-export-button__label">{label}</span>
-          <ChevronDownIcon className="mdk-export-button__chevron" />
+          <span className="mdk-export-button__main">
+            <DownloadIcon className="mdk-export-button__icon" />
+            <span className="mdk-export-button__label">{label}</span>
+          </span>
+          <span className="mdk-export-button__chevron">
+            <ChevronDownIcon />
+          </span>
         </Button>
       </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="start" size="sm" className="mdk-export-button__menu">
+      <DropdownMenu.Content
+        align="start"
+        alignWidth
+        sideOffset={6}
+        className="mdk-export-button__menu"
+      >
         {formats.map((format) => (
           <DropdownMenu.Item key={format} onSelect={() => void handleSelect(format)}>
             {FORMAT_LABELS[format]}

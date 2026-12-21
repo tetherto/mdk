@@ -119,6 +119,10 @@ const partitionChildren = (
  *   <Card.Body>Content</Card.Body>
  * </Card>
  * ```
+ *
+ * @category layout
+ * @domain generic
+ * @tier agent-ready
  */
 const CardRoot = forwardRef<HTMLDivElement, CardProps>(
   ({ className, children, onClick, ...props }, ref) => {

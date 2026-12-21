@@ -1,4 +1,5 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { nullCoercedPaths, validateApp } from '../../src/lib/app-package.js';
@@ -43,6 +44,15 @@ const STAMP: string = JSON.parse(
 ).properties.routeTableVersion.enum.at(-1);
 
 afterEach(cleanupTmpDirs);
+
+const require = createRequire(import.meta.url);
+// The Gateway's own boot check, and the loader it runs it on, to hold the CLI to the same verdict.
+const { appRouteSchemaError } = require('../../../../backend/core/gateway/workers/lib/route-schema.js') as {
+  appRouteSchemaError(app: { name: string; routes: unknown[] }): Error | null;
+};
+const { loadPlugin } = require('@tetherto/mdk-app-runtime/lib/plugin-loader') as {
+  loadPlugin(dir: string, ctx: undefined, opts: { handlers: boolean }): { routes: unknown[] };
+};
 
 describe('validateApp', () => {
   it('accepts a well-formed package', () => {
@@ -193,6 +203,151 @@ describe('validateApp', () => {
     expect(result.warnings).toEqual([
       'ERR_PLUGIN_MANIFEST_ENUM: plugin/mdk-plugin.json: /routes/0/safety is "maybe", allowed: read-only | write',
     ]);
+  });
+
+  describe('route schemas the Gateway refuses to serve', () => {
+    const routeWith = (extra: Record<string, unknown>, id = 'demo.find') => ({
+      id,
+      description: 'Find.',
+      handler: './controllers/status.js',
+      http: { method: 'POST', path: `/${id}` },
+      ...extra,
+    });
+    const tableOf = (...routes: unknown[]) => ({ 'plugin/mdk-plugin.json': JSON.stringify({ ...ROUTE_TABLE, routes }) });
+    const refusals = (errors: string[]) => errors.filter((e) => /^ERR_(GATEWAY|MCP)_ROUTE_SCHEMA_PATTERN/.test(e));
+
+    it('fails on a pattern, naming the app, the route and the JSON path', () => {
+      const route = routeWith({ schema: { body: { type: 'object', properties: { id: { type: 'string', pattern: '^(a+)+$' } } } } });
+      const { errors } = validateApp(appPackage(tableOf(route)));
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatch(
+        /^ERR_GATEWAY_ROUTE_SCHEMA_PATTERN: plugin\/mdk-plugin\.json: route "demo\.find" schema uses \/body\/properties\/id\/pattern\. the Gateway refuses to serve app "io\.tether\.demo"/,
+      );
+      expect(errors[0]).toContain('date-time');
+    });
+
+    it('fails on an unsafe format and an unresolvable $ref, and on patternProperties', () => {
+      const route = routeWith({
+        schema: {
+          querystring: { type: 'object', properties: { to: { type: 'string', format: 'email' }, x: { $ref: '#/definitions/missing' } } },
+          response: { 200: { type: 'object', patternProperties: { '^a': {} } } },
+        },
+      });
+      const [error] = validateApp(appPackage(tableOf(route))).errors;
+      expect(error).toContain(
+        'schema uses /querystring/properties/to/format ("email" is not a safe format), ' +
+          '/querystring/properties/x/$ref ("#/definitions/missing" does not resolve to this schema or a shared one), /response/200/patternProperties',
+      );
+    });
+
+    it('checks the schema the loader builds from http, at the path the Gateway reports', () => {
+      const route = routeWith({
+        http: {
+          method: 'GET',
+          path: '/find',
+          parameters: [{ in: 'query', name: 'site', schema: { type: 'string', format: 'uri' } }],
+        },
+      });
+      const [error] = validateApp(appPackage(tableOf(route))).errors;
+      expect(error).toContain('route "demo.find" schema (built from http) uses /querystring/properties/site/format ("uri" is not a safe format)');
+    });
+
+    it('also checks http beside a route schema: MCP builds its tool from http', () => {
+      const route = routeWith({
+        schema: { body: { type: 'object' } },
+        http: {
+          method: 'POST',
+          path: '/find',
+          requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', properties: { a: { type: 'string', pattern: 'x' } } } } } },
+        },
+      });
+      const [error] = validateApp(appPackage(tableOf(route))).errors;
+      expect(error).toMatch(
+        /^ERR_MCP_ROUTE_SCHEMA_PATTERN: .*route "demo\.find" http uses \/requestBody\/content\/application~1json\/schema\/properties\/a\/pattern\. the MCP server withholds every tool of app "io\.tether\.demo"/,
+      );
+      expect(error).not.toContain('" schema uses');
+    });
+
+    it('checks every http body content type MCP reads, without a route schema too', () => {
+      const route = routeWith({
+        http: {
+          method: 'POST',
+          path: '/find',
+          requestBody: { content: { 'text/plain': { schema: { type: 'string', pattern: '^(a+)+$' } } } },
+        },
+      });
+      const errors = refusals(validateApp(appPackage(tableOf(route))).errors);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatch(/^ERR_MCP_ROUTE_SCHEMA_PATTERN: .*route "demo\.find" http uses \/requestBody\/content\/text~1plain\/schema\/pattern/);
+    });
+
+    it('does not repeat, as MCP findings, what the Gateway reports from a schema it built from http', () => {
+      const route = routeWith({
+        http: {
+          method: 'POST',
+          path: '/find',
+          parameters: [{ in: 'query', name: 'q', schema: { type: 'string', pattern: 'x' } }],
+          requestBody: { content: { 'application/json': { schema: { type: 'string', format: 'email' } }, 'text/plain': { schema: { type: 'string', pattern: 'y' } } } },
+        },
+      });
+      const [error] = refusals(validateApp(appPackage(tableOf(route))).errors);
+      expect(error).toMatch(/^ERR_GATEWAY_ROUTE_SCHEMA_PATTERN: /);
+      expect(error).toContain('schema (built from http) uses /body/anyOf/0/format ("email" is not a safe format), /querystring/properties/q/pattern;');
+      expect(error).toContain('http uses /requestBody/content/text~1plain/schema/pattern');
+      expect(error).not.toContain('/parameters/0/schema');
+      expect(error).not.toContain('application~1json');
+    });
+
+    it('leaves stream routes to the Gateway: MCP makes no tool of them', () => {
+      const route = routeWith({
+        stream: true,
+        http: { method: 'POST', path: '/find', requestBody: { content: { 'text/plain': { schema: { type: 'string', pattern: 'x' } } } } },
+      });
+      expect(refusals(validateApp(appPackage(tableOf(route))).errors)).toEqual([]);
+    });
+
+    it('reports a route that cannot be normalized as an error instead of throwing, so add can roll back', () => {
+      const route = routeWith({ http: { method: 'GET', path: '/find', parameters: {} } });
+      let result: ReturnType<typeof validateApp> | undefined;
+      expect(() => { result = validateApp(appPackage(tableOf(route))); }).not.toThrow();
+      expect(result!.errors.some((e) => /route "demo\.find" could not be read as the Gateway reads it/.test(e))).toBe(true);
+    });
+
+    it('reports every refused route, not only the first like the Gateway log', () => {
+      const bad = (id: string) => routeWith({ schema: { body: { type: 'string', pattern: 'x' } } }, id);
+      expect(refusals(validateApp(appPackage(tableOf(bad('a'), bad('b')))).errors).map((e) => e.match(/route "(\w+)"/)![1])).toEqual(['a', 'b']);
+    });
+
+    it('accepts safe formats, a resolvable $ref, and a property merely named pattern', () => {
+      const route = routeWith({
+        schema: {
+          body: {
+            type: 'object',
+            definitions: { when: { type: 'string', format: 'date-time' } },
+            properties: { pattern: { type: 'string' }, at: { $ref: '#/definitions/when' }, id: { type: 'string', format: 'uuid' } },
+            examples: [{ pattern: '^x' }],
+          },
+        },
+      });
+      expect(validateApp(appPackage(tableOf(route))).errors).toEqual([]);
+    });
+
+    it('agrees with the Gateway boot check on every case', () => {
+      const cases = [
+        routeWith({ schema: { body: { type: 'string', pattern: 'x' } } }),
+        routeWith({ schema: { params: { type: 'object', properties: { id: { format: 'email' } } } } }),
+        routeWith({ schema: { body: { $ref: 'other#/x' } } }),
+        routeWith({ http: { method: 'GET', path: '/q', parameters: [{ in: 'query', name: 'u', schema: { format: 'url' } }] } }),
+        routeWith({ http: { method: 'GET', path: '/q', parameters: [{ in: 'query', name: 'u', schema: { format: 'ipv4' } }] } }),
+        routeWith({ schema: { body: { type: 'object', properties: { pattern: { type: 'string' } } } } }),
+        routeWith({ schema: { response: { 200: { $ref: '#/definitions/a', definitions: { a: { format: 'date' } } } } } }),
+      ];
+      for (const route of cases) {
+        const dir = appPackage(tableOf(route));
+        const gateway = appRouteSchemaError({ name: 'demo', routes: loadPlugin(join(dir, 'plugin'), undefined, { handlers: false }).routes });
+        expect(validateApp(dir).errors.some((e) => e.startsWith('ERR_GATEWAY_ROUTE_SCHEMA_PATTERN')), JSON.stringify(route)).toBe(gateway !== null);
+      }
+    });
   });
 
   it('does not warn that a table lacks routeTableVersion: the stamp is opt-in', () => {

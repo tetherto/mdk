@@ -7,9 +7,21 @@ import { installDeps, installPackages } from './npm.js';
 import { parseSource } from './package-source.js';
 import { ensureProjectManifest, readStackName } from './project.js';
 import { ensureAppCredential } from './credentials.js';
-import { conflictMessage, planAppGrant, writeAppGrant, type GrantSummary } from './rbac.js';
-import { resolveProjectPackageDir } from './runtime.js';
-import { shortName, toAppName } from './spec.js';
+import { acquireEditLock } from './run-lock.js';
+import {
+  conflictMessage,
+  highRiskGrants,
+  highRiskMessage,
+  planAppGrant,
+  planChangedMessage,
+  samePlan,
+  writeAppGrant,
+  type GrantPlan,
+  type GrantSummary,
+  type RbacRule,
+} from './rbac.js';
+import { resolveProjectPackageDir, splitPackageSubpath } from './runtime.js';
+import { isLocalPackagePath, shortName, toAppName } from './spec.js';
 import type { StackFileUpdate } from './scaffold.js';
 import { addWorkerToStackFile } from './worker-scaffold.js';
 import { catalogWorkerForSource } from './catalog.js';
@@ -42,10 +54,32 @@ export interface AddPackageOptions {
    * installing one. npm is not involved and `mdk.yaml` references it by path.
    */
   path?: string;
-  /** An app whose requested Kernel access changed: replace its role in spec.rbac with the new request. */
+  /**
+   * An app: grant exactly what it requests, including high-risk access (see
+   * `highRiskGrants`), and replace a role whose request changed.
+   */
   acceptPermissions?: boolean;
   /** An app whose requested Kernel access changed: keep its role in spec.rbac as it is. */
   keepPermissions?: boolean;
+  /** An app: called before a role is written into spec.rbac (new or replaced), to show what it grants. */
+  showPermissions?: (review: PermissionReview) => void;
+  /**
+   * An app requesting high-risk access without `acceptPermissions`: asked
+   * whether to grant it anyway (an interactive confirm). Absent, or false, and
+   * the add is refused.
+   */
+  confirmPermissions?: (review: PermissionReview) => boolean | Promise<boolean>;
+}
+
+/** What `mdk add app` is about to grant an app, for the operator to review. */
+export interface PermissionReview {
+  appName: string;
+  reference: string;
+  role: string;
+  serviceAccount: string;
+  rules: RbacRule[];
+  /** The high-risk grants among `rules` (see `highRiskGrants`); `[]` when none. */
+  highRisk: string[];
 }
 
 export interface AddPackageResult {
@@ -80,6 +114,8 @@ export interface AddPackageResult {
   grant?: GrantSummary;
   /** An app: its service-account credential in this instance (`.mdk/credentials`), never in the package. */
   credential?: { file: string; created: boolean } | { error: string };
+  /** Resolved directory of the installed package (used for post-add steps like model download). */
+  packageDir?: string;
 }
 
 const fail = (message: string, extra: Partial<AddPackageResult> = {}): AddPackageResult => ({
@@ -197,6 +233,62 @@ function restore(dir: string, saved: Snapshot): void {
   installDeps(dir, true, ['--ignore-scripts']);
 }
 
+/**
+ * Undoes only this command's own change to package.json: puts `name`'s entry
+ * back as it was in `previous` (or drops it), then resyncs the lockfile and
+ * node_modules. Used once the edit lock was let go for a prompt: another
+ * command may have added its own dependency since, which writing back the whole
+ * snapshot would remove.
+ */
+function undoOwnInstall(dir: string, name: string, previous: string | undefined): void {
+  const file = join(dir, 'package.json');
+  const text = readFileSync(file, 'utf8');
+  const pkg = JSON.parse(text) as { dependencies?: Record<string, string> };
+  pkg.dependencies ??= {};
+  if (previous === undefined) {
+    // This command added the entry, so nothing listed the package when it
+    // started. An app listing it now was written while the prompt was open,
+    // by an add that has already finished: dropping the dependency would
+    // leave that app in mdk.yaml with its package uninstalled. Leave it to
+    // the add that claimed it.
+    if (appsUsingPackage(dir, name).length === 0) delete pkg.dependencies[name];
+  } else pkg.dependencies[name] = previous;
+  writeFileSync(file, asWritten(text, pkg), 'utf8');
+  installDeps(dir, true, ['--ignore-scripts']);
+}
+
+/**
+ * The `spec.apps` entries that run `name`. An app records the reference it was
+ * added with, which is the package name or a subpath of it (see `reference`),
+ * so both shapes count.
+ */
+function appsUsingPackage(dir: string, name: string): string[] {
+  try {
+    const doc = parseYaml(readFileSync(resolve(dir, 'mdk.yaml'), 'utf8')) as {
+      spec?: {
+        apps?: Array<{ name?: string; package?: string }>;
+        workers?: Array<{ name?: string; package?: string }>;
+      };
+    };
+    // A reference is the package name or a subpath of it, and a local path is
+    // nobody's npm dependency: the same reading removeApp uses to decide
+    // whether a package is still spoken for.
+    const owns = (reference: unknown): boolean =>
+      typeof reference === 'string' &&
+      reference !== '' &&
+      !isLocalPackagePath(reference) &&
+      splitPackageSubpath(reference).pkg === name;
+    return [
+      ...(doc.spec?.apps ?? []).map((a) => ['app', a] as const),
+      ...(doc.spec?.workers ?? []).map((w) => ['worker', w] as const),
+    ]
+      .filter(([, e]) => owns(e.package))
+      .map(([kind, e]) => `${kind} ${e.name ?? name}`);
+  } catch {
+    return [];
+  }
+}
+
 /** The name `spec.apps` already runs `reference` under, if it lists it. */
 function listedAppName(dir: string, reference: string): string | undefined {
   try {
@@ -279,12 +371,34 @@ function addWorkerFromPath(opts: AddPackageOptions, raw: string): AddPackageResu
  * itself, and restored if the package is refused. `mdk.yaml` is only touched once the
  * package validates.
  */
-export function addPackage(opts: AddPackageOptions): AddPackageResult {
+export async function addPackage(opts: AddPackageOptions): Promise<AddPackageResult> {
   const stackName = readStackName(opts.dir);
   if (!stackName) {
     return fail(`No mdk.yaml in ${opts.dir}. Run \`mdk onboard\` first, or pass --dir <project>.`);
   }
 
+  // The edit lock is taken before package.json is snapshotted and mdk.yaml read,
+  // and held to the end except while an operator answers the permission prompt:
+  // both files are written back whole, so a concurrent `mdk add` or `mdk remove
+  // app` would otherwise be lost (or, for a rollback, a later install removed).
+  const lock: { held: { release(): void } | null } = { held: null };
+  try {
+    lock.held = acquireEditLock(opts.dir);
+  } catch (error) {
+    return fail(`${(error instanceof Error ? error.message : String(error)).split('\n')[0]} Nothing was changed.`);
+  }
+  try {
+    return await addPackageLocked(opts, stackName, lock);
+  } finally {
+    lock.held?.release();
+  }
+}
+
+async function addPackageLocked(
+  opts: AddPackageOptions,
+  stackName: string,
+  lock: { held: { release(): void } | null },
+): Promise<AddPackageResult> {
   if (opts.path !== undefined) return addWorkerFromPath(opts, opts.path);
 
   let source;
@@ -307,8 +421,13 @@ export function addPackage(opts: AddPackageOptions): AddPackageResult {
 
   const before = readDependencies(opts.dir);
   const saved = install ? snapshot(opts.dir) : null;
-  const refuse = (message: string, extra: Partial<AddPackageResult> = {}): AddPackageResult => {
+  // How a refusal undoes the install: the whole snapshot while the edit lock has
+  // been held since it was taken; only this package's entry once it was let go.
+  let undo = (): void => {
     if (saved) restore(opts.dir, saved);
+  };
+  const refuse = (message: string, extra: Partial<AddPackageResult> = {}): AddPackageResult => {
+    undo();
     return fail(saved ? `${message} package.json was restored.` : message, extra);
   };
 
@@ -369,6 +488,85 @@ export function addPackage(opts: AddPackageOptions): AddPackageResult {
       return refuse(conflictMessage(plan, reference), { packageName, reference, instanceName: appName });
     }
 
+    // A role about to be written is shown first; high-risk access in it is
+    // granted only when accepted (--accept-permissions or an interactive confirm).
+    if ((plan.action === 'add' || plan.action === 'replace') && plan.requested) {
+      const review: PermissionReview = {
+        appName,
+        reference,
+        role: plan.roleName,
+        serviceAccount: plan.serviceAccount,
+        rules: plan.requested.rules,
+        highRisk: highRiskGrants(plan.requested.rules),
+      };
+      opts.showPermissions?.(review);
+      if (review.highRisk.length && !opts.acceptPermissions) {
+        let confirmed = false;
+        if (opts.confirmPermissions) {
+          // Not held while the operator reads: other commands may edit meanwhile.
+          // What follows is checked against that (the plan again), and a refusal
+          // from here on undoes only this package's own entry.
+          if (saved) undo = () => undoOwnInstall(opts.dir, packageName, before[packageName]);
+          lock.held?.release();
+          lock.held = null;
+          let answer: unknown;
+          let failed: { error: unknown } | undefined;
+          try {
+            answer = await opts.confirmPermissions(review);
+          } catch (error) {
+            failed = { error };
+          }
+          try {
+            lock.held = acquireEditLock(opts.dir);
+          } catch (error) {
+            // Without the lock nothing can be undone safely: say what is left.
+            const reason = (error instanceof Error ? error.message : String(error)).split('\n')[0];
+            return fail(
+              `${reason} mdk.yaml was not changed, but ${packageName} stays in package.json; ` +
+                `re-run \`mdk add app ${opts.source}\`, or \`npm uninstall ${packageName}\` to drop it.`,
+              { packageName, reference, instanceName: appName },
+            );
+          }
+          // A prompt that failed (its terminal closed, say) is no answer: undo the
+          // install as a no would, and say why.
+          if (failed) {
+            const reason = failed.error instanceof Error ? failed.error.message : String(failed.error);
+            return refuse(`The permission prompt failed (${reason.split('\n')[0]}); nothing was granted and mdk.yaml was not changed.`, {
+              packageName,
+              reference,
+              instanceName: appName,
+            });
+          }
+          confirmed = answer === true;
+        }
+        if (!confirmed) {
+          return refuse(highRiskMessage(plan, reference, review.highRisk, !!opts.confirmPermissions), {
+            packageName,
+            reference,
+            instanceName: appName,
+          });
+        }
+      }
+    }
+
+    // The review above may have waited on the operator; mdk.yaml may have been
+    // edited meanwhile (a narrower role written in another terminal). Plan again
+    // and refuse rather than write the earlier plan over that edit.
+    let now: GrantPlan | undefined;
+    let replanError: string | undefined;
+    try {
+      now = planAppGrant(opts.dir, appName, permissions, { accept: opts.acceptPermissions, keep: opts.keepPermissions });
+    } catch (error) {
+      replanError = error instanceof Error ? error.message : String(error);
+    }
+    if (!now || !samePlan(plan, now)) {
+      return refuse(planChangedMessage([plan.roleName], `mdk add app ${opts.source}`, replanError ? [replanError] : []), {
+        packageName,
+        reference,
+        instanceName: appName,
+      });
+    }
+
     const stackFile = addAppToStackFile(opts.dir, reference, appName);
     if (stackFile === 'name-taken') {
       return refuse(
@@ -396,6 +594,7 @@ export function addPackage(opts: AddPackageOptions): AddPackageResult {
       commit,
       grant: { action: plan.action, role: plan.roleName, serviceAccount: plan.serviceAccount, written },
       credential,
+      packageDir,
     };
   }
 

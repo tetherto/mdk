@@ -277,7 +277,7 @@ export const toEfficiencyWPerThs = (powerW: number, hashrateThs: number): number
  * formatting a value by hand — a socket tile, say — so it matches the cards
  * and tables around it instead of picking its own precision.
  *
- * @category misc
+ * @category display
  * @domain mining-operations
  * @tier advanced
  */
@@ -327,7 +327,7 @@ const withFixedUnit = (value: number, fractionDigits: number, unit: string): str
 /** Efficiency with its unit, or the fallback when there is no hashrate to divide by. */
 export const formatEfficiency = (
   wPerThs: number | undefined,
-  unit: string = UNITS.EFFICIENCY_W_PER_TH,
+  unit: string = UNITS.EFFICIENCY_W_PER_TH_S,
 ): string =>
   wPerThs === undefined
     ? FALLBACK

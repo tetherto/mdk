@@ -5,7 +5,7 @@ const debug = require('debug')('mdk:kernel:hrpc')
 const HyperswarmRPC = require('@hyperswarm/rpc')
 const DHT = require('hyperdht')
 const { dhtPortOpts } = require('../dht-port')
-const { serialize, deserialize } = require('../protocol/envelope')
+const { serialize, deserialize, isEnvelopeTooLarge, resolveMaxEnvelopeBytes } = require('../protocol/envelope')
 const { routeEnvelope, publicErrorMessage } = require('./envelope-router')
 const { parseAllowlist, normalizeKey, ROLES_UNSUPPORTED } = require('./caller-auth')
 
@@ -34,6 +34,10 @@ class HRPCListener {
     this.bootstrap = opts.bootstrap || null
     // Interface the DHT node binds (hyperdht `host`); default all interfaces.
     this.dhtHost = opts.dhtHost || null
+    // Largest request parsed; a bigger one is refused before JSON.parse. The
+    // request is already buffered by then: this bounds the parse, validation
+    // and handling, not receipt, which the transport bounds (see MAX_ENVELOPE_BYTES).
+    this.maxEnvelopeBytes = resolveMaxEnvelopeBytes(opts.maxEnvelopeBytes)
 
     this._rpc = null
     this._server = null
@@ -66,6 +70,10 @@ class HRPCListener {
         // must stop working without waiting for the connection to drop.
         const caller = this._callerFor(rpc)
         if (!caller) return serialize({ error: 'ERR_KERNEL_CALLER_NOT_ALLOWED' })
+        if (isEnvelopeTooLarge(reqBuf, this.maxEnvelopeBytes)) {
+          debug('request refused: %d bytes over the %d byte limit', reqBuf.byteLength, this.maxEnvelopeBytes)
+          return serialize({ error: 'ERR_ENVELOPE_TOO_LARGE' })
+        }
         const envelope = deserialize(reqBuf)
         const result = await this.handleEnvelope(envelope, caller)
         return serialize(result || {})

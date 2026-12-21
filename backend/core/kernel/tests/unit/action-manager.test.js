@@ -7,7 +7,14 @@ const os = require('os')
 const { ACTIONS, MESSAGE_TYPES } = require('../../lib/protocol/actions')
 const { build, validateFull } = require('../../lib/protocol/envelope')
 const { ActionManager } = require('../../lib/modules/action-manager')
-const { ACTION_NEG_VOTES_THRESHOLD } = require('../../lib/modules/action-manager/constants')
+const {
+  ACTION_NEG_VOTES_THRESHOLD,
+  ACTION_QUERY_DEFAULT_LIMIT,
+  ACTION_QUERY_MAX_LIMIT,
+  ACTION_QUERY_MAX_GROUP_BATCHES,
+  BATCH_ACTION_QUERY_SCAN_LIMIT,
+  ACTION_QUERY_READ_BUDGET
+} = require('../../lib/modules/action-manager/constants')
 const KernelManager = require('../../lib/kernel.manager')
 
 function createTmpDir (t) {
@@ -650,6 +657,256 @@ test('action manager - queryActions groupBatch deduplicates shared batchActionUI
   t.is(otherGrouped.actions.length, 1, 'other batch contains only its own member')
 })
 
+function recordingQuery (calls, entries = []) {
+  return async function * (type, range, opts) {
+    calls.push({ type, range, opts })
+    for (const entry of entries) yield JSON.parse(JSON.stringify(entry))
+  }
+}
+
+test('action manager - queryActions reads at most the default limit when none is given', async (t) => {
+  const calls = []
+  const { manager } = createManager({ actionApprover: { query: recordingQuery(calls) } })
+  await manager.queryActions({ queries: [{ type: 'done' }] })
+  t.is(calls.length, 1)
+  t.is(calls[0].range, undefined, 'no range without a filter')
+  t.alike(calls[0].opts, { limit: ACTION_QUERY_DEFAULT_LIMIT, reverse: false })
+  // The answer has no place to say it was cut short, so the default is the
+  // maximum: a query that read everything before 1.0 loses nothing it can see.
+  t.is(ACTION_QUERY_DEFAULT_LIMIT, ACTION_QUERY_MAX_LIMIT)
+})
+
+// A store honouring the range and read options the way Hyperbee does.
+function rangedQuery (ids) {
+  return async function * (type, range = {}, opts = {}) {
+    let keys = ids.filter(id => (range.gt === undefined || id > range.gt) && (range.gte === undefined || id >= range.gte) &&
+      (range.lt === undefined || id < range.lt) && (range.lte === undefined || id <= range.lte))
+    if (opts.reverse) keys = keys.reverse()
+    for (const id of keys.slice(0, opts.limit)) {
+      yield { id, action: id === 7 || id === 8 ? 'wanted' : 'other', payload: [[], {}, []] }
+    }
+  }
+}
+
+test('action manager - queryActions with cursor names where a filtered read stopped, even when nothing matched', async (t) => {
+  const { manager } = createManager({ actionApprover: { query: rangedQuery([1, 2, 3, 4, 5, 6, 7, 8, 9]) } })
+  const page = (filter, reverse = false) => manager.queryActions({
+    cursor: true,
+    queries: [{ type: 'done', filter, opts: { limit: 3, reverse }, query: { action: 'wanted' } }]
+  })
+
+  t.alike(await page({}), { actions: { done: [] }, next: { done: 3 } }, 'no match in the first 3, and the place to go on from')
+  t.alike(await page({ gt: 3 }), { actions: { done: [] }, next: { done: 6 } })
+  const third = await page({ gt: 6 })
+  t.alike(third.actions.done.map(a => a.id), [7, 8], 'the matches past the first pages are reached')
+  t.is(third.next.done, 9)
+  t.alike(await page({ gt: 9 }), { actions: { done: [] }, next: { done: null } }, 'null once the range is read to its end')
+
+  t.is((await page({}, true)).next.done, 7, 'with reverse it is the lowest id read; go on with filter.lt')
+
+  const plain = await manager.queryActions({ queries: [{ type: 'done', opts: { limit: 3 } }] })
+  t.alike(Object.keys(plain), ['done'], 'without cursor the answer is the type map, as before')
+
+  const grouped = await manager.queryActions({ cursor: true, groupBatch: true, queries: [{ type: 'done', opts: { limit: 2 } }] })
+  t.is(grouped.next.done, 2, 'groupBatch too')
+})
+
+test('action manager - queryActions refuses a type named twice, whose answers and cursors would collide', async (t) => {
+  const { manager } = createManager({ actionApprover: { query: rangedQuery([1, 2, 3, 4, 5]) } })
+  const queries = [{ type: 'done', filter: { gt: 3 }, opts: { limit: 1 } }, { type: 'done', opts: { limit: 1 } }]
+  await t.exception(manager.queryActions({ cursor: true, queries }), /ERR_QUERIES_TYPE_DUPLICATE/)
+  await t.exception(manager.queryActions({ queries }), /ERR_QUERIES_TYPE_DUPLICATE/, 'without cursor too')
+})
+
+test('action manager - queryActions without cursor warns once per type when the default limit cut a read short', async (t) => {
+  const warned = []
+  const realWarn = console.warn
+  console.warn = (m) => warned.push(m)
+  t.teardown(() => { console.warn = realWarn })
+  const ids = Array.from({ length: 1001 }, (_, i) => i + 1)
+  const { manager } = createManager({ actionApprover: { query: rangedQuery(ids) } })
+  await manager.queryActions({ queries: [{ type: 'cut-short' }] })
+  await manager.queryActions({ queries: [{ type: 'cut-short' }] })
+  await manager.queryActions({ queries: [{ type: 'cut-short-explicit', opts: { limit: 5 } }] })
+  await manager.queryActions({ cursor: true, queries: [{ type: 'cut-short-cursor' }] })
+  t.is(warned.length, 1, 'once, and only for a read cut at the default without cursor')
+  t.ok(/"cut-short" query without opts.limit stopped at the default 1000 records/.test(warned[0]), warned[0])
+})
+
+test('action manager - queryActions clamps opts.limit to the maximum', async (t) => {
+  const calls = []
+  const { manager } = createManager({ actionApprover: { query: recordingQuery(calls) } })
+  await manager.queryActions({
+    queries: [
+      { type: 'done', opts: { limit: 1e9 } },
+      { type: 'ready', opts: { limit: 5, reverse: true } },
+      { type: 'voting', opts: { limit: -1 } },
+      { type: 'executing', opts: { limit: Infinity } }
+    ]
+  })
+  const byType = Object.fromEntries(calls.map(c => [c.type, c.opts]))
+  t.is(ACTION_QUERY_MAX_LIMIT, 1000)
+  t.alike(byType.done, { limit: ACTION_QUERY_MAX_LIMIT, reverse: false }, 'huge limit clamped')
+  t.alike(byType.ready, { limit: 5, reverse: true }, 'small limit and reverse kept')
+  t.alike(byType.voting, { limit: ACTION_QUERY_DEFAULT_LIMIT, reverse: false }, 'invalid limit falls back to the default')
+  t.alike(byType.executing, { limit: ACTION_QUERY_DEFAULT_LIMIT, reverse: false }, 'Infinity is not an integer limit')
+})
+
+test('action manager - queryActions drops unknown opts and filter keys', async (t) => {
+  const calls = []
+  const { manager } = createManager({ actionApprover: { query: recordingQuery(calls) } })
+  await manager.queryActions({
+    queries: [{
+      type: 'done',
+      filter: { gte: 10, lt: 20, foo: 'bar', keyEncoding: 'utf-8' },
+      opts: { reverse: 'yes', keys: false, valueEncoding: 'binary', limit: 3 }
+    }]
+  })
+  t.alike(calls[0].range, { gte: 10, lt: 20 })
+  t.alike(calls[0].opts, { limit: 3, reverse: false }, 'only limit and a boolean reverse reach the store')
+})
+
+test('action manager - queryActions rejects non-integer filter values', async (t) => {
+  const calls = []
+  const { manager } = createManager({ actionApprover: { query: recordingQuery(calls) } })
+  for (const filter of [{ gt: '1' }, { gte: 1.5 }, { lt: -1 }, { lte: { $gt: 0 } }, { gt: NaN }, [1, 2], 'all']) {
+    await t.exception(
+      () => manager.queryActions({ queries: [{ type: 'done', filter }] }),
+      /ERR_QUERY_INVALID/,
+      JSON.stringify(filter)
+    )
+  }
+  await t.exception(
+    () => manager.queryActions({ queries: [{ type: 'done', opts: 'all' }] }),
+    /ERR_QUERY_INVALID/,
+    'opts must be an object'
+  )
+  t.is(calls.length, 0, 'nothing is read when any query is invalid')
+})
+
+// A store holding `entries` (sorted by id) that honours the range and limit as Hyperbee does.
+function windowStore (entries, calls = []) {
+  return async function * (type, range, opts = {}) {
+    calls.push({ type, range: range && { ...range }, opts })
+    const r = range ? { ...range } : {}
+    // As @tetherto/svc-facs-action-approver does: rewrite the caller's own
+    // object, numeric bounds to 6-byte big-endian keys, in place.
+    const toBin = (v) => { const b = Buffer.allocUnsafe(6); b.writeUIntBE(v, 0, 6); return b }
+    if (range?.gt) range.gt = toBin(range.gt)
+    if (range?.gte) range.gte = toBin(range.gte)
+    if (range?.lt) range.lt = toBin(range.lt)
+    if (range?.lte) range.lte = toBin(range.lte)
+    const hits = entries.filter(e => (r.gt === undefined || e.id > r.gt) && (r.gte === undefined || e.id >= r.gte) &&
+      (r.lt === undefined || e.id < r.lt) && (r.lte === undefined || e.id <= r.lte))
+    if (opts.reverse) hits.reverse()
+    for (const entry of hits.slice(0, opts.limit)) yield JSON.parse(JSON.stringify(entry))
+  }
+}
+
+test('action manager - queryActions pages a busy batch window until it is read whole', async (t) => {
+  const pad = (n, from) => Array.from({ length: n }, (_, i) => ({ id: from + i, payload: [[], {}, []] }))
+  // A member at the start, 2,500 other actions, then a member far past one page.
+  const entries = [
+    { id: 1000, batchActionUID: '1000-big', payload: [[], {}, []] },
+    ...pad(2500, 1001),
+    { id: 3501, batchActionUID: '1000-big', payload: [[], {}, []] }
+  ]
+  const calls = []
+  const { manager } = createManager({ actionApprover: { query: windowStore(entries, calls) } })
+  const res = await manager.queryActions({ queries: [{ type: 'done', opts: { limit: 1 } }], groupBatch: true })
+  t.alike(res.done[0].actions.map(a => a.id), [1000, 3501], 'every member, past the first page')
+  const pages = calls.slice(1)
+  t.is(pages.length, 3, 'three pages of the window')
+  t.alike(pages.map(c => c.opts), pages.map(() => ({ limit: BATCH_ACTION_QUERY_SCAN_LIMIT })))
+  t.alike(pages[0].range, { gte: 1000, lte: 1000 + 2 * 60 * 1000 })
+  t.alike(pages[1].range, { gt: 1999, lte: 1000 + 2 * 60 * 1000 }, 'each page resumes after the last id read')
+})
+
+test('action manager - queryActions reads a window several batches share once, and apart windows apart', async (t) => {
+  const W = 2 * 60 * 1000
+  const row = (id, uid) => ({ id, ...(uid ? { batchActionUID: uid } : {}), payload: [[], {}, []] })
+  const entries = [
+    row(1000, '1000-a'), row(1500, '1500-b'), row(1600, '1000-a'), row(1700, '1500-b'), row(1800),
+    row(1000 + 10 * W, `${1000 + 10 * W}-c`), row(1001 + 10 * W, `${1000 + 10 * W}-c`)
+  ]
+  const calls = []
+  const { manager } = createManager({ actionApprover: { query: windowStore(entries, calls) } })
+  const res = await manager.queryActions({ queries: [{ type: 'done' }], groupBatch: true })
+  const byUid = Object.fromEntries(res.done.filter(g => g.actions).map(g => [g.batchActionUID, g.actions.map(a => a.id)]))
+  t.alike(byUid, { '1000-a': [1000, 1600], '1500-b': [1500, 1700], [`${1000 + 10 * W}-c`]: [1000 + 10 * W, 1001 + 10 * W] })
+  t.alike(calls.slice(1).map(c => c.range), [{ gte: 1000, lte: 1500 + W }, { gte: 1000 + 10 * W, lte: 1000 + 11 * W }],
+    'a and b overlap: one read of the merged span; c is read apart')
+})
+
+test('action manager - queryActions reads at most the request budget, queries and expansions together', async (t) => {
+  t.is(ACTION_QUERY_READ_BUDGET, 25000)
+  const many = Array.from({ length: 1000 }, (_, i) => ({ id: i + 1, payload: [[], {}, []] }))
+  const { manager } = createManager({ actionApprover: { query: windowStore(many) } })
+  // 25 queries of 1000 records is exactly the budget; a 26th is over it.
+  const queries = (n) => Array.from({ length: n }, (_, i) => ({ type: `done-${i}` }))
+  t.is(Object.keys(await manager.queryActions({ queries: queries(25) })).length, 25)
+  await t.exception(() => manager.queryActions({ queries: queries(26) }), /ERR_QUERY_READ_BUDGET: one action.query reads at most 25000 records/)
+
+  // Expansion pages count against the same budget.
+  const busy = [{ id: 1, batchActionUID: '1-b', payload: [[], {}, []] },
+    ...Array.from({ length: 30000 }, (_, i) => ({ id: i + 2, payload: [[], {}, []] }))]
+  const { manager: grouped } = createManager({ actionApprover: { query: windowStore(busy) } })
+  await t.exception(() => grouped.queryActions({ queries: [{ type: 'done', opts: { limit: 1 } }], groupBatch: true }), /ERR_QUERY_READ_BUDGET/)
+})
+
+test('action manager - queryActions reads each batch once and reads groupBatch strings as booleans', async (t) => {
+  const calls = []
+  const entries = [{ id: 1000, batchActionUID: '1000-b', payload: [[], {}, []] }]
+  const { manager } = createManager({ actionApprover: { query: recordingQuery(calls, entries) } })
+  const res = await manager.queryActions({ queries: [{ type: 'done' }], groupBatch: 'true' })
+  t.is(calls.length, 2, 'one query read and one expansion for its batch')
+  t.ok(Array.isArray(res.done[0].actions), 'grouped')
+
+  const calls2 = []
+  const { manager: manager2 } = createManager({ actionApprover: { query: recordingQuery(calls2, entries) } })
+  const plain = await manager2.queryActions({ queries: [{ type: 'done' }], groupBatch: 'false' })
+  t.is(calls2.length, 1, '\'false\' expands nothing')
+  t.absent('actions' in plain.done[0])
+})
+
+test('action manager - queryActions caps groupBatch expansion per request', async (t) => {
+  const entries = []
+  for (let i = 0; i <= ACTION_QUERY_MAX_GROUP_BATCHES; i++) {
+    entries.push({ id: 1000 + i, batchActionUID: `${1000 + i}-b${i}`, payload: [[], {}, []] })
+  }
+  const calls = []
+  const { manager } = createManager({ actionApprover: { query: recordingQuery(calls, entries) } })
+  await t.exception(
+    () => manager.queryActions({ queries: [{ type: 'done', opts: { limit: 1000 } }], groupBatch: true }),
+    /ERR_QUERY_GROUP_BATCH_TOO_MANY/
+  )
+  t.is(calls.length, 1, 'no batch is expanded once the cap is exceeded')
+
+  // The budget is shared by every query of the request, and checked before any
+  // query's batches are read, not after some of them were.
+  const half = entries.slice(0, Math.ceil(entries.length / 2) + 1)
+  const calls2 = []
+  const { manager: manager2 } = createManager({ actionApprover: { query: recordingQuery(calls2, half) } })
+  await t.exception(
+    () => manager2.queryActions({ queries: [{ type: 'done' }, { type: 'ready' }], groupBatch: true }),
+    /ERR_QUERY_GROUP_BATCH_TOO_MANY/
+  )
+  t.is(calls2.length, 2, 'only the two query reads ran: no expansion before the refusal')
+
+  // Exactly the cap is expanded.
+  const calls4 = []
+  const exact = entries.slice(0, ACTION_QUERY_MAX_GROUP_BATCHES)
+  const { manager: manager4 } = createManager({ actionApprover: { query: windowStore(exact, calls4) } })
+  const atCap = await manager4.queryActions({ queries: [{ type: 'done' }], groupBatch: true })
+  t.is(atCap.done.length, ACTION_QUERY_MAX_GROUP_BATCHES)
+  t.is(calls4.length, 1 + 1, 'the query read, then one read of the span all 200 overlapping windows share')
+
+  // Without groupBatch the same records come back unexpanded.
+  const { manager: manager3 } = createManager({ actionApprover: { query: recordingQuery([], entries) } })
+  const res = await manager3.queryActions({ queries: [{ type: 'done' }] })
+  t.is(res.done.length, entries.length)
+})
+
 test('action manager - getAction propagates approver lookup failures', async (t) => {
   const { manager } = createManager({
     actionApprover: {
@@ -783,6 +1040,13 @@ function memoryBee () {
     async get (k) { await tick(); return m.has(k) ? { value: m.get(k) } : null },
     async put (k, v) { await tick(); m.set(k, v) },
     async del (k) { await tick(); m.delete(k) },
+    batch () {
+      const dels = []
+      return {
+        async del (k) { dels.push(k) },
+        async flush () { await tick(); for (const k of dels) m.delete(k) }
+      }
+    },
     async * createReadStream ({ gt, lt }) {
       await tick()
       for (const k of [...m.keys()].sort()) if (k > gt && k < lt) yield { key: k, value: m.get(k) }
@@ -790,16 +1054,27 @@ function memoryBee () {
   }
 }
 
+// The approver holds in `done` only the actions a test names in `ended`, or
+// cancels; a vote on one of those finds it no longer voting.
 function executionHarness (canWriteAs) {
   const authzStore = memoryBee()
   const called = []
   const box = {}
+  const ended = new Set()
   const { manager } = createManager({
-    actionApprover: { initWrk: (wrk) => { box.proxy = wrk } },
+    actionApprover: {
+      initWrk: (wrk) => { box.proxy = wrk },
+      getAction: async (type, id) => {
+        if (type === 'done' && !ended.has(id)) throw new Error('ERR_ACTION_ID_NOT_FOUND')
+        return { data: { id, type, payload: [[], TARGETS, ['miner']] } }
+      },
+      cancelActionsBatch: async ({ ids }) => ids.map((id) => { ended.add(id); return { id, success: true } }),
+      voteAction: async ({ id }) => { if (ended.has(id)) throw new Error('ERR_ACTION_ID_NOT_FOUND') }
+    },
     actionCaller: { callTargets: async (...args) => { called.push(args); return 'ran' } },
     managerOpts: { authzStore, canWriteAs }
   })
-  return { manager, authzStore, called, box }
+  return { manager, authzStore, called, box, ended }
 }
 
 const TARGETS = { 'worker-1': { calls: [{ id: 'dev-1' }] } }
@@ -868,4 +1143,186 @@ test('action manager - a repeated vote by the same caller does not grow the reco
   await manager.pushAction({ query: {}, action: 'reboot', params: [], voter: 'alice' }, { canWrite: () => true, principal: viaApp })
   for (let i = 0; i < 3; i++) await manager.voteAction({ id: 42, voter: 'bob', approve: true }, { canWrite: () => true, principal: bob })
   t.is(authzStore.m.size, 2)
+})
+
+test('action manager - start drops the identities of actions that already ended, and keeps those of live ones', async (t) => {
+  const { manager, authzStore, ended } = executionHarness(() => true)
+  authzStore.m.set('authz!7!a', Buffer.from('{}'))
+  authzStore.m.set('authz!7!b', Buffer.from('{}'))
+  authzStore.m.set('authz!8!a', Buffer.from('{}'))
+  ended.add(7)
+  await manager.start()
+  t.alike([...authzStore.m.keys()], ['authz!8!a'])
+})
+
+test('action manager - an approving vote that loses a race with a cancel leaves no identity behind', async (t) => {
+  const { manager, authzStore } = executionHarness(() => true)
+  await manager.start()
+  await manager.pushAction({ query: {}, action: 'reboot', params: [], voter: 'alice' }, { canWrite: () => true, principal: viaApp })
+  await manager.cancelActionsBatch({ ids: [42], voter: 'alice' })
+  t.is(authzStore.m.size, 0)
+  // bob's vote read the action from `voting` before the cancel: it records his principal after the cancel's cleanup.
+  await t.exception(() => manager.voteAction({ id: 42, voter: 'bob', approve: true }, { canWrite: () => true, principal: bob }), /ERR_ACTION_ID_NOT_FOUND/)
+  t.is(authzStore.m.size, 0)
+})
+
+test('action manager - a cleanup the store fails is reported, and the start and cancel it follows still succeed', async (t) => {
+  const warned = []
+  const warn = console.warn
+  console.warn = (message) => warned.push(message)
+  t.teardown(() => { console.warn = warn })
+  const { manager, authzStore, ended } = executionHarness(() => true)
+  authzStore.createReadStream = async function * () { throw new Error('ERR_STORE_CLOSED') }
+  ended.add(42)
+  await manager.start()
+  t.alike(await manager.cancelActionsBatch({ ids: [42], voter: 'alice' }), [{ id: 42, success: true }])
+  t.is(warned.length, 2)
+  t.ok(warned.every((message) => message.includes('action authz cleanup: ERR_STORE_CLOSED')))
+})
+
+test('action manager - an approver failure other than a missing action is reported and deletes nothing', async (t) => {
+  const warned = []
+  const warn = console.warn
+  console.warn = (message) => warned.push(message)
+  t.teardown(() => { console.warn = warn })
+  const authzStore = memoryBee()
+  authzStore.m.set('authz!7!a', Buffer.from('{}'))
+  const { manager } = createManager({
+    actionApprover: {
+      getAction: async () => { throw new Error('ERR_APPROVER_STORE_CLOSED') },
+      cancelActionsBatch: async ({ ids }) => ids.map((id) => ({ id, success: true }))
+    },
+    managerOpts: { authzStore, canWriteAs: () => true }
+  })
+  await manager.start()
+  await manager.cancelActionsBatch({ ids: [7], voter: 'alice' })
+  t.alike([...authzStore.m.keys()], ['authz!7!a'])
+  t.alike(warned, Array(2).fill('[mdk-kernel] action authz cleanup: ERR_APPROVER_STORE_CLOSED'))
+})
+
+test('action manager - a cancel with an id the approver refuses still drops the identities of the ones it cancelled', async (t) => {
+  const authzStore = memoryBee()
+  const { manager } = createManager({
+    actionApprover: {
+      // The approver encodes ids with writeUIntBE: -1 throws a RangeError, not ERR_ACTION_ID_NOT_FOUND.
+      getAction: async (type, id) => { if (id < 0) throw new RangeError('ERR_OUT_OF_RANGE'); return { data: {} } },
+      cancelActionsBatch: async ({ ids }) => ids.map((id) => ({ id, success: id >= 0 }))
+    },
+    managerOpts: { authzStore, canWriteAs: () => true }
+  })
+  await manager.start()
+  authzStore.m.set('authz!7!a', Buffer.from('{}'))
+  await manager.cancelActionsBatch({ ids: [7, -1], voter: 'alice' })
+  t.is(authzStore.m.size, 0)
+})
+
+test('action manager - queryActions with cursor and groupBatch gives a batch once, not on both pages it spans', async (t) => {
+  const row = (id, uid) => ({ id, ...(uid ? { batchActionUID: uid } : {}), payload: [[], {}, []] })
+  // The batch's third member sits past where a limit of 2 stops, with an
+  // ungrouped action in between that must not be stepped over.
+  const entries = [row(1000, '1000-a'), row(1001, '1000-a'), row(1002), row(1003, '1000-a')]
+  const { manager } = createManager({ actionApprover: { query: windowStore(entries) } })
+  const page = (filter) => manager.queryActions({ cursor: true, groupBatch: true, queries: [{ type: 'done', filter, opts: { limit: 2 } }] })
+
+  const first = await page({})
+  t.alike(first.actions.done.map(a => a.batchActionUID ?? a.id), ['1000-a', 1002], 'the batch, whole, and the action it passed over')
+  t.alike(first.actions.done[0].actions.map(a => a.id), [1000, 1001, 1003], 'every member')
+  t.is(first.next.done, 1003, 'the cursor goes on past the batch it finished, not to where the limit fell')
+
+  const second = await page({ gt: first.next.done })
+  t.alike(second.actions.done, [], 'nothing is left, so the batch is not given a second time')
+  t.is(second.next.done, null)
+})
+
+test('action manager - queryActions with cursor and groupBatch pulls in a batch it meets while finishing another', async (t) => {
+  const row = (id, uid) => ({ id, ...(uid ? { batchActionUID: uid } : {}), payload: [[], {}, []] })
+  // Reaching the end of batch a passes over batch b, whose own last member is
+  // further on again: the page has to keep going until both are whole.
+  const entries = [row(1000, '1000-a'), row(1001, '1000-a'), row(1002, '1002-b'), row(1003, '1000-a'), row(1004, '1002-b')]
+  const { manager } = createManager({ actionApprover: { query: windowStore(entries) } })
+  const page = (filter) => manager.queryActions({ cursor: true, groupBatch: true, queries: [{ type: 'done', filter, opts: { limit: 2 } }] })
+
+  const first = await page({})
+  const byUid = Object.fromEntries(first.actions.done.map(g => [g.batchActionUID, g.actions.map(a => a.id)]))
+  t.alike(byUid, { '1000-a': [1000, 1001, 1003], '1002-b': [1002, 1004] }, 'both batches whole')
+  t.is(first.next.done, 1004, 'the cursor covers both')
+  t.alike((await page({ gt: first.next.done })).actions.done, [], 'and nothing repeats')
+})
+
+test('action manager - a batch pulled in by paging does not pay for a window already read', async (t) => {
+  const row = (id, uid) => ({ id, ...(uid ? { batchActionUID: uid } : {}), payload: [[], {}, []] })
+  // Both batches live in one 2-minute window holding 13,000 other records.
+  // Reading that window twice would cost 26,010 against a 25,000 budget, so a
+  // second round that re-read it would be refused over ground already paid for.
+  const entries = [
+    row(1000, '1000-a'), row(1001, '1000-a'), row(1002, '1002-b'), row(1003, '1000-a'), row(1004, '1002-b'),
+    ...Array.from({ length: 13000 }, (_, i) => row(1005 + i))
+  ]
+  const calls = []
+  const { manager } = createManager({ actionApprover: { query: windowStore(entries, calls) } })
+
+  const res = await manager.queryActions({
+    cursor: true,
+    groupBatch: true,
+    queries: [{ type: 'done', opts: { limit: 2 } }]
+  })
+
+  const byUid = Object.fromEntries(res.actions.done.filter(g => g.actions).map(g => [g.batchActionUID, g.actions.map(a => a.id)]))
+  t.alike(byUid, { '1000-a': [1000, 1001, 1003], '1002-b': [1002, 1004] }, 'both batches still come back whole')
+
+  // Every record the window reads returned, over every round.
+  const read = calls.slice(1).reduce((n, c) => n + entries.filter(e =>
+    (c.range.gt === undefined || e.id > c.range.gt) && (c.range.gte === undefined || e.id >= c.range.gte) &&
+    (c.range.lte === undefined || e.id <= c.range.lte)).slice(0, c.opts.limit).length, 0)
+  t.ok(read <= entries.length, `the window was read once over: ${read} records for ${entries.length} in the range`)
+})
+
+test('action manager - a batch finished past the read does not carry records past filter.lte onto the page', async (t) => {
+  const row = (id, uid) => ({ id, ...(uid ? { batchActionUID: uid } : {}), payload: [[], {}, []] })
+  // The batch's last member sits past filter.lte, with an ungrouped action
+  // between: the page reaches on to finish the batch, but 1002 is outside the
+  // range the caller asked for and is not theirs to be given.
+  const entries = [row(1000, '1000-a'), row(1001, '1000-a'), row(1002), row(1003, '1000-a')]
+  const { manager } = createManager({ actionApprover: { query: windowStore(entries) } })
+  const page = (filter) => manager.queryActions({ cursor: true, groupBatch: true, queries: [{ type: 'done', filter, opts: { limit: 2 } }] })
+
+  const first = await page({ lte: 1001 })
+  t.alike(first.actions.done.map(a => a.batchActionUID ?? a.id), ['1000-a'], 'the batch alone, nothing past lte')
+  t.alike(first.actions.done[0].actions.map(a => a.id), [1000, 1001, 1003], 'still whole, members past lte included')
+  t.is(first.next.done, 1003, 'the cursor still clears the batch')
+
+  const second = await page({ gt: first.next.done, lte: 1001 })
+  t.alike(second.actions.done, [], 'and the range is read out')
+  t.is(second.next.done, null)
+})
+
+test('action manager - reverse paging keeps the same hold on filter.gte', async (t) => {
+  const row = (id, uid) => ({ id, ...(uid ? { batchActionUID: uid } : {}), payload: [[], {}, []] })
+  // Reading down from the newest, the batch is finished by going below
+  // filter.gte; the ungrouped 1001 down there is outside the range too.
+  const entries = [row(1000, '1000-a'), row(1001), row(1002, '1000-a'), row(1003, '1000-a')]
+  const { manager } = createManager({ actionApprover: { query: windowStore(entries) } })
+  const res = await manager.queryActions({
+    cursor: true,
+    groupBatch: true,
+    queries: [{ type: 'done', filter: { gte: 1002 }, opts: { limit: 2, reverse: true } }]
+  })
+
+  t.alike(res.actions.done.map(a => a.batchActionUID ?? a.id), ['1000-a'], 'the batch alone, nothing below gte')
+  t.alike(res.actions.done[0].actions.map(a => a.id), [1000, 1002, 1003], 'whole all the same')
+  t.is(res.next.done, 1000, 'the cursor still clears the batch')
+})
+
+test('action manager - a filter bound does not drop the in-range record the page passed over', async (t) => {
+  const row = (id, uid) => ({ id, ...(uid ? { batchActionUID: uid } : {}), payload: [[], {}, []] })
+  // 1002 is ungrouped and inside the caller's range; the page reaches on to
+  // 1003 to finish the batch, so 1002 must come with it or the cursor steps
+  // over a record that was never answered. The bound has to be nonzero: the
+  // approver converts only truthy bounds, so a zero one stays numeric and
+  // withinRange keeps working by accident.
+  const entries = [row(1000, '1000-a'), row(1001, '1000-a'), row(1002), row(1003, '1000-a')]
+  const { manager } = createManager({ actionApprover: { query: windowStore(entries) } })
+  const first = await manager.queryActions({ cursor: true, groupBatch: true, queries: [{ type: 'done', filter: { gt: 999 }, opts: { limit: 2 } }] })
+  t.alike(first.actions.done.map(a => a.batchActionUID ?? a.id), ['1000-a', 1002], 'the batch and the in-range record it passed over')
+  t.is(first.next.done, 1003, 'the cursor clears the batch')
 })

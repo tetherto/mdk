@@ -1,9 +1,9 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "MVP Site",
-    "version": "0.15.0",
-    "description": "MVP-site example app: aggregates the site (miners, a powermeter, a mining pool) via the MDK protocol client."
+    "title": "MVP site",
+    "version": "1.0.0",
+    "description": "MVP site example app: aggregates the site (miners, a powermeter, a mining pool) via the MDK protocol client."
   },
   "servers": [
     {

@@ -508,6 +508,10 @@ class DeviceProvisioningService {
   }
 
   async forgetThings (req = {}) {
+    return this._serialize(() => this._forgetThings(req))
+  }
+
+  async _forgetThings (req = {}) {
     if (!req.query) {
       req.query = { id: { $in: [] } }
     }
@@ -534,6 +538,24 @@ class DeviceProvisioningService {
 
   async saveThing (dev) {
     return this._serialize(() => this._saveThing(dev))
+  }
+
+  /**
+   * Reads a device, hands it to `change`, and writes it back — all inside one
+   * turn of the write queue.
+   *
+   * A caller that does `loadThing` then `saveThing` holds the record across two
+   * turns, so a write that lands in between is overwritten by the stale copy it
+   * already had. Anything that edits part of a record (comments, say) belongs
+   * here rather than in that pair.
+   */
+  async mutateThing (req, change) {
+    return this._serialize(async () => {
+      const dev = await this.loadThing(req)
+      const changed = (await change(dev)) ?? dev
+      await this._saveThing(changed)
+      return changed
+    })
   }
 
   async _saveThing (dev) {

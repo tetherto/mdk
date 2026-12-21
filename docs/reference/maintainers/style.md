@@ -9,7 +9,7 @@ Context: globs: docs/**/*.md, **/README.md, backend/**/docs/**/*.md, ui/**/docs/
 
 - US English
 - Serial comma before the last item of a list: "Kernel, Workers, and Gateway", not "Kernel, Workers and Gateway". Vale flags
-  most misses with `Google.OxfordComma` (`.vale.ini`); a list of longer phrases can slip past it.
+  most misses with `Google.OxfordComma` ([`.vale.ini`](../../../.vale.ini)); a list of longer phrases can slip past it.
 - Sentence case headings (first word and proper nouns only)
 - Proper nouns for MDK components, capitalize in prose (plurals too): Gateway, Worker, Worker Plugin, Kernel
 - Present tense, direct voice (e.g. "This page walks through…", not "This page will walk through…")
@@ -80,8 +80,8 @@ errors, fields, safety/annotation values). If yes, use a table; leave genuine na
 - Cell punctuation: a single-sentence cell gets no trailing stop; a cell with more than one sentence gets a stop
   after every sentence, including the last (same rule as bullet lists above).
 - Error codes: one table per package, next to the code that throws them, not centralized in one monorepo-wide doc (a
-  centralized error reference drifts from the source that throws it). Canonical columns: `Code | Fires when | Fix` —
-  no separate `Meaning` column; state the general condition and, if there's more than one specific trigger, enumerate
+  centralized error reference drifts from the source that throws it). Canonical columns: `Code | Fires when | Fix`,
+  with no separate `Meaning` column; state the general condition and, if there's more than one specific trigger, enumerate
   them in the `Fires when` cell rather than splitting into a fourth column.
 - Errors an HTTP caller receives on any app route are the exception: they are
   [declared once and generated](single-source-of-truth.md#http-api-references), never tabled by hand.
@@ -137,7 +137,9 @@ page carries only the part it teaches and links the owner for the rest.
 ## Code blocks
 
 - Always fenced with a language tag: `bash`, `js`, and so on for code, and `text` for terminal session output
-- Expected output blocks are fenced as `text`, with a preceding "Expected output" sentence
+- Expected output blocks are fenced as `text`, with a preceding "Expected output" sentence. In the Worker run guides,
+  `guides/miners/run-*` and `guides/containers/run-*`, the block sits in a `<details>` drop-down whose summary starts
+  "Expected output" instead
 
 ## Tutorial style
 
@@ -188,6 +190,6 @@ content, only when sub-steps are a choice rather than a sequence
 
 - `###` for each `<Step>` title: no "Step N:" prefix (component numbers automatically)
 - `####` for sub-steps: keep the `N.M` prefix when they run in sequence (do N.1, then N.2); switch to
-  `A`/`B`/`C` when they're alternatives (do A **or** B, never both) — a reader should never read a
+  `A`/`B`/`C` when they're alternatives (do A **or** B, never both); a reader should never read a
   number and infer an order that isn't there
 - Optional steps: `### (Optional) Title`

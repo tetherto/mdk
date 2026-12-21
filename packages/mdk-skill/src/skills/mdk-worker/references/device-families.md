@@ -20,7 +20,7 @@ directory-loaded `WorkerRuntimeV2` package: `mdk-contract.json` at the package r
   `WorkerRuntime` still loads this shape for packages already built on it; a new Worker does not use it.
 
 A **new** Worker follows the directory-loaded model: it is the shape `mdk create worker` scaffolds, and it needs
-none of the deprecated store services. See this skill's main authoring flow ([`SKILL.md`](../SKILL.md) steps 5-6)
+none of the superseded store services. See this skill's main authoring flow ([`SKILL.md`](../SKILL.md) steps 5-6)
 and [`worker-base-api.md`](./worker-base-api.md#directory-loaded-plugins-workerruntimev2) for that model; the rest of
 this page describes the shipped families' conventions.
 
@@ -28,11 +28,11 @@ this page describes the shipped families' conventions.
 | --------------- | ---- | ----- | -------- | -------------------- | ------------- |
 | **Avalon**      | [`miners/avalon`](../../../../../../backend/workers/miners/avalon/README.md) | `WorkerRuntimeV2` | CGMiner ASCII over TCP | 9 / 4 | Plain-text TCP command APIs |
 | **ABB**         | [`power-meter/abb`](../../../../../../backend/workers/power-meter/abb/README.md) | `WorkerRuntimeV2` | Modbus TCP | 9 / 0 | Modbus register maps; **multi-model**: `MODEL_CLASSES` lookup keyed off `config.model` (B23/B24/M1M20/M4M20/REU615) |
-| **Satec / Schneider** | [`power-meter/satec`](../../../../../../backend/workers/power-meter/satec/README.md), [`power-meter/schneider`](../../../../../../backend/workers/power-meter/schneider/README.md) | `WorkerRuntimeV2` | Modbus TCP | read-only | Same shape as ABB, single/dual model |
+| **SATEC / Schneider Electric** | [`power-meter/satec`](../../../../../../backend/workers/power-meter/satec/README.md), [`power-meter/schneider`](../../../../../../backend/workers/power-meter/schneider/README.md) | `WorkerRuntimeV2` | Modbus TCP | read-only | Same shape as ABB, single/dual model |
 | **Seneca**      | [`temperature/seneca`](../../../../../../backend/workers/temperature/seneca/README.md) | `WorkerRuntimeV2` | Modbus TCP | 2 / 0 | Minimal read-only sensor; per-device `register` in config; fault-sentinel semantics (850.0) in the contract |
 | **Antspace**    | [`containers/antspace`](../../../../../../backend/workers/containers/antspace/README.md) | `WorkerRuntimeV2` | HTTP JSON | 5 / 5 | Cooling containers; model variants (hydro/immersion); approval-gated commands via `constraints` |
 | **Bitdeer**     | [`containers/bitdeer`](../../../../../../backend/workers/containers/bitdeer/README.md) | `WorkerRuntimeV2` | MQTT | — | Subscription-style transports |
-| **f2pool/ocean** | [`minerpools/f2pool`](../../../../../../backend/workers/minerpools/f2pool/README.md), external [`ocean-mdk-worker`](https://github.com/OCEAN-xyz/mdk-wrk-minerpool-ocean) | `WorkerRuntimeV2` | Pool HTTP APIs | — | Non-hardware "device" integrations |
+| **F2Pool / OCEAN** | [`minerpools/f2pool`](../../../../../../backend/workers/minerpools/f2pool/README.md), external [`ocean-mdk-worker`](https://github.com/OCEAN-xyz/mdk-wrk-minerpool-ocean) | `WorkerRuntimeV2` | Pool HTTP APIs | — | Non-hardware "device" integrations |
 
 Whatsminer (CGMiner JSON over TCP, AES-encrypted, token auth) is no longer an in-repo family to copy from — it's the
 external [`whatsminer-mdk-worker`](https://github.com/whatsminer/whatsminer-mdk-worker) contract plugin, hosted on

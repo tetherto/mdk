@@ -3,16 +3,18 @@ title: Run a multi-Worker site as supervised services
 description: Boot multiple backend Workers under PM2, each connected to mock hardware, for a complete end-to-end site with supervisor-managed restarts
 docs@tether_slug: guides/deployment/run-all-workers-site
 notes: in mdk detailed operational changes are kept in package docs to prevent drift from the runnable source
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
 This page directs you to the correct location for the prerequisites, setup, run command, and troubleshooting.
 
 ## Overview
 
-Use this example when you want to run a demo for multiple configured Workers across device families, several miner brands,
-mining pools, and a powermeter, each supervised as its own separate process. Each talks to mock hardware that speaks the real wire protocol. The site
-app surfaces all device data through a single `/site` HTTP API.
+Use the [MVP site example][site-backend-example], MDK's example mining site in `examples/mvp-site`, when you want to run a demo for multiple
+configured Workers across device families, several miner brands, mining pools, and a powermeter, each supervised as its own separate process. Each
+talks to mock hardware that speaks the real wire protocol. The site app surfaces all device data through a single `/site` HTTP API. The mocks, the
+Kernel, the Gateway, an MCP server that serves the site as tools for AI agents on `:3101`, and a [private HyperDHT bootstrap][site-backend-dht] on
+loopback each run as their own process too.
 
 This example runs the [local topology][deployment-topologies] under PM2 supervision. Use this when:
 
@@ -35,7 +37,7 @@ This example runs the [local topology][deployment-topologies] under PM2 supervis
 > Run from `examples/mvp-site` in an MDK checkout. Runtime: PM2. State goes to `.site-data` there, and the Kernel key is
 > written to `~/.mdk/.kernel-key`.
 
-Follow the [Starter site example][site-backend-example]:
+Follow its [README][site-backend-example]:
 
 - Start with the [prerequisites][site-backend-prerequisites]
 - Run [setup][site-backend-setup] (`npm run setup`), which writes the config files `npm start` reads
@@ -43,10 +45,11 @@ Follow the [Starter site example][site-backend-example]:
 - Work through [troubleshooting][site-backend-troubleshooting] if one doesn't
 
 > [!WARNING]
-> The example's Gateway listens on every interface (`0.0.0.0`), and its demo users share the published password
-> `mdk-site-demo`, `admin` included. Anyone who can reach port `3000` can sign in as `admin`. Keep the site on a
-> trusted network, or remove the shared `rbac.password` from `config/site.deploy.json` so each user gets a random one.
-> The [site security blueprint][security] covers hardening a site you expose.
+> The example's demo users share the published password `mdk-site-demo`, `admin` included, so anyone who can reach port
+> `3000` can sign in as `admin`. Its Gateway listens on `127.0.0.1` only. Before opening it to a network, remove the shared
+> `rbac.password` from `config/site.deploy.json` and restart the `kernel` role (`pm2 restart kernel`), so each
+> user gets a random password, readable in `.site-data/credentials/users.json`. The [site security blueprint][security]
+> covers hardening a site you expose.
 
 ## Next steps
 
@@ -59,7 +62,7 @@ Follow the [Starter site example][site-backend-example]:
 ## Links
 
 [deployment-topologies]: ../../concepts/deployment-topologies.md
-<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/deployment-topologies.md -->
+<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v1.0.0/docs/concepts/deployment-topologies.md -->
 
 [miner-how-to]: ../miners/index.md
 <!-- docs@tether.io: miner-how-to → guides/miners -->
@@ -68,34 +71,37 @@ Follow the [Starter site example][site-backend-example]:
 <!-- docs@tether.io: apps → guides/gateway/apps -->
 
 [site-backend-example]: ../../../examples/mvp-site/README.md
-<!-- docs@tether.io: site-backend-example → https://github.com/tetherto/mdk/tree/v0.15.0/examples/mvp-site -->
+<!-- docs@tether.io: site-backend-example → https://github.com/tetherto/mdk/tree/v1.0.0/examples/mvp-site -->
 
 [site-backend-prerequisites]: ../../../examples/mvp-site/README.md#prerequisites
-<!-- docs@tether.io: site-backend-prerequisites → https://github.com/tetherto/mdk/tree/v0.15.0/examples/mvp-site#prerequisites -->
+<!-- docs@tether.io: site-backend-prerequisites → https://github.com/tetherto/mdk/tree/v1.0.0/examples/mvp-site#prerequisites -->
 
 [site-backend-pm2]: ../../../examples/mvp-site/README.md#start-the-site
-<!-- docs@tether.io: site-backend-pm2 → https://github.com/tetherto/mdk/tree/v0.15.0/examples/mvp-site#start-the-site -->
+<!-- docs@tether.io: site-backend-pm2 → https://github.com/tetherto/mdk/tree/v1.0.0/examples/mvp-site#start-the-site -->
 
 [site-backend-setup]: ../../../examples/mvp-site/README.md#setup
-<!-- docs@tether.io: site-backend-setup → https://github.com/tetherto/mdk/tree/v0.15.0/examples/mvp-site#setup -->
+<!-- docs@tether.io: site-backend-setup → https://github.com/tetherto/mdk/tree/v1.0.0/examples/mvp-site#setup -->
 
 [site-backend-troubleshooting]: ../../../examples/mvp-site/README.md#troubleshooting
-<!-- docs@tether.io: site-backend-troubleshooting → https://github.com/tetherto/mdk/tree/v0.15.0/examples/mvp-site#troubleshooting -->
+<!-- docs@tether.io: site-backend-troubleshooting → https://github.com/tetherto/mdk/tree/v1.0.0/examples/mvp-site#troubleshooting -->
+
+[site-backend-dht]: ../../../examples/mvp-site/README.md#private-hyperdht-bootstrap
+<!-- docs@tether.io: site-backend-dht → https://github.com/tetherto/mdk/tree/v1.0.0/examples/mvp-site#private-hyperdht-bootstrap -->
 
 [site-backend-config]: ../../../examples/mvp-site/config/site.deploy.json.example
-<!-- docs@tether.io: site-backend-config → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/config/site.deploy.json.example -->
+<!-- docs@tether.io: site-backend-config → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/config/site.deploy.json.example -->
 
 [mdk-functions]: ../../../backend/core/mdk/README.md
-<!-- docs@tether.io: mdk-functions → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md -->
+<!-- docs@tether.io: mdk-functions → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk/README.md -->
 
 [kernel-concept]: ../../../backend/core/kernel/README.md
-<!-- docs@tether.io: kernel-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md -->
+<!-- docs@tether.io: kernel-concept → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md -->
 
 [workers-concept]: ../../../backend/workers/README.md
-<!-- docs@tether.io: workers-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/README.md -->
+<!-- docs@tether.io: workers-concept → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/README.md -->
 
 [gateway-concept]: ../../../backend/core/gateway/README.md
-<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->
+<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md -->
 
 [build-a-worker]: ../workers/build-a-worker.md
 <!-- docs@tether.io: build-a-worker → guides/workers/build-a-worker -->

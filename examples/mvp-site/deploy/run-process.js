@@ -356,6 +356,19 @@ const runGateway = async () => {
   console.log('MDK_READY gateway port=%d kernel=%s', port, kernelKey.slice(0, 16))
 }
 
+// The hand-written tools call the Kernel as mvp-mcp-tools, so /mcp asks for
+// a bearer token: a random one kept in <root>/mcp/token (0600), made on the
+// first start. An agent sends it as `Authorization: Bearer <token>`
+// (.mcp.json.example reads it from MDK_SITE_MCP_TOKEN).
+const mcpToken = (root) => {
+  const file = path.join(root, 'mcp', 'token')
+  if (fs.existsSync(file)) return fs.readFileSync(file, 'utf8').trim()
+  const token = crypto.randomBytes(32).toString('base64url')
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, `${token}\n`, { mode: 0o600 })
+  return token
+}
+
 // Boots the standalone MCP server (Streamable HTTP) serving both tool sources
 // this example has: the hand-authored agent-contract tools from MCP_PLUGIN_DIRS
 // (mcp-plugin.json manifests — curated granularity and descriptions), and the
@@ -373,7 +386,7 @@ const runMcp = async () => {
 
   // Write tools (act_device, Gateway `safety: "write"` routes) stay withheld:
   // pass allowWrite/allowTools here to expose them. handleSignals stops the
-  // HTTP server on SIGINT/SIGTERM.
+  // HTTP server on SIGINT/SIGTERM. `token` guards /mcp (see mcpToken).
   // A persistent caller identity the Kernel admits from the trusted-keys dir;
   // every tool plugin's client dials with it (config.kernelKeyPair).
   const kernelKeyPair = callerKeyPair(path.join(root, 'mcp', 'identity'))
@@ -382,7 +395,8 @@ const runMcp = async () => {
   const kernelCredential = MCP_PLUGIN_DIRS.length ? signingCredential(root, MCP_TOOLS_ACCOUNT) : undefined
   await createMcpServer(path.join(root, 'mcp'), port, { kernelKey, kernelKeyPair, ...(kernelCredential ? { kernelCredential } : {}), ...kernelDht() }, MCP_PLUGIN_DIRS, siteApps(root), {
     handleSignals: true,
-    keyFile: mcpKeyFile(root)
+    keyFile: mcpKeyFile(root),
+    token: mcpToken(root)
   })
 
   console.log('MDK_READY mcp port=%d kernel=%s', port, kernelKey.slice(0, 16))

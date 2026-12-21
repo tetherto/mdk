@@ -261,6 +261,112 @@ test('parseCli - refuses stray positional arguments instead of ignoring them', (
   t.exception(() => TestMock.parseCli(), /ERR_MOCK_CLI_POSITIONAL: unexpected argument\(s\) 10883 id=D40-DEV/)
 })
 
+test('parseCli - a bare --type (npm run mock with no type) means no type', (t) => {
+  class TestMock extends BaseMock { static dir = CLI_FIXTURE_DIR }
+  const argv = TestMock.parseCli(['--type'])
+  t.is(argv.type, '', 'empty type, so the state loader falls back to default.js')
+  const next = TestMock.parseCli(['--type', '--port', '7001'])
+  t.is(next.type, '', 'a bare option does not take the next flag as its value')
+  t.is(next.port, 7001)
+})
+
+test('parseCli - kebab-case flags, short aliases, --no-<bool> and --opt=value', (t) => {
+  class TestMock extends BaseMock { static dir = CLI_FIXTURE_DIR }
+  const argv = TestMock.parseCli(['--mock-control-port', '9100', '-p', '7000', '--host=0.0.0.0', '--error', '--no-error', '--delay=5'])
+  t.is(argv.mockControlPort, 9100)
+  t.is(argv.port, 7000)
+  t.is(argv.host, '0.0.0.0')
+  t.is(argv.error, false)
+  t.is(argv.delay, 5)
+})
+
+test('parseCli - refuses a non-numeric value for a number option', (t) => {
+  class TestMock extends BaseMock { static dir = CLI_FIXTURE_DIR }
+  t.exception(() => TestMock.parseCli(['--port', 'abc']), /ERR_MOCK_CLI_NUMBER: --port needs a number, got abc/)
+})
+
+test('parseCli - a number option with no value is refused, not read as 1', (t) => {
+  class TestMock extends BaseMock { static dir = CLI_FIXTURE_DIR }
+  t.exception(() => TestMock.parseCli(['--port']), /ERR_MOCK_CLI_NUMBER: --port needs a number, got no value/)
+  t.exception(() => TestMock.parseCli(['--delay', '--type', 'sample']), /ERR_MOCK_CLI_NUMBER: --delay needs a number/)
+})
+
+test('parseCli - a number option needs a finite, non-empty value', (t) => {
+  class TestMock extends BaseMock { static dir = CLI_FIXTURE_DIR }
+  t.exception(() => TestMock.parseCli(['--port=']), /ERR_MOCK_CLI_NUMBER: --port needs a number, got an empty value/)
+  t.exception(() => TestMock.parseCli(['--port', 'Infinity']), /ERR_MOCK_CLI_NUMBER: --port needs a number, got Infinity/)
+  t.is(TestMock.parseCli(['--port', '5000', '--type', '--error']).error, true, 'a bare --type does not swallow --error')
+})
+
+test('parseCli - --help counts only where a flag stands, not as a value', (t) => {
+  class TestMock extends BaseMock {
+    static dir = CLI_FIXTURE_DIR
+    static extraCliOptions = { password: { type: 'string' } }
+  }
+  t.is(TestMock.parseCli(['--password=--help']).password, '--help', 'an attached value is a value')
+})
+
+test('parseCli - an alias and the kebab-case name mirror the value, defaults included', (t) => {
+  class TestMock extends BaseMock { static dir = CLI_FIXTURE_DIR }
+  const argv = TestMock.parseCli(['--mock-control-port', '9100'])
+  t.is(argv.p, 8000, 'alias of a defaulted option')
+  t.is(argv.h, '127.0.0.1')
+  t.is(argv['mock-control-port'], 9100)
+})
+
+test('parseCli - a short alias is its long option: bare, spaced, or attached', (t) => {
+  class TestMock extends BaseMock { static dir = CLI_FIXTURE_DIR }
+  const bareHost = TestMock.parseCli(['-h', '--port=5000'])
+  t.is(bareHost.host, '127.0.0.1', 'a bare -h does not take the next flag as its value')
+  t.is(bareHost.port, 5000)
+  t.is(TestMock.parseCli(['-h', '--port', '5000']).port, 5000)
+  for (const args of [['-p', '5000'], ['-p5000'], ['-p=5000']]) t.is(TestMock.parseCli(args).port, 5000, args.join(' '))
+  t.is(TestMock.parseCli(['-h', '0.0.0.0']).host, '0.0.0.0')
+  t.exception(() => TestMock.parseCli(['-p']), /ERR_MOCK_CLI_NUMBER: --port needs a number, got no value/)
+})
+
+test('parseCli - an undeclared ID-like value stays a string, as under yargs', (t) => {
+  class TestMock extends BaseMock { static dir = CLI_FIXTURE_DIR }
+  const argv = TestMock.parseCli(['--serial', '000123', '--uid', '12345678901234567890', '--n', '42', '--z', '0', '--f', '0.5'])
+  t.is(argv.serial, '000123', 'a leading zero is kept')
+  t.is(argv.uid, '12345678901234567890', 'an integer past Number.MAX_SAFE_INTEGER is kept exact')
+  t.is(argv.n, 42)
+  t.is(argv.z, 0)
+  t.is(argv.f, 0.5)
+})
+
+test('parseCli - refuses option specs it would otherwise ignore', (t) => {
+  const mockWith = (spec) => class extends BaseMock {
+    static dir = CLI_FIXTURE_DIR
+    static extraCliOptions = spec
+  }
+  t.exception(() => mockWith({ mode: { type: 'string', choices: ['a', 'b'] } }).parseCli([]), /ERR_MOCK_CLI_OPTION: option "mode": choices not supported/)
+  t.exception(() => mockWith({ ids: { type: 'array' } }).parseCli([]), /ERR_MOCK_CLI_OPTION: option "ids": type must be string, number or boolean/)
+  t.exception(() => mockWith({ serial: { type: 'string', alias: 'sn' } }).parseCli([]), /ERR_MOCK_CLI_OPTION: option "serial": alias must be a single character/)
+  t.exception(() => mockWith({ help: { type: 'boolean' } }).parseCli([]), /ERR_MOCK_CLI_OPTION: option "help" is reserved/)
+})
+
+test('parseCli - an explicit boolean value is honored', (t) => {
+  class TestMock extends BaseMock { static dir = CLI_FIXTURE_DIR }
+  t.is(TestMock.parseCli(['--error=false']).error, false, '--error=false')
+  t.is(TestMock.parseCli(['--error', 'false', '--type', 'sample']).error, false, '--error false')
+  t.is(TestMock.parseCli(['--error=true']).error, true, '--error=true')
+  t.is(TestMock.parseCli(['--error', 'true']).error, true, '--error true')
+  t.is(TestMock.parseCli(['--error', '--type', 'sample']).error, true, 'bare --error')
+})
+
+test('parseCli - undeclared options keep their value (scripts/run-mocks.js key=value)', (t) => {
+  class TestMock extends BaseMock { static dir = CLI_FIXTURE_DIR }
+  const argv = TestMock.parseCli(['--type', 'sample', '--powerW', '17000', '--label=north', '--flag', '--ratio', '-0.5', '--power-cap', '900', '--on', 'false'])
+  t.is(argv.powerW, 17000, 'a number value, as yargs parsed it')
+  t.is(argv.label, 'north')
+  t.is(argv.flag, true, 'a bare undeclared flag is true')
+  t.is(argv.ratio, -0.5, 'a negative number is a value, not a flag')
+  t.is(argv.powerCap, 900, 'kebab-case undeclared options are camel-cased')
+  t.is(argv.on, false)
+  t.is(argv.type, 'sample')
+})
+
 test('parseCli - merges extraCliOptions', (t) => {
   class TestMock extends BaseMock {
     static dir = CLI_FIXTURE_DIR

@@ -1,4 +1,17 @@
-import { type ButtonHTMLAttributes, forwardRef, type ReactNode } from 'react'
+import { Slot } from '@radix-ui/react-slot'
+import {
+  type AnchorHTMLAttributes,
+  type ButtonHTMLAttributes,
+  cloneElement,
+  forwardRef,
+  type ForwardedRef,
+  isValidElement,
+  type JSX,
+  type ReactElement,
+  type ReactNode,
+  type RefAttributes,
+  type SyntheticEvent,
+} from 'react'
 import type { ButtonIconPosition, ButtonVariant, ComponentSize } from '../../types'
 import { cn } from '../../utils'
 import { Spinner } from '../spinner'
@@ -34,6 +47,17 @@ export type ButtonProps = Partial<
     iconPosition: ButtonIconPosition
     /** Size token (`sm`, `md`, `lg`). */
     size: ComponentSize
+    /**
+     * Render the one child element (e.g. a router `Link` or an `<a>`) as the
+     * button, with the button's classes and content, instead of a `<button>`:
+     * a button that opens a page then is a real link, so middle-click and
+     * "open in new tab" work. `ref` and handlers are then typed for the link.
+     * `type` doesn't apply; `disabled` or `loading` marks it `aria-disabled`,
+     * takes it out of the tab order, and blocks its clicks (Enter included);
+     * `loading` shows the content (a link has no spinner state).
+     * @default false
+     */
+    asChild: boolean
     // Key native props re-declared so they surface in the generated docs (types
     // reuse React's via indexed access — cannot drift).
     /**
@@ -50,6 +74,33 @@ export type ButtonProps = Partial<
 >
 
 /**
+ * Props for {@link Button} with `asChild`: the button's own props, plus the child link's attributes rather than a
+ * `<button>`'s, so `ref` is an `HTMLAnchorElement` and handlers receive anchor events.
+ */
+type ButtonAsChildProps = Omit<
+  ButtonProps,
+  keyof ButtonHTMLAttributes<HTMLButtonElement> | 'asChild'
+> &
+  AnchorHTMLAttributes<HTMLAnchorElement> & {
+    asChild: true
+    disabled?: boolean
+  }
+
+type ButtonComponent = {
+  (props: ButtonAsChildProps & RefAttributes<HTMLAnchorElement>): JSX.Element
+  (props: ButtonProps & RefAttributes<HTMLButtonElement>): JSX.Element
+  displayName?: string
+}
+
+// An inactive link must not open: `pointer-events: none` stops the mouse, but not Enter on a link that already has
+// focus. Enter fires a click on a link, so blocking clicks covers both. It runs in the capture phase because Slot
+// calls the child's own onClick (a router Link navigates there) before any handler set on the Slot.
+const blockActivation = (event: SyntheticEvent): void => {
+  event.preventDefault()
+  event.stopPropagation()
+}
+
+/**
  * Primary action button. Supports loading state with spinner, icon placement,
  * variants, sizes, and full-width layout. Forwards refs and all native button
  * attributes.
@@ -63,9 +114,10 @@ export type ButtonProps = Partial<
  * <Button variant="primary" onClick={handleSave}>Save</Button>
  * <Button variant="secondary" icon={<TrashIcon />}>Delete</Button>
  * <Button loading>Submitting…</Button>
+ * <Button asChild variant="secondary"><Link to="../costs">Set Monthly Cost</Link></Button>
  * ```
  */
-const Button = forwardRef<HTMLButtonElement, ButtonProps>(
+const Button = forwardRef<HTMLButtonElement | HTMLAnchorElement, ButtonProps>(
   (
     {
       icon,
@@ -79,6 +131,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       contentClassName,
       variant = 'secondary',
       iconPosition = 'left',
+      asChild = false,
       ...props
     },
     ref,
@@ -101,9 +154,36 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       contentClassName,
     )
 
+    const content = (inner: ReactNode) => (
+      <span className={contentClasses}>
+        {leftIcon && <span className="mdk-button__icon">{icon}</span>}
+        {inner && <span className="mdk-button__children">{inner}</span>}
+        {rightIcon && <span className="mdk-button__icon">{icon}</span>}
+      </span>
+    )
+
+    if (asChild && isValidElement(children)) {
+      const child = children as ReactElement<{ children?: ReactNode }>
+      const inactive = disabled || loading
+      return (
+        <Slot
+          ref={ref}
+          data-variant={variant}
+          className={buttonClasses}
+          aria-disabled={inactive || undefined}
+          aria-busy={loading || undefined}
+          tabIndex={inactive ? -1 : undefined}
+          {...(props as Record<string, unknown>)}
+          onClickCapture={inactive ? blockActivation : props.onClickCapture}
+        >
+          {cloneElement(child, undefined, content(child.props.children))}
+        </Slot>
+      )
+    }
+
     return (
       <button
-        ref={ref}
+        ref={ref as ForwardedRef<HTMLButtonElement>}
         type={type}
         data-variant={variant}
         className={buttonClasses}
@@ -116,16 +196,12 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
             <Spinner size="sm" type="circle" />
           </span>
         ) : (
-          <span className={contentClasses}>
-            {leftIcon && <span className="mdk-button__icon">{icon}</span>}
-            {children && <span className="mdk-button__children">{children}</span>}
-            {rightIcon && <span className="mdk-button__icon">{icon}</span>}
-          </span>
+          content(children)
         )}
       </button>
     )
   },
-)
+) as ButtonComponent
 
 Button.displayName = 'Button'
 

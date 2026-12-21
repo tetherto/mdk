@@ -1,4 +1,7 @@
-import { streamText } from 'ai'
+import { spawnSync } from 'node:child_process'
+import { availableParallelism, cpus } from 'node:os'
+import process from 'node:process'
+import { streamText, wrapLanguageModel } from 'ai'
 import { createQvac } from '@qvac/ai-sdk-provider'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 
@@ -10,6 +13,33 @@ export const PROVIDER = Object.freeze({
 // The qvac readiness poll: first wait, then doubling to this ceiling.
 export const QVAC_POLL_MS = 3000
 export const QVAC_POLL_MAX_MS = 30_000
+
+/**
+ * The names our configs and docs use, mapped to the QVAC model id managed mode requires. An
+ * external server answers to whatever its own `qvac.config.json` calls a model; managed mode
+ * writes that config itself and accepts only QVAC ids, so it rejects `qwen3-4b` without this.
+ */
+export const MODEL_ALIASES = Object.freeze({
+  'qwen3-4b': 'QWEN3_4B_INST_Q4_K_M'
+})
+
+/**
+ * Names the conversation a request belongs to, so `qvac serve` keeps one KV cache per session.
+ * Without it the server's automatic cache misses on every step after a tool result and prefills
+ * the whole prompt again (measured: 340 prompt tokens per step instead of 73).
+ */
+export const KV_CACHE_HEADER = 'x-qvac-kv-cache-key'
+
+/**
+ * Generation speed below which the model reads as running on the CPU. A 4B Q4 model decodes
+ * several times faster than this on any GPU QVAC supports, and a CPU fallback can run below 1.
+ */
+export const MIN_TOKENS_PER_SECOND = 10
+
+// The speed probe asks for output it cannot cut short, and stops measuring at the window.
+const SPEED_PROMPT = 'Count from 1 to 100, separated by spaces.'
+const SPEED_TOKENS = 32
+const SPEED_WINDOW_MS = 20_000
 
 /**
  * Turn a provider config into a live model handle, hiding the mode and the underlying SDK
@@ -97,10 +127,11 @@ async function createHostedProvider (cfg) {
   }
 }
 
-async function createQvacProvider (cfg, { create = createQvac, sleep: nap = sleep } = {}) {
+async function createQvacProvider (cfg, deps = {}) {
+  const { create = createQvac, sleep: nap = sleep, cpu = cpuBudget(), vulkaninfo = runVulkaninfo, platform = process.platform } = deps
   const mode = cfg.mode ?? (cfg.baseURL ? 'external' : 'managed')
-  const modelId = cfg.model
-  if (!modelId) throw new Error('qvac provider needs a `model`')
+  if (!cfg.model) throw new Error('qvac provider needs a `model`')
+  let modelId = cfg.model
 
   let qvac
   let close = async () => {}
@@ -109,13 +140,15 @@ async function createQvacProvider (cfg, { create = createQvac, sleep: nap = slee
     if (!cfg.baseURL) throw new Error('qvac external mode needs `baseURL` (e.g. http://127.0.0.1:11500/v1)')
     qvac = create({ baseURL: cfg.baseURL, apiKey: cfg.apiKey ?? 'qvac' })
   } else if (mode === 'managed') {
-    // ctx_size / reasoning_budget must be passed — the serve defaults (ctx 1024) are too small.
-    const spec = { name: modelId, config: { ctx_size: 16384, reasoning_budget: 0, ...(cfg.modelConfig ?? {}) } }
-    qvac = await create({ mode: 'managed', models: [spec], serveStartTimeout: 15 * 60 * 1000 })
+    modelId = MODEL_ALIASES[modelId] ?? modelId
+    qvac = await create({ mode: 'managed', models: [managedSpec(modelId, cfg.modelConfig, cpu)], serveStartTimeout: 15 * 60 * 1000 })
     close = () => qvac.close()
   } else {
     throw new Error(`unknown qvac mode: ${mode}`)
   }
+
+  // A fresh AI SDK model handle for each call (stateless; cheap), carrying the session's cache key.
+  const handle = (cacheKey) => cacheKey ? withHeader(qvac(modelId), KV_CACHE_HEADER, cacheKey) : qvac(modelId)
 
   // One readiness generation. Resolves to the failure that stopped it, or null if it completed.
   const probe = async (remainingMs) => {
@@ -135,28 +168,49 @@ async function createQvacProvider (cfg, { create = createQvac, sleep: nap = slee
     mode,
     modelId,
     baseURL: cfg.baseURL,
-    // A fresh AI SDK model handle for each call (stateless; cheap).
-    model: () => qvac(modelId),
+    model: ({ cacheKey } = {}) => handle(cacheKey),
     close,
 
     /**
      * Poll a 1-token generation until the model answers, riding out the first-run download and
-     * the cold-start window where the server replies "model not ready".
+     * the cold-start window where the server replies "model not ready". The probe is a real
+     * generation on purpose: `/v1/models` keeps reporting "ready" after the worker behind it has
+     * died, so only a generation shows the model can answer.
      *
      * The error is read off the stream rather than from the rejection, the same way the hosted
      * probe does it: the SDK reports any failed stream as `AI_NoOutputGeneratedError` with the
      * real cause absent from the chain, and `isTransient` matches its own "no output generated"
      * clause. Reading the rejection therefore classified every failure as still-loading, so a
      * name the server does not know was retried for the full twelve minutes instead of failing.
+     *
+     * With `onWarning`, it also reports what would make the model slow: in managed mode a host
+     * with no usable GPU, and in either mode a generation speed below `minTokensPerSecond` once
+     * the model is ready. Without a listener neither check runs.
      */
-    async waitReady ({ timeoutMs = 12 * 60 * 1000, onWait } = {}) {
+    async waitReady ({ timeoutMs = 12 * 60 * 1000, onWait, onWarning } = {}) {
       const t0 = Date.now()
+      if (onWarning && mode === 'managed') {
+        for (const warning of gpuWarnings(platform === 'darwin' ? null : vulkaninfo())) onWarning(warning)
+      }
       let attempt = 0
       let wait = QVAC_POLL_MS
       while (Date.now() - t0 < timeoutMs) {
         const remainingMs = Math.max(1, timeoutMs - (Date.now() - t0))
         const failure = await probe(remainingMs)
-        if (!failure) return Date.now() - t0
+        if (!failure) {
+          const readyMs = Date.now() - t0
+          if (onWarning) {
+            const leftMs = timeoutMs - readyMs
+            if (leftMs > 0) {
+              const warning = speedWarning(
+                await tokensPerSecond(handle(), { windowMs: Math.min(SPEED_WINDOW_MS, leftMs) }),
+                cfg.minTokensPerSecond ?? MIN_TOKENS_PER_SECOND
+              )
+              if (warning) onWarning(warning)
+            }
+          }
+          return readyMs
+        }
         if (!isTransient(failure)) throw new Error(`qvac ${mode} rejected "${modelId}": ${describe(failure, cfg.apiKey)}`)
         onWait?.(++attempt, Date.now() - t0)
         await nap(wait)
@@ -168,6 +222,132 @@ async function createQvacProvider (cfg, { create = createQvac, sleep: nap = slee
       throw new Error(`model "${modelId}" not ready within ${Math.round(timeoutMs / 1000)}s`)
     }
   }
+}
+
+/**
+ * The model spec managed mode writes into the serve config it generates.
+ *
+ * ctx_size and reasoning_budget must be passed: the serve defaults (ctx 1024) are too small.
+ * `threads` is set only when this process may use fewer CPUs than the machine has: llama.cpp
+ * sizes its pool from the machine's cores, so under taskset or a container cpuset it runs more
+ * threads than it has CPUs (measured 8× slower until the two matched).
+ */
+export function managedSpec (modelId, modelConfig = {}, { allowed, total } = cpuBudget()) {
+  const threads = allowed < total ? { threads: allowed } : {}
+  return { name: modelId, config: { ctx_size: 16384, reasoning_budget: 0, tools: true, ...threads, ...modelConfig } }
+}
+
+function cpuBudget () {
+  return { allowed: availableParallelism(), total: cpus().length }
+}
+
+// Per-call headers rather than provider headers: the managed provider is one shared serve, and
+// the key has to differ for every session that talks to it.
+function withHeader (model, name, value) {
+  return wrapLanguageModel({
+    model,
+    middleware: {
+      transformParams: async ({ params }) => ({ ...params, headers: { ...params.headers, [name]: value } })
+    }
+  })
+}
+
+/**
+ * `vulkaninfo --summary` output, or null when it cannot run. A missing binary says nothing about
+ * the GPU (vulkan-tools is a separate package from the driver), so it is no warning by itself:
+ * the speed check still catches a CPU fallback.
+ */
+function runVulkaninfo () {
+  const r = spawnSync('vulkaninfo', ['--summary'], { encoding: 'utf8', timeout: 10_000 })
+  return r.error || r.status !== 0 ? null : r.stdout
+}
+
+/**
+ * The devices in a `vulkaninfo --summary` report: one block per device, each line `key = value`.
+ *
+ * @param {string} text
+ * @returns {{name?: string, type?: string, apiVersion?: string}[]}
+ */
+export function parseVulkanSummary (text) {
+  const devices = []
+  let device = null
+  for (const line of String(text ?? '').split('\n')) {
+    if (/^\s*GPU\d+:\s*$/.test(line)) devices.push(device = {})
+    const m = device && /^\s*(deviceName|deviceType|apiVersion)\s*=\s*(.+?)\s*$/.exec(line)
+    if (m) device[{ deviceName: 'name', deviceType: 'type', apiVersion: 'apiVersion' }[m[1]]] = m[2]
+  }
+  return devices
+}
+
+/**
+ * What stops QVAC using the GPU, read from `vulkaninfo --summary`. `qvac doctor` passes any
+ * device it finds, including llvmpipe, the software renderer that is really the CPU, and does
+ * not check the Vulkan version QVAC needs for GPU inference.
+ *
+ * @param {string|null} summary  null when vulkaninfo could not run, or on macOS (Metal, no Vulkan)
+ * @returns {string[]}
+ */
+export function gpuWarnings (summary) {
+  if (summary == null) return []
+  const devices = parseVulkanSummary(summary)
+  const gpus = devices.filter((d) => d.type !== 'PHYSICAL_DEVICE_TYPE_CPU' && !/llvmpipe|lavapipe|swiftshader/i.test(d.name ?? ''))
+  if (!gpus.length) {
+    const seen = devices.map((d) => d.name).filter(Boolean)
+    return [`no GPU visible to Vulkan${seen.length ? ` (only ${seen.join(', ')})` : ''}: the model will run on the CPU, much slower. Install the GPU driver, with Vulkan 1.4 or newer.`]
+  }
+  if (gpus.some((d) => vulkanAtLeast(d.apiVersion, 1, 4))) return []
+  const version = VULKAN_VERSION.exec(String(gpus[0].apiVersion ?? ''))?.[0] ?? 'of unknown version'
+  return [`${gpus[0].name ?? 'the GPU'} reports Vulkan ${version}, and QVAC needs 1.4 or newer to use it: the model will run on the CPU. Update the GPU driver.`]
+}
+
+// Matches `1.4.303` and the `4210991 (1.4.303)` form older vulkan-tools print.
+const VULKAN_VERSION = /(\d+)\.(\d+)\.\d+/
+
+function vulkanAtLeast (version, major, minor) {
+  const m = VULKAN_VERSION.exec(String(version ?? ''))
+  if (!m) return false
+  const [a, b] = [Number(m[1]), Number(m[2])]
+  return a > major || (a === major && b >= minor)
+}
+
+/**
+ * Decode speed of one short generation, in tokens per second, or null when it could not be
+ * measured. Timed from the first token so prefill is left out: a slow first token is a long
+ * prompt, a slow stream after it is a slow device.
+ */
+export async function tokensPerSecond (model, { windowMs = SPEED_WINDOW_MS } = {}) {
+  const signal = AbortSignal.timeout(windowMs)
+  const r = streamText({ model, prompt: SPEED_PROMPT, maxOutputTokens: SPEED_TOKENS, temperature: 0, maxRetries: 0, onError: () => {}, abortSignal: signal })
+  let first = null
+  let last = null
+  let deltas = 0
+  let outputTokens = null
+  let cutOff = false
+  try {
+    for await (const part of r.stream) {
+      if (part.type === 'error') return null
+      // The SDK ends a stream its signal aborted with an `abort` part rather than throwing.
+      if (part.type === 'abort') { cutOff = true; break }
+      if (part.type === 'finish') outputTokens = part.totalUsage?.outputTokens ?? null
+      if (part.type !== 'text-delta') continue
+      last = Date.now()
+      first ??= last
+      deltas++
+    }
+  } catch {
+    if (!signal.aborted) return null
+    cutOff = true // an abort that throws instead: same meaning
+  }
+  const end = cutOff ? Date.now() : last
+  // Fewer than two tokens in the whole window is slower than any rate worth reporting precisely.
+  if (deltas < 2 || end <= first) return cutOff ? 0 : null
+  return ((outputTokens ?? deltas) - 1) * 1000 / (end - first)
+}
+
+/** @returns {string|null} */
+export function speedWarning (rate, min = MIN_TOKENS_PER_SECOND) {
+  if (rate == null || rate >= min) return null
+  return `the model generates ${rate < 1 ? 'under 1' : `about ${Math.round(rate)}`} tokens/s, below the ${min} a GPU manages: it is probably running on the CPU, so answers will be slow. Check the GPU driver (Vulkan 1.4 or newer; Metal on macOS).`
 }
 
 /**

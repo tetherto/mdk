@@ -417,3 +417,69 @@ describe('transformToTimelineChartData', () => {
     expect(result.datasets[0]).toHaveProperty('color')
   })
 })
+
+// Miner keys and power-mode values are fleet data: a site that names a unit
+// `constructor` is a naming accident, not an attack, and every one of these
+// resolves on a plain `{}` accumulator to something that is not an array.
+describe('a miner or mode named after an Object.prototype member', () => {
+  it.each(['constructor', 'toString', 'valueOf', '__proto__'])(
+    'builds a timeline for a miner named %s',
+    (miner) => {
+      const data = [
+        {
+          ts: 1724299140000,
+          power_mode_group_aggr: { [miner]: 'normal' },
+          status_group_aggr: { [miner]: 'mining' },
+        },
+      ]
+
+      expect(() => getCombinedPowerModeTimelineByMiner(data)).not.toThrow()
+      const result = getCombinedPowerModeTimelineByMiner(data)
+      expect(Array.isArray(result[miner])).toBe(true)
+      expect(result[miner]).toHaveLength(1)
+    },
+  )
+
+  it.each(['constructor', 'toString', '__proto__'])(
+    'builds a dataset for a power mode named %s',
+    (mode) => {
+      const data = [
+        {
+          ts: 1724299140000,
+          power_mode_group_aggr: { 'miner-1': mode },
+          status_group_aggr: { 'miner-1': 'mining' },
+        },
+      ]
+
+      expect(() => getPowerModeTimelineChartData(data, 'UTC')).not.toThrow()
+      const chart = getPowerModeTimelineChartData(data, 'UTC')
+      expect(chart.labels).toContain('miner-1')
+      // A colour read off the prototype is a function, which Chart.js cannot use.
+      expect(typeof chart.datasets[0]?.color).toBe('string')
+    },
+  )
+})
+
+// Found in review of #1161: fixing the accumulators was not enough. The mode is
+// read from a *second* plain object, and a miner absent from it falls through
+// `||` only if the miss reads as falsy — which a prototype member does not.
+describe('a miner named after an Object.prototype member with no mode of its own', () => {
+  it.each(['constructor', 'toString', '__proto__'])(
+    'falls back to the status for %s',
+    (miner) => {
+      const data = [
+        {
+          ts: 1724299140000,
+          power_mode_group_aggr: {},
+          status_group_aggr: { [miner]: 'offline' },
+        },
+      ]
+
+      const chart = getPowerModeTimelineChartData(data, 'UTC')
+      expect(chart.labels).toContain(miner)
+      // The label is the dataset's name and is rendered by TimelineLegend.
+      expect(chart.datasets[0]?.label).toBe('offline')
+      expect(typeof chart.datasets[0]?.color).toBe('string')
+    },
+  )
+})

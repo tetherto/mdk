@@ -57,7 +57,7 @@ interface SmokeSpec {
   pluginConfig?: Record<string, unknown>;
   /** Sample params per command name, executed against the mock. */
   commands?: Record<string, object>;
-  /** Stops the mock device; its presence enables the device-stopped failure pass. */
+  /** Stops the mock device, which the device-stopped failure pass then runs against. A `setup()` must return one. */
   teardown?: () => unknown;
   /**
    * Telemetry served from the worker's own store rather than the device (a
@@ -72,7 +72,7 @@ export interface SmokeOutcome {
   passed: number;
   /** One line per failed check. */
   failures: string[];
-  /** Passes that could not run (no teardown to stop the mock with). */
+  /** Passes that could not run (a device spec with no setup(), so no teardown to stop a mock with). */
   warnings: string[];
 }
 
@@ -118,20 +118,34 @@ function baselineParams(cmd: ContractEntry, sample: object | undefined): Record<
   return { ...filled, ...(sample ?? {}) };
 }
 
-async function resolveSpec(workerDir: string, config: string | undefined): Promise<SmokeSpec> {
+/** The spec a config module's `setup()` resolves to, refused by name when it is not one: a bare `return` otherwise surfaces as a TypeError. */
+async function specFromSetup(mod: { setup(): unknown }): Promise<{ spec: SmokeSpec; fromSetup: boolean }> {
+  const spec = await mod.setup();
+  if (typeof spec !== 'object' || spec === null || Array.isArray(spec)) {
+    throw new Error(`ERR_SMOKE_CONFIG_INVALID: setup() must return an object such as { config, commands, teardown }, got ${JSON.stringify(spec) ?? typeof spec}`);
+  }
+  return { spec, fromSetup: true };
+}
+
+/**
+ * The device spec, and whether a `setup()` produced it. A `setup()` starts the
+ * mock, so its spec owes a `teardown()`; plain device opts (inline JSON, a
+ * .json file, a module without `setup`) start nothing and have none to give.
+ */
+async function resolveSpec(workerDir: string, config: string | undefined): Promise<{ spec: SmokeSpec; fromSetup: boolean }> {
   const requireFromWorker = createRequire(join(workerDir, 'noop.js'));
   if (config) {
-    if (config.trim().startsWith('{')) return { config: JSON.parse(config) };
+    if (config.trim().startsWith('{')) return { spec: { config: JSON.parse(config) }, fromSetup: false };
     const file = isAbsolute(config) ? config : resolve(config);
-    if (file.endsWith('.json')) return { config: JSON.parse(readFileSync(file, 'utf8')) };
+    if (file.endsWith('.json')) return { spec: { config: JSON.parse(readFileSync(file, 'utf8')) }, fromSetup: false };
     const mod = requireFromWorker(file);
-    return mod.setup ? mod.setup() : { config: mod };
+    return mod.setup ? specFromSetup(mod) : { spec: { config: mod }, fromSetup: false };
   }
   const smokeConfig = join(workerDir, SMOKE_CONFIG_FILE);
   if (!existsSync(smokeConfig)) {
     throw new Error(`ERR_SMOKE_NO_CONFIG: no --smoke-config given and no ${smokeConfig}`);
   }
-  return requireFromWorker(smokeConfig).setup();
+  return specFromSetup(requireFromWorker(smokeConfig));
 }
 
 /**
@@ -158,7 +172,7 @@ export async function runWorkerSmoke(workerDir: string, opts: { config?: string;
   const runtime = require('@tetherto/mdk-worker') as MdkWorkerRuntime;
   const pluginDir = existsSync(join(workerDir, 'plugin', 'mdk-contract.json')) ? join(workerDir, 'plugin') : workerDir;
   const { contract, entries, dir } = runtime.loadContract(pluginDir);
-  const spec = await resolveSpec(workerDir, opts.config);
+  const { spec, fromSetup } = await resolveSpec(workerDir, opts.config);
 
   // setup() has started the mock: stop it however the checks end, or its open
   // socket keeps the process alive after a handler fails to load.
@@ -244,7 +258,14 @@ export async function runWorkerSmoke(workerDir: string, opts: { config?: string;
     }
 
     if (!spec.teardown) {
-      outcome.warnings.push('smoke: no teardown() in the smoke config — device-stopped behaviour not checked');
+      if (fromSetup) {
+        outcome.failures.push(
+          'smoke: ERR_SMOKE_NO_TEARDOWN: setup() returned no teardown() to stop the mock with — device-stopped behaviour not checked. ' +
+            'Return teardown from setup(), or if nothing is started pass plain device opts with --smoke-config',
+        );
+      } else {
+        outcome.warnings.push('smoke: no teardown() in the smoke config — device-stopped behaviour not checked');
+      }
       return outcome;
     }
     await stop();

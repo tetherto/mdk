@@ -49,7 +49,7 @@ test('readManifest: returns a populated array as-is', () => {
 })
 
 test('renderReport: no findings', () => {
-  assert.match(renderReport([]), /Every partner-maintained entry is reachable, its repository URL resolves/)
+  assert.match(renderReport([]), /Every vendor-built entry is reachable, its repository URL resolves/)
 })
 
 test('renderReport: lists every finding and message', () => {

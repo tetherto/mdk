@@ -30,6 +30,28 @@ test('checkRequest accepts an access token as the actor, nothing else', (t) => {
   for (const actor of [5, '', 'x'.repeat(8193), {}]) t.is(p.checkRequest({ ...ok, actor }).code, p.ERR.BAD_REQUEST)
 })
 
+test('buildRequest carries a service account token and its approver only when set', (t) => {
+  const served = p.buildRequest('r.id', {}, { kind: 'serviceaccount', sub: 'operator-agent' }, null, { account: 'agent-token', approvedBy: 'ops@example.com' })
+  t.is(served.account, 'agent-token')
+  t.is(served.approvedBy, 'ops@example.com')
+  t.is(served.actor, null)
+  t.is(p.checkRequest(served), null)
+  t.alike(Object.keys(p.buildRequest('r.id', {}, null, 'tok')), ['v', 'routeId', 'req', 'identity', 'actor'], 'an old-shape request without them')
+  t.alike(Object.keys(p.buildRequest('r.id', {}, null, null, { account: '', approvedBy: 'ops' })), ['v', 'routeId', 'req', 'identity', 'actor'], 'no approver without an account')
+})
+
+test('checkRequest accepts an access token as the account and a short approver, nothing else', (t) => {
+  const ok = p.buildRequest('r.id', {}, null, null, { account: 'agent-token', approvedBy: 'ops' })
+  t.is(p.checkRequest({ ...ok, account: null, approvedBy: null }), null)
+  for (const account of [5, '', 'x'.repeat(8193), {}]) t.is(p.checkRequest({ ...ok, account }).code, p.ERR.BAD_REQUEST)
+  for (const approvedBy of [5, '', 'x'.repeat(257), 'ops\nroot', {}]) t.is(p.checkRequest({ ...ok, approvedBy }).code, p.ERR.BAD_REQUEST)
+  t.is(p.checkRequest({ ...ok, actor: 'user-token' }).message, 'ERR_APP_BAD_REQUEST: actor and account together')
+})
+
+test('checkRequest ignores a field it does not define, so a newer caller can add one', (t) => {
+  t.is(p.checkRequest({ ...p.buildRequest('r.id', {}, null, 'tok'), someFutureField: { any: 'shape' } }), null)
+})
+
 test('okResponse / errorResponse shapes', (t) => {
   t.alike(p.okResponse(5), { v: p.PROTOCOL_VERSION, ok: true, result: 5 })
   t.alike(p.errorResponse(404, 'C', 'm'), { v: p.PROTOCOL_VERSION, ok: false, status: 404, code: 'C', message: 'm' })

@@ -11,6 +11,8 @@ export type ChatUIEntryProps = UseAgentChatOptions & {
   status?: ReactNode
   toolLabels?: ToolLabels
   placeholder?: string
+  /** Questions offered in the empty transcript, sent as the operator's own. */
+  suggestions?: readonly string[]
   className?: string
 }
 
@@ -34,6 +36,7 @@ export const ChatUIEntry = ({
   status,
   toolLabels,
   placeholder,
+  suggestions,
   className,
   ...chatOptions
 }: ChatUIEntryProps): JSX.Element => {
@@ -47,6 +50,7 @@ export const ChatUIEntry = ({
         status={status}
         toolLabels={toolLabels}
         placeholder={placeholder}
+        suggestions={suggestions}
         className={`mdk-agent-panel--page${className ? ` ${className}` : ''}`}
       />
     </Suspense>

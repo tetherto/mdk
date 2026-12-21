@@ -16,7 +16,7 @@ export type Granularity = (typeof GRANULARITIES)[number]
 /** The granularity used when nothing else decides: a preset's own, or one that fits the range. */
 export const DEFAULT_GRANULARITY: Granularity = 'day'
 
-/** How each granularity is labelled in a control. */
+/** How each granularity is labeled in a control. */
 export const GRANULARITY_LABELS: Record<Granularity, string> = {
   hour: 'Hourly',
   day: 'Daily',

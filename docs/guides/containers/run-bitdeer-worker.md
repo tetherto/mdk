@@ -2,7 +2,7 @@
 title: Run a Bitdeer Worker
 description: Start an MDK Worker for a Bitdeer D40 immersion container (A1346, M30, M56, S19XP) against a mock or a real container
 docs@tether_slug: guides/containers/run-bitdeer-worker
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
 ## TL;DR
@@ -10,8 +10,9 @@ lastReviewedAt: "0.15.0"
 > Run `mdk run` from your project folder (holding `mdk.yaml`). Runtime: `mdk run`, which writes the Kernel key to
 > `.mdk/kernel.key`, or a host script, which writes it to `~/.mdk/.kernel-key` wherever you run it.
 
-- Under `mdk run`, `mock: true` starts the Worker's own mock; a host script needs
-  `npm run mock d40_m56 -- --port 10883 --id D40-DEV`, run from the repository root
+- Under `mdk run`, `mock: true` starts the Worker's own mock; a host script starts it with
+  `node node_modules/@tetherto/mdk-worker-bitdeer/mock/server.js --type d40_m56 --port 10883 --id D40-DEV`, run from
+  your project, with `--port` set to the broker port the script names
 - Your D40 container, or the mock, connects to the Worker (not the other way round): point it at the Worker's address, port
   `10883` by default, with the container ID the Worker declares in `containerId`
 - [Check the device reports telemetry](#check-the-device-reports-telemetry) with `curl` through the Gateway: `READY` proves the
@@ -33,9 +34,8 @@ connecting out to the container. Every device on the same listen address shares 
 
 Deployment-specific requirements:
 
-- An MDK project with `mdk.yaml` (`mdk onboard`), or a Node.js service or script in your deployment that hosts the
-  Worker. `@tetherto/mdk-worker-bitdeer` is not published to npm, so the package resolves only through the workspace
-  of an MDK repository clone after `npm install` at its root: keep the project or script inside that clone
+- An MDK project with `mdk.yaml`, made with `mdk onboard` with the Bitdeer Worker picked, which
+  [links the Worker into the project][worker-package], so `mdk run` and a host script both run from the project directory
 - A supported D40 container configured to publish into the Worker's embedded MQTT broker, reachable on that broker's port (default `10883`)
 - An MQTT username and password for each container that supports MQTT login, for the [broker login](#22-declare-your-container)
 
@@ -69,11 +69,14 @@ spec:
 mdk run
 ```
 
-Expected output includes a line for the Worker, with your own key:
+<details>
+<summary>Expected output includes a line for the Worker, with your own key</summary>
 
 ```text
 ✔ worker bitdeer ready 88fd3586a748d91b
 ```
+
+</details>
 
 > [!IMPORTANT]
 > The mock can dial before the broker listens, so a `[mock] mqtt 127.0.0.1:10883: connect ECONNREFUSED` line may print
@@ -86,7 +89,8 @@ Check the stack from a second terminal in the project directory:
 mdk status
 ```
 
-Expected output ends with:
+<details>
+<summary>Expected output ends with</summary>
 
 ```text
   WORKER   REGISTERED  STATE  HEALTH   DEVICES
@@ -95,14 +99,16 @@ Expected output ends with:
 ✔ Health: healthy
 ```
 
+</details>
+
 > [!IMPORTANT]
 > `READY` and `HEALTHY` prove the Worker registered, not that its device answers: [what a healthy run shows][miner-expected-output]
 > covers the difference. To see a reading, [check the device reports telemetry](#check-the-device-reports-telemetry).
 
 To host the Worker yourself instead of with `mdk run`, start the Worker first, since it hosts the broker, and the mock
-second, both from the repository root:
+second, both from your project directory:
 
-1. Save this script as `bitdeer-dev.js` in the repository root. It is the boot call from Connect a container, pointed
+1. Save this script as `bitdeer-dev.js` in your project directory. It is the boot call from Connect a container, pointed
    at `127.0.0.1`, with the container ID the mock publishes under and no broker login:
 
    ```js
@@ -142,19 +148,23 @@ second, both from the repository root:
    node bitdeer-dev.js
    ```
 
-3. Start a mock D40 M56 in a second terminal, pointed at the Worker's broker port and using the same container ID:
+3. Start a mock D40 M56 in a second terminal, pointed at the broker port the script sets in `mqttPort` and using the same
+   container ID:
 
    ```bash
-   npm run mock d40_m56 -- --port 10883 --id D40-DEV
+   node node_modules/@tetherto/mdk-worker-bitdeer/mock/server.js --type d40_m56 --port 10883 --id D40-DEV
    ```
 
-Expected output from `bitdeer-dev.js`, with your own key:
+<details>
+<summary>Expected output from `bitdeer-dev.js`, with your own key</summary>
 
 ```text
 Worker registered: bitdeer-dev
 Kernel HRPC key: a94550e7f07fc2a1ebe38aa1cd482664c164d1d751f6470966611cdc40c65906
 Ctrl+C to stop.
 ```
+
+</details>
 
 > [!IMPORTANT]
 > A Kernel that refuses the Worker stops the script with `Error: Worker not registered: <error>` and a stack trace instead:
@@ -217,7 +227,7 @@ spec:
       config:
         model: m56
         mqttHost: 10.0.20.5              # the Worker's address on the container network
-        mqttPort: 10883
+        mqttPort: 10883                  # the default; any free port the container can reach
         devices:
           - id: D40-M56-001
             opts:
@@ -312,11 +322,14 @@ terminal:
 curl -sS -H "Authorization: Bearer $TOKEN" http://localhost:3847/apps/fleet/api/fleet/devices/D40-DEV/telemetry
 ```
 
-Expected output against the mock, with your own values, shortened:
+<details>
+<summary>Expected output against the mock, with your own values, shortened</summary>
 
 ```text
 {"deviceId":"D40-DEV","metrics":{"container_power":277100,"temperature":28.8,"tank_status":"tank1:disabled,tank2:enabled","exhaust_status":"enabled",...
 ```
+
+</details>
 
 For a real container, put its device ID, `D40-M56-001`, in the path.
 
@@ -338,7 +351,8 @@ For a real container, make the same change to the script from Connect a containe
 The check waits up to a minute for the mock to connect, so start the mock in its second terminal. The
 telemetry lines print once it connects.
 
-Expected output against the mock, with your own key and values:
+<details>
+<summary>Expected output against the mock, with your own key and values</summary>
 
 ```text
 Worker registered: bitdeer-dev
@@ -350,6 +364,8 @@ Telemetry from D40-DEV:
   exhaust_status: enabled
 Ctrl+C to stop.
 ```
+
+</details>
 
 > [!IMPORTANT]
 > An error instead of a value? [Read a failed check][read-failed-check].
@@ -365,7 +381,8 @@ been silent for 30 s or has disconnected, every telemetry channel and command fa
 container dials the Worker's `mqttHost` and `mqttPort` with the right login. A broker that cannot bind its port fails
 every channel with `ERR_MQTT_BIND_FAILED`.
 
-If the Worker doesn't come up, or broker port `10883` is already in use, the network and port checks in
+If the broker port is already in use, for example `10883` held by an earlier run, set `mqttPort` to a free port and point
+the container, or the mock's `--port`, at it. If the Worker doesn't come up, the network and port checks in
 [Worker troubleshooting][miner-troubleshooting] apply here too: the underlying HRPC and DHT requirements are the same
 across every Worker.
 
@@ -387,16 +404,19 @@ See [Worker bindings][worker-bindings].
 <!-- docs@tether.io: container-guide-assumptions → guides/containers#prerequisites -->
 
 [bitdeer-readme-protocol]: ../../../backend/workers/containers/bitdeer/README.md#protocol
-<!-- docs@tether.io: bitdeer-readme-protocol → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/containers/bitdeer/README.md#protocol -->
+<!-- docs@tether.io: bitdeer-readme-protocol → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/containers/bitdeer/README.md#protocol -->
 
 [bitdeer-readme]: ../../../backend/workers/containers/bitdeer/README.md
-<!-- docs@tether.io: bitdeer-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/containers/bitdeer/README.md -->
+<!-- docs@tether.io: bitdeer-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/containers/bitdeer/README.md -->
 
 [install-pattern]: ../../../backend/workers/docs/install-pattern.md
-<!-- docs@tether.io: install-pattern → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/install-pattern.md -->
+<!-- docs@tether.io: install-pattern → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/docs/install-pattern.md -->
 
 [deployment-topologies]: ../../concepts/deployment-topologies.md
-<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/deployment-topologies.md -->
+<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v1.0.0/docs/concepts/deployment-topologies.md -->
+
+[worker-package]: ../../concepts/the-integration-model.md#where-a-workers-package-comes-from
+<!-- docs@tether.io: worker-package → https://github.com/tetherto/mdk/blob/v1.0.0/docs/concepts/the-integration-model.md#where-a-workers-package-comes-from -->
 
 [miner-troubleshooting]: ../miners/troubleshooting.md
 <!-- docs@tether.io: miner-troubleshooting → guides/miners/troubleshooting -->
@@ -411,10 +431,10 @@ See [Worker bindings][worker-bindings].
 <!-- docs@tether.io: miner-warnings → guides/miners/troubleshooting#mdk-run-warns-that-a-worker-may-be-missing-device-options -->
 
 [worker-runtime-v2]: ../../../backend/core/mdk-worker/lib/worker-runtime-v2.js
-<!-- docs@tether.io: worker-runtime-v2 → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/lib/worker-runtime-v2.js -->
+<!-- docs@tether.io: worker-runtime-v2 → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/lib/worker-runtime-v2.js -->
 
 [worker-bindings]: ../../../backend/core/kernel/README.md#worker-bindings
-<!-- docs@tether.io: worker-bindings → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#worker-bindings -->
+<!-- docs@tether.io: worker-bindings → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md#worker-bindings -->
 
 [telemetry-read]: ../miners/troubleshooting.md#under-mdk-run
 <!-- docs@tether.io: telemetry-read → guides/miners/troubleshooting#under-mdk-run -->
@@ -432,4 +452,4 @@ See [Worker bindings][worker-bindings].
 <!-- docs@tether.io: env-file → reference/setup/environment#write-a-value-in-env -->
 
 [bitdeer-errors]: ../../../backend/workers/containers/bitdeer/README.md#errors
-<!-- docs@tether.io: bitdeer-errors → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/containers/bitdeer/README.md#errors -->
+<!-- docs@tether.io: bitdeer-errors → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/containers/bitdeer/README.md#errors -->

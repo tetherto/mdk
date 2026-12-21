@@ -30,14 +30,27 @@ export const slug = (text) => text
   .replace(/[^\p{L}\p{N}\s_-]/gu, '')
   .replace(/\s/g, '-')
 
+// Every port-signal pattern reads the `docs@tether.io:` key in any case, as the port does.
 // A routing comment for this tree: the slug it routes, the ref, the
 // repo-relative path (blob or tree, trailing slash dropped) and an optional
 // fragment. Anchored on this repository's public name, so a comment that routes
 // to another repository (mdk-app-demo and friends) is not matched.
-const ROUTING_COMMENT = /<!--\s*docs@tether\.io:\s*(\S+?)\s*→\s*https:\/\/github\.com\/tetherto\/mdk\/(?:blob|tree)\/([^/\s]+)\/([^#\s]+?)\/?(?:#([^\s>]+))?\s*-->/
+const ROUTING_COMMENT = /<!--\s*docs@tether\.io:\s*(\S+?)\s*→\s*https:\/\/github\.com\/tetherto\/mdk\/(?:blob|tree)\/([^/\s]+)\/([^#\s]+?)\/?(?:#([^\s>]+))?\s*-->/i
 // Anything that claims to be one: a line that fits this but not the above is
 // malformed (ASCII arrow, spaced slug) and fails rather than being skipped.
-const ROUTING_COMMENT_LIKE = /<!--.*docs@tether\.io:.*github\.com\/tetherto\/mdk\/(?:blob|tree)\//
+const ROUTING_COMMENT_LIKE = /<!--.*docs@tether\.io:.*github\.com\/tetherto\/mdk\/(?:blob|tree)\//i
+// A routing comment to a page of the docs site: the slug it routes, the site path
+// (no scheme, trailing slash dropped) and an optional fragment.
+const SITE_COMMENT = /<!--\s*docs@tether\.io:\s*(\S+?)\s*→\s*(?![a-z][a-z0-9+.-]*:)\/?([^\s#>]+?)\/?(?:#([^\s>]+))?\s*-->/i
+// Anything that claims to route to a site path: an arrow, ASCII (not the `->` of `-->`) or not, and
+// no scheme after it. A line that fits this but not the above is malformed and fails.
+const SITE_COMMENT_LIKE = /<!--\s*docs@tether\.io:.*?(?:(?<!-)->|→)(?!\s*[a-z][a-z0-9+.-]*:)/i
+// The frontmatter at the top of a page, and the site path it publishes the page at.
+const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/
+// An `index` page publishes at its folder's path, as the site serves it.
+const SITE_SLUG = /^docs@tether_slug:\s*\/?(\S*?)(?:\/index)?\/?\s*$/m
+// A site path is written without a leading dot or a file extension; one with either is a repository path.
+const REPO_PATH = /^\.|\.md$/
 // A public URL into this tree: its ref, its repo-relative path and an optional fragment.
 // A query (`?plain=1`) is not part of the path.
 const REPO_URL = /^https:\/\/(?:github\.com\/tetherto\/mdk\/(?:blob|tree)|raw\.githubusercontent\.com\/tetherto\/mdk)\/([^/#?]+)(?:\/([^#?]*))?(?:\?([^#]*))?(?:#(.*))?$/
@@ -48,7 +61,11 @@ const REPO_BASE = 'https://github.com/tetherto/mdk'
 // The same, as a `git grep -E` pattern.
 const REPO_URL_GREP = 'github\\.com/tetherto/mdk/(blob|tree)/|raw\\.githubusercontent\\.com/tetherto/mdk/'
 // Files whose repository links are fixtures or are built at run time, not read.
-const REPO_LINK_EXCLUDE = ['test/**', '**/*.test.*', 'scripts/release/**', 'docs/scripts/**']
+const REPO_LINK_EXCLUDE = ['test/**', '**/*.test.*', 'scripts/release/**', 'docs/scripts/**',
+  // Written by generate-catalog on every run, and deliberately pointing at the
+  // public repository on `main` (see docs/reference/maintainers/single-source-of-truth.md).
+  // Pinning it to the release tag only makes `regenerate-docs --check` rewrite it back.
+  'backend/workers/docs/listed-workers.json']
 // History: a changelog names the tag it was written at, so its refs are neither pinned nor checked.
 export const HISTORY = ['CHANGELOG.md', 'docs/reference/changelog-archive']
 const isHistory = (file) => HISTORY.some((p) => file === p || file.startsWith(`${p}/`))
@@ -146,7 +163,7 @@ function proseLines (text) {
 }
 
 // Resolves every in-repo link in the files given. Returns { failures, warnings,
-// external: [{ url, file, line }], files (Markdown count), routingComments,
+// external: [{ url, file, line }], siteOnly (site paths no page here carries), files (Markdown count), routingComments,
 // repoLinks }; the last two are counts, read by the tests.
 // `treeOf(ref)` lists the files at a tag, or returns null for a ref that is not one.
 // `packages`: package folders as { dir, name, private? } (see listPackages), for the package-escape rule.
@@ -241,7 +258,18 @@ export function checkRepoLinks ({ markdown, tracked = markdown, linked = [], sou
     ? ''
     : `; not in the tree at ${ref}${isHistory(file) ? '' : ', link to main until the next release'}`
 
+  // Site path -> the page here published at it. A path no page here carries is
+  // the docs site's own page or a redirect, so it is listed, not failed.
+  const sitePages = new Map()
   const failures = []
+  for (const file of markdown) {
+    const m = SITE_SLUG.exec(FRONTMATTER.exec(read(file))?.[1] ?? '')
+    if (!m) continue
+    if (sitePages.has(m[1])) failures.push(`${file} -> ${m[1]} (docs@tether_slug, also ${sitePages.get(m[1])})`)
+    else sitePages.set(m[1], file)
+  }
+  const siteOnly = new Set()
+
   const warnings = []
   const external = []
   let routingComments = 0
@@ -279,7 +307,9 @@ export function checkRepoLinks ({ markdown, tracked = markdown, linked = [], sou
     }
 
     for (let i = 0; i < lines.length; i++) {
-      const [lineNo, line] = lines[i]
+      const [lineNo, raw] = lines[i]
+      // A comment shown in a code span is a sample, not a port signal.
+      const line = raw.replace(CODE_SPAN, '')
       const m = ROUTING_COMMENT.exec(line)
       if (!m) {
         if (ROUTING_COMMENT_LIKE.test(line)) {
@@ -287,9 +317,30 @@ export function checkRepoLinks ({ markdown, tracked = markdown, linked = [], sou
           failures.push(`${file} -> ${line.trim()} (malformed routing comment, line ${lineNo})`)
           continue
         }
+        const site = SITE_COMMENT.exec(line)
+        if (site) {
+          const [, , sitePath, fragment = ''] = site
+          const page = sitePages.get(sitePath)
+          const shown = `${sitePath}${fragment ? '#' + fragment : ''}`
+          if (REPO_PATH.test(sitePath)) {
+            failures.push(`${file} -> ${shown} (site routing comment, line ${lineNo}; a repository path, not a site path)`)
+          } else if (!page) siteOnly.add(sitePath)
+          // goatail: a page published under this path counts as included in it, as the
+          // benchmark README is; an anchor only a separate child page has then passes here too.
+          // Declare includes in this repo if that ever bites.
+          else if (fragment && ![...sitePages].some(([s, f]) =>
+            (s === sitePath || s.startsWith(`${sitePath}/`)) && anchorsOf(f).has(decode(fragment)))) {
+            failures.push(`${file} -> ${shown} (site routing comment, line ${lineNo})`)
+          }
+          continue
+        }
+        if (SITE_COMMENT_LIKE.test(line)) {
+          failures.push(`${file} -> ${line.trim()} (malformed site routing comment, line ${lineNo})`)
+          continue
+        }
         // A port signal that routes to another repository publishes that URL, so it
         // is fetched like a link. Any other comment is not rendered and not read.
-        for (const found of urlsIn(line.includes('docs@tether.io:') ? line : rendered[i])) url(file, lineNo, found)
+        for (const found of urlsIn(/docs@tether\.io:/i.test(line) ? line : rendered[i])) url(file, lineNo, found)
         continue
       }
       routingComments++
@@ -405,7 +456,7 @@ export function checkRepoLinks ({ markdown, tracked = markdown, linked = [], sou
     })
   }
 
-  return { failures, warnings, external, files: markdown.length, routingComments, repoLinks }
+  return { failures, warnings, external, siteOnly: [...siteOnly].sort(), files: markdown.length, routingComments, repoLinks }
 }
 
 // Tracked files matching `pattern`, like the listers in tracked-markdown.mjs.

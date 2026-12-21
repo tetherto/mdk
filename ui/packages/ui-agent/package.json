@@ -1,7 +1,7 @@
 {
   "name": "@tetherto/mdk-ui-agent",
   "type": "module",
-  "version": "0.15.0",
+  "version": "1.0.0",
   "private": false,
   "description": "Injectable operator Co-pilot chat UI for the MDK agent app. Streams the six-event agent contract over SSE and renders it as a docked panel or a full-page route.",
   "license": "Apache-2.0",
@@ -48,13 +48,16 @@
     "src",
     "!src/**/*.test.*",
     "!src/**/specs",
-    "!src/**/test-utils"
+    "!src/**/test-utils",
+    "NOTICE"
   ],
   "scripts": {
     "build": "npm run check:styles && npm run build:ts && npm run resolve:dist && npm run build:scss && npm run check:node-esm",
     "check:node-esm": "node ../../scripts/check-node-esm.mjs .",
     "resolve:dist": "node ../../scripts/resolve-dist-specifiers.mjs .",
     "prepublishOnly": "npm run build",
+    "prepack": "node ../../../docs/scripts/pack-links.mjs rewrite",
+    "postpack": "node ../../../docs/scripts/pack-links.mjs restore",
     "build:ts": "rimraf dist tsconfig.tsbuildinfo tsconfig.build.tsbuildinfo && tsc -p tsconfig.build.json",
     "build:scss": "vite build",
     "check:styles": "node scripts/check-style-forwards.mjs",
@@ -74,25 +77,29 @@
     "watch:scss": "npm run dev:scss"
   },
   "peerDependencies": {
+    "@tetherto/mdk-react-adapter": "^1.0.0",
+    "@tetherto/mdk-react-devkit": "^1.0.0",
+    "@tetherto/mdk-ui-foundation": "^1.0.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "zustand": "^5.0.0"
   },
   "dependencies": {
-    "@tetherto/mdk-react-adapter": "^0.15.0",
-    "@tetherto/mdk-react-devkit": "^0.15.0",
-    "@tetherto/mdk-ui-foundation": "^0.15.0",
+    "@types/hast": "^3.0.4",
     "highlight.js": "^11.11.1",
     "lodash": "^4.18.1",
     "lowlight": "^3.3.0",
     "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1",
-    "zustand": "^5.0.0"
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
     "@tanstack/react-query": "^5.59.0",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.1.0",
     "@testing-library/user-event": "^14.5.2",
+    "@tetherto/mdk-react-adapter": "^1.0.0",
+    "@tetherto/mdk-react-devkit": "^1.0.0",
+    "@tetherto/mdk-ui-foundation": "^1.0.0",
     "@types/lodash": "^4.17.24",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
@@ -102,6 +109,7 @@
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "sass": "^1.83.0",
-    "vitest": "^4.1.12"
+    "vitest": "^4.1.12",
+    "zustand": "^5.0.0"
   }
 }

@@ -14,12 +14,12 @@ const cellText = (cell: HeatmapCell): string => {
 }
 
 /**
- * Heatmap — a generic grid of value-coloured cells on a low→high gradient.
+ * Heatmap — a generic grid of value-colored cells on a low→high gradient.
  *
  * Presentational and domain-agnostic: pass a row-major matrix of cells and an
  * optional `[min, max]` range (auto-derived otherwise). Use `renderCell` to
  * overlay domain content (socket borders, selection, tooltips) without forking
- * the primitive — the grid still owns each cell's background colour. Pair with
+ * the primitive — the grid still owns each cell's background color. Pair with
  * {@link HeatmapLegend} for a gradient scale.
  *
  * @example

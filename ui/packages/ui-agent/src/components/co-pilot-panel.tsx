@@ -18,6 +18,8 @@ export type CoPilotPanelProps = {
   status?: ReactNode
   toolLabels?: ToolLabels
   placeholder?: string
+  /** Questions offered in the empty transcript, sent as the operator's own. */
+  suggestions?: readonly string[]
   /** Omitted by the route page, which has nothing to collapse into. */
   onClose?: VoidFunction | undefined
   className?: string
@@ -30,6 +32,7 @@ export const CoPilotPanel = ({
   status,
   toolLabels,
   placeholder,
+  suggestions,
   onClose,
   className,
 }: CoPilotPanelProps): JSX.Element => {
@@ -92,6 +95,9 @@ export const CoPilotPanel = ({
                 pendingApproval={chat.pendingApproval}
                 isDecisionPending={chat.isDecisionPending}
                 isOnline={chat.isOnline}
+                suggestions={suggestions}
+                onSuggest={chat.send}
+                canSend={chat.canSend}
                 onDecide={chat.decide}
                 onRetry={chat.retry}
               />

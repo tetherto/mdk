@@ -20,7 +20,7 @@ import {
  * ```
  * @category overlays
  * @domain generic
- * @tier internal
+ * @tier advanced
  */
 const TooltipProvider = TooltipPrimitive.Provider
 
@@ -43,7 +43,7 @@ const Tooltip = TooltipPrimitive.Root
  * Tooltip Trigger - Element that triggers the tooltip
  * @category overlays
  * @domain generic
- * @tier internal
+ * @tier advanced
  */
 const TooltipTrigger = TooltipPrimitive.Trigger
 
@@ -89,7 +89,7 @@ TooltipArrow.displayName = 'TooltipArrow'
  * ```
  * @category overlays
  * @domain generic
- * @tier internal
+ * @tier advanced
  */
 const TooltipContent = forwardRef<
   ComponentRef<typeof TooltipPrimitive.Content>,

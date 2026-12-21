@@ -14,7 +14,7 @@ export type OsTypeValue = (typeof OS_TYPES)[keyof typeof OS_TYPES]
 export type PlatformResult = OsTypeValue | 'unknown'
 
 /**
- * Synchronously inspects `navigator.userAgent` and returns a normalised OS
+ * Synchronously inspects `navigator.userAgent` and returns a normalized OS
  * identifier (or `'unknown'`). Safe to call inside effects only — calling
  * this during SSR will throw.
  */

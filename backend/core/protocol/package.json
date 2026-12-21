@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-protocol",
-  "version": "0.15.0",
+  "version": "1.0.0",
   "description": "MDK Protocol — the message envelope, action set, payload and parameter validators, command states and device metadata rules shared by the Kernel, Workers and clients",
   "main": "index.js",
   "keywords": [
@@ -41,7 +41,8 @@
     "command-states.js",
     "device-metadata.js",
     "README.md",
-    "dht.js"
+    "dht.js",
+    "NOTICE"
   ],
   "exports": {
     ".": "./index.js",

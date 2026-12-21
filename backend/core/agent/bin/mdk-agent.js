@@ -18,7 +18,6 @@ import { DEFAULT_ENDPOINTS } from '../src/constants.js'
 import { BATTERY_PATH, runBattery, coverageGaps, loadBattery, selectCases } from '../src/eval.js'
 import { buildManifest, gitCommit, hashFile } from '../src/manifest.js'
 import { appendRun, writeRunFile } from '../src/ledger.js'
-import { sweep } from '../src/cache-reaper.js'
 import { terminalSafe, approvalLines } from '../src/terminal.js'
 import { evalDir } from '../src/eval-dir.js'
 
@@ -102,6 +101,12 @@ if (provider.kind === PROVIDER.OPENAI_COMPATIBLE) {
 }
 console.log('')
 
+// Managed mode starts the model inside createAgent, and the first start downloads it: without
+// this line the terminal sits silent for the whole download.
+if (provider.kind === PROVIDER.QVAC && provider.mode === 'managed') {
+  console.log(`${C.dim}starting the local model — the first run downloads it (~2.5 GB) and can take several minutes${C.reset}`)
+}
+
 let agent
 try {
   agent = await createAgent({
@@ -112,7 +117,9 @@ try {
   })
 } catch (err) {
   console.error(`Failed to start: ${err.message}`)
-  if (err.cause?.code === 401) console.error(`(sign the agent in: --mcp-credential <file> --gateway-url <url>, or ${MCP_TOKEN_ENV})`)
+  // The provider reports a missing CLI as SERVE_SPAWN_FAILED with no cause attached, so the message is the only signal.
+  if (/requires the `@qvac\/cli` package/.test(err.message)) console.error('(install the version this package\'s peerDependencies name next to the agent, or point at a running QVAC server with --base-url)')
+  else if (err.cause?.code === 401) console.error(`(sign the agent in: --mcp-credential <file> --gateway-url <url>, or ${MCP_TOKEN_ENV})`)
   else if (mcpUrl) console.error(`(is the MCP server running at ${mcpUrl}?)`)
   process.exit(1)
 }
@@ -132,6 +139,7 @@ process.stdout.write('connecting to model… ')
 try {
   const ms = await agent.waitReady({
     onWait: (_n, elapsed) => process.stdout.write(`\rwaiting for model to load… (${Math.round(elapsed / 1000)}s)   `),
+    onWarning: (why) => console.log(`\r\x1b[2K${C.yellow}⚠${C.reset} ${why}`),
     onRateLimited: (why) => console.log(`\r${C.yellow}⚠${C.reset} endpoint reachable but rate limited — ${C.dim}${why.slice(0, 120)}${C.reset}\n  ${C.dim}consider --rpm to pace requests${C.reset}`)
   })
   console.log(`\r${ok} model ready ${C.dim}(${ms} ms)${C.reset}                      `)
@@ -139,6 +147,7 @@ try {
   console.error(`\n\nCould not reach the model: ${err.message}`)
   if (provider.kind === PROVIDER.QVAC && provider.mode === 'external') console.error(`Is the QVAC server serving "${provider.model}" at ${provider.baseURL}?`)
   if (provider.kind === PROVIDER.OPENAI_COMPATIBLE) console.error('Check the api key, the model name, and that the endpoint speaks /chat/completions.')
+  await agent.close().catch(() => {})
   process.exit(1)
 }
 
@@ -239,12 +248,13 @@ async function repl () {
 // The eval battery, run in place of the REPL. Exits non-zero on any failure, so a run is a
 // gate: the report it writes is the evidence a new tool works, not a claim that it does.
 async function runEval () {
-  const { reps, concurrency, only, tag, out, battery: batteryPath, reapTtlMs, reapDir } = evalOpts
+  const { reps, concurrency, only, tag, out, battery: batteryPath } = evalOpts
 
   let battery
   try {
     battery = loadBattery(batteryPath ?? undefined)
   } catch (err) {
+    await agent.close().catch(() => {})
     return fail(`battery: ${err.message}`)
   }
   const selected = selectCases(battery, { only, tag }).length
@@ -268,7 +278,7 @@ async function runEval () {
     })
   } catch (err) {
     console.error(`\n  eval could not run: ${err.message}`)
-    await agent.close()
+    await agent.close().catch(() => {})
     process.exit(1)
   }
 
@@ -330,40 +340,9 @@ async function runEval () {
       console.error(`  could not write ${out}: ${err.message}`)
     }
   }
-  await reapCache(reapTtlMs, reapDir)
-
   console.log('')
   await agent.close()
   process.exit(report.failed || writeFailed ? 1 : 0)
-}
-
-/**
- * Evict the KV-cache entries this and earlier runs left behind.
- *
- * A battery writes one cache entry per conversation and `qvac serve` reclaims none of them, so
- * a fortnight of unswept runs fills the disk it serves from. Swept only after the report and
- * the ledger are written, so reclaiming space can never cost a run the evidence it produced,
- * and only for qvac — a hosted endpoint keeps no cache of ours to reclaim.
- */
-async function reapCache (ttlMs, dir) {
-  if (ttlMs === null || provider.kind !== PROVIDER.QVAC) return
-  const gb = (n) => `${(n / 1024 ** 3).toFixed(2)} GB`
-  let r
-  try {
-    r = await sweep({ root: dir ?? undefined, ttlMs })
-  } catch (err) {
-    // Never fatal: the run already passed or failed on its own merits, and a reaper that
-    // cannot sweep must not restate that verdict.
-    console.error(`  ${C.yellow}could not reap the kv-cache: ${err.message}${C.reset}`)
-    return
-  }
-  // A sweep that found nothing stale is the uneventful case and stays quiet. One that could
-  // not delete what it selected is not — those bytes are still on the disk and still ours.
-  if (!r.removed && !r.failed) return
-  console.log(
-    `  ${C.dim}kv-cache · evicted ${r.removed} (${gb(r.bytes)}) · kept ${gb(r.keptBytes)}` +
-    `${r.failed ? ` · ${C.reset}${C.yellow}failed ${r.failed}${C.reset}${C.dim}` : ''}${C.reset}`
-  )
 }
 
 async function shutdown () {

@@ -189,6 +189,12 @@ describe('Pagination', () => {
       expect(screen.getByText('Showing 41-45 of 45')).toBeInTheDocument()
     })
 
+    it('groups the thousands, so a long list stays readable', () => {
+      render(<Pagination current={101} total={12345} pageSize={10} showTotal />)
+
+      expect(screen.getByText('Showing 1,001-1,010 of 12,345')).toBeInTheDocument()
+    })
+
     it('shows an empty range when there are no items', () => {
       render(<Pagination total={0} showTotal />)
 

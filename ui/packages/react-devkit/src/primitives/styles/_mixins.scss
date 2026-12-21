@@ -3,6 +3,26 @@
  * Import this file to use the mixins in your SCSS files.
  */
 
+// The shell frame. The sidebar's border, its corner cut and AppHeader's bottom
+// line read as one continuous line, so the two components take these from here
+// rather than each keeping a copy that has to agree with the other's.
+//
+// A 0.5px border is laid out and painted one device pixel wide at every pixel
+// ratio; every piece of the frame is drawn as one so they snap alike.
+$shell-hairline: 0.5px;
+// At or below this width (phones and tablets) the shell is in its phone layout: the sidebar is an
+// overlay and AppHeader moves its middle slot to a row of its own. Keep in step with
+// SHELL_PHONE_MEDIA_QUERY in app-header/use-phone-menu.ts.
+$shell-phone-breakpoint: 1024px;
+// The height of AppHeader's top row in the phone layout; the sidebar's phone
+// menu opens right under it.
+$shell-phone-header-row: 4.5rem;
+// How the sidebar's width animates; the header line's start follows it.
+$shell-sidebar-transition: 0.3s ease-in-out;
+// The scrollbar's thickness: the page-wide bar (_scrollbar.scss) and the ones
+// components draw for themselves (the data table's) are the same 4px.
+$scrollbar-size: 4px;
+
 @mixin flex_align {
   display: flex;
   align-items: center;

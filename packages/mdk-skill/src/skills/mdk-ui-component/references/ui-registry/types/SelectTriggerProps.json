@@ -1,0 +1,1 @@
+{"name":"SelectTriggerProps","path":"src/primitives/components/select/index.tsx","kind":"type","description":"","public":true,"definition":"ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger> & { /** * Size of the select trigger * - `sm`: Small (32px height) * - `md`: Medium (36px height) * - `lg`: Large/Big (40px height) * @default 'lg' */ size?: SelectSize /** * Visual…"}

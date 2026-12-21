@@ -125,3 +125,10 @@ confirmation, and the picked sockets listed rack by rack.
 
 - **Offline miners cannot be picked,** so `selectableCount` is what Select all
   reaches — disable the button once the selection already covers it.
+
+- **`--mdk-power-panel-thumb-bg: transparent` drops the handle, not the
+  control.** Set on the panel or an ancestor, it leaves the fill alone marking
+  the value, as the Op Center design draws it; the thumb is still there, so
+  the slider can be dragged and keeps its focus ring. The track sits in the
+  same place either way: the slider is the track's height and a drawn thumb
+  overhangs it.

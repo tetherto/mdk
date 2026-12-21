@@ -1,4 +1,4 @@
-import { HamburgerMenuIcon, MagnifyingGlassIcon } from '@radix-ui/react-icons'
+import { Cross1Icon, HamburgerMenuIcon, MagnifyingGlassIcon } from '@radix-ui/react-icons'
 import type { SidebarMenuItem } from '@tetherto/mdk-react-devkit/primitives'
 import { Button, Sidebar } from '@tetherto/mdk-react-devkit/primitives'
 import { useMemo, useRef, useState } from 'react'
@@ -33,6 +33,15 @@ const App = (): JSX.Element => {
   const [searchQuery, setSearchQuery] = useState('')
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const { isMobile } = useDeviceResolution()
+  // Leaving the phone layout closes the menu, so it does not reopen by itself
+  // on the way back.
+  const [menuLayout, setMenuLayout] = useState(isMobile)
+
+  if (menuLayout !== isMobile) {
+    setMenuLayout(isMobile)
+    setSidebarOpen(false)
+  }
+
   const activeSection = location.pathname === '/' ? '' : location.pathname.slice(1)
 
   const breadcrumbTrail = useMemo(() => {
@@ -77,6 +86,7 @@ const App = (): JSX.Element => {
   const handleNavClick = (item: SidebarMenuItem): void => {
     navigate(`/${item.id}`)
     mainRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+    setSidebarOpen(false)
   }
 
   const searchHeader = (
@@ -103,12 +113,6 @@ const App = (): JSX.Element => {
     </div>
   )
 
-  const mobileSidebarProps = {
-    overlay: true,
-    visible: sidebarOpen,
-    onClose: () => setSidebarOpen(false),
-  }
-
   return (
     <div className="demo-app">
       <Sidebar
@@ -118,9 +122,16 @@ const App = (): JSX.Element => {
         defaultExpanded={!!searchQuery}
         header={searchHeader}
         className="demo-app__nav"
-        {...(isMobile ? mobileSidebarProps : {})}
+        // Always given, so the catalog's own menu never pairs with the
+        // AppHeader demos on its pages.
+        overlay={isMobile}
+        visible={!isMobile || sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
       />
-      <main className="demo-app__main" ref={mainRef}>
+      <main
+        className={`demo-app__main${isMobile && sidebarOpen ? ' demo-app__main--menu-open' : ''}`}
+        ref={mainRef}
+      >
         <div className="demo-app__content">
           <div className="demo-app__content-header">
             {isMobile && (
@@ -128,40 +139,58 @@ const App = (): JSX.Element => {
                 className="demo-app__header-menu-button"
                 variant="tertiary"
                 size="sm"
-                icon={<HamburgerMenuIcon />}
-                onClick={() => setSidebarOpen(true)}
+                icon={sidebarOpen ? <Cross1Icon /> : <HamburgerMenuIcon />}
+                aria-label={sidebarOpen ? 'Close menu' : 'Open menu'}
+                aria-expanded={sidebarOpen}
+                onClick={() => setSidebarOpen((open) => !open)}
               />
             )}
-            {breadcrumbTrail && (
-              <nav className="mdk-breadcrumbs demo-app__breadcrumbs" aria-label="Breadcrumb">
-                <ol className="mdk-breadcrumbs__list">
-                  {breadcrumbTrail.map((item, index) => {
-                    const isLast = index === breadcrumbTrail.length - 1
-                    return (
-                      <li key={item.id || 'home'} className="mdk-breadcrumbs__item">
-                        {isLast ? (
-                          <span
-                            className="mdk-breadcrumbs__link mdk-breadcrumbs__link--current"
-                            aria-current="page"
-                          >
-                            {item.label}
-                          </span>
-                        ) : (
-                          <span className="mdk-breadcrumbs__link">{item.label}</span>
-                        )}
-                        {!isLast && (
-                          <span className="mdk-breadcrumbs__separator" aria-hidden="true">
-                            /
-                          </span>
-                        )}
-                      </li>
-                    )
-                  })}
-                </ol>
-              </nav>
-            )}
+            {breadcrumbTrail &&
+              (isMobile ? (
+                <nav className="demo-app__phone-title" aria-label="Breadcrumb">
+                  <span className="demo-app__phone-title-trail">
+                    {breadcrumbTrail
+                      .slice(0, -1)
+                      .map((item) => item.label)
+                      .join(' / ')}
+                  </span>
+                  <span className="demo-app__phone-title-page" aria-current="page">
+                    {breadcrumbTrail.at(-1)?.label}
+                  </span>
+                </nav>
+              ) : (
+                <nav className="mdk-breadcrumbs demo-app__breadcrumbs" aria-label="Breadcrumb">
+                  <ol className="mdk-breadcrumbs__list">
+                    {breadcrumbTrail.map((item, index) => {
+                      const isLast = index === breadcrumbTrail.length - 1
+                      return (
+                        <li key={item.id || 'home'} className="mdk-breadcrumbs__item">
+                          {isLast ? (
+                            <span
+                              className="mdk-breadcrumbs__link mdk-breadcrumbs__link--current"
+                              aria-current="page"
+                            >
+                              {item.label}
+                            </span>
+                          ) : (
+                            <span className="mdk-breadcrumbs__link">{item.label}</span>
+                          )}
+                          {!isLast && (
+                            <span className="mdk-breadcrumbs__separator" aria-hidden="true">
+                              /
+                            </span>
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ol>
+                </nav>
+              ))}
           </div>
-          <Outlet />
+          {/* The open menu covers the page, so Tab cannot reach it. */}
+          <div className="demo-app__page" inert={isMobile && sidebarOpen}>
+            <Outlet />
+          </div>
         </div>
       </main>
     </div>

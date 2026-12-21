@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react'
+import { isPhoneViewport } from '../app-header/use-phone-menu'
 
 const SIDEBAR_STORAGE_KEY = 'mdk-sidebar-state'
 const SECTION_STORAGE_KEY = 'mdk-sidebar-sections'
@@ -11,6 +12,15 @@ type SectionStates = Record<string, boolean>
 
 /**
  * Custom hook to persist sidebar expanded state in localStorage
+ *
+ * `defaultExpanded` applies where the viewport has room for it: expanded, the
+ * sidebar is 220px, which is two thirds of a 393px phone, and it pushes rather
+ * than overlays — so on a phone the first load starts collapsed whatever the
+ * default says, and the page is readable without touching anything. A choice
+ * the operator has made is held in `localStorage` and still wins, on every
+ * viewport. A shell that wants the full menu on a phone opens it as a drawer
+ * (`overlay`) rather than widening the rail.
+ *
  * @category navigation
  * @domain generic
  * @tier agent-ready
@@ -29,7 +39,7 @@ export const useSidebarExpandedState = (
       // oxlint-disable-next-line no-console -- storage failure is non-fatal; surface it without throwing
       console.warn('Failed to load sidebar state from localStorage:', error)
     }
-    return defaultExpanded
+    return defaultExpanded && !isPhoneViewport()
   })
 
   const setExpanded = useCallback((newExpanded: boolean) => {

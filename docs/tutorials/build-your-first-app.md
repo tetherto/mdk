@@ -2,7 +2,7 @@
 title: Build your first app with a UI
 description: "[⏱️ ~10 min] From an npm install to your own MDK app, with its page in the MDK dashboard, reading a mock miner"
 docs@tether_slug: tutorials/build-your-first-app
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
 > [!NOTE]
@@ -41,7 +41,7 @@ my-site/
 - npm 11 ([below 12][npm-below-12])
 - Network access to npm and to GitHub, where the dashboard template is fetched from
 - `jq`, to read the access token out of the sign-in response
-- macOS or Linux, with a bash or zsh shell
+- macOS or Linux with a bash or zsh shell
 - About 2 GB of free disk space, and about 15 minutes: the dashboard's install and the app's starter UI build are the longest waits
 - Ports `3847` (Gateway), `31737` (the private DHT bootstrap), and `3030` (dashboard) free. `mdk run` fails if the Gateway port is
   taken, so stop any stack still running from an earlier demo first. The dashboard moves to another port on its own.
@@ -101,7 +101,7 @@ component joins the public HyperDHT, which needs outbound UDP to `*.hyperdht.org
 
 <Step>
 
-### Scaffold the Worker, the app and the dashboard
+### Scaffold the Worker, the app, and the dashboard
 
 #### 3.1 Create the Worker
 
@@ -120,7 +120,8 @@ mdk create app ops
 This writes `apps/ops/` with a route table, a `summary` controller, and a starter UI, adds it to `mdk.yaml` under `spec.apps`, and builds
 the UI into `apps/ops/ui/`.
 
-Expected output includes:
+<details>
+<summary>Expected output (excerpt)</summary>
 
 ```text
 ✔ Scaffolded app ops → /home/you/my-site/apps/ops
@@ -130,11 +131,18 @@ Expected output includes:
   mdk.yaml spec.rbac role app-ops grants app:ops the Kernel access it requests
 ```
 
-That last line is the app's own access policy: `mdk create app` writes an `app-ops` role from the app's `mdk-app.yaml`
-permissions and binds it to the `app:ops` service account, so the app can reach the Kernel once the stack runs.
+</details>
 
-Both `mdk create` commands can print `npm warn install-scripts` lines naming packages such as `esbuild`; npm is reporting
-install scripts it ran, and the command still succeeds.
+<details>
+<summary>Other lines you may see</summary>
+
+npm 11 can print `npm warn install-scripts` lines naming packages such as `esbuild` here and in step 3.3, which
+[the CLI reference explains][cli-install-scripts].
+
+</details>
+
+The `spec.rbac` line is the app's own access policy: `mdk create app` writes an `app-ops` role from the app's `mdk-app.yaml`
+permissions and binds it to the `app:ops` service account, so the app can reach the Kernel once the stack runs.
 
 #### 3.3 Create the dashboard
 
@@ -163,13 +171,18 @@ mdk run
 step 3.2 is already in place, so it reports `app ops grant already in place`. Without the admin binding `mdk run` refuses to boot a
 Kernel nobody could administer.
 
-`mdk run` boots the Kernel, the `rig` Worker with its mock miner, the `ops` app, and the Gateway with one command; the app runs in its own process. Expected output ends with:
+`mdk run` boots the Kernel, the `rig` Worker with its mock miner, the `ops` app, and the Gateway with one command; the app runs in its own process.
+
+<details>
+<summary>Expected output (last lines)</summary>
 
 ```text
 ✔ gateway listening on http://localhost:3847
 
 Stack running. Press Ctrl+C to stop.
 ```
+
+</details>
 
 #### 4.2 Create a user
 
@@ -179,6 +192,16 @@ with the Kernel still running:
 ```bash
 mdk user add ops@example.com --admin   # prompts for a password, then its confirmation
 ```
+
+<details>
+<summary>Expected output (first lines)</summary>
+
+```text
+✔ Created user ops@example.com
+  mdk.yaml bound ops@example.com to admin
+```
+
+</details>
 
 `--admin` binds the user to a role holding wildcards, which is what makes every route below answer. [Creating the first
 operator][first-operator] covers what the flag writes, the other ways to sign in, and the failures to expect.
@@ -192,6 +215,13 @@ mdk run dashboard
 ```
 
 The dashboard dev server prints its URL, `http://localhost:3030/` unless that port is taken.
+
+<details>
+<summary>Run it from another folder</summary>
+
+From any other folder, point the CLI at the project with `--dir`, for example `mdk run dashboard --dir ~/my-site`.
+
+</details>
 
 #### 4.4 Open the app
 
@@ -208,11 +238,14 @@ TOKEN=$(curl -s -X POST http://localhost:3847/auth/login \
 curl -s -H "Authorization: Bearer $TOKEN" http://localhost:3847/apps/ops/api/ops/summary
 ```
 
-Expected output:
+<details>
+<summary>Expected output</summary>
 
 ```text
 {"ok":true,"kernelConnected":true,"workerCount":1,"deviceCount":1,"workers":[{"workerId":"rig","devices":1}]}
 ```
+
+</details>
 
 </Step>
 
@@ -258,7 +291,7 @@ after the next `mdk run`. To remove the project, delete `~/my-site/`.
 - [Install a demo app][demo-apps]: run a ready-made app beside the one you built
 - [Study the reporting app][reporting-app]: one package with a Gateway plugin and a dashboard UI
 - [Connect your own hardware][build-a-worker]: turn the scaffolded Worker into one for a real device
-- [Run a mining site end to end][run-a-site]: boot the full demo site with several Worker families and a richer dashboard
+- [Run a mining site end to end][run-a-site]: boot the MVP site example, MDK's example mining site, with several Worker families and a richer dashboard
 - [Wire a dashboard by hand][build-a-dashboard]: learn what the CLI scaffolds by assembling each piece yourself
 
 [architecture]: ../concepts/architecture.md
@@ -278,6 +311,9 @@ after the next `mdk run`. To remove the project, delete `~/my-site/`.
 
 [cli-install]: ../guides/cli/install.md
 <!-- docs@tether.io: cli-install → guides/cli/run-with-npm -->
+
+[cli-install-scripts]: ../reference/command-line/cli.md#build
+<!-- docs@tether.io: cli-install-scripts → reference/command-line/cli#build -->
 
 [mdk-yaml]: ../reference/setup/mdk-yaml.md
 <!-- docs@tether.io: mdk-yaml → reference/setup/mdk-yaml -->

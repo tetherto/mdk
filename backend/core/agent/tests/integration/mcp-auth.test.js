@@ -44,9 +44,11 @@ async function listen (t, handler) {
 }
 
 // A stateless MCP server that, like `mdk run mcp` with spec.rbac, answers 401 to a request
-// without one of the `valid` bearer tokens. `seen` records each request's method and token.
+// without one of the `valid` bearer tokens. `seen` records each request's method and token,
+// `metas` each tools/call's request metadata.
 async function serveMcp (t, valid) {
   const seen = []
+  const metas = []
   const base = await listen(t, async (req, res) => {
     const token = /^Bearer (.+)$/.exec(req.headers.authorization || '')?.[1] ?? null
     seen.push({ method: req.method, token })
@@ -56,12 +58,15 @@ async function serveMcp (t, valid) {
     }
     const server = new Server({ name: 'mcp-auth-test', version: '1.0.0' }, { capabilities: { tools: {} } })
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [countDevices] }))
-    server.setRequestHandler(CallToolRequestSchema, async () => ({ content: [{ type: 'text', text: '{"count":3}' }] }))
+    server.setRequestHandler(CallToolRequestSchema, async (request) => {
+      metas.push(request.params._meta)
+      return { content: [{ type: 'text', text: '{"count":3}' }] }
+    })
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
     await server.connect(transport)
     await transport.handleRequest(req, res)
   })
-  return { url: `${base}/mcp`, seen }
+  return { url: `${base}/mcp`, seen, metas }
 }
 
 // The Gateway's POST /auth/token: checks the assertion is signed by the account's own key and
@@ -123,6 +128,16 @@ test('a fixed token is sent on every request, and tools list and call', async (t
   t.alike((await client.listTools()).map((tool) => tool.name), ['count_devices'])
   t.alike(await client.callTool('count_devices', {}), { text: '{"count":3}', isError: false })
   t.ok(mcp.seen.length > 0 && mcp.seen.every(({ token }) => token === 'tok-1'), 'every request carried the token')
+})
+
+test('an approver goes with its one call as request metadata', async (t) => {
+  const mcp = await serveMcp(t, new Set(['tok-1']))
+  const client = await connectMcp(mcp.url, mcpAuth({ token: 'tok-1' }))
+  t.teardown(() => client.close())
+
+  await client.callTool('count_devices', {}, { approvedBy: 'ops@example.com' })
+  await client.callTool('count_devices', {})
+  t.alike(mcp.metas, [{ 'x-mdk-approval': { by: 'ops@example.com' } }, undefined])
 })
 
 test('a fixed token that stops working is not retried', async (t) => {

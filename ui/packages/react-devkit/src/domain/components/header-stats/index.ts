@@ -8,3 +8,9 @@ export type { HeaderMinersBoxProps } from './header-miners-box'
 export { HeaderMinersBox } from './header-miners-box'
 export type { HeaderStatsBarProps } from './header-stats-bar'
 export { HeaderStatsBar } from './header-stats-bar'
+export type {
+  HeaderConsumptionLevel,
+  HeaderConsumptionLevels,
+  HeaderHashrateReading,
+} from './header-stat-values'
+export { consumptionLevelOf, poolInactiveOf, scaleHashrate } from './header-stat-values'

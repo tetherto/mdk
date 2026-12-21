@@ -53,3 +53,6 @@ table is the source of truth for their `variant` until they are surfaced there.
 - Set `variant="underline"` on `TabsList` and each `TabsTrigger` for a top tab bar with a per-tab underline
   indicator and a white active label
 - Tabs that don't fit their list scroll sideways; each keeps its label on one line.
+- `TabsContent` sits `0.5rem` under the tab strip. Set `--mdk-tabs-content-margin-top` on the content or any ancestor
+  (for example `--mdk-tabs-content-margin-top: 0` when the layout around it owns the spacing) to change that without a
+  more specific selector.

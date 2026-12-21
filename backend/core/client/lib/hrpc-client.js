@@ -42,6 +42,7 @@ class HRPCClient {
     this._rpc = opts.rpc || null
     this._ownsTransport = !opts.rpc
     this._connected = false
+    this._lastFailure = null
     this._timeout = opts.timeout === undefined ? DEFAULT_TIMEOUT_MS : opts.timeout
     if (!_isTimeout(this._timeout)) throw new Error('ERR_MDK_CLIENT_TIMEOUT_INVALID')
   }
@@ -77,16 +78,22 @@ class HRPCClient {
 
     // The timeout is passed to the RPC layer and also raced here, so the
     // bound holds while the connection itself is still being established.
+    // A request the timer gave up on can still fail afterwards. Its failure
+    // (CHANNEL_CLOSED, for a caller the Kernel does not admit) says more than a
+    // timeout, so the next request that times out reports it.
     let timer
     const expired = new Promise((resolve, reject) => {
-      timer = setTimeout(() => reject(_timeoutError()), ms)
+      timer = setTimeout(() => reject(_timedOut(this._lastFailure)), ms)
     })
     let resBuf
     try {
-      resBuf = await Promise.race([this._rpc.request(this._key, 'mdk', serialize(envelope), { timeout: ms }), expired])
+      const pending = Promise.resolve(this._rpc.request(this._key, 'mdk', serialize(envelope), { timeout: ms }))
+      pending.then(() => { this._lastFailure = null }, (err) => {
+        if (err && err.code === 'CHANNEL_CLOSED') this._lastFailure = _transportError(err)
+      })
+      resBuf = await Promise.race([pending, expired])
     } catch (err) {
-      if (err && err.code === 'TIMEOUT_EXCEEDED') throw _timeoutError(err)
-      throw err
+      throw _transportError(err)
     } finally {
       clearTimeout(timer)
     }
@@ -109,6 +116,27 @@ function _timeoutError (cause) {
   const err = new Error('ERR_MDK_REQUEST_TIMEOUT', cause ? { cause } : undefined)
   err.code = 'ERR_MDK_REQUEST_TIMEOUT'
   return err
+}
+
+function _timedOut (lastFailure) {
+  if (!lastFailure) return _timeoutError()
+  const err = new Error(`ERR_MDK_REQUEST_TIMEOUT: the last failed attempt ended with ${lastFailure.message}`, { cause: lastFailure })
+  err.code = 'ERR_MDK_REQUEST_TIMEOUT'
+  return err
+}
+
+// protomux-rpc reports a dead Kernel, a wrong key or DHT, and a caller the
+// Kernel does not admit all as the same CHANNEL_CLOSED, so name the causes.
+// The code is kept: callers match on it.
+const CHANNEL_CLOSED_HINT = 'the Kernel is not running, is on another DHT, or does not admit the caller\'s key'
+
+function _transportError (err) {
+  if (!err) return err
+  if (err.code === 'TIMEOUT_EXCEEDED') return _timeoutError(err)
+  if (err.code !== 'CHANNEL_CLOSED' || err.message.endsWith(CHANNEL_CLOSED_HINT)) return err
+  const hinted = new Error(`${err.message}: ${CHANNEL_CLOSED_HINT}`, { cause: err })
+  hinted.code = 'CHANNEL_CLOSED'
+  return hinted
 }
 
 function _isTimeout (ms) {

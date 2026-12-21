@@ -139,6 +139,24 @@ const RadioGroup = forwardRef<ComponentRef<typeof RadioGroupPrimitive.Root>, Rad
 
 RadioGroup.displayName = 'RadioGroup'
 
+export type RadioCardProps = Omit<RadioProps, 'size' | 'color' | 'radius'> & {
+  /**
+   * Size variant of the card
+   * @default 'sm'
+   */
+  size?: ComponentSize
+  /**
+   * Color variant of the card
+   * @default 'default'
+   */
+  color?: ComponentColor
+  /**
+   * Border radius variant of the card
+   * @default 'none'
+   */
+  radius?: BorderRadius
+}
+
 /**
  * RadioCard component - button-like radio option
  *
@@ -155,7 +173,7 @@ RadioGroup.displayName = 'RadioGroup'
  * @domain generic
  * @tier agent-ready
  */
-const RadioCard = forwardRef<ComponentRef<typeof RadioGroupPrimitive.Item>, RadioProps>(
+const RadioCard = forwardRef<ComponentRef<typeof RadioGroupPrimitive.Item>, RadioCardProps>(
   (
     { className, size = 'sm', color = 'default', radius = 'none', label, children, ...props },
     ref,

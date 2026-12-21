@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-core",
-  "version": "0.15.0",
+  "version": "1.0.0",
   "description": "MDK lifecycle: start the Kernel and Gateway, generate PM2 stacks, local discovery and a private HyperDHT bootstrap",
   "main": "index.js",
   "keywords": [
@@ -21,8 +21,8 @@
     "test:coverage": "NODE_ENV=test brittle --coverage 'tests/**/*.test.js'"
   },
   "dependencies": {
-    "@tetherto/mdk-gateway": "^0.15.0",
-    "@tetherto/mdk-kernel": "^0.15.0",
+    "@tetherto/mdk-gateway": "^1.0.0",
+    "@tetherto/mdk-kernel": "^1.0.0",
     "debug": "4.4.1",
     "hyperdht": "6.34.1"
   },
@@ -44,12 +44,14 @@
     "worker.js",
     "lib/",
     "utils/",
-    "README.md"
+    "README.md",
+    "NOTICE"
   ],
   "exports": {
     ".": "./index.js",
     "./lib/dht-bootstrap": "./lib/dht-bootstrap.js",
     "./lib/local-discovery": "./lib/local-discovery.js",
+    "./lib/project-client": "./lib/project-client.js",
     "./package.json": "./package.json"
   }
 }

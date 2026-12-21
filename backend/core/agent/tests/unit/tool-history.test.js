@@ -211,3 +211,75 @@ test('a long tool result is clamped before it is kept', async (t) => {
   t.ok(kept[1].content.length < 700, 'kept short enough to live in the transcript')
   t.ok(kept[1].content.includes('truncated'), 'and says it was cut, so nothing reads as complete')
 })
+
+// --- who approved a write --------------------------------------------------
+//
+// A consumer may answer an approval with `{ approved, by }`. The approver rides with that one
+// call as MCP request metadata, for the Kernel's command log; nothing else changes.
+
+const { admitted: MIXED_TOOLS } = admitTools([
+  toolFixture({ name: 'summarize_site', answers: 'How the site is doing.', readOnlyHint: true }),
+  toolFixture({ name: 'act_device', answers: 'Acts on a device.', readOnlyHint: false })
+])
+
+// Runs a turn that reads, then writes, answering the approval with `answer`; returns each
+// callTool's arguments and the write's tool_result text.
+async function approvalTurn (answer) {
+  const calls = []
+  const mcp = { callTool: async (...args) => { calls.push(args); return { text: '{"ok":true}', isError: false } } }
+  const loop = runToolLoop({
+    model: scriptedModel(['{"tool":"summarize_site","args":{}}', '{"tool":"act_device","args":{"id":"antminer-3"}}', 'Done.']),
+    system: 'charter',
+    messages: [{ role: 'user', content: 'reboot antminer-3' }],
+    tools: MIXED_TOOLS,
+    mcp,
+    maxSteps: 4
+  })
+  let sent
+  let result
+  for (;;) {
+    const { value, done } = await loop.next(sent)
+    sent = undefined
+    if (done) break
+    if (value.type === EVENT.PENDING_APPROVAL) sent = answer
+    if (value.type === EVENT.TOOL_RESULT && value.name === 'act_device') result = value.text
+  }
+  return { calls, result }
+}
+
+test('an approval may name who approved; the name goes with that one call only', async (t) => {
+  const { calls } = await approvalTurn({ approved: true, by: '  ops@example.com ' })
+  t.alike(calls, [
+    ['summarize_site', {}, undefined],
+    ['act_device', { id: 'antminer-3' }, { approvedBy: 'ops@example.com' }]
+  ])
+})
+
+test('a bare true still approves, with no approver sent', async (t) => {
+  const { calls } = await approvalTurn(true)
+  t.alike(calls.at(-1), ['act_device', { id: 'antminer-3' }, undefined])
+})
+
+test('an approver that is blank or not a string is ignored; a long one is capped', async (t) => {
+  for (const by of ['   ', 42, null, { name: 'ops' }]) {
+    const { calls } = await approvalTurn({ approved: true, by })
+    t.alike(calls.at(-1), ['act_device', { id: 'antminer-3' }, undefined], JSON.stringify(by))
+  }
+  const { calls } = await approvalTurn({ approved: true, by: 'x'.repeat(300) })
+  t.is(calls.at(-1)[2].approvedBy.length, 256)
+  const pasted = await approvalTurn({ approved: true, by: ' Ada\tLovelace\r\n ops ' })
+  t.is(pasted.calls.at(-1)[2].approvedBy, 'Ada Lovelace ops', 'whitespace inside a pasted name becomes one space')
+})
+
+test('an object answer approves only with approved: true', async (t) => {
+  const rejected = await approvalTurn({ approved: false, by: 'ops@example.com' })
+  t.alike(rejected.calls.map((c) => c[0]), ['summarize_site'], 'a truthy object with approved: false never runs the write')
+  t.ok(rejected.result.startsWith('(rejected by operator'))
+
+  t.ok((await approvalTurn(false)).result.startsWith('(rejected by operator'))
+  for (const answer of [null, undefined, {}, { by: 'ops@example.com' }, { approved: 'yes' }]) {
+    const undecided = await approvalTurn(answer)
+    t.alike(undecided.calls.map((c) => c[0]), ['summarize_site'], `${JSON.stringify(answer)} runs nothing`)
+    t.ok(undecided.result.startsWith('(no operator decision'), `${JSON.stringify(answer)} is no decision`)
+  }
+})

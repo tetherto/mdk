@@ -135,6 +135,34 @@ test('syncUsers - a shared password applies to every user, and resets one set be
   t.alike(sets, [], 'a restart leaves passwords (and sessions) alone')
 })
 
+test('syncUsers - with the shared password removed, a user still on the published one gets a generated one', async (t) => {
+  const root = tmpRoot(t)
+  const store = new Map()
+  const sets = []
+  const identity = {
+    getUser: async (name) => store.get(name) || null,
+    upsertUser: async (u) => {
+      if (u.password) sets.push(u.name)
+      store.set(u.name, { ...store.get(u.name), ...u })
+    },
+    deleteUser: async (name) => store.delete(name)
+  }
+  const published = exampleRbac().password
+  await syncUsers(root, identity, [{ name: 'a' }, { name: 'b', password: 'b-own-password' }], { password: published })
+
+  sets.length = 0
+  const { reset } = await syncUsers(root, identity, [{ name: 'a' }, { name: 'b' }])
+  t.alike(sets, ['a'])
+  t.alike(reset, ['a'])
+  t.not(readUserPasswords(root).a, published)
+  t.is(store.get('a').password, readUserPasswords(root).a)
+  t.is(readUserPasswords(root).b, 'b-own-password', 'a password that was never published stays')
+
+  sets.length = 0
+  await syncUsers(root, identity, [{ name: 'a' }, { name: 'b' }])
+  t.alike(sets, [], 'a restart keeps the generated password')
+})
+
 test('syncUsers - a failure partway keeps the passwords of users already created', async (t) => {
   const root = tmpRoot(t)
   const store = new Map()

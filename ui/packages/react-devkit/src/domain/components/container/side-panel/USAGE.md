@@ -63,10 +63,15 @@ sits, and the sections a view puts in it.
   ```
 
 - **`MetricGrid` rows can carry a socket state,** and are drawn in that state's
-  colour — so a status in the panel and its tile in the grid cannot say
+  color — so a status in the panel and its tile in the grid cannot say
   different things about the same miner. `layoutMetricsOf` and
   `heatmapMetricsOf` already set it on their status row.
 
 - **The subtitle names the rack as well as the socket.** A site may number
   sockets from one per rack, so `socketLabelOf` is what tells two "Socket 2"s
   apart.
+
+- **The panel fills the column it is placed in.** It has no width of its own,
+  so a page's grid decides it (the design's 360px column beside the workbench,
+  the full width under it on a narrow screen). Inside
+  `.mdk-socket-workbench__body` it is 360px.

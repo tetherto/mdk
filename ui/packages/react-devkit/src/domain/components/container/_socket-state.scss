@@ -5,6 +5,16 @@
 // came to mean something the tiles do not would be worse than no key at all.
 // Each caller decides how to paint with `--mdk-socket-rgb` (a tint, a solid
 // fill, a border); only the mapping is shared.
+//
+// High and Mining with Error take the design's own colours, which no token
+// carries: a violet for High and the brand orange for Mining with Error.
+$socket-rgb-high: 139, 92, 246;
+$socket-rgb-mining-error: 247, 147, 26;
+
+// A heatmap socket with no reading for the picked metric: a warm grey that
+// sits apart from every point on the ramp, shared by the tile and its key.
+$socket-heat-none: #4a4644;
+
 @mixin socket-state-colors {
   --mdk-socket-rgb: var(--mdk-color-grey-idle);
 
@@ -25,12 +35,12 @@
   }
 
   &[data-state='high'] {
-    --mdk-socket-rgb: var(--mdk-color-purple-high);
+    --mdk-socket-rgb: #{$socket-rgb-high};
   }
 
-  // Amber, not red: the miner is faulty but still earning, and red is the
+  // Orange, not red: the miner is faulty but still earning, and red is the
   // colour of one that has stopped.
   &[data-state='mining-error'] {
-    --mdk-socket-rgb: var(--mdk-color-orange-warning);
+    --mdk-socket-rgb: #{$socket-rgb-mining-error};
   }
 }

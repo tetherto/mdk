@@ -194,6 +194,34 @@ test('hrpc-listener - allowlist admits authorized client', async (t) => {
   t.is(response.workers.length, 1, 'response contains workers')
 })
 
+test('hrpc-listener - a request over maxEnvelopeBytes is refused with ERR_ENVELOPE_TOO_LARGE before it is parsed', async (t) => {
+  await useTestnet(t)
+  const keyPair = DHT.keyPair()
+  const { auth, listener } = await authed(t, { ...createMockModules(), allowlist: [keyPair.publicKey.toString('hex')], maxEnvelopeBytes: 4096 })
+  t.is(listener.maxEnvelopeBytes, 4096)
+  const { publicKey } = await listener.start()
+  const dht = dhtNode({ keyPair })
+  const rpc = new HyperswarmRPC({ dht })
+  t.teardown(async () => {
+    await rpc.destroy()
+    await dht.destroy()
+    await listener.stop()
+  })
+  const token = await auth.token()
+  const send = async (buf) => deserialize(await rpc.request(publicKey, 'mdk', buf))
+  const envelope = (pad) => serialize(buildEnvelope({ action: ACTIONS.WORKER_LIST, type: MESSAGE_TYPES.REQUEST, sender: 'x', payload: { pad }, auth: token }))
+
+  t.ok((await send(envelope('a'))).workers, 'a request under the limit is served')
+  t.is((await send(envelope('a'.repeat(4096)))).error, 'ERR_ENVELOPE_TOO_LARGE', 'an envelope over the limit is refused')
+  t.is((await send(Buffer.alloc(5000, '{'))).error, 'ERR_ENVELOPE_TOO_LARGE', 'an oversized buffer is refused before JSON.parse')
+
+  const { MAX_ENVELOPE_BYTES } = require('@tetherto/mdk-protocol/envelope')
+  t.is(new HRPCListener({ ...createMockModules() }).maxEnvelopeBytes, MAX_ENVELOPE_BYTES, 'defaults to the protocol limit')
+  for (const bad of [0, 100, '4096', 1.5, 2 ** 40]) {
+    t.exception(() => new HRPCListener({ ...createMockModules(), maxEnvelopeBytes: bad }), /ERR_ENVELOPE_MAX_BYTES_INVALID/, `refuses maxEnvelopeBytes ${bad}`)
+  }
+})
+
 test('hrpc-listener - empty allowlist rejects every caller (fail closed)', async (t) => {
   await useTestnet(t)
   const listener = hrpcListener({ ...createMockModules(), allowlist: [] })

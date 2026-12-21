@@ -34,7 +34,7 @@ Use these guides to choose a site deployment shape.
 <!-- docs@tether.io: terminology → reference/glossary -->
 
 [deployment-topologies]: ../../concepts/deployment-topologies.md
-<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/deployment-topologies.md -->
+<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v1.0.0/docs/concepts/deployment-topologies.md -->
 
 [all-workers]: run-all-workers-site.md
 <!-- docs@tether.io: all-workers → guides/deployment/run-all-workers-site -->
@@ -52,16 +52,16 @@ Use these guides to choose a site deployment shape.
 <!-- docs@tether.io: benchmark-results → guides/deployment/benchmark-results -->
 
 [mdk-functions]: ../../../backend/core/mdk/README.md
-<!-- docs@tether.io: mdk-functions → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md -->
+<!-- docs@tether.io: mdk-functions → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk/README.md -->
 
 [kernel-concept]: ../../../backend/core/kernel/README.md
-<!-- docs@tether.io: kernel-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md -->
+<!-- docs@tether.io: kernel-concept → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md -->
 
 [workers-concept]: ../../../backend/workers/README.md
-<!-- docs@tether.io: workers-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/README.md -->
+<!-- docs@tether.io: workers-concept → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/README.md -->
 
 [gateway-concept]: ../../../backend/core/gateway/README.md
-<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->
+<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md -->
 
 [security-blueprint]: ../security/index.md
 <!-- docs@tether.io: security-blueprint → guides/security -->

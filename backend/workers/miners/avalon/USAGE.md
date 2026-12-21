@@ -110,9 +110,10 @@ Device options (`opts` in `mdk.yaml`, `config` per device in the host):
 | `address`               | Yes      | Device IP or hostname. `host` is accepted as an alias                                     |
 | `password`              | Yes      | Required by the plugin's own validation; reads over the CGMiner API need no credentials  |
 | `port`                  | No       | Real devices use `4028`; mocks use the bound port. Defaults to `4028`                     |
-| `type`                  | No       | Defaults to `miner-av-a1346`; resolves the rated W/TH for `snap`                          |
+| `type`                  | No       | Defaults to `miner-av-a1346`; resolves the rated W/TH/s for `snap`                        |
 | `nominalEfficiencyWThs` | No       | Overrides the rated efficiency table                                                      |
-| `timeout`               | No       | Per-request timeout in milliseconds. Defaults to `10000`                                  |
+| `timeout`               | No       | Limit on one CGMiner request in milliseconds, TCP connect included. Defaults to `10000`   |
+| `connectTimeout`        | No       | Limit on the TCP connect alone in milliseconds, never above `timeout`. Defaults to `2000` |
 | `conf.pools`            | No       | Pools `setupPools` applies when called without `pools`                                    |
 
 ## Run against a mock

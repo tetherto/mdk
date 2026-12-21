@@ -1,19 +1,114 @@
 // The design's rack table is denser than the DataTable default (16px cells,
-// 50px header), so it fits inside a container card.
-.mdk-rack-table {
-  th,
-  td {
-    height: auto;
-    padding: 8px 12px;
-    white-space: nowrap;
-  }
+// 50px header), so it fits inside a container card: a 28px header band, then
+// 32px rows ruled faintly between, on the card's own background.
+//
+// Every rule here is anchored on the classes RackTable gives DataTable's
+// wrapper, scroll section and table, so it outranks DataTable's own cell rules
+// (`.mdk-table__content-section .mdk-table__element ...`) by specificity, not
+// by stylesheet order.
 
-  // The whole card is the click target: rack rows get no hover state or
-  // pointer of their own.
-  .mdk-table__body-row,
-  .mdk-table__body-row:hover,
-  .mdk-table__body-row:hover > td {
-    background: transparent;
-    cursor: inherit;
+$_header-band: 28px;
+$_row-height: 32px;
+$_row-rule: rgba(var(--mdk-color-white-rgb), 0.06);
+// 11px inside the table's 1px border: text 12px from its outer edge.
+$_cell-padding-inline: 11px;
+// Below this table width the fixed columns leave the last one under 100px.
+$_shared-below: 499px;
+
+.mdk-table.mdk-rack-table__wrapper {
+  margin: 0;
+}
+
+.mdk-table__content-section.mdk-rack-table__content {
+  // Column widths; the last column takes the rest.
+  --mdk-rack-table-name-width: 120px;
+  --mdk-rack-table-metric-width: 140px;
+
+  // Measured by the narrow-card rule at the end of this block.
+  container-type: inline-size;
+
+  // The header band runs under the table's top border, so the border tints
+  // over its first 28px; below it the card shows through.
+  background: linear-gradient(var(--mdk-table-header-bg), var(--mdk-table-header-bg)) top / 100%
+    $_header-band no-repeat border-box;
+
+  .mdk-rack-table {
+    table-layout: fixed;
+
+    thead tr {
+      border-bottom: 0;
+
+      // The label centres on the 28px band that includes the table's top
+      // border, so the cell is 27px with 2px under the label.
+      th {
+        box-sizing: border-box;
+        height: $_header-band - 1px;
+        padding: 0 $_cell-padding-inline 2px;
+        font-size: 11px;
+        font-weight: 700;
+        line-height: 15px;
+        white-space: nowrap;
+
+        &:nth-child(1) {
+          width: var(--mdk-rack-table-name-width);
+        }
+
+        &:nth-child(2),
+        &:nth-child(3) {
+          width: var(--mdk-rack-table-metric-width);
+        }
+      }
+    }
+
+    tbody .mdk-table__body-row {
+      // The whole card is the click target: rack rows get no hover state or
+      // pointer of their own.
+      &,
+      &:hover {
+        background: transparent;
+        cursor: inherit;
+      }
+
+      td {
+        box-sizing: border-box;
+        height: $_row-height;
+        padding: 0 $_cell-padding-inline;
+        border-bottom: 0;
+        font-size: 12px;
+        font-weight: 400;
+        line-height: 16px;
+        color: var(--mdk-table-text-secondary);
+        white-space: nowrap;
+
+        &:first-child {
+          color: rgba(var(--mdk-color-white-rgb), 0.9);
+        }
+      }
+
+      & + .mdk-table__body-row td {
+        border-top: 1px solid $_row-rule;
+      }
+
+      // The table's bottom border takes the last row's final pixel.
+      &:last-child td {
+        height: $_row-height - 1px;
+      }
+    }
+
+    // On a narrow card (the container grid goes down to 480px) the three
+    // fixed columns would leave the last one too little room for its values,
+    // so the four share the table instead. A share cannot simply cap the
+    // custom properties above: a fixed table layout reads a `min()` holding a
+    // percentage as `auto`.
+    @container (max-width: #{$_shared-below}) {
+      thead tr th:nth-child(1) {
+        width: 24%;
+      }
+
+      thead tr th:nth-child(2),
+      thead tr th:nth-child(3) {
+        width: 25%;
+      }
+    }
   }
 }

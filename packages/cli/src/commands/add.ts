@@ -1,9 +1,15 @@
+import { confirm, isCancel } from '@clack/prompts';
 import type { Command } from 'commander';
-import { addPackage, type AddPackageResult, type PackageKind } from '../lib/add-package.js';
+import { addPackage, type AddPackageResult, type PackageKind, type PermissionReview } from '../lib/add-package.js';
+import { catalogAppForSource } from '../lib/catalog.js';
+import { parseSource } from '../lib/package-source.js';
+import { AGENT_APP_PACKAGE, downloadAppModel, isOfficialAgentSource } from '../lib/app-model.js';
 import { grantLine } from '../lib/grant-report.js';
+import { showRules } from '../lib/rbac.js';
 import { examples } from '../lib/help.js';
 import { theme, tick, arrow } from '../lib/theme.js';
 import { SMOKE_CONFIG_FILE } from '../lib/worker-smoke.js';
+import { projectState, runAppStep, runWorkerStep } from '../lib/next-steps.js';
 
 interface AddOpts {
   dir: string;
@@ -11,13 +17,28 @@ interface AddOpts {
   install: boolean;
   acceptPermissions?: boolean;
   keepPermissions?: boolean;
+  model?: boolean;
   /** `--seed-opts` (true) or `--no-seed-opts` (false); unset leaves the default to addPackage. */
   seedOpts?: boolean;
   /** A worker package already on disk, declared by path instead of installed. */
   path?: string;
 }
 
-function report(kind: PackageKind, result: AddPackageResult): void {
+/**
+ * What a catalog app still needs from the operator, when the source installed
+ * one. Unresolvable sources (a bad spec) are nobody's note: `addPackage` has
+ * already reported them.
+ */
+function catalogSetupNote(kind: PackageKind, source: string): string | undefined {
+  if (kind !== 'app' || !source) return undefined;
+  try {
+    return catalogAppForSource(parseSource(source, 'app'))?.setup;
+  } catch {
+    return undefined;
+  }
+}
+
+function report(kind: PackageKind, result: AddPackageResult, source = '', dir = '.'): void {
   if (!result.ok) {
     process.stderr.write(`${theme.warn('error')}: ${result.message}\n`);
     for (const error of result.errors ?? []) process.stderr.write(`  ${error}\n`);
@@ -91,8 +112,36 @@ function report(kind: PackageKind, result: AddPackageResult): void {
       `was seeded at ${theme.value(String(result.seededPollIntervalMs))}; without one this worker stores no telemetry.\n` +
       `  ${theme.muted('  ')}Tune it to what the device tolerates, or set it to ${theme.value('null')} to turn polling off.\n`;
   }
-  out += `\n${theme.label('Next steps')}\n  ${theme.muted('1.')} Run it: ${theme.cmd('mdk run')} ${theme.muted(`(or \`mdk run ${kind} ${result.instanceName}\`)`)}\n`;
+  const setup = catalogSetupNote(kind, source);
+  if (setup) out += `  ${theme.warn('note')}: ${setup}\n`;
+  const state = projectState(dir);
+  const step = kind === 'worker' ? runWorkerStep(result.instanceName ?? '<name>', state) : runAppStep(result.instanceName ?? '<name>', state);
+  out += `\n${theme.label('Next steps')}\n  ${theme.muted('1.')} ${step}\n`;
   process.stdout.write(out);
+}
+
+/**
+ * Before a role is written: the Kernel access it grants the app, with the
+ * high-risk part called out, on `out` (`mdk add app` and `mdk rbac init`).
+ */
+export function showPermissions(review: PermissionReview, out: NodeJS.WritableStream = process.stdout): void {
+  let text =
+    `${theme.label('Kernel access')} ${theme.value(review.reference)} requests for ${theme.value(review.serviceAccount)} ` +
+    `${theme.muted(`(spec.rbac role ${review.role})`)}:\n${showRules(review.rules, '    ')}\n`;
+  if (review.highRisk.length) {
+    text += `  ${theme.warn('high-risk')}: ${review.highRisk.join('; ')}\n`;
+  }
+  out.write(text);
+}
+
+/** In a terminal, high-risk access is granted only on an explicit yes. The prompt draws on `output`. */
+export async function confirmPermissions(review: PermissionReview, output: NodeJS.WritableStream = process.stdout): Promise<boolean> {
+  const answer = await confirm({
+    message: `Grant ${review.reference} this high-risk Kernel access (${review.highRisk.join('; ')})?`,
+    initialValue: false,
+    output: output as NodeJS.WriteStream,
+  });
+  return !isCancel(answer) && answer === true;
 }
 
 const SOURCE_HELP =
@@ -100,7 +149,11 @@ const SOURCE_HELP =
   '(github:owner/repo#ref, owner/repo, https://github.com/owner/repo).';
 
 const EXAMPLES: Record<PackageKind, string[]> = {
-  app: ['mdk add app @your-org/mdk-app-ops-center', 'mdk add app github:me/my-app#v0.2.0 --name ops'],
+  app: [
+    'mdk add app @your-org/mdk-app-ops-center',
+    'mdk add app github:me/my-app#v0.2.0 --name ops',
+    'mdk add app @your-org/mdk-app-fleet-admin --accept-permissions',
+  ],
   worker: [
     'mdk add worker @your-org/mdk-worker-rig@^1',
     'mdk add worker https://github.com/me/rig-worker',
@@ -119,7 +172,9 @@ function register(add: Command, kind: PackageKind): void {
         `check it with the same rules as \`mdk validate ${kind}\`, then add it to mdk.yaml under ${section}. ` +
         'Install scripts do not run, and the exact version is recorded: for a GitHub source, the commit it resolved to. A refused package leaves mdk.yaml and package.json unchanged.' +
         (kind === 'app'
-          ? ' The app runs as service account app:<name>; install writes a role in spec.rbac granting it exactly the Kernel access its mdk-app.yaml requests.'
+          ? ' The app runs as service account app:<name>; install prints the Kernel access its mdk-app.yaml requests and writes a role in spec.rbac granting exactly that. ' +
+            'High-risk access (policy: write, identities: write, actions: delegate, actions: vote, devices: write on every device or across brands, such as miner/*, or workers: delete on every Worker) is granted only with ' +
+            '--accept-permissions or an interactive yes; without a terminal and without the flag the add is refused.'
           : ` One file of the package can run: its ${SMOKE_CONFIG_FILE}, in a separate time-bounded process with a minimal ` +
             'environment, to seed config.devices[].opts with the device settings the package itself documents. It runs for a ' +
             'first-party catalog worker and a --path package; for any other package only with --seed-opts. --no-seed-opts never runs it. ' +
@@ -130,8 +185,9 @@ function register(add: Command, kind: PackageKind): void {
     .option('--no-install', 'Skip `npm install`: the npm package must already be installed (not for GitHub sources)');
   if (kind === 'app') {
     cmd
-      .option('--accept-permissions', "If the app's requested Kernel access changed, replace its role in spec.rbac with the new request")
-      .option('--keep-permissions', "If the app's requested Kernel access changed, keep its role in spec.rbac as it is");
+      .option('--accept-permissions', "Grant exactly the Kernel access the app requests, high-risk included, replacing its role if the request changed")
+      .option('--keep-permissions', "If the app's requested Kernel access changed, keep its role in spec.rbac as it is")
+      .option('--no-model', 'Skip downloading the local QVAC model file after installing the app');
   } else {
     cmd
       .option(
@@ -149,7 +205,7 @@ function register(add: Command, kind: PackageKind): void {
   }
   cmd
     .addHelpText('after', examples(...EXAMPLES[kind]))
-    .action((source: string | undefined, opts: AddOpts) => {
+    .action(async (source: string | undefined, opts: AddOpts) => {
       if (kind === 'worker' && !source && !opts.path) {
         process.stderr.write(`${theme.warn('error')}: give a package source, or --path <dir> for one on disk.\n`);
         process.exitCode = 1;
@@ -160,19 +216,39 @@ function register(add: Command, kind: PackageKind): void {
         process.exitCode = 1;
         return;
       }
-      report(
+      const result = await addPackage({
         kind,
-        addPackage({
-          kind,
-          source: source ?? '',
-          dir: opts.dir,
-          name: opts.name,
-          install: opts.install,
-          ...(kind === 'app'
-            ? { acceptPermissions: opts.acceptPermissions, keepPermissions: opts.keepPermissions }
-            : { seedDeviceOpts: opts.seedOpts, ...(opts.path !== undefined ? { path: opts.path } : {}) }),
-        }),
-      );
+        source: source ?? '',
+        dir: opts.dir,
+        name: opts.name,
+        install: opts.install,
+        ...(kind === 'app'
+          ? {
+              acceptPermissions: opts.acceptPermissions,
+              keepPermissions: opts.keepPermissions,
+              showPermissions: (review: PermissionReview) => showPermissions(review),
+              ...(process.stdin.isTTY ? { confirmPermissions: (review: PermissionReview) => confirmPermissions(review) } : {}),
+            }
+          : { seedDeviceOpts: opts.seedOpts, ...(opts.path !== undefined ? { path: opts.path } : {}) }),
+      });
+      report(kind, result, source ?? '', opts.dir);
+      if (
+        kind === 'app' &&
+        result.ok &&
+        result.packageDir &&
+        result.packageName === AGENT_APP_PACKAGE &&
+        isOfficialAgentSource(source ?? '') &&
+        opts.model !== false
+      ) {
+        const dl = await downloadAppModel(result.packageDir, { projectDir: opts.dir });
+        if (dl.status === 'downloaded') {
+          process.stdout.write(`  ${tick} model ${theme.value(dl.modelId)} ready in local cache\n`);
+        } else if (dl.status === 'skipped') {
+          process.stderr.write(`  ${theme.warn('note')}: skipped model download (${dl.reason}); \`mdk run\` will fetch it on start\n`);
+        } else if (dl.status === 'failed') {
+          process.stderr.write(`  ${theme.warn('note')}: model download did not finish (${dl.error}); \`mdk run\` will retry on start\n`);
+        }
+      }
     });
 }
 

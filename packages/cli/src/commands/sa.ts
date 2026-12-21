@@ -18,9 +18,9 @@ async function guarded(fn: () => Promise<void>): Promise<void> {
   }
 }
 
-function registration(change: AccountChange): string {
+function kernelLine(change: AccountChange, done: 'registered' | 'removed' = 'registered'): string {
   return change.registered
-    ? `  ${theme.muted('kernel')} registered\n`
+    ? `  ${theme.muted('kernel')} ${done}\n`
     : `  ${theme.warn('note')}: ${change.message}\n`;
 }
 
@@ -48,7 +48,7 @@ export function registerSa(program: Command): void {
         process.stdout.write(
           `${tick} Created service account ${theme.label(name)}\n` +
             `  ${theme.muted('credential')} ${theme.value(change.credential!.file)} ${theme.muted('(private to this instance)')}\n` +
-            registration(change) +
+            kernelLine(change) +
             `  ${theme.muted('next')} bind it to a role in spec.rbac: ${theme.cmd(`{ kind: ServiceAccount, name: ${name} }`)}\n`,
         );
       }),
@@ -61,7 +61,7 @@ export function registerSa(program: Command): void {
     .action((name: string, o: { dir: string }) =>
       guarded(async () => {
         const change = await rotateAccount(o.dir, name);
-        process.stdout.write(`${tick} Rotated ${theme.label(name)}\n${registration(change)}`);
+        process.stdout.write(`${tick} Rotated ${theme.label(name)}\n${kernelLine(change)}`);
       }),
     );
 
@@ -73,7 +73,7 @@ export function registerSa(program: Command): void {
       guarded(async () => {
         const change = await removeAgent(o.dir, name);
         if (!change.removed) return fail(`No service account named "${name}".`);
-        process.stdout.write(`${tick} Removed ${theme.label(name)}\n${registration(change)}`);
+        process.stdout.write(`${tick} Removed ${theme.label(name)}\n${kernelLine(change, 'removed')}`);
       }),
     );
 

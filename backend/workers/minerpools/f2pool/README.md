@@ -4,9 +4,9 @@ MDK Worker for the F2Pool Bitcoin mining pool. Fetches hashrate, worker stats, a
 
 ## Install
 
-> [!IMPORTANT]
-> `npm install @tetherto/mdk-worker-f2pool` returns `E404`. The device Workers are not published to npm; they are
-> workspace packages in the public MDK repository. Clone it and install from the repository root.
+> [!NOTE]
+> `@tetherto/mdk-worker-f2pool` is not on npm. In an MDK project, `mdk onboard` installs it. To run it on its own, clone the MDK
+> repository and install from its root:
 
 ```bash
 git clone https://github.com/tetherto/mdk.git
@@ -107,8 +107,9 @@ A failed write leaves the stats alone. It loses the record it was writing: the w
 | Field       | Required | Description                                                                               |
 | ----------- | -------- | ----------------------------------------------------------------------------------------- |
 | `accounts`  | Yes      | F2Pool mining user names to poll                                                          |
-| `apiUrl`    | No       | F2Pool API base URL. Defaults to `https://api.f2pool.com`, or `http://<host>:<port>` when `port` is set |
+| `apiUrl`    | No       | F2Pool API base URL. Defaults to `https://api.f2pool.com`, or `http://<host>:<port>` when `port` is set on a loopback `host`. A `port` on any other `host` needs an explicit `apiUrl` |
 | `port`      | No       | With `mock: true`, the port the mock pool API listens on; also the default `apiUrl` host port |
+| `host`      | No       | Host of the `http://<host>:<port>` default `apiUrl`; it must be loopback. Defaults to `127.0.0.1`. `address` is accepted as an alias |
 | `apiSecret` | No       | Sent as the `F2P-API-SECRET` header when `F2POOL_API_SECRET` is not in the worker `env`  |
 
 `accounts`, `apiUrl` and `apiSecret` can also sit in the worker-level `config` block.
@@ -138,9 +139,16 @@ second between API calls to respect F2Pool's rate limit.
 Each row is an F2Pool revenue transaction with `username`, `ts` (ms), `changed_balance` (BTC) and `mining_extra`,
 whose `pps` and `tx_fee` fields give the block subsidy versus transaction fee split of the payout.
 
+A pull without a range moves its start point forward only when the runtime keeps the result. A read cut off by
+`telemetryTimeoutMs` or by the Worker stopping leaves it where it was, so the next pull reads those rows again.
+
 The Worker Runtime polls every field above every 300 s (`telemetryPollIntervalMs` in `mdk-contract.json`) and stores the series,
 so a fleet read through `mdkClient.pullSnapshot()` or `mdkClient.pullAggregate()` costs no device call. An operator overrides the
 interval per instance in `mdk.yaml` under `spec.workers[].config` (`null` turns polling off).
+
+The contract also sets `telemetryTimeoutMs` to 120000, the Worker runtime's [limit on one read of the pool](../../../core/mdk-worker/README.md#device-read-time-limit):
+the client spaces its API calls 1 s apart and makes four per account, so a healthy sweep takes longer than the runtime's 8 s
+default. A live read through the Kernel still has to answer within 10 s.
 
 ## Protocol
 
@@ -173,6 +181,7 @@ The mock accepts the API secret `secret-key`.
 | ------------------------- | --------------------------------------- | --------------------------- |
 | `ERR_ACCOUNTS_REQUIRED`   | The device is declared without a non-empty `accounts` list | List the F2Pool mining user names |
 | `ERR_API_SECRET_REQUIRED` | Neither `F2POOL_API_SECRET` in the Worker's environment nor `apiSecret` is set | Set `F2POOL_API_SECRET` |
+| `ERR_API_URL_INSECURE`    | The device names a `port` but no `apiUrl`, on a `host` that is not loopback, so the plain HTTP URL built from them would send the API secret unencrypted | Set `apiUrl`, or point `host` at `127.0.0.1` for the local mock |
 | `ERR_POOL_API`            | The F2Pool API call fails, times out or returns a non-2xx status | Check the secret, `apiUrl` and outbound HTTPS connectivity |
 | `ERR_START_INVALID`       | `transactions` is pulled with `end` but no `start`  | Pass both bounds, or neither for the rows since the last pull without a range (from UTC midnight, on the first such pull after the Worker starts) |
 | `ERR_END_INVALID`         | `transactions` is pulled with `start` but no `end`  | Pass both bounds, or neither for the rows since the last pull without a range (from UTC midnight, on the first such pull after the Worker starts) |

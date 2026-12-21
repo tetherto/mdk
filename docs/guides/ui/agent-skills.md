@@ -2,7 +2,7 @@
 title: Agent skills
 description: "[⏱️ ~4 min] Install the MDK Developer Skill suite so your coding agent knows MDK conventions, component props, and the page recipe"
 docs@tether_slug: guides/ui/agent-skills
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
 ## TL;DR
@@ -121,19 +121,19 @@ any skill of your own whose name starts with `mdk`.
 <!-- docs@tether.io: cli-reference → reference/command-line/cli#mdk-skill-add -->
 
 [skill-suite]: ../../../packages/mdk-skill/README.md#layout
-<!-- docs@tether.io: skill-suite → https://github.com/tetherto/mdk/blob/v0.15.0/packages/mdk-skill/README.md#layout -->
+<!-- docs@tether.io: skill-suite → https://github.com/tetherto/mdk/blob/v1.0.0/packages/mdk-skill/README.md#layout -->
 
 [routing-prompts]: ../../../packages/mdk-skill/README.md#try-it--routing-prompts
-<!-- docs@tether.io: routing-prompts → https://github.com/tetherto/mdk/blob/v0.15.0/packages/mdk-skill/README.md#try-it--routing-prompts -->
+<!-- docs@tether.io: routing-prompts → https://github.com/tetherto/mdk/blob/v1.0.0/packages/mdk-skill/README.md#try-it--routing-prompts -->
 
 [component-reference]: ../../../ui/packages/react-devkit/README.md
 <!-- docs@tether.io: component-reference → reference/ui/components -->
 
 [page-recipe]: ../../../packages/mdk-skill/src/skills/mdk-ui-component/references/page-recipe.md
-<!-- docs@tether.io: page-recipe → https://github.com/tetherto/mdk/blob/v0.15.0/packages/mdk-skill/src/skills/mdk-ui-component/references/page-recipe.md -->
+<!-- docs@tether.io: page-recipe → https://github.com/tetherto/mdk/blob/v1.0.0/packages/mdk-skill/src/skills/mdk-ui-component/references/page-recipe.md -->
 
 [ui-workflow]: ../../../packages/mdk-skill/src/skills/mdk-ui-component/SKILL.md#workflow
-<!-- docs@tether.io: ui-workflow → https://github.com/tetherto/mdk/blob/v0.15.0/packages/mdk-skill/src/skills/mdk-ui-component/SKILL.md#workflow -->
+<!-- docs@tether.io: ui-workflow → https://github.com/tetherto/mdk/blob/v1.0.0/packages/mdk-skill/src/skills/mdk-ui-component/SKILL.md#workflow -->
 
 [ui-skill]: ../../../packages/mdk-skill/src/skills/mdk-ui-component/SKILL.md
-<!-- docs@tether.io: ui-skill → https://github.com/tetherto/mdk/blob/v0.15.0/packages/mdk-skill/src/skills/mdk-ui-component/SKILL.md -->
+<!-- docs@tether.io: ui-skill → https://github.com/tetherto/mdk/blob/v1.0.0/packages/mdk-skill/src/skills/mdk-ui-component/SKILL.md -->

@@ -23,7 +23,7 @@ export type ChartDataPoint = {
 }
 
 /**
- * A named line series with colour and points. Optional `visible` lets pages
+ * A named line series with color and points. Optional `visible` lets pages
  * pre-hide datasets without removing them from the data array.
  *
  * @category dashboard

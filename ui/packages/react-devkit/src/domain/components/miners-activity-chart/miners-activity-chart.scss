@@ -1,5 +1,11 @@
 @use '@primitives/styles/mixins' as *;
 
+// Tile tints over the status colour: 20%, and 10% for the two brightest.
+$_tile-tint: 20%;
+$_tile-tint-light: 10%;
+// The status bar's high-power cyan; no token carries it.
+$_tile-high: #3afff2;
+
 .mdk-miners-activity-chart {
   &__root {
     @include flex_align;
@@ -8,42 +14,87 @@
 
     &--tiles {
       align-items: stretch;
-      gap: 6px;
+      gap: 4px;
     }
   }
 
+  // A tile: its label over its count in its status colour, on a tint of that
+  // colour. 38px tall, as the site overview's status bar draws it. The colour
+  // and tint come from the status modifiers below; set
+  // `--mdk-miners-activity-tile-color` / `--mdk-miners-activity-tile-tint` on a
+  // tile modifier to restyle one status.
   &__tile {
+    --mdk-miners-activity-tile-color: var(--mdk-color-gray-450);
+    --mdk-miners-activity-tile-tint: #{$_tile-tint};
+
     display: flex;
     flex: 1 1 0%;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: 2px;
     min-width: 0;
-    // Match the operator app: compact, square (no radius), 0 horizontal padding.
-    padding: 4px 0;
+    // Compact, square (no radius), 0 horizontal padding.
+    padding: 5px 0;
+    color: var(--mdk-miners-activity-tile-color);
+    background-color: color-mix(
+      in srgb,
+      var(--mdk-miners-activity-tile-color) var(--mdk-miners-activity-tile-tint),
+      transparent
+    );
     text-transform: capitalize;
 
     &--large {
       gap: 8px;
       padding: 8px 0;
     }
+
+    // Keep in step with MinersActivityTileColors / MinersActivityTileTints.
+    &--offline {
+      --mdk-miners-activity-tile-color: rgb(var(--mdk-color-grey-idle));
+    }
+
+    &--error {
+      --mdk-miners-activity-tile-color: rgb(var(--mdk-color-error));
+    }
+
+    &--sleep {
+      --mdk-miners-activity-tile-color: rgb(var(--mdk-color-sleep-blue));
+    }
+
+    &--low {
+      --mdk-miners-activity-tile-color: var(--mdk-color-mint-green);
+    }
+
+    &--normal {
+      --mdk-miners-activity-tile-color: var(--mdk-color-green);
+      --mdk-miners-activity-tile-tint: #{$_tile-tint-light};
+    }
+
+    &--high {
+      --mdk-miners-activity-tile-color: #{$_tile-high};
+      --mdk-miners-activity-tile-tint: #{$_tile-tint-light};
+    }
+
+    &--disconnected,
+    &--maintenance {
+      --mdk-miners-activity-tile-color: rgb(var(--mdk-color-orange-warning));
+    }
+  }
+
+  &__tile-label,
+  &__tile-value {
+    font-size: 10px;
+    font-weight: 400;
+    line-height: 13px;
   }
 
   &__tile-label {
-    // 11px keeps the widest label ("Offline") inside its equal-share tile,
-    // which has zero horizontal padding.
-    font-size: 11px;
     white-space: nowrap;
 
     @media (max-width: 475px) {
       font-size: 9px;
     }
-  }
-
-  &__tile-value {
-    font-size: 14px;
-    font-weight: 600;
   }
 
   &__spinner {

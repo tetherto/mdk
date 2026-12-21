@@ -7,14 +7,17 @@ const { signJwt, decodeJwt } = require('./jwt')
 // assertion with its own key and trades it for tokens, then keeps a valid
 // access token at hand, refreshing before it expires.
 
+// A function is called for the key at every sign-in, so a key rotated on disk
+// is picked up without a restart.
 function _privateKey (key) {
+  if (typeof key === 'function') return _privateKey(key())
   return typeof key === 'string' || Buffer.isBuffer(key) ? crypto.createPrivateKey(key) : key
 }
 
 /**
  * @param {object} opts
  * @param {string} opts.name - the service account (`app:<name>` or an agent name)
- * @param {string|Buffer|crypto.KeyObject} opts.privateKey - its Ed25519 private key (PEM)
+ * @param {string|Buffer|crypto.KeyObject|function} opts.privateKey - its Ed25519 private key (PEM), or a function returning it
  * @param {string} [opts.audience='mdk'] - the issuer's name
  * @param {number} [opts.ttlSec=60]
  * @param {() => number} [opts.now]
@@ -29,7 +32,7 @@ class ServiceAccountTokenSource {
   /**
    * @param {object} opts
    * @param {string} opts.name
-   * @param {string|Buffer|crypto.KeyObject} opts.privateKey
+   * @param {string|Buffer|crypto.KeyObject|function} opts.privateKey - or a function returning it, called at every sign-in
    * @param {(action: string, payload: object) => Promise<object>} opts.request
    *   - sends `auth.token` / `auth.refresh` to the Kernel and resolves its reply
    * @param {string} [opts.audience='mdk']
@@ -39,7 +42,7 @@ class ServiceAccountTokenSource {
   constructor ({ name, privateKey, request, audience = 'mdk', refreshSkewSec = 60, now = Date.now }) {
     if (typeof request !== 'function') throw new Error('ERR_IDENTITY_REQUEST_REQUIRED')
     this.name = name
-    this.privateKey = _privateKey(privateKey)
+    this.privateKey = typeof privateKey === 'function' ? privateKey : _privateKey(privateKey)
     this.request = request
     this.audience = audience
     this.refreshSkewSec = refreshSkewSec

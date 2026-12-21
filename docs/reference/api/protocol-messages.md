@@ -75,22 +75,22 @@ write action lifecycle) and [command targeting rules][kernel-command-control] (`
 <!-- docs@tether.io: architecture → concepts/architecture -->
 
 [kernel-package]: ../../../backend/core/kernel/index.js
-<!-- docs@tether.io: kernel-package → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/index.js -->
+<!-- docs@tether.io: kernel-package → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/index.js -->
 
 [protocol-package]: ../../../backend/core/protocol/README.md
-<!-- docs@tether.io: protocol-package → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/protocol/README.md -->
+<!-- docs@tether.io: protocol-package → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/protocol/README.md -->
 
 [protocol-errors]: ../../../backend/core/protocol/README.md#errors
-<!-- docs@tether.io: protocol-errors → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/protocol/README.md#errors -->
+<!-- docs@tether.io: protocol-errors → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/protocol/README.md#errors -->
 
 [kernel-protocol]: ../../../backend/core/kernel/README.md#mdk-protocol
-<!-- docs@tether.io: kernel-protocol → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#mdk-protocol -->
+<!-- docs@tether.io: kernel-protocol → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md#mdk-protocol -->
 
 [kernel-command-control]: ../../../backend/core/kernel/README.md#command-control
-<!-- docs@tether.io: kernel-command-control → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#command-control -->
+<!-- docs@tether.io: kernel-command-control → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md#command-control -->
 
 [control-plane-writes]: ../../concepts/control-plane.md#approval-gated-writes
-<!-- docs@tether.io: control-plane-writes → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/control-plane.md#approval-gated-writes -->
+<!-- docs@tether.io: control-plane-writes → https://github.com/tetherto/mdk/blob/v1.0.0/docs/concepts/control-plane.md#approval-gated-writes -->
 
 [write-actions]: ../../guides/gateway/write-actions.md
 <!-- docs@tether.io: write-actions → guides/gateway/write-actions -->

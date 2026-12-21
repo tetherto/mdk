@@ -62,6 +62,18 @@ const minMaxAvg = {
 
 describe('ChartContainer', () => {
   describe('rendering', () => {
+    it('draws the title small by default and larger with titleSize', () => {
+      const { rerender } = render(<ChartContainer title="Miner Status" />)
+      const title = screen.getByRole('heading', { name: 'Miner Status' })
+      expect(title).toHaveClass('mdk-chart-container__title')
+      expect(title.className).not.toMatch(/--(md|lg)/)
+
+      rerender(<ChartContainer title="Miner Status" titleSize="lg" />)
+      expect(screen.getByRole('heading', { name: 'Miner Status' })).toHaveClass(
+        'mdk-chart-container__title--lg',
+      )
+    })
+
     it('renders the wrapper with correct class', () => {
       const { container } = render(<ChartContainer {...defaultProps} />)
 
@@ -304,6 +316,26 @@ describe('ChartContainer', () => {
       expect(
         container.querySelector('.mdk-chart-container__highlighted-value__unit'),
       ).not.toBeInTheDocument()
+    })
+
+    it('keeps the highlight area at the start by default', () => {
+      const { container } = render(
+        <ChartContainer {...defaultProps} highlightedValue={{ value: '3.59' }} />,
+      )
+
+      expect(
+        container.querySelector('.mdk-chart-container__highlight-area--end'),
+      ).not.toBeInTheDocument()
+    })
+
+    it("puts the highlight area at the end with align: 'end'", () => {
+      const { container } = render(
+        <ChartContainer {...defaultProps} highlightedValue={{ value: '3.59', align: 'end' }} />,
+      )
+
+      expect(
+        container.querySelector('.mdk-chart-container__highlight-area--end'),
+      ).toBeInTheDocument()
     })
 
     it('applies custom className to highlighted value wrapper', () => {

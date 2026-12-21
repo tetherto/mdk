@@ -13,8 +13,9 @@ const DEFAULT_LIMIT = 100
  * Write-command log
  *
  * Append-only record of every command.request the Kernel sees: one `attempt`
- * entry per request (caller key and roles, command, target, params with
- * secrets redacted, QUEUED or REJECTED with its error) and one `settled` entry
+ * entry per request (caller key and roles, the app it came `via` and the
+ * `approvedBy` a service account reported when there was one, command, target,
+ * params with secrets redacted, QUEUED or REJECTED with its error) and one `settled` entry
  * per terminal outcome. Entries are keyed by time, read newest first, and
  * deleted once older than ttlMs (pruned at most hourly as entries arrive).
  */

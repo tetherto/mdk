@@ -246,6 +246,52 @@ test('hrpc client - a hung peer rejects with ERR_MDK_REQUEST_TIMEOUT', async (t)
   }
 })
 
+test('hrpc client - CHANNEL_CLOSED names its likely causes and keeps its code', async (t) => {
+  const closed = Object.assign(new Error('CHANNEL_CLOSED: channel closed'), { code: 'CHANNEL_CLOSED' })
+  const rpc = { request: async () => { throw closed } }
+  const client = createRawMdkClient({ hrpc: { key: 'ab'.repeat(32), rpc } })
+  await client.connect()
+  try {
+    await client.listWorkers()
+    t.fail('should have rejected')
+  } catch (err) {
+    t.is(err.code, 'CHANNEL_CLOSED')
+    t.is(err.message, "CHANNEL_CLOSED: channel closed: the Kernel is not running, is on another DHT, or does not admit the caller's key")
+    t.is(err.cause, closed)
+  }
+})
+
+test('hrpc client - a timeout reports the failure of a request it gave up on earlier', async (t) => {
+  const closed = Object.assign(new Error('CHANNEL_CLOSED: channel closed'), { code: 'CHANNEL_CLOSED' })
+  let rejectFirst
+  let n = 0
+  const rpc = {
+    request: () => {
+      n++
+      if (n === 1) return new Promise((resolve, reject) => { rejectFirst = reject })
+      if (n === 2) return new Promise(() => {})
+      return Promise.resolve(Buffer.from('{}'))
+    }
+  }
+  const client = createRawMdkClient({ hrpc: { key: 'ab'.repeat(32), rpc, timeout: 30 } })
+  await client.connect()
+
+  t.is((await client.listWorkers().catch((e) => e)).message, 'ERR_MDK_REQUEST_TIMEOUT', 'nothing failed yet: a bare timeout')
+  rejectFirst(closed)
+  await new Promise((resolve) => setImmediate(resolve))
+  try {
+    await client.listWorkers()
+    t.fail('should have timed out')
+  } catch (err) {
+    t.is(err.code, 'ERR_MDK_REQUEST_TIMEOUT')
+    t.is(err.message, "ERR_MDK_REQUEST_TIMEOUT: the last failed attempt ended with CHANNEL_CLOSED: channel closed: the Kernel is not running, is on another DHT, or does not admit the caller's key")
+    t.is(err.cause.code, 'CHANNEL_CLOSED')
+  }
+  await client.listWorkers()
+  n = 1
+  t.is((await client.listWorkers().catch((e) => e)).message, 'ERR_MDK_REQUEST_TIMEOUT', 'a success clears it')
+})
+
 test('hrpc client - createMdkClient passes opts.timeout to the transport', async (t) => {
   const { publicKey } = await startListener(t)
   const mdkClient = createMdkClient({ kernelKey: publicKey.toString('hex'), kernelKeyPair: CLIENT_KP, kernelCredential: credential }, { timeout: 1 })

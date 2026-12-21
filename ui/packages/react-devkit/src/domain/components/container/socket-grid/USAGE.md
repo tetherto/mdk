@@ -14,6 +14,8 @@ is a button that selects it.
 | `layout` | Required | `LayoutView<TMiner>` | - | The container, as a view: the grid reads its racks and its ordering |
 | `onSelect` | Required | `(miner: TMiner) => void` | - | Called with the miner of the socket that was clicked |
 | `className` | Optional | `string` | - | Additional class names |
+| `isEmptySelected` | Optional | `(socket: LayoutSocket<TMiner>) => boolean` | `() => false` | Whether an empty socket is picked. Read only with `onSelectEmpty` |
+| `onSelectEmpty` | Optional | `(socket: LayoutSocket<TMiner>) => void` | - | Called with an empty socket when it is clicked. Given one, an empty socket is a button like a filled one: in the tab order, `aria-pressed`, and drawn with the same selected border. Omitted, an empty socket is a non-interactive `role="img"` tile, which is what a view that only commands miners (power adjustment) wants |
 | `ordered` | Optional | `boolean` | `false` | One list of every socket in position order, instead of a column per rack |
 | `zoom` | Optional | `1 \| 0.75 \| 1.25 \| 1.5` | `1` | Socket size multiplier |
 <!-- END GENERATED: props -->
@@ -49,9 +51,27 @@ is a button that selects it.
   tile's accessible name along with its position, miner and state, so the
   reading is not visual-only.
 
-- **An empty socket is not a control.** It renders as `<div role="img">` with a
-  label, not a disabled button, so it is announced once and skipped by tab
-  order rather than being a stop that does nothing.
+- **An empty socket is not a control, unless you make it one.** By default it
+  renders as `<div role="img">` with a label, not a disabled button, so it is
+  announced once and skipped by tab order rather than being a stop that does
+  nothing. A view that has something to say about an empty socket (a layout
+  view's panel saying "No miner in this socket") passes `onSelectEmpty` and
+  `isEmptySelected`: the tile becomes a button, reachable by keyboard, marked
+  `aria-pressed` and drawn with the same selected border as a filled one. No
+  delegated click handler reading the grid's class names is needed.
+
+  ```tsx
+  const [emptyPosition, setEmptyPosition] = useState<string>()
+
+  <SocketGrid
+    layout={layout}
+    faceOf={layoutFaceOf}
+    isSelected={isSelected}
+    onSelect={onSelect}
+    isEmptySelected={(socket) => socket.position === emptyPosition}
+    onSelectEmpty={(socket) => setEmptyPosition(socket.position)}
+  />
+  ```
 
 - **One selection predicate, not two props.** `isSelected` covers both the
   single miner a layout view opens in a `SidePanel` and the set a power

@@ -2,6 +2,7 @@
 title: Compose reporting layouts
 description: Compose the timeframe week selector from the shared building blocks the reporting surfaces use.
 docs@tether_slug: guides/ui/react/compose-reporting-layouts
+lastReviewedAt: "1.0.0"
 ---
 
 ## Overview

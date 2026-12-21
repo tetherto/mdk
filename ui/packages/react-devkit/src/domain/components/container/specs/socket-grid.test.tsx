@@ -50,6 +50,36 @@ describe('SocketGrid', () => {
     expect(screen.getAllByRole('button')).toHaveLength(2)
   })
 
+  it('makes an empty socket a pickable button when the view can show one', async () => {
+    const onSelectEmpty = vi.fn()
+    renderGrid({ onSelectEmpty, isEmptySelected: (socket) => socket.position === '1-1-3' })
+
+    const empty = screen.getByRole('button', { name: /no miner/ })
+
+    expect(screen.queryByRole('img', { name: /no miner/ })).not.toBeInTheDocument()
+    expect(empty).toHaveAttribute('aria-pressed', 'true')
+
+    await userEvent.click(empty)
+
+    expect(onSelectEmpty).toHaveBeenCalledWith(expect.objectContaining({ miner: null }))
+  })
+
+  it('reaches an empty socket by keyboard once it is pickable', async () => {
+    const onSelectEmpty = vi.fn()
+    renderGrid({ onSelectEmpty })
+
+    await userEvent.tab()
+    await userEvent.tab()
+    await userEvent.tab()
+    await userEvent.keyboard('{Enter}')
+
+    expect(onSelectEmpty).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: /no miner/ })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+  })
+
   it('hands the clicked socket’s miner back', async () => {
     const onSelect = vi.fn()
     renderGrid({ onSelect })

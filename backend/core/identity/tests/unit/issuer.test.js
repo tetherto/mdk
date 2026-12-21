@@ -488,7 +488,30 @@ test('delegate: never outlives the operator token', async (t) => {
   t.is(decodeJwt(d.accessToken).claims.exp, decodeJwt(accessToken).claims.exp)
 })
 
-test('delegate: refuses service-account, bound, delegated, expired and garbage tokens, and bad names', async (t) => {
+test('delegate: a service account\'s token, handed to an app, keeps its kind and is refused at every front door', async (t) => {
+  const { iss } = await issuer(t, { issuer: { delegateTtlSec: 45 } })
+  const app = generateCredential()
+  const agent = generateCredential()
+  await iss.upsertServiceAccount({ name: 'app:ops-center', publicKey: app.publicKey })
+  await iss.upsertServiceAccount({ name: 'ops-agent', publicKey: agent.publicKey })
+  const sa = (await iss.token({ assertion: createAssertion({ name: 'ops-agent', privateKey: agent.privateKeyPem, now: iss.now }) })).accessToken
+
+  const d = await iss.delegate({ token: sa, to: 'app:ops-center' })
+  t.is(d.expiresIn, 45)
+  t.absent(d.refreshToken, 'no refresh token')
+  const claims = iss.verify(d.accessToken, { presenter: 'app:ops-center' })
+  t.is(claims.sub, 'ops-agent')
+  t.is(claims.kind, 'serviceaccount', 'still the service account, not a user')
+  t.is(claims.azp, 'app:ops-center')
+  t.is(claims.ver, decodeJwt(sa).claims.ver, 'same token version as the account')
+
+  t.exception(() => iss.verify(d.accessToken), /ERR_IDENTITY_TOKEN_BINDING/, 'refused at a front door (no presenter)')
+  t.exception(() => iss.verify(d.accessToken, { presenter: 'app:other' }), /ERR_IDENTITY_TOKEN_BINDING/, 'refused for another app')
+  t.exception(() => createVerifier({ jwks: iss.jwks(), now: iss.now }).verify(d.accessToken), /ERR_IDENTITY_TOKEN_BINDING/, 'refused by a JWKS verifier too')
+  t.is(await code(iss.delegate({ token: d.accessToken, to: 'app:ops-center' })), 'ERR_IDENTITY_DELEGATE_INVALID', 'not delegated again')
+})
+
+test('delegate: refuses bound, delegated, expired and garbage tokens, and bad names', async (t) => {
   const { iss, now } = await issuer(t)
   const cred = generateCredential()
   await iss.upsertServiceAccount({ name: 'app:ops-center', publicKey: cred.publicKey })
@@ -499,8 +522,8 @@ test('delegate: refuses service-account, bound, delegated, expired and garbage t
   const delegated = (await iss.delegate({ token: user, to: 'app:ops-center' })).accessToken
 
   const to = 'app:ops-center'
-  t.is(await code(iss.delegate({ token: sa, to })), 'ERR_IDENTITY_DELEGATE_INVALID', 'a service account cannot be delegated')
-  t.is(await code(iss.delegate({ token: bound, to })), 'ERR_IDENTITY_DELEGATE_INVALID', 'nor a bound token')
+  t.ok((await iss.delegate({ token: sa, to })).accessToken, 'an unbound service account token can be delegated')
+  t.is(await code(iss.delegate({ token: bound, to })), 'ERR_IDENTITY_DELEGATE_INVALID', 'a bound token cannot')
   t.is(await code(iss.delegate({ token: delegated, to })), 'ERR_IDENTITY_DELEGATE_INVALID', 'nor a delegated one')
   t.is(await code(iss.delegate({ token: 'garbage', to })), 'ERR_IDENTITY_DELEGATE_INVALID')
   t.ok((await iss.delegate({ token: user, to: 'app:ghost' })).accessToken, 'an account that does not exist yet: only it could present the token')

@@ -57,4 +57,4 @@ import {
 ## Notes
 
 - `AlertDialogContent` automatically renders `AlertDialogPortal` and `AlertDialogOverlay` — you do not need to wrap them manually.
-- Unlike `Dialog`, `AlertDialog` does not close when clicking outside or pressing Escape by default (Radix behaviour for alert dialogs).
+- Unlike `Dialog`, `AlertDialog` does not close when clicking outside or pressing Escape by default (Radix behavior for alert dialogs).

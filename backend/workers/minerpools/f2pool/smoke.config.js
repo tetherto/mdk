@@ -12,7 +12,10 @@ module.exports = {
     await mock.ready
 
     return {
-      config: { accounts: ['smoke-account'], apiUrl: `http://127.0.0.1:${mock.app.server.address().port}` },
+      // host/port, not apiUrl: the plugin builds the URL from them, as it
+      // does for the mock `mdk run` starts, so the CLI's example-opts check
+      // does not ask catalog projects for an apiUrl they do not need.
+      config: { accounts: ['smoke-account'], host: '127.0.0.1', port: mock.app.server.address().port },
       env: { F2POOL_API_SECRET: 'secret-key' },
       teardown: () => mock.exit()
     }

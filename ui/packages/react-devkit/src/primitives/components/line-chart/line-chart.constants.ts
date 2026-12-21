@@ -33,6 +33,14 @@ export const LINE_STYLE: Record<LineDashStyle, LineStyle> = {
   sparseDotted: 4,
 }
 
+// lightweight-charts' `TickMarkType` values of the marks inside a day (`Time`,
+// `TimeWithSeconds`), kept as numbers for the same reason as `LINE_STYLE`
+export const TIME_OF_DAY_TICK_MARK_TYPES: ReadonlySet<number> = new Set([3, 4])
+
+// The left price scale's room above the highest value and below the lowest, as shares of
+// the plot height, when `chartStyle.scaleMargins` leaves a side unset
+export const DEFAULT_SCALE_MARGINS = { top: 0.2, bottom: 0.1 } as const
+
 // lightweight-charts' own default series price format. Applied when `priceFormat` is unset so
 // dropping the prop resets a series instead of keeping the previous format.
 export const DEFAULT_PRICE_FORMAT = { type: 'price', precision: 2, minMove: 0.01 } as const

@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-rbac",
-  "version": "0.15.0",
+  "version": "1.0.0",
   "description": "MDK RBAC policy library — validates spec.rbac from mdk.yaml and evaluates callers at the Gateway, MCP server and Kernel",
   "main": "index.js",
   "keywords": [
@@ -37,7 +37,8 @@
   "files": [
     "index.js",
     "lib/",
-    "README.md"
+    "README.md",
+    "NOTICE"
   ],
   "exports": {
     ".": "./index.js",

@@ -41,6 +41,20 @@ const isTextResponse = (response: Response): boolean => {
 }
 
 /**
+ * A non-2xx response as the `MdkFetchError` every MDK read throws: the status,
+ * and the body it answered with (JSON parsed, anything else as text).
+ */
+export const toFetchError = async (response: Response): Promise<MdkFetchError> => {
+  let body: unknown
+  try {
+    body = isJsonResponse(response) ? await response.json() : await response.text()
+  } catch {
+    body = undefined
+  }
+  return new MdkFetchError(response.status, `HTTP ${response.status}: ${response.statusText}`, body)
+}
+
+/**
  * Build a `Fetcher` that injects `Authorization: Bearer <token>` from the
  * supplied token getter (defaults to `authStore`). Non-2xx responses throw
  * an `MdkFetchError` carrying the HTTP status and parsed body.
@@ -75,19 +89,7 @@ export const createBearerFetcher = (
     const fetchImpl = options.fetchImpl ?? globalThis.fetch
     const response = await fetchImpl(url, { ...init, headers })
 
-    if (!response.ok) {
-      let body: unknown
-      try {
-        body = isJsonResponse(response) ? await response.json() : await response.text()
-      } catch {
-        body = undefined
-      }
-      throw new MdkFetchError(
-        response.status,
-        `HTTP ${response.status}: ${response.statusText}`,
-        body,
-      )
-    }
+    if (!response.ok) throw await toFetchError(response)
 
     if (response.status === 204) return undefined as T
     if (isJsonResponse(response)) return (await response.json()) as T

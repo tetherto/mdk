@@ -13,7 +13,7 @@ import {
 /**
  * The state of a socket that holds no miner.
  *
- * @category misc
+ * @category layout
  * @domain mining-operations
  * @tier advanced
  */
@@ -23,7 +23,7 @@ export const EMPTY_SOCKET = 'empty'
  * A miner that reports an error while still hashing — a state of its own,
  * because it belongs to neither group it sits between.
  *
- * @category misc
+ * @category layout
  * @domain mining-operations
  * @tier advanced
  */
@@ -36,10 +36,10 @@ export const MINING_WITH_ERROR = 'mining-error'
  *
  * A socket's state merges two vocabularies the backend keeps apart: a miner
  * that is not mining reports a *status* (`offline`, `error`), and one that is
- * reports a *power mode* (`sleep`, `low`, `normal`, `high`). The grid colours
+ * reports a *power mode* (`sleep`, `low`, `normal`, `high`). The grid colors
  * them from one scale, so they share one union here.
  *
- * @category misc
+ * @category layout
  * @domain mining-operations
  * @tier advanced
  */
@@ -253,7 +253,7 @@ export type DetailRow = { label: string; value: string }
 
 /**
  * One reading in a side panel. `state` lets a status value be drawn in the
- * colour its socket carries, so the panel and the grid agree at a glance.
+ * color its socket carries, so the panel and the grid agree at a glance.
  */
 export type MetricRow = { label: string; value: string; state?: SocketState }
 

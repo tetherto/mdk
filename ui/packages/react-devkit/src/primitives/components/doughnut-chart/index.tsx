@@ -11,7 +11,7 @@ import {
   lazy,
   Suspense,
   useCallback,
-  useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -33,7 +33,7 @@ export type DoughnutChartDataset = {
 }
 
 export type DoughnutChartProps = {
-  /** Array of labelled slices */
+  /** Array of labeled slices */
   data: DoughnutChartDataset[]
   /**
    * Unit suffix appended to values in tooltips and legends
@@ -81,10 +81,21 @@ export type DoughnutChartProps = {
    * @default 'All slices hidden'
    */
   allHiddenMessage?: ReactNode
+  /**
+   * Shows every slice again when it changes, for one chart fed another set of slices under the
+   * same labels (one per tab, say). The legend's hidden slices otherwise carry over until the
+   * labels change, so new data can open with every slice hidden
+   */
+  resetKey?: string | number
   /** Formats slice values in the built-in legend and default tooltip (default: raw number). */
   formatValue?: (value: number) => string
   /** Additional class for the root element */
   className?: string
+  /**
+   * What the chart shows, in words: the canvas is otherwise silent to a screen reader. Given,
+   * the canvas is `role="img"` with this as its name, e.g. "Subsidy 99.5%, Fees 0.5%".
+   */
+  ariaLabel?: string
 }
 
 /**
@@ -118,18 +129,37 @@ export const DoughnutChart = forwardRef<HTMLDivElement, DoughnutChartProps>(
       formatValue,
       minSliceAngle = 0,
       allHiddenMessage = 'All slices hidden',
+      resetKey,
       className,
+      ariaLabel,
     },
     ref,
   ) => {
     const formatDisplayValue = formatValue ?? ((v: number) => String(v))
     const chartRef = useRef<ChartJS<'doughnut'> | null>(null)
     const [hiddenItems, setHiddenItems] = useState<Record<number, boolean>>({})
+    // The slices hidden as of the last render, for the reset below to show again.
+    const hiddenRef = useRef(hiddenItems)
+    hiddenRef.current = hiddenItems
 
+    // New labels, or a new resetKey, show every slice again: the legend's state and the
+    // chart's own, which the legend toggled. Both are dependencies as they are, not folded
+    // into one string, so `1` → `'1'` or `undefined` → `''` still counts as a new key.
+    // A layout effect, so new data never paints a frame through the old hidden slices.
     const dataKey = useMemo(() => data.map((d) => d.label).join('|'), [data])
-    useEffect(() => {
+    useLayoutEffect(() => {
+      const hidden = Object.keys(hiddenRef.current).map(Number)
+      // Nothing hidden: the state is already empty, so skip the render and chart update.
+      if (hidden.length === 0) return
+      const chart = chartRef.current
+      if (chart) {
+        for (const index of hidden) {
+          if (!chart.getDataVisibility(index)) chart.toggleDataVisibility(index)
+        }
+        chart.update()
+      }
       setHiddenItems({})
-    }, [dataKey])
+    }, [dataKey, resetKey])
 
     const total = useMemo(() => data.reduce((acc, d) => acc + d.value, 0), [data])
 
@@ -264,7 +294,12 @@ export const DoughnutChart = forwardRef<HTMLDivElement, DoughnutChartProps>(
         style={{ height, maxWidth: height }}
       >
         <Suspense fallback={null}>
-          <DoughnutCanvas ref={chartRef} data={chartData} options={mergedOptions} />
+          <DoughnutCanvas
+            ref={chartRef}
+            data={chartData}
+            options={mergedOptions}
+            ariaLabel={ariaLabel}
+          />
         </Suspense>
         {allHidden && allHiddenMessage !== null && (
           <div className="mdk-doughnut-chart__all-hidden" role="status">

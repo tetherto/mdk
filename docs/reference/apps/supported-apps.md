@@ -38,6 +38,20 @@ To add any app, including those on this page, to an existing stack, run
 
 Each repository's README carries the app's route table, configuration, and errors.
 
+## What an app still needs after you install it
+
+`mdk add app` and `mdk onboard` install the package and write its `spec.apps` entry. They do not write files an app
+reads from your project — that is yours to do, and each app's README says what it wants. Both commands print a note for
+a catalog app that needs one.
+
+| App              | Still needs                                                                                                                                                                                          |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reporting-tool` | A site config and a hardware catalog in your project, at the paths its `config` block names (`config/site.json` and `config/hardware-catalogue.json` by default): the site it reports on, its mining units, meters, pool and market devices, and the miner models they run. See [Run it on a real site][reporting-tool-config], on the model of `dev/config/` in the app's repository. Without them the app does not start (`ERR_CONFIG_MISSING`) and its routes answer `503`; the rest of the stack runs. |
+
+An app that cannot start does not stop the rest of the stack: `mdk run` says which one it was, the Gateway answers
+`503` on its routes, and it joins by itself once it can start. `mdk run app <name>` fails outright, since that app is
+what you asked for.
+
 ## Next steps
 
 - [Declare an app in your stack][apps-guide]: the manifests, controllers, and how a stack runs them
@@ -71,8 +85,11 @@ Each repository's README carries the app's route table, configuration, and error
 [mdk-app-reporting-tool]: https://github.com/tetherto/mdk-app-reporting-tool
 <!-- docs@tether.io: mdk-app-reporting-tool → https://github.com/tetherto/mdk-app-reporting-tool -->
 
+[reporting-tool-config]: https://github.com/tetherto/mdk-app-reporting-tool#run-it-on-a-real-site
+<!-- docs@tether.io: reporting-tool-config → https://github.com/tetherto/mdk-app-reporting-tool#run-it-on-a-real-site -->
+
 [stack-apps]: ../setup/mdk-yaml.md#7-apps-the-app-entry
 <!-- docs@tether.io: stack-apps → reference/setup/mdk-yaml#7-apps-the-app-entry -->
 
 [ui-agent-readme]: ../../../ui/packages/ui-agent/README.md
-<!-- docs@tether.io: ui-agent-readme → https://github.com/tetherto/mdk/blob/v0.15.0/ui/packages/ui-agent/README.md -->
+<!-- docs@tether.io: ui-agent-readme → https://github.com/tetherto/mdk/blob/v1.0.0/ui/packages/ui-agent/README.md -->

@@ -2,11 +2,12 @@
 title: Scalability
 description: How far MDK scales, along which axes, and what changes as a deployment grows
 docs@tether_slug: concepts/scalability
+lastReviewedAt: "1.0.0"
 ---
 
 ## Overview
 
-Scale refers to *how many* Workers and Kernels a deployment runs, this includes:
+Scale refers to *how many* Workers and Kernels a deployment runs, along these axes:
 
 - **Devices per Worker instance**: how many devices one running Worker manages. Bounded by the device protocol and
   the Worker's own connection model, not by Kernel
@@ -17,14 +18,14 @@ Scale refers to *how many* Workers and Kernels a deployment runs, this includes:
 
 ## Single-kernel versus multi-kernel
 
-This page is not about *how those processes are packaged* on a host (one process versus many machines). That's an independent
-[deployment topology][deployment-topologies-guide] choice. The topology distinction this page does own is, does your deployment run:
+How processes are packaged on a host (one process versus many machines) is a separate [deployment topology][deployment-topologies-guide]
+choice. This section covers whether your deployment runs:
 
-- One Kernel serving a site?
-- Several independent Kernels, each serving its own site?
+- One Kernel serving a site
+- Several independent Kernels, each serving its own site
 
 A single Kernel process routes commands and telemetry for every Worker registered to it, with no per-Worker partitioning.
-Each Kernel is paired with its own Gateway (`startGateway()` connects to exactly one Kernel, and `mdk.yaml` declares exactly one Kernel per stack).
+Each Kernel is paired with its own Gateway.
 
 Add a second Kernel when you're adding a second physically or organizationally distinct site, not to work around a
 single site's device count. You can run multiple independent sites with one Kernel per physical site (for example, Site A and
@@ -42,7 +43,9 @@ flowchart TD
         W2_A["Antminer Worker"]
         D1_A["Whatsminers"]
         D2_A["Antminers"]
-        GW_A -->|MDK Protocol via HRPC| KERNEL_A
+        APP_A["App runtimes"]
+        GW_A -->|HRPC| APP_A
+        APP_A -->|MDK Protocol via HRPC| KERNEL_A
         KERNEL_A -->|Routes| W1_A
         KERNEL_A -->|Routes| W2_A
         W1_A --- D1_A
@@ -56,7 +59,9 @@ flowchart TD
         W2_B["Avalon Worker"]
         D1_B["Whatsminers"]
         D2_B["Avalons"]
-        GW_B -->|MDK Protocol via HRPC| KERNEL_B
+        APP_B["App runtimes"]
+        GW_B -->|HRPC| APP_B
+        APP_B -->|MDK Protocol via HRPC| KERNEL_B
         KERNEL_B -->|Routes| W1_B
         KERNEL_B -->|Routes| W2_B
         W1_B --- D1_B
@@ -71,7 +76,7 @@ flowchart TD
 ```
 
 No MDK component spans sites. Combining them into one view is your own application code calling each site's Gateway
-separately, each Gateway still talking HRPC to its own Kernel, and merging the responses yourself.
+separately, each Gateway forwarding to app runtimes that talk to its own Kernel, and merging the responses yourself.
 
 ## What parallel Workers and Kernels mean
 
@@ -98,10 +103,9 @@ flowchart TD
 ```
 
 Workers never share devices: device-to-Worker ownership is a strict, exclusive mapping the registry enforces, so
-adding Worker instances scales device count linearly with no coordination between them. When Kernel discovers a Worker, its
-identity response explicitly lists the `deviceId`s it exclusively manages, and the [Worker registry][kernel-registry] holds that
-mapping. Kernel routes to whichever Worker owns a `deviceId`; it does not load-balance a device's traffic across multiple
-Workers, because only one Worker is ever registered as the owner of a given device at a time.
+adding Worker instances scales device count with no coordination between them. When Kernel discovers a Worker, its
+identity response lists the `deviceId`s it manages, and the [Worker registry][kernel-registry] holds that mapping. Kernel
+routes to whichever Worker owns a `deviceId` and never load-balances a device's traffic across Workers.
 
 ## Where state lives as you grow
 
@@ -112,10 +116,10 @@ not one shared or federated one.
 
 - A single Worker going offline degrades reads/writes for that Worker's devices only: Kernel continues routing to
   every other registered Worker
-- A Kernel crash is recovered from its own command write-ahead log on restart: `recover()` settles in-flight commands as `TIMEOUT`
-  (`ERR_COMMAND_UNCONFIRMED`) without re-sending them, since they may already have run. It does not need to reconstruct device state,
-  since it never owned it
-- In a multi-Kernel deployment, a crash at one site has zero effect on any other, there's no
+- A Kernel crash the store survives is recovered from its command write-ahead log on restart: `recover()` settles dispatched
+  commands as `TIMEOUT` (`ERR_COMMAND_UNCONFIRMED`) without re-sending them, since they may already have run. It does not need to
+  reconstruct device state, since it never owned it; [the storage model][storage-model] covers what a `SIGKILL` can leave behind
+- In a multi-Kernel deployment, a crash at one site has zero effect on any other: there's no
   shared state to become inconsistent
 
 ## Next steps
@@ -133,19 +137,19 @@ not one shared or federated one.
 <!-- docs@tether.io: storage-model → concepts/the-storage-model -->
 
 [gateway-readme]: ../../backend/core/gateway/README.md
-<!-- docs@tether.io: gateway-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->
+<!-- docs@tether.io: gateway-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md -->
 
 [kernel-registry]: ../../backend/core/kernel/README.md#workerregistry
-<!-- docs@tether.io: kernel-registry → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#workerregistry -->
+<!-- docs@tether.io: kernel-registry → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md#workerregistry -->
 
 [architecture]: architecture.md
 <!-- docs@tether.io: architecture → concepts/architecture -->
 
 [benchmark-harness]: ../../backend/tests/benchmark/README.md
-<!-- docs@tether.io: benchmark-harness → https://github.com/tetherto/mdk/blob/v0.15.0/backend/tests/benchmark/README.md -->
+<!-- docs@tether.io: benchmark-harness → https://github.com/tetherto/mdk/blob/v1.0.0/backend/tests/benchmark/README.md -->
 
-[deployment-topologies-guide]: ../guides/deployment/index.md
-<!-- docs@tether.io: deployment-topologies-guide → guides/deployment -->
+[deployment-topologies-guide]: deployment-topologies.md
+<!-- docs@tether.io: deployment-topologies-guide → https://github.com/tetherto/mdk/blob/v1.0.0/docs/concepts/deployment-topologies.md -->
 
 [benchmark-results]: ../guides/deployment/benchmark-results.md
 <!-- docs@tether.io: benchmark-results → guides/deployment/benchmark-results -->

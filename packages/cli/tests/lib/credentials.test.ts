@@ -1,6 +1,6 @@
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createPrivateKey } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createAgentCredential,
   credentialsDir,
@@ -10,6 +10,7 @@ import {
   readCredential,
   removeCredential,
   rotateCredential,
+  signingCredential,
   stackServiceAccounts,
 } from '../../src/lib/credentials.js';
 import type { StackSpec } from '../../src/lib/spec.js';
@@ -77,6 +78,29 @@ describe('service-account credentials', () => {
 });
 
 describe('credential rotation', () => {
+  it('signs in with the key on disk at each sign-in; a file that cannot be used keeps the last key and warns', () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const dir = makeTmpDir();
+    const agent = createAgentCredential(dir, 'operator-agent');
+    const keyOf = () => (JSON.parse(readFileSync(agent.file, 'utf8')) as { privateKeyPem: string }).privateKeyPem;
+    const cred = signingCredential(agent);
+    expect(cred.privateKey()).toBe(keyOf());
+    rotateCredential(dir, 'operator-agent');
+    const rotated = keyOf();
+    expect(cred.privateKey(), 'a rotated file gives the new key').toBe(rotated);
+
+    const keyLine = rotated.split('\n')[1];
+    for (const body of [`{"name":"operator-agent","privateKeyPem":${keyLine}}`, { name: 'operator-agent', privateKeyPem: 'not a key' }, { name: 'other-agent', privateKeyPem: rotated }]) {
+      writeFileSync(agent.file, typeof body === 'string' ? body : JSON.stringify(body));
+      expect(cred.privateKey()).toBe(rotated);
+    }
+    const warned = stderr.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('signs in with the last key read'));
+    expect(warned).toHaveLength(3);
+    expect(warned[0], 'no key text from the JSON error').not.toContain(keyLine.slice(0, 8));
+    expect(warned[2]).toContain('"other-agent"');
+    stderr.mockRestore();
+  });
+
   it('writes the new key through a fresh 0600 file, never through a wider existing one or a symlink', async () => {
     const { chmodSync, existsSync, lstatSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } = await import('node:fs');
     const { dirname, join } = await import('node:path');

@@ -12,9 +12,11 @@ const { createRuntimeClient, getOrCreateSeed, resolvePluginDir, dhtPortOpts } = 
 const { loadPlugin } = require('@tetherto/mdk-app-runtime/lib/plugin-loader')
 const { localAuthority, remoteAuthority } = require('@tetherto/mdk-app-runtime/lib/authority')
 const { buildFastifyRoutes, errorResponse, resolveAppTimeout, resolveStreamBufferBytes } = require('./lib/plugin-adapter')
+const { appRouteSchemaError } = require('./lib/route-schema')
+const { createAdditionalRouteAuthz } = require('./lib/authz')
 const { createAuthRoutes } = require('./lib/auth-routes')
 const { fastifyLoggerOptions, createStatusProbeCheck, gatewayLogger } = require('./lib/logger')
-const { resolveSecurityOptions, trustProxyWarning, buildHostAllowlist, createHostCheck } = require('./lib/security')
+const { resolveSecurityOptions, rateLimitPluginOptions, trustProxyWarning, authRateLimitProxyWarning, buildHostAllowlist, createHostCheck } = require('./lib/security')
 const { resolveStoreDir } = require('./lib/utils')
 const { HttpServer, resolveHost } = require('../lib/http-server')
 
@@ -162,16 +164,36 @@ class WrkServerHttp extends TetherWrkBase {
       bodyLimit: this._security.bodyLimit,
       // Static serving is opt-in: only when common.json sets staticRootPath.
       staticRootPath: this.conf.staticRootPath,
-      staticOn404File: 'index.html'
+      staticOn404File: 'index.html',
+      // With the global rate limit off, the plugin may still be registered for
+      // the sign-in routes' own limit; the 404 page stays unlimited then.
+      rateLimitNotFound: Boolean(this._security.rateLimit)
     })
 
     // ctx.apps (`{ name, appDir, keyFile, mount? }`) is the complete inventory
     // of a gateway's app routes. Each app runs in its own runtime process: only
     // its route table is read here, and every request is forwarded over HRPC.
-    this._apps = (this.ctx.apps || []).map(app => ({
+    const apps = (this.ctx.apps || []).map(app => ({
       ...app,
       routes: loadPlugin(resolvePluginDir(app.appDir), undefined, { handlers: false }).routes
     }))
+    // An app whose route schema the Gateway's Ajv must not run (a regular
+    // expression, an unsafe format, a $ref it cannot follow: route-schema.js)
+    // is refused alone, at boot: none of its routes is mounted, so they answer
+    // 404 as a path no app serves does, and every other app and /auth/* are
+    // served. this._refusedApps keeps each refusal for the log and the caller,
+    // and status.refusedApps hands it to whoever started this Gateway
+    // (startGateway's handle; mdk run prints it), so it is seen past the log.
+    this._refusedApps = []
+    this._apps = apps.filter(app => {
+      const err = appRouteSchemaError(app)
+      if (!err) return true
+      this._refusedApps.push({ name: app.name, error: err.message })
+      gatewayLogger(this.conf).error({ app: app.name, code: 'ERR_GATEWAY_ROUTE_SCHEMA_PATTERN' }, `app "${app.name}" is not served: ${err.message}`)
+      return false
+    })
+    // A malformed config.public / config.rbac on an additional route fails the boot here too.
+    if (hasAuthority(this.ctx)) for (const r of this.ctx.additionalRoutes || []) createAdditionalRouteAuthz(r, {})
     this._runtimeClient = null
     assertAppsAreGuarded(this._apps, this.ctx, this._security)
 
@@ -205,13 +227,15 @@ class WrkServerHttp extends TetherWrkBase {
         const httpd = this.httpServer
         const security = this._security
         const log = gatewayLogger(this.conf)
+        this.status.refusedApps = this._refusedApps.map(r => ({ ...r }))
 
         // Registered before any route so their onRoute/onRequest hooks cover
         // every plugin and additional route.
         if (security.helmet) httpd.addPlugin(require('@fastify/helmet'), security.helmet)
         else log.warn('security headers (helmet) are disabled')
-        if (security.rateLimit) httpd.addPlugin(require('@fastify/rate-limit'), security.rateLimit)
-        else log.warn('rate limiting is disabled')
+        const rateLimit = rateLimitPluginOptions(security)
+        if (rateLimit) httpd.addPlugin(require('@fastify/rate-limit'), rateLimit)
+        if (!security.rateLimit) log.warn(`rate limiting is disabled${security.authRateLimit ? ' (except on the sign-in routes: authRateLimit)' : ''}`)
         const proxyWarning = trustProxyWarning(security.trustProxy)
         if (proxyWarning) log.warn(proxyWarning)
 
@@ -222,17 +246,24 @@ class WrkServerHttp extends TetherWrkBase {
         if (hostAllowlist) httpd.addHook('onRequest', createHostCheck(hostAllowlist))
         else log.warn('allowedHosts contains "*": the Host check is off, so DNS rebinding is not blocked')
 
-        this.ctx.additionalRoutes?.forEach(r => {
-          httpd.addRoute(r)
-        })
-
         // spec.rbac at the Gateway: sign-in routes, and a token plus a rule on every app route.
         const authority = resolveAuthority(this.ctx, () => this.net_r0.dht.defaultKeyPair)
         this._authority = authority
         if (authority) {
           await authority.start()
-          createAuthRoutes(authority).forEach(r => httpd.addRoute(r))
+          createAuthRoutes(authority, { rateLimit: security.authRateLimit, keyGenerator: security.rateLimit?.keyGenerator, allowList: security.rateLimit?.allowList, ipv6Subnet: security.rateLimit?.ipv6Subnet }).forEach(r => httpd.addRoute(r))
+          const signInProxyWarning = authRateLimitProxyWarning(security)
+          if (signInProxyWarning) log.warn(signInProxyWarning)
         }
+
+        // The caller's raw Fastify routes. Under spec.rbac each needs a token and
+        // a rule, as an app route does, unless it sets config.public: true
+        // (authz.js createAdditionalRouteAuthz). Without an authority they are
+        // mounted as given: the caller guards them.
+        const additionalRoutes = this.ctx.additionalRoutes || []
+        for (const r of additionalRoutes) httpd.addRoute(authority ? createAdditionalRouteAuthz(r, authority) : r)
+        const openExtra = additionalRoutes.filter(r => !authority || r.config?.public === true).map(r => `${[].concat(r.method).join('|')} ${r.url ?? r.path}`)
+        if (openExtra.length) log.warn(`${openExtra.length} additionalRoutes answer any caller (${openExtra.join(', ')})${authority ? ': they set config.public' : ': there is no spec.rbac authority to check them'}`)
 
         if (this._apps.length || this.ctx.gatewayKeyFile) {
           // One stable key, across restarts, for every app runtime to allow-list.

@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { assertComplete, firstRelease, formatQueue, formatWorklist, isAncestor, mergeLabelled, parseArgs, placeOf, previousTag, queueOf, resolveCommit, verdict } from '../scripts/release/docs-queue.mjs'
+import { assertComplete, firstRelease, formatQueue, formatWorklist, isAncestor, isMajor, mergeLabelled, parseArgs, placeOf, previousTag, queueOf, resolveCommit, verdict } from '../scripts/release/docs-queue.mjs'
 
 const SELF = 'org/private'
 const pr = (number, extra = {}) => ({ repo: SELF, number, title: `PR ${number}`, url: `https://example.test/${number}`, labels: ['docs-required'], ...extra })
@@ -83,6 +83,23 @@ test('verdict: a new item holds until someone adds docs-deferred, which buys its
   assert.equal(verdict({ carried: [], fresh: [] }).ok, true)
   assert.match(verdict({ carried: [], fresh: [pr(2)] }).reasons.join(), /#2 .*add docs-deferred/)
   assert.equal(verdict({ carried: [], fresh: [pr(2, { labels: ['docs-review-required', 'docs-deferred'] })] }).ok, true)
+})
+
+test('isMajor: x.0.0 and its release candidates, from 1.0.0', () => {
+  for (const v of ['1.0.0', '2.0.0', '1.0.0-rc.1', '10.0.0-rc.12']) assert.equal(isMajor(v), true, v)
+  for (const v of ['1.1.0', '1.0.1', '1.1.0-rc.1', '0.15.0', '0.0.0']) assert.equal(isMajor(v), false, v)
+})
+
+test('verdict: a MAJOR or its release candidate takes no deferral, so a deferred new item holds', () => {
+  const deferred = { carried: [], fresh: [pr(2, { labels: ['docs-required', 'docs-deferred'] })] }
+  assert.equal(verdict(deferred, { major: false }).ok, true, 'a MINOR or PATCH still takes the deferral')
+  const held = verdict(deferred, { major: true })
+  assert.equal(held.ok, false)
+  assert.match(held.reasons.join(), /#2 .*a MAJOR and its release candidates take no deferral/)
+  const plain = verdict({ carried: [], fresh: [pr(3)] }, { major: true })
+  assert.equal(plain.ok, false)
+  assert.doesNotMatch(plain.reasons.join(), /add docs-deferred/, 'a MAJOR never offers the deferral')
+  assert.equal(verdict({ carried: [], fresh: [] }, { major: true }).ok, true)
 })
 
 test('formatQueue prints the queue with each PR\'s docs labels, or none', () => {

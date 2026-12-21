@@ -166,9 +166,9 @@ describe('passwordAuth', () => {
   })
 
   /**
-   * `restore()` presents the refresh cookie, every time. 0.15 tried to skip
-   * that call using a `mdk:auth:session` flag recording whether this browser
-   * had signed in — see `session-hint.ts` for why that is gone. These assert
+   * `restore()` presents the refresh cookie, every time. Development builds
+   * before 0.15.0 tried to skip that call using a `mdk:auth:session` flag
+   * recording whether this browser had signed in — see `session-hint.ts` for why that is gone. These assert
    * the request happens even when nothing local suggests a session, because
    * a session can begin where the page cannot see it.
    */
@@ -241,7 +241,7 @@ describe('passwordAuth', () => {
 
       const auth = passwordAuth({ store: createAuthStore(), fetchImpl: gw.fetchImpl })
       await auth.signInWithPassword({ username: 'qa-user', password: 'right' })
-      expect(storage.has('mdk:auth:session'), 'the 0.15 flag is cleaned up').toBe(false)
+      expect(storage.has('mdk:auth:session'), 'the pre-0.15.0 flag is cleaned up').toBe(false)
 
       auth.signOut()
       expect(storage.has('mdk:auth:session')).toBe(false)
@@ -455,7 +455,8 @@ describe('passwordAuth — where the access token lives', () => {
 
   it('drops a token an older version left on disk, memory copy included', async () => {
     // What upgrading finds: 0.15 persisted the access token here, and nothing
-    // would ever come back for it.
+    // would ever come back for it. The flag no release wrote: it is here for a
+    // browser that also ran a development build before 0.15.0.
     const browser = await inABrowser({
       'mdk:auth': JSON.stringify({ state: { token: 'stale-from-0.15' }, version: 0 }),
       'mdk:auth:session': '1',
@@ -466,7 +467,7 @@ describe('passwordAuth — where the access token lives', () => {
 
     expect(browser.disk.has('mdk:auth')).toBe(false)
     expect(browser.authStore.getState().token).toBeNull()
-    expect(browser.disk.has('mdk:auth:session'), 'the 0.15 flag is cleaned up too').toBe(false)
+    expect(browser.disk.has('mdk:auth:session'), 'the pre-0.15.0 flag is cleaned up too').toBe(false)
   })
 
   it('keeps the session when upgrading from a version that wrote no hint', async () => {

@@ -2,6 +2,7 @@
 title: Tear down MDK services
 description: How to stop Kernel, Gateway, and Workers cleanly
 docs@tether_slug: guides/gateway/teardown
+lastReviewedAt: "1.0.0"
 ---
 
 ## TL;DR
@@ -69,8 +70,8 @@ const main = async () => {
 main().catch((err) => { console.error(err); process.exit(1) })
 ```
 
-The signal handler force-exits after three seconds if cleanup is still running. A stalled telemetry request can keep the
-Worker's `stop()` pending past that deadline, so the Kernel may exit before its cleanup completes.
+The signal handler force-exits after three seconds if cleanup is still running. A telemetry request to a miner that doesn't
+answer doesn't hold up the shutdown: the Worker's `stop()` stops waiting for it.
 
 See [`getKernel` API reference][mdk-readme-getkernel] and the [Workers discovery model][workers-lifecycle] for the same-process
 lifecycle rules.
@@ -157,25 +158,25 @@ To fold a step into the Kernel's own handler instead, push it onto `kernel._clea
 - [Run the Gateway][run-gateway]
 
 [mdk-readme]: ../../../backend/core/mdk/README.md
-<!-- docs@tether.io: mdk-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md -->
+<!-- docs@tether.io: mdk-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk/README.md -->
 
 [mdk-readme-install]: ../../../backend/core/mdk/README.md#install
-<!-- docs@tether.io: mdk-readme-install → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md#install -->
+<!-- docs@tether.io: mdk-readme-install → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk/README.md#install -->
 
 [mdk-readme-getkernel]: ../../../backend/core/mdk/README.md#getkernelopts--promisekernelmanager
-<!-- docs@tether.io: mdk-readme-getkernel → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md#getkernelopts--promisekernelmanager -->
+<!-- docs@tether.io: mdk-readme-getkernel → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk/README.md#getkernelopts--promisekernelmanager -->
 
 [mdk-readme-shutdown]: ../../../backend/core/mdk/README.md#shutdownhandle--promisevoid
-<!-- docs@tether.io: mdk-readme-shutdown → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md#shutdownhandle--promisevoid -->
+<!-- docs@tether.io: mdk-readme-shutdown → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk/README.md#shutdownhandle--promisevoid -->
 
 [mdk-readme-onshutdown]: ../../../backend/core/mdk/README.md#onshutdowncleanupfn-opts--handler
-<!-- docs@tether.io: mdk-readme-onshutdown → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md#onshutdowncleanupfn-opts--handler -->
+<!-- docs@tether.io: mdk-readme-onshutdown → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk/README.md#onshutdowncleanupfn-opts--handler -->
 
 [gateway-concept]: ../../../backend/core/gateway/README.md
-<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->
+<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md -->
 
 [workers-lifecycle]: ../../../backend/workers/README.md
-<!-- docs@tether.io: workers-lifecycle → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/README.md -->
+<!-- docs@tether.io: workers-lifecycle → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/README.md -->
 
 [run-gateway]: run.md
 <!-- docs@tether.io: run-gateway → guides/gateway/run -->

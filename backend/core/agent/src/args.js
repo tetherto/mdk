@@ -1,7 +1,6 @@
 import { CAPABILITY } from './tools.js'
 import { CAPABILITY_LIMITS, DEFAULT_ENDPOINTS } from './constants.js'
 import { PROVIDER } from './provider.js'
-import { parseDuration, DEFAULT_TTL } from './cache-reaper.js'
 
 export const DEFAULT_API_KEY_ENV = 'MDK_AGENT_API_KEY'
 export const MCP_TOKEN_ENV = 'MDK_AGENT_MCP_TOKEN'
@@ -37,6 +36,19 @@ function positiveInteger (args, name) {
   return n
 }
 
+function requireHttpUrl (url) {
+  const scheme = (() => {
+    try {
+      return new URL(url).protocol
+    } catch {
+      return null
+    }
+  })()
+  if (!['http:', 'https:'].includes(scheme)) {
+    throw new TypeError(`--base-url must be an http or https url, got "${url}"`)
+  }
+}
+
 /**
  * Describe a provider for display in the banner and /info CLI views.
  */
@@ -61,18 +73,33 @@ export function describeProvider (provider) {
  *
  * @param {Record<string, string|true>} args
  * @param {Record<string, string|undefined>} env
- * @returns {{kind: string, name?: string, mode?: string, baseURL: string, apiKey?: string, model: string, rpm?: number}}
+ * @returns {{kind: string, name?: string, mode?: string, baseURL?: string, apiKey?: string, model: string, rpm?: number}}
  * @throws {TypeError} on an unknown provider, a missing key, model or base url, a base url that
  *   is not http(s), or a malformed `--rpm` — so the CLI reports it before connecting to anything.
  */
 export function resolveProviderArgs (args = {}, env = {}) {
   const rpm = positiveInteger(args, 'rpm') ?? 0
   const kind = value(args, 'provider')
+  const envVal = (k) => k && env[k] && env[k].trim() ? env[k].trim() : null
   if (!kind || kind === PROVIDER.QVAC) {
+    const given = value(args, 'base-url')
+    const mode = value(args, 'mode') ?? (given ? 'external' : 'managed')
+    if (mode !== 'managed' && mode !== 'external') {
+      throw new TypeError(`unknown --mode "${mode}" (expected managed, external)`)
+    }
+    // Managed mode starts its own server, so the url would be ignored while the banner and the
+    // eval manifest named it as the endpoint the run used.
+    if (mode === 'managed' && given) throw new TypeError('--base-url names a server you run, which needs --mode external; managed mode starts its own')
+    if (given) requireHttpUrl(given)
+    // A shared inference machine needs a key once it listens beyond loopback; a local one
+    // takes none, so the key is optional here where hosted endpoints require it.
+    const apiKey = envVal(DEFAULT_API_KEY_ENV) ?? value(args, 'api-key')
     return {
       kind: PROVIDER.QVAC,
-      mode: value(args, 'mode') ?? 'external',
-      baseURL: value(args, 'base-url') ?? DEFAULT_ENDPOINTS.model,
+      mode,
+      // Managed mode picks its own port, so a base url only means something to an external server.
+      baseURL: given ?? (mode === 'external' ? DEFAULT_ENDPOINTS.model : undefined),
+      ...(apiKey ? { apiKey } : {}),
       model: value(args, 'model') ?? 'qwen3-4b',
       rpm
     }
@@ -83,18 +110,8 @@ export function resolveProviderArgs (args = {}, env = {}) {
 
   const baseURL = value(args, 'base-url') ?? preset.baseURL
   if (!baseURL) throw new TypeError(`--provider ${kind} needs --base-url`)
-  const scheme = (() => {
-    try {
-      return new URL(baseURL).protocol
-    } catch {
-      return null
-    }
-  })()
-  if (!['http:', 'https:'].includes(scheme)) {
-    throw new TypeError(`--base-url must be an http or https url, got "${baseURL}"`)
-  }
+  requireHttpUrl(baseURL)
 
-  const envVal = (k) => k && env[k] && env[k].trim() ? env[k].trim() : null
   const apiKey = envVal(preset.env) ?? envVal(DEFAULT_API_KEY_ENV) ?? value(args, 'api-key')
   if (!apiKey) throw new TypeError(`--provider ${kind} needs an api key — set ${preset.env ?? DEFAULT_API_KEY_ENV} or pass --api-key`)
 
@@ -178,9 +195,9 @@ export const FLAGS = Object.freeze([
   { section: 'model' },
   { name: 'provider', arg: 'name', help: `qvac (default), openai-compatible, ${Object.keys(HOSTED).join(', ')}` },
   { name: 'model', arg: 'id', help: 'model id (default qwen3-4b on qvac; required for a hosted provider)' },
-  { name: 'mode', arg: 'mode', help: 'how qvac reaches the model (default external)' },
-  { name: 'base-url', arg: 'url', help: `model endpoint (default ${DEFAULT_ENDPOINTS.model} on qvac)` },
-  { name: 'api-key', arg: 'key', help: `hosted key, read only if ${DEFAULT_API_KEY_ENV} or the preset's variable is unset` },
+  { name: 'mode', arg: 'mode', help: 'how qvac reaches the model: managed (default) or external (default with --base-url)' },
+  { name: 'base-url', arg: 'url', help: `model endpoint (default ${DEFAULT_ENDPOINTS.model} with --mode external)` },
+  { name: 'api-key', arg: 'key', help: `hosted key, or a shared QVAC server's key, read only if ${DEFAULT_API_KEY_ENV} or the preset's variable is unset` },
   { name: 'rpm', arg: 'n', help: 'cap requests per minute against a rate-limited endpoint' },
   { name: 'capability', arg: 'tier', help: 'small (default), mid or large for a hosted provider — never inferred' },
   { name: 'max-steps', arg: 'n', help: 'override the capability\'s step budget' },
@@ -198,9 +215,6 @@ export const FLAGS = Object.freeze([
   { name: 'tag', arg: 'tag', help: 'only cases carrying this tag' },
   { name: 'battery', arg: 'file', help: 'question set to run instead of battery.json' },
   { name: 'out', arg: 'file', help: 'write the JSON report here' },
-  { name: 'reap-ttl', arg: 'dur', help: `evict KV-cache entries older than this after the run (default ${DEFAULT_TTL})` },
-  { name: 'reap-dir', arg: 'path', help: 'KV-cache root, when the agent and qvac serve do not share a home' },
-  { name: 'no-reap', help: 'leave the KV cache alone' },
   { section: 'other' },
   { name: 'help', alias: 'h', help: 'show this and exit' }
 ])
@@ -288,29 +302,13 @@ export function parseArgs (argv) {
 // Flags that select what runs or where output goes. Checked as a set rather than one at a
 // time: guarding them individually is how --tag was added without one and silently ran the
 // whole battery instead of the subset asked for.
-export const VALUE_FLAGS = ['only', 'tag', 'out', 'battery', 'reap-ttl', 'reap-dir']
-
-/**
- * How long a KV-cache entry survives an eval run, in ms, or `null` when `--no-reap` asked for
- * no sweep at all. Defaulted rather than opt-in: `qvac serve` reclaims nothing by itself, so a
- * run that does not sweep leaves its cache on the server's disk permanently.
- *
- * @throws {TypeError} on a duration the reaper cannot parse.
- */
-function reapTtl (args) {
-  if (Object.hasOwn(args, 'no-reap')) return null
-  try {
-    return parseDuration(args['reap-ttl'] ?? DEFAULT_TTL)
-  } catch (err) {
-    throw new TypeError(`--reap-ttl: ${err.message}`)
-  }
-}
+export const VALUE_FLAGS = ['only', 'tag', 'out', 'battery']
 
 /**
  * Validate the `--eval` flags and return them normalised.
  *
  * @param {Record<string, string|true>} args
- * @returns {{reps: number, concurrency: number, only: string|null, tag: string|null, out: string|null, battery: string|null, reapTtlMs: number|null, reapDir: string|null}}
+ * @returns {{reps: number, concurrency: number, only: string|null, tag: string|null, out: string|null, battery: string|null}}
  * @throws {TypeError} on any malformed flag, so the CLI can report it before connecting to
  *   anything — waiting on a model load to then reject a typo costs a minute per attempt.
  */
@@ -332,11 +330,6 @@ export function evalOptions (args = {}) {
     out: typeof args.out === 'string' ? args.out : null,
     // A second question set is named, never appended to battery.json: that file's hash is what
     // makes a gate comparison mean anything, and it must not move.
-    battery: typeof args.battery === 'string' ? args.battery : null,
-    reapTtlMs: reapTtl(args),
-    // Null leaves the root to the reaper's default. The two are not the same machine in the
-    // shared-inference shape, nor the same home directory when the agent runs under WSL and
-    // `qvac serve` runs on the Windows host.
-    reapDir: typeof args['reap-dir'] === 'string' ? args['reap-dir'] : null
+    battery: typeof args.battery === 'string' ? args.battery : null
   }
 }

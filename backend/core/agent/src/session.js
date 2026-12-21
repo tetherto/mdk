@@ -87,7 +87,7 @@ export class Session {
   async * toolTurn (abortSignal) {
     const loop = runToolLoop({
       abortSignal,
-      model: this.provider.model(),
+      model: this.provider.model({ cacheKey: this.id }),
       system: this.system,
       messages: this.messages,
       tools: this.tools,
@@ -111,7 +111,7 @@ export class Session {
         if (done) { toolExchange = ev; break }
         if (ev.type === EVENT.TOKEN) answer += ev.text
         else if (ev.type === EVENT.ERROR) errored = true
-        sent = yield ev // whatever the consumer passes to .next() (e.g. an approval bool)
+        sent = yield ev // whatever the consumer passes to .next() (e.g. an approval answer)
       }
     } finally {
       // A suppressed answer is discarded with the turn, exactly like an error, because it is not
@@ -132,7 +132,7 @@ export class Session {
     const timeoutMs = this.limits.requestTimeoutMs ?? REQUEST_TIMEOUT_MS
     const signal = deadline(timeoutMs, abortSignal)
     const result = streamText({
-      model: this.provider.model(),
+      model: this.provider.model({ cacheKey: this.id }),
       system: this.system,
       messages: this.messages,
       maxOutputTokens: this.limits.maxOutputTokens ?? DEFAULT_LIMITS.maxOutputTokens,

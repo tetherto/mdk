@@ -13,14 +13,33 @@ const { missingPermissions } = require('./lib/from-http-plugin')
 const { createRuntimeClient, getOrCreateSeed, loadAppManifest } = require('@tetherto/mdk-app-runtime')
 const { resolveAppTimeout, localAuthority, remoteAuthority } = require('@tetherto/mdk-app-runtime')
 const { routeRequest } = require('@tetherto/mdk-rbac')
+const { isApprover } = require('@tetherto/mdk-protocol/envelope')
 const { version } = require('./package.json')
 
 const AGENT_META_KEY = 'x-mdk-agent'
+// tools/call request metadata: `{ by }`, the operator an agent reports approved this one call.
+const APPROVAL_META_KEY = 'x-mdk-approval'
 // Same id as AGENT_APP_ID in ui/packages/ui-agent/src/core/agent-app.ts.
 const AGENT_APP_ID = 'io.tether.agent'
 const DEFAULT_MAX_OUTPUT_LENGTH = 100000
 const UNTRUSTED_TAG = 'untrusted-tool-output'
 const debug = createLogger('mdk:mcp')
+
+// What createMcpServer reports through at startup without `options.logger`:
+// warnings and errors on stderr, looked up per call so a stubbed console
+// still sees them.
+const CONSOLE_LOGGER = Object.freeze({
+  warn: (...args) => console.warn(...args),
+  error: (...args) => console.error(...args)
+})
+
+function _resolveLogger (logger) {
+  if (logger === undefined || logger === null) return CONSOLE_LOGGER
+  if (typeof logger !== 'object' || typeof logger.warn !== 'function' || typeof logger.error !== 'function') {
+    throw new Error('ERR_MCP_LOGGER_INVALID: logger must have warn and error functions')
+  }
+  return logger
+}
 
 // Tool output is device/pool data, not instructions: every item reaches the
 // model as framed text, so it can tell the two apart, and the whole call is
@@ -89,17 +108,23 @@ function _visibleTo (tool, authority, identity) {
 // One request's tool set: the agent's own with an authority (see _visibleTo),
 // and every call carries the identity the token verified (and, for a user,
 // the token as `actor`: an app tool forwards it to the app runtime only
-// delegated to the app, see from-gateway-plugin.js).
-function _toolRegistrations (tools, maxOutputLength, { authority, identity, actor } = {}) {
+// delegated to the app, see from-gateway-plugin.js). A service
+// account's rides as `account` (likewise forwarded only delegated to the app),
+// with the approver the agent reported for that
+// call (`_meta['x-mdk-approval'].by`), which the Kernel records as reported.
+function _toolRegistrations (tools, maxOutputLength, { authority, identity, actor, account } = {}) {
   const visible = authority ? tools.filter((tool) => _visibleTo(tool, authority, identity)) : tools
   return visible.map((tool) => [tool.id, {
     description: tool.description,
     inputSchema: tool.schema,
     ...(tool.annotations ? { annotations: tool.annotations } : {}),
     ...(tool.agent ? { _meta: { [AGENT_META_KEY]: tool.agent } } : {})
-  }, async (args) => {
+  }, async (args, extra) => {
+    const by = account ? extra?._meta?.[APPROVAL_META_KEY]?.by : undefined
+    const trimmed = typeof by === 'string' ? by.trim() : ''
+    const approvedBy = isApprover(trimmed) ? trimmed : null
     try {
-      return _frameOutput(tool.id, await tool._handler(args, { identity, actor }), maxOutputLength)
+      return _frameOutput(tool.id, await tool._handler(args, { identity, actor, account, ...(approvedBy ? { approvedBy } : {}) }), maxOutputLength)
     } catch (err) {
       return _errorResult(tool.id, err)
     }
@@ -138,12 +163,26 @@ function _selectTools (tools, options) {
 // mdk-app.yaml id, not its installed name: as tools, its routes would let the
 // agent decide its own approvals. An unreadable manifest fails closed; its app
 // runtime cannot start without one anyway.
-function _withholdApp (app) {
+function _withholdApp (app, logger) {
   try {
     return loadAppManifest(app.appDir).manifest.id === AGENT_APP_ID
   } catch (err) {
-    console.warn(`mdk-mcp: withholding the routes of app "${app.name}": ${err.message}`)
+    logger.warn(`mdk-mcp: withholding the routes of app "${app.name}": ${err.message}`)
     return true
+  }
+}
+
+// An app's tools, or none when one of its route schemas is one the server
+// must not run (ERR_MCP_ROUTE_SCHEMA_PATTERN, from-http-plugin.js): that app
+// alone is withheld, with an error naming the route and each place, and every
+// other app's tools are served. Any other error still fails the start.
+function _appToolsOrWithhold (app, logger, load) {
+  try {
+    return load()
+  } catch (err) {
+    if (!/^ERR_MCP_ROUTE_SCHEMA_PATTERN:/.test(err.message)) throw err
+    logger.error(`mdk-mcp: withholding the routes of app "${app.name}": ${err.message}`)
+    return []
   }
 }
 
@@ -201,6 +240,7 @@ async function startMcpHttpServer (port, tools, options = {}) {
     }
     let identity = null
     let actor = null
+    let account = null
     if (options.authority) {
       // An agent's access token, from its service account; the same issuer and policy as the Gateway.
       const token = _bearer(req.headers.authorization)
@@ -208,6 +248,7 @@ async function startMcpHttpServer (port, tools, options = {}) {
         if (!token) throw Object.assign(new Error('no token'), { code: 'no-token' })
         identity = await options.authority.verify(token)
         if (identity.kind === 'user') actor = token
+        else if (identity.kind === 'serviceaccount') account = token
       } catch (err) {
         ;(options.onDecision || _logDecision)({ route: 'mcp', decision: 'unauthenticated', reason: err.code || 'bad-token' })
         res.writeHead(401, { 'www-authenticate': token ? 'Bearer error="invalid_token"' : 'Bearer' }).end()
@@ -219,7 +260,7 @@ async function startMcpHttpServer (port, tools, options = {}) {
     }
     const server = new McpServer({ name: 'mdk-mcp', version })
     const perRequest = options.authority
-      ? _toolRegistrations(tools || [], options.maxOutputLength || DEFAULT_MAX_OUTPUT_LENGTH, { authority: options.authority, identity, actor })
+      ? _toolRegistrations(tools || [], options.maxOutputLength || DEFAULT_MAX_OUTPUT_LENGTH, { authority: options.authority, identity, actor, account })
       : registrations
     for (const args of perRequest) server.registerTool(...args)
     // An agent whose roles allow no tool gets an empty list, not "method not
@@ -266,19 +307,30 @@ function _assertUniqueToolIds (tools) {
 
 /**
  * Refuses a server that would let any local process act without signing in:
- * no authority and no token, yet it exposes a tool that may write, or one
- * that runs as the configured static identity. That is every app route once
- * `identity` is set: the identity travels with each app call, `auth: true` or
- * not, so even a read-only route answers as that user (its identity, roles,
- * the devices it may see). Read-only tools on a bare loopback server with no
- * identity stay allowed. `allowUnauthenticated: true` keeps the rest for a
- * local test.
+ * no authority and no token, yet it exposes a tool that may write, a native
+ * `mcp-plugin.json` tool, or one that runs as the configured static identity.
+ *
+ * - A native tool builds its own Kernel client from the server's config
+ *   (`kernelKey`, and the `kernelKeyPair`/`kernelCredential` the Kernel admits),
+ *   so even a read-only one answers every local user with that identity's view
+ *   of the site. Loopback alone does not stop another account on the host.
+ * - Every app route once `identity` is set: the identity travels with each app
+ *   call, `auth: true` or not, so even a read-only route answers as that user
+ *   (its identity, roles, the devices it may see).
+ *
+ * Read-only app routes with no identity stay allowed: they reach the app
+ * runtime as no one. `allowUnauthenticated: true` starts the rest anyway, for
+ * a local test, and says so at boot.
  */
-function _assertGuarded (exposed, opts) {
-  if (opts.authority || opts.token || opts.allowUnauthenticated === true) return
-  const risky = exposed.filter((tool) => !_isReadOnly(tool) || (tool._app && opts.identity)).map((tool) => tool.id)
+function _assertGuarded (exposed, opts, logger) {
+  if (opts.authority || opts.token) return
+  const risky = exposed.filter((tool) => !_isReadOnly(tool) || !tool._app || opts.identity).map((tool) => tool.id)
   if (!risky.length) return
-  throw new Error(`ERR_MCP_AUTH_REQUIRED: ${risky.length} tool(s) that write or act as the configured identity (${risky.join(', ')}) would be open to any local process; give the server an authority (kernel, or credential with config.kernelKey) or a token, or set allowUnauthenticated: true for a local test`)
+  if (opts.allowUnauthenticated === true) {
+    logger.warn(`mdk-mcp: allowUnauthenticated is set: ${risky.length} tool(s) (${risky.join(', ')}) answer any local process with no sign-in; never run it beyond a local test`)
+    return
+  }
+  throw new Error(`ERR_MCP_AUTH_REQUIRED: ${risky.length} tool(s) that write, call the Kernel as this server (native plugin tools) or act as the configured identity (${risky.join(', ')}) would be open to any local process; give the server an authority (kernel, or credential with config.kernelKey) or a token, or set allowUnauthenticated: true for a local test`)
 }
 
 /**
@@ -311,8 +363,9 @@ function _assertGuarded (exposed, opts) {
  *   - Without an authority only: `token` {string}: require `Authorization: Bearer <token>` on /mcp.
  *   - `allowWrite` {boolean}: expose tools not declared read-only (default false).
  *     Without an authority or a `token` the server then refuses to start
- *     (ERR_MCP_AUTH_REQUIRED), as it does for `identity`-backed tools.
- *   - `allowUnauthenticated` {boolean}: local tests only; start such a server anyway.
+ *     (ERR_MCP_AUTH_REQUIRED), as it does for native plugin tools (`pluginDirs`)
+ *     and `identity`-backed tools.
+ *   - `allowUnauthenticated` {boolean}: local tests only; start such a server anyway (with a warning).
  *   - `allowTools` {string[]}: expose only these tool ids, write tools included.
  *   - Without an authority only: `identity` {object}: the identity sent with every
  *     app call (a controller's `req._info`); required for `auth: true` routes to be exposed.
@@ -321,6 +374,9 @@ function _assertGuarded (exposed, opts) {
  *   - `allowedHosts` / `allowedOrigins` {string[]}: extra Host values / Origins to admit.
  *   - `maxOutputLength` {number}: cap on a tool call's text output (default 100000).
  *   - `handleSignals` {boolean}: close the server and exit on SIGINT/SIGTERM.
+ *   - `logger` {{ warn, error }}: where startup warnings and errors go (a
+ *     withheld app or tool, allowUnauthenticated, a missing keyFile). Default:
+ *     console.warn / console.error.
  * @returns {Promise<http.Server>} Call `.close()` to stop it.
  */
 const createMcpServer = async (root, port, config, pluginDirs, apps, options) => {
@@ -332,6 +388,7 @@ const createMcpServer = async (root, port, config, pluginDirs, apps, options) =>
   // longer owns one.
   const conf = Object.freeze({ ...(config || {}) })
   const opts = { ...(options || {}) }
+  const logger = _resolveLogger(opts.logger)
   opts.authority = _resolveAuthority(opts, conf)
   if (opts.authority && (opts.token !== undefined || opts.identity !== undefined)) {
     throw new Error('ERR_MCP_STATIC_IDENTITY_UNSUPPORTED: with spec.rbac, each agent signs in with its own service account; drop `token` and `identity`')
@@ -345,11 +402,11 @@ const createMcpServer = async (root, port, config, pluginDirs, apps, options) =>
   const client = apps?.length
     ? createRuntimeClient({ seed: getOrCreateSeed(path.join(root, 'identity', 'seedRuntimeClient')), bootstrap: conf.kernelBootstrap, dhtHost: conf.kernelDhtHost })
     : null
-  if (client && !opts.keyFile) console.warn('mdk-mcp: no keyFile set; app runtimes refuse calls unless they allow-list this server\'s key')
+  if (client && !opts.keyFile) logger.warn('mdk-mcp: no keyFile set; app runtimes refuse calls unless they allow-list this server\'s key')
   const timeoutMs = resolveAppTimeout(conf)
   const onDecision = opts.onDecision || _logDecision
   // `_app`: every call of an app route carries `identity`, `auth: true` or not.
-  const appTools = (apps || []).filter((app) => !_withholdApp(app)).flatMap((app) => loadAppTools(app, client, { identity: opts.identity, authority: opts.authority, onDecision, timeoutMs })
+  const appTools = (apps || []).filter((app) => !_withholdApp(app, logger)).flatMap((app) => _appToolsOrWithhold(app, logger, () => loadAppTools(app, client, { identity: opts.identity, authority: opts.authority, onDecision, timeoutMs }))
     .map((tool) => ({ ...tool, _source: app.appDir, _app: true })))
 
   const tools = [...nativeTools, ...appTools]
@@ -357,14 +414,14 @@ const createMcpServer = async (root, port, config, pluginDirs, apps, options) =>
 
   const { exposed, withheld } = _selectTools(tools, opts)
   try {
-    _assertGuarded(exposed, opts)
+    _assertGuarded(exposed, opts, logger)
   } catch (err) {
     if (client) await client.close() // created for the app tools, never connected
     throw err
   }
   for (const { id, reason } of withheld) debug(`withholding tool "${id}": ${reason}`)
   if (withheld.length) {
-    console.warn(`mdk-mcp: withholding ${withheld.length} tool(s) (${withheld.map((w) => w.id).join(', ')}); ` +
+    logger.warn(`mdk-mcp: withholding ${withheld.length} tool(s) (${withheld.map((w) => w.id).join(', ')}); ` +
       'pass allowWrite, allowTools or identity (with the route permissions in identity.perms) to expose them')
   }
 

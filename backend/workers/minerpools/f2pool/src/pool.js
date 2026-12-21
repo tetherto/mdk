@@ -4,6 +4,7 @@ const { id, opts, env, config, logger } = require('@tetherto/mdk-worker/device')
 const F2MinerpoolApi = require('../lib/f2.minerpool.api')
 const { getWorkersStats } = require('../lib/utils')
 const createHttp = require('./http')
+const { resolveApiUrl } = require('./api-url')
 
 // WorkerRuntimeV2 loads this module once per device into a private registry:
 // the pool is one logical device, so this is one F2Pool account set. opts is
@@ -14,9 +15,8 @@ const DAY_MS = 24 * HOUR_MS
 
 const accounts = opts.accounts || config.accounts
 // A mock started by `mdk run` (`mock: true`) listens on the device's host/port,
-// so a port without an apiUrl means "this local simulator".
-const apiUrl = opts.apiUrl || config.apiUrl ||
-  (opts.port ? `http://${opts.host || opts.address || '127.0.0.1'}:${opts.port}` : 'https://api.f2pool.com')
+// so a port without an apiUrl means "this local simulator" (loopback only).
+const apiUrl = resolveApiUrl(opts, config)
 const apiSecret = env.F2POOL_API_SECRET || opts.apiSecret || config.apiSecret
 if (!Array.isArray(accounts) || !accounts.length) throw new Error('ERR_ACCOUNTS_REQUIRED')
 if (!apiSecret) throw new Error('ERR_API_SECRET_REQUIRED')

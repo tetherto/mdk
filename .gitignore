@@ -72,3 +72,8 @@ docs/reference/maintainers/notes.md
 
 # Vale style source (local tooling, not shipped)
 .tether-vale-source
+
+# Left by docs/scripts/pack-links.mjs only when a pack aborts; run `restore` instead of committing it
+.pack-originals.json
+
+coding-agent-eval

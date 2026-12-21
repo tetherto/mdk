@@ -23,7 +23,7 @@ Absolute numbers without reference hardware, device baseline, and a zero-device 
 | How many Workers for `N` devices? | Devices-per-Worker recommendation × `N`, validated by Worker-split sweeps |
 | CPU / RAM / disk for that layout | Zero-device baseline + per-device marginal cost |
 | Is this configuration supported? | Pass/fail thresholds (green / amber / red) |
-| What breaks first? | Profile comparison matrix (the first red row of a sweep) and failure-behaviour section |
+| What breaks first? | Profile comparison matrix (the first red row of a sweep) and failure-behavior section |
 
 ## Reference hardware
 
@@ -94,7 +94,7 @@ Record process-level and site-level resources. CPU and RSS are sampled cross-pro
 
 ### Per process
 
-Repeat one table per process (Kernel, each Worker, Gateway, MCP).
+Repeat one table per process (Kernel, each Worker, Gateway, MCP, and the mock devices on a simulated run).
 
 | Metric | Unit | Warm (after READY) | Steady (end of soak) | Peak | Notes |
 | --- | --- | --- | --- | --- | --- |
@@ -160,8 +160,8 @@ For each profile, record how long a full collection cycle takes against the inte
 | Metric | Value | Unit |
 | --- | --- | --- |
 | Configured telemetry interval | `_` | ms |
-| Full collection cycle time (all owned devices) | `_` | ms (p50 / p95 / p99: `_` / `_` / `_`) |
-| Cycle headroom ratio | `cycle_time` / interval | `_` |
+| Full collection cycle time (worst Worker, all owned devices) | `_` | ms (avg / max: `_` / `_`) |
+| Cycle headroom ratio | `_` | `cycle_time` / interval |
 | Devices owned by this Worker | `_` | count |
 | Unreachable devices during cycle | `_` | count |
 | Timeout budget consumed by unreachable devices | `_` | ms |
@@ -183,6 +183,68 @@ Record sustained rates and backpressure.
 | Queue depth (peak / steady) | `_` / `_` | count |
 | Rejected requests | `_` | count |
 | Timed-out requests | `_` | count |
+| Failure codes (reads) | `_` | count per code |
+| Failure codes (actions) | `_` | count per code |
+
+## Site write path
+
+Record what the site's commands do: routine commands through the Gateway followed to execution, one command to every
+device at once (a fleet-wide change), and the Kernel's accept capacity as a rate. A command completes at the first status
+poll that sees a terminal state (`SUCCESS`, `FAILED`, or `TIMEOUT`).
+
+This section is where the write path is measured, and other sections reuse its numbers rather than measuring them again:
+
+| Value here | Also recorded as |
+| --- | --- |
+| Routine commands: execution and end to end | The execution and end-to-end rows of the [write / action path][write-action-path], and the "Action e2e p99" threshold |
+| Fleet-wide change: slowest "All executed ms" | The "Fleet-wide action" threshold |
+| Kernel accept capacity: highest sustainable rate | "Sustained actions / s" in [throughput under load][throughput], and the "Action accept capacity" threshold |
+| Kernel accept capacity: accept latency at the highest sustainable step | The direct submit row of the [write / action path][write-action-path] |
+
+The routine commands' accept row is its own measurement, taken at the routine rate. The Gateway submit row of the
+[write / action path][write-action-path] times sequential submits instead, so record both.
+
+### Routine commands (through the Gateway)
+
+Send commands through the Gateway at a realistic rate and follow each one until it settles.
+
+| Measurement | p50 ms | p95 ms | p99 ms | max ms | n | errors |
+| --- | --- | --- | --- | --- | --- | --- |
+| Accept (submit → `QUEUED`) | `_` | `_` | `_` | `_` | `_` | `_` |
+| Execution (Kernel accept → device ack) | `_` | `_` | `_` | `_` | `_` | `_` |
+| End to end (submit → executed, seen by client) | `_` | `_` | `_` | `_` | `_` | `_` |
+
+| Field | Value |
+| --- | --- |
+| Rate, action type, and duration | `_` /s of `_` for `_` ms |
+| Outcomes | `_` per terminal state |
+| Status polling (the measurement's own load on the Kernel) | `_` calls, `_` /s, at most `_` commands in flight |
+
+### Fleet-wide change (every device once)
+
+Send one command to every device at once, both as individual sends and as batches per Worker, and repeat each. The
+slowest run is the one judged.
+
+| Method | Rep | All accepted ms | All executed ms | Execution p50 / p99 ms | Outcome |
+| --- | --- | --- | --- | --- | --- |
+| `D` × `sendCommand` at once | `_` | `_` | `_` | `_` / `_` | `_` |
+| `sendCommandBatch`, `_` call(s) of ≤ `_` | `_` | `_` | `_` | `_` / `_` | `_` |
+
+### Kernel accept capacity (direct submit ramp)
+
+Submit commands straight to the Kernel at a fixed rate per step, whatever the answers, and raise the rate step by step. A
+step is sustainable when its accept p99 stays within the bar, nothing is rejected or timed out, and both the commands sent
+and the accepts per second keep up with the offered rate. The ramp stops after the first step that isn't sustainable.
+
+| Offered /s | Offered actual /s | Commands | Accepted /s | Peak in flight | Accept p50 / p99 ms | Rejected + timed out | Sustainable |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `_` | `_` | `_` | `_` | `_` | `_` / `_` | `_` | yes / no |
+
+| Field | Value |
+| --- | --- |
+| Capacity (highest sustainable offered rate) | `_` /s |
+| Kernel ceiling (highest accepted /s in any step) | `_` /s |
+| Target (expected peak command rate × headroom) | `_` /s |
 
 ## Latency metrics template
 
@@ -195,9 +257,9 @@ Time from consumer request until usable payload returns.
 | Operation | Boundary | p50 ms | p95 ms | p99 ms | max ms | n | errors |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Telemetry read (single device) | Gateway → Kernel → Worker → Gateway | `_` | `_` | `_` | `_` | `_` | `_` |
-| Telemetry read (single device) | Kernel → Worker only | `_` | `_` | `_` | `_` | `_` | `_` |
+| Telemetry read (single device) | Client → Kernel → Worker (bypasses Gateway) | `_` | `_` | `_` | `_` | `_` | `_` |
 | Telemetry / overview read (aggregate) | Gateway → app runtime → Kernel → Workers | `_` | `_` | `_` | `_` | `_` | `_` |
-| Device list / registry read | Gateway → Kernel | `_` | `_` | `_` | `_` | `_` | `_` |
+| Device list / registry read | Client → Kernel (bypasses Gateway) | `_` | `_` | `_` | `_` | `_` | `_` |
 
 Scheduled Kernel telemetry pull and health ping are Kernel-internal timers with no client-observable start/end signal distinct from the reads above — not independently measurable without in-process Kernel instrumentation, so they're not tracked as separate rows.
 
@@ -208,6 +270,7 @@ Split **submit** and **execution** so bottlenecks are visible. Submission ends w
 | Operation | Boundary | p50 ms | p95 ms | p99 ms | max ms | n | errors |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Send / submit action | Client → Gateway → Kernel accept | `_` | `_` | `_` | `_` | `_` | `_` |
+| Send / submit action (direct, at sustainable capacity) | Client → Kernel accept | `_` | `_` | `_` | `_` | `_` | `_` |
 | Action execution (Kernel dispatch → Worker → device ack) | Kernel ActionCaller → Worker → device | `_` | `_` | `_` | `_` | `_` | `_` |
 | End-to-end write action (submit → executed / terminal state) | Client → … → device → client-visible result | `_` | `_` | `_` | `_` | `_` | `_` |
 
@@ -235,7 +298,7 @@ Set site-wide defaults, then mark each profile green / amber / red.
 | Criterion | Green | Amber | Red | Profile result |
 | --- | --- | --- | --- | --- |
 | Telemetry freshness (cycle ≤ interval) | headroom `< 0.7` | `0.7–1.0` | `≥ 1.0` | `_` |
-| Action e2e p99 | `≤ _` ms | `≤ _` ms | above amber | `_` |
+| Action e2e p99 (routine, submit → executed) | `≤ _` ms | `≤ _` ms | above amber, or any command not executed | `_` |
 | Fleet-wide action (every device executed, slowest run) | `≤ _` ms | `≤ _` ms | above amber, or any device not executed | `_` |
 | Action accept capacity (highest sustainable submit rate) | `≥ _` /s | `≥ _` /s | below amber | `_` |
 | Steady-state CPU (host or busiest process) | `≤ _` % | `≤ _` % | above amber | `_` |
@@ -244,15 +307,20 @@ Set site-wide defaults, then mark each profile green / amber / red.
 
 **Supported up to** means the densest green profile on that reference tier (devices per Worker and total `D`). Publish that bound explicitly after ceiling sweeps.
 
-## Failure behaviour
+## Failure behavior
 
 Measure process failure recovery on at least one profile per reference tier. "Unreachable device" can only be induced fleet-wide if every device behind a Worker shares one mock/gateway endpoint rather than an isolated one per device — note the actual scope achieved, not just "one device" by assumption.
 
 | Scenario | Metric | Value | Notes |
 | --- | --- | --- | --- |
 | Worker restart | Time to healthy / owning devices again | `_` ms | |
+| Worker restart | Time to device reads served again | `_` ms | from the kill |
 | Kernel restart | Time to READY | `_` ms | |
-| Unreachable device | Effect on cycle time (measured) | `_` | live drill result; note whether the failure mode was a fast refusal or an actual hang |
+| Kernel restart | Time to device reads served again | `_` ms | from the kill |
+| Unreachable device | Time until a read fails (measured) | `_` ms | from the kill; note whether the failure mode was a fast refusal or an actual hang |
+| Unreachable device | Time until every channel fails (measured) | `_` ms | from the kill; cached channels return the last values until then |
+| Unreachable device | Time to reads served again after the mocks return | `_` ms | |
+| Unreachable device | Effect on cycle time (measured) | `_` | live drill result |
 | Unreachable device | Effect on cycle time (analytical, hung-device worst case) | `_` | timeout × ⌈unreachable count / concurrency⌉ |
 | Unreachable device | Timeout budget per device | `_` ms | from operating parameters |
 | 24 h soak | RSS slope (MiB / h) per process | `_` | leak detection |
@@ -294,6 +362,10 @@ Use the same checklist for every profile so results stay comparable.
 14. Note failures, timeouts, config drift, and which single variable changed vs the previous profile
 
 ## Links
+
+[write-action-path]: #write--action-path
+
+[throughput]: #throughput-under-load
 
 [retention]: ../../concepts/the-storage-model.md#retention
 <!-- docs@tether.io: retention → concepts/the-storage-model#retention -->

@@ -87,8 +87,10 @@ Worker, so an app must not treat a successful push as a live device.
 ## Two identities on one call
 
 A route that calls `req.mdk` sends the app's own token, and the operator's too when the caller was a signed-in user:
-`req.mdk` is `withActor(token)` for a user and the plain app client for anyone else, so a service account calling the
-route is evaluated as the app alone.
+`req.mdk` is `withActor(token)` for a user, `withContext({ account, approvedBy })` for a service account (an agent), and
+the plain app client otherwise. `approvedBy` is set only when the call came through the MCP server and the agent
+reported who approved it; a call through the Gateway has none. A service account calling the route is evaluated as the
+app alone; its token only names it in the Kernel's write-command log, via the app.
 
 When both identities travel, the Kernel evaluates both: the app's role must allow the resource and verb, and so must a
 role the operator is bound to. Granting the app `devices: write` is not enough for a user whose role only allows the app's routes; bind the user

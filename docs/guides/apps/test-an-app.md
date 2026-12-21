@@ -2,7 +2,7 @@
 title: Test an app with MDK
 description: "Check a third-party app package with the listing gate, run it in a live stack, and install a release"
 docs@tether_slug: guides/apps/test-an-app
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
 ## TL;DR
@@ -11,7 +11,7 @@ lastReviewedAt: "0.15.0"
 
 - `mdk validate app --path . --smoke --strict` checks the package against a mock Kernel
 
-This guide is for partners who have built an [app package][build-an-app] in their own repository, and for operators who want to test one before
+This guide is for anyone who has built an [app package][build-an-app] in their own repository, and for operators who want to test one before
 adding it to a site.
 
 ## Overview
@@ -29,7 +29,7 @@ The controllers' own [unit tests][build-an-app-unit-tests] live with the package
 
 - [Node.js][node] [>=24][node-version]
 - npm 11 [(< 12)][npm-version]
-- The [`mdk` CLI][cli-install] `>=0.15`, installed from npm
+- The [`mdk` CLI installed][cli-install]
 - A completed [app package][build-an-app] at the root of its repository, as `mdk create app --flat` scaffolds it
 - `curl` and `jq` for the calls to a running stack, and ports `3847` (Gateway) and `3848` (Kernel) free
 
@@ -72,7 +72,8 @@ module.exports = {
 
 #### 1.2 Run the gate
 
-Run the listing gate from the app's repository root. It exits `1` on any problem, so the same command works as a CI gate:
+Run the listing gate from the app's repository root. It exits `1` on any problem, so the same command works as a CI gate.
+A `--smoke` run exits with its verdict as soon as it has reported, even when the app leaves a socket or a timer open:
 
 ```bash
 mdk validate app --path . --smoke --strict
@@ -167,7 +168,7 @@ spec:
       config: {}
 YAML
 mdk create worker rig
-mdk rbac init
+mdk rbac init --accept-permissions
 mdk run
 ```
 
@@ -175,12 +176,12 @@ mdk run
 > `.mdk/kernel.key`; delete the folder to reset.
 
 `mdk create worker` scaffolds a Worker with one mock device, `rig-0`. `mdk rbac init` writes the access policy under `spec.rbac`, including the role
-`app-fleet` from your manifest. Expected output ends with:
+`app-fleet` from your manifest. The app's `devices: write` on every device is [high-risk access][cli-high-risk], so the
+command lists the request and grants it only with `--accept-permissions`. Expected output ends with:
 
+<!-- mdk-monorepo: the block starts at the ready line on purpose. A "Creating fallback logger" debug line from
+@tetherto/svc-facs-logging prints just before it, and engineering may remove that line. -->
 ```text
-✔ app fleet ready
-Starting gateway → :3847
-Creating fallback logger
 ✔ gateway listening on http://localhost:3847
 
 Stack running. Press Ctrl+C to stop.
@@ -383,6 +384,37 @@ mdk run
 administrator. A hand-written `mdk.yaml` that binds none needs `mdk rbac init` first, because `mdk run`
 [refuses a policy that lets nobody administer the Kernel][installing].
 
+#### 4.3 Remove the app
+
+To take the app out again, press Ctrl+C to stop the stack, because [`mdk remove app`][cli-remove-app] refuses an app
+that is running. Then remove it:
+
+```bash
+mdk remove app fleet
+```
+
+<details>
+<summary>Expected output</summary>
+
+The output includes:
+
+```text
+✔ Removed app fleet (@your-org/mdk-app-fleet)
+  mdk.yaml removed from spec.apps
+  mdk.yaml removed role app-fleet from spec.rbac
+  mdk.yaml removed the binding to app-fleet from spec.rbac
+  credential deleted
+  package.json dependency @your-org/mdk-app-fleet removed
+```
+
+</details>
+
+With the stack stopped, the output ends with a `policy` line that says the Kernel is unreachable and applies `spec.rbac`
+when it next starts.
+
+`mdk.yaml`, `package.json`, and the lockfile are back as they were before the install, and the app's store under
+`.mdk/apps/fleet` stays.
+
 </Step>
 
 </Steps>
@@ -450,6 +482,9 @@ administrator. A hand-written `mdk.yaml` that binds none needs `mdk rbac init` f
 [cli-run]: ../../reference/command-line/cli.md#mdk-run-target-name
 <!-- docs@tether.io: cli-run → reference/command-line/cli#mdk-run-target-name -->
 
+[cli-remove-app]: ../../reference/command-line/cli.md#mdk-remove-app-name
+<!-- docs@tether.io: cli-remove-app → reference/command-line/cli#mdk-remove-app-name -->
+
 [build-an-app]: build-an-app.md
 <!-- docs@tether.io: build-an-app → guides/apps/build-an-app -->
 
@@ -485,3 +520,6 @@ administrator. A hand-written `mdk.yaml` that binds none needs `mdk rbac init` f
 
 [node-version]: ../../reference/setup/environment.md#nodejs-support
 <!-- docs@tether.io: node-version → reference/setup/environment#nodejs-support -->
+
+[cli-high-risk]: ../../reference/command-line/cli.md#high-risk-app-access
+<!-- docs@tether.io: cli-high-risk → reference/command-line/cli#high-risk-app-access -->

@@ -12,7 +12,7 @@ export type ControlGroupProps = {
 }
 
 /**
- * One labelled set of controls in a toolbar: a small label over a row of controls (a select,
+ * One labeled set of controls in a toolbar: a small label over a row of controls (a select,
  * a toggle, a date picker). `PeriodControl` lays out its Period and Buckets with it, so a
  * page's own filters beside them read the same.
  *

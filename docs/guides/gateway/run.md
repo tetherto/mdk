@@ -2,7 +2,7 @@
 title: Run the Gateway
 description: Start the MDK Gateway programmatically, as a standalone process, or connected to a remote Kernel over HRPC
 docs@tether_slug: guides/gateway/run
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
 ## TL;DR
@@ -226,16 +226,16 @@ npm start
 <!-- docs@tether.io: terminology → reference/glossary -->
 
 [gateway-concept]: ../../../backend/core/gateway/README.md
-<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->
+<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md -->
 
 [gateway-readme]: ../../../backend/core/gateway/README.md
-<!-- docs@tether.io: gateway-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->
+<!-- docs@tether.io: gateway-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md -->
 
 [gateway-kernel-connection]: ../../../backend/core/gateway/README.md#kernel-connection
-<!-- docs@tether.io: gateway-kernel-connection → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md#kernel-connection -->
+<!-- docs@tether.io: gateway-kernel-connection → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md#kernel-connection -->
 
 [gateway-security-model]: ../../../backend/core/gateway/README.md#security-model
-<!-- docs@tether.io: gateway-security-model → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md#security-model -->
+<!-- docs@tether.io: gateway-security-model → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md#security-model -->
 
 [app-authoring]: apps.md
 <!-- docs@tether.io: app-authoring → guides/gateway/apps -->
@@ -251,10 +251,10 @@ npm start
 <!-- docs@tether.io: security-host-check → guides/security#step-4-write-the-policy-and-put-identity-in-the-gateway -->
 
 [deployment-topologies]: ../../concepts/deployment-topologies.md
-<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/deployment-topologies.md -->
+<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v1.0.0/docs/concepts/deployment-topologies.md -->
 
 [mdk-readme]: ../../../backend/core/mdk/README.md#startgatewayopts--promisewrkserverhttp
-<!-- docs@tether.io: mdk-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md#startgatewayopts--promisewrkserverhttp -->
+<!-- docs@tether.io: mdk-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk/README.md#startgatewayopts--promisewrkserverhttp -->
 
 [apps-from-code]: apps.md#start-apps-from-code
 <!-- docs@tether.io: apps-from-code → guides/gateway/apps#start-apps-from-code -->
@@ -266,13 +266,13 @@ npm start
 <!-- docs@tether.io: packages-core → reference/setup/packages#core -->
 
 [contributor-setup]: ../../../CONTRIBUTING.md#development-environment-setup
-<!-- docs@tether.io: contributor-setup → https://github.com/tetherto/mdk/blob/v0.15.0/CONTRIBUTING.md#development-environment-setup -->
+<!-- docs@tether.io: contributor-setup → https://github.com/tetherto/mdk/blob/v1.0.0/CONTRIBUTING.md#development-environment-setup -->
 
 [gateway-config]: ../../../backend/core/gateway/README.md#configuration
-<!-- docs@tether.io: gateway-config → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md#configuration -->
+<!-- docs@tether.io: gateway-config → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md#configuration -->
 
 [getkernel-options]: ../../../backend/core/mdk/README.md#getkernelopts--promisekernelmanager
-<!-- docs@tether.io: getkernel-options → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md#getkernelopts--promisekernelmanager -->
+<!-- docs@tether.io: getkernel-options → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk/README.md#getkernelopts--promisekernelmanager -->
 
 [node]: https://nodejs.org/
 <!-- docs@tether.io: external link — preserve URL -->

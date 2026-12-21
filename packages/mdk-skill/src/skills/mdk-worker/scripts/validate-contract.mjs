@@ -58,6 +58,9 @@ function validateNode (schema, value, at, out, inStrict) {
   if (typeof schema.minimum === 'number' && typeof value === 'number' && value < schema.minimum) {
     push(out, strict, 'ERR_CONTRACT_MINIMUM', `${at || '/'} is ${value}, minimum ${schema.minimum}`)
   }
+  if (typeof schema.maximum === 'number' && typeof value === 'number' && value > schema.maximum) {
+    push(out, strict, 'ERR_CONTRACT_MAXIMUM', `${at || '/'} is ${value}, maximum ${schema.maximum}`)
+  }
   if (Array.isArray(schema.allOf)) {
     for (const sub of schema.allOf) validateNode(sub, value, at, out, strict)
   }

@@ -73,7 +73,7 @@ type PresetItem = { label: string; value: DateRange };
   days before it
 - Both pickers caption a month as "Nov 2026", in their `locale`; pass `formatters` to change it
 - `DateRangePicker` shows the days of the months around each month dimmed (`showOutsideDays`; pass `false` to hide
-  them). They stay pickable; days that can't be picked sit in a grey cell. Its summary counts calendar days with both
+  them). They stay pickable; days that can't be picked sit in a gray cell. Its summary counts calendar days with both
   ends included: 20 to 26 Nov is 7 days, a single day reads "1 day selected".
 - `DateRangePicker` opens on the months of `selected.from`, and moves to a preset's months when the preset is clicked.
   Pass `defaultMonth` to open somewhere else, or `month` / `onMonthChange` to control the month yourself.

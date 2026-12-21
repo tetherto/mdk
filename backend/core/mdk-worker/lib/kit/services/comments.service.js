@@ -14,9 +14,22 @@
  * it (comments stored without an author are not editable by anyone).
  */
 class CommentsService {
-  constructor ({ loadThing, saveThing, checkThingExists, generateId, requireAuthenticatedUser = false }) {
+  constructor ({ loadThing, saveThing, mutateThing, checkThingExists, generateId, requireAuthenticatedUser = false }) {
     this.loadThing = loadThing
     this.saveThing = saveThing
+    /**
+     * Reads, changes and writes a device in one turn of the host's write queue.
+     * Every method here edits part of a record, so doing it as `loadThing` then
+     * `saveThing` holds the record across two turns and overwrites whatever
+     * landed in between. A host that supplies no `mutateThing` keeps the old
+     * pair, and the old race with it.
+     */
+    this.mutateThing = mutateThing || (async (req, change) => {
+      const thg = await this.loadThing(req)
+      const changed = (await change(thg)) ?? thg
+      await this.saveThing(changed)
+      return changed
+    })
     this.checkThingExists = checkThingExists
     this.generateId = generateId
     this.requireAuthenticatedUser = requireAuthenticatedUser
@@ -57,19 +70,17 @@ class CommentsService {
     const user = this._resolveUser(req, ctx)
     this.checkThingExists(req)
 
-    const thg = await this.loadThing(req)
+    await this.mutateThing(req, (thg) => {
+      if (!Array.isArray(thg.comments)) thg.comments = []
 
-    if (!Array.isArray(thg.comments)) thg.comments = []
-
-    thg.comments.push({
-      id: this.generateId(),
-      ts: Date.now(),
-      comment: req.comment,
-      user,
-      ...(req.pos ? { pos: req.pos } : {})
+      thg.comments.push({
+        id: this.generateId(),
+        ts: Date.now(),
+        comment: req.comment,
+        user,
+        ...(req.pos ? { pos: req.pos } : {})
+      })
     })
-
-    await this.saveThing(thg)
 
     return 1
   }
@@ -78,18 +89,16 @@ class CommentsService {
     const user = this._resolveUser(req, ctx)
     this.checkThingExists(req)
 
-    const thg = await this.loadThing(req)
+    await this.mutateThing(req, (thg) => {
+      if (!Array.isArray(thg.comments)) throw new Error('ERR_THING_COMMENTS_NOTFOUND')
 
-    if (!Array.isArray(thg.comments)) throw new Error('ERR_THING_COMMENTS_NOTFOUND')
+      const commentIndex = this._findCommentIndex(thg, req)
+      if (commentIndex === -1) throw new Error('ERR_THING_COMMENT_NOTFOUND')
 
-    const commentIndex = this._findCommentIndex(thg, req)
-    if (commentIndex === -1) throw new Error('ERR_THING_COMMENT_NOTFOUND')
+      this._checkCommentPermission(thg, commentIndex, user)
 
-    this._checkCommentPermission(thg, commentIndex, user)
-
-    thg.comments[commentIndex].comment = req.comment
-
-    await this.saveThing(thg)
+      thg.comments[commentIndex].comment = req.comment
+    })
 
     return 1
   }
@@ -98,18 +107,16 @@ class CommentsService {
     const user = this._resolveUser(req, ctx)
     this.checkThingExists(req)
 
-    const thg = await this.loadThing(req)
+    await this.mutateThing(req, (thg) => {
+      if (!Array.isArray(thg.comments)) throw new Error('ERR_THING_COMMENTS_NOTFOUND')
 
-    if (!Array.isArray(thg.comments)) throw new Error('ERR_THING_COMMENTS_NOTFOUND')
+      const commentIndex = this._findCommentIndex(thg, req)
+      if (commentIndex === -1) throw new Error('ERR_THING_COMMENT_NOTFOUND')
 
-    const commentIndex = this._findCommentIndex(thg, req)
-    if (commentIndex === -1) throw new Error('ERR_THING_COMMENT_NOTFOUND')
+      this._checkCommentPermission(thg, commentIndex, user)
 
-    this._checkCommentPermission(thg, commentIndex, user)
-
-    thg.comments.splice(commentIndex, 1)
-
-    await this.saveThing(thg)
+      thg.comments.splice(commentIndex, 1)
+    })
 
     return 1
   }

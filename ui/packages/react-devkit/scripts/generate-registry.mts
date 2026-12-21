@@ -392,7 +392,7 @@ type ResolvedHook = {
   signature: string;
 };
 
-const resolveComponent = (
+export const resolveComponent = (
   name: string,
   declaration: Node,
   ownerSourceFile: SourceFile,
@@ -414,9 +414,28 @@ const resolveComponent = (
 
     // A generic component keeps its type parameter through a cast
     // (`forwardRef(Inner) as <T>(props: Props<T>) => ReactElement`): look through the cast,
-    // or `satisfies` / parentheses, to a `forwardRef` / `memo` call it wraps. Other casts
-    // (`Object.assign(Root, { Slot }) as Compound`) are left as they were.
+    // or `satisfies` / parentheses, to a `forwardRef` / `memo` call it wraps. A compound
+    // (`Object.assign(Root, { Slot }) as Compound`, as `Card` is built) resolves to `Root`.
     let initializer = variable.getInitializer();
+    {
+      let inner = initializer;
+      while (
+        inner &&
+        (Node.isAsExpression(inner) ||
+          Node.isSatisfiesExpression(inner) ||
+          Node.isParenthesizedExpression(inner))
+      ) {
+        inner = inner.getExpression();
+      }
+      const root = inner && Node.isCallExpression(inner)
+        && inner.getExpression().getText() === "Object.assign"
+        ? inner.getArguments()[0]
+        : undefined;
+      const rootDecl = root && Node.isIdentifier(root)
+        ? sourceFile.getVariableDeclaration(root.getText())
+        : undefined;
+      if (rootDecl) return resolveComponent(name, rootDecl, sourceFile);
+    }
     let unwrapped = initializer;
     while (
       unwrapped &&
@@ -509,7 +528,7 @@ const resolveHook = (
   return { name, sourceFile, jsDocs, signature };
 };
 
-const buildComponentMeta = (resolved: ResolvedComponent): ComponentMeta => {
+export const buildComponentMeta = (resolved: ResolvedComponent): ComponentMeta => {
   const description = truncate(getJsDocDescription(resolved.jsDocs), DESCRIPTION_MAX_CHARS);
   const descriptionFull = descriptionFullIfDiffers(getJsDocDescriptionFull(resolved.jsDocs), description);
   const category = getJsDocTagValues(resolved.jsDocs, "category")[0];

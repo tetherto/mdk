@@ -21,6 +21,13 @@ export type CoPilotProps = UseAgentChatOptions & {
   /** Human labels for tool chips, keyed by the MCP tool name. */
   toolLabels?: ToolLabels
   placeholder?: string
+  /**
+   * Questions offered in the empty transcript, each sent as if the operator
+   * had typed it. The panel cannot guess them: an agent's tools come from
+   * whichever MCP server it is pointed at, and only the host knows what that
+   * one answers.
+   */
+  suggestions?: readonly string[]
   defaultOpen?: boolean
   position?: CoPilotPosition
   className?: string
@@ -51,6 +58,7 @@ export const CoPilot = ({
   status,
   toolLabels,
   placeholder,
+  suggestions,
   defaultOpen = false,
   position = COPILOT_POSITION.BOTTOM_RIGHT,
   className,
@@ -73,6 +81,7 @@ export const CoPilot = ({
                 status={status}
                 toolLabels={toolLabels}
                 placeholder={placeholder}
+                suggestions={suggestions}
                 onClose={close}
                 className="mdk-agent-panel--docked"
               />

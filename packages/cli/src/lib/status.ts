@@ -28,7 +28,8 @@ import { PM2_INSTALL, findPm2, pm2Owners, pm2Version, projectProcesses, type Pm2
  *
  * An app runtime accepts calls from the Gateway's key only, so it cannot be
  * probed from here; an app counts as running while a live process holds its
- * run lock (see run-lock.ts).
+ * run lock (see run-lock.ts). For an app `mdk run` supervises, its runtime must
+ * also have reported ready and still be alive (see appChildPid).
  *
  * Liveness is deliberately probe-based, never file-based. Both `.mdk/kernel.key`
  * and `.mdk/keys/*.key` survive a shutdown by design (the keys are stable across
@@ -413,8 +414,11 @@ function pm2Environment(): EnvironmentReport['pm2'] {
   };
 }
 
-/** Collects the full status report for a project directory. */
-export async function collectStatus(projectDir: string): Promise<StatusReport> {
+/**
+ * The environment half of the report, and the spec it loaded (null when `mdk.yaml` is missing or
+ * invalid). Reads the project and asks npm and PM2 for their versions; it never contacts the stack.
+ */
+export function collectEnvironment(projectDir: string): { environment: EnvironmentReport; spec: StackSpec | null } {
   const dir = resolve(projectDir);
   const env = detectEnvironment(dir);
 
@@ -455,6 +459,18 @@ export async function collectStatus(projectDir: string): Promise<StatusReport> {
     dependencies: { ok: missing.length === 0, checked: packages.length, missing },
     pm2: pm2Environment(),
   };
+  return { environment, spec };
+}
+
+/** Whether every check in the environment that can stop `mdk run` passed (PM2 is optional). */
+export function environmentOk(environment: EnvironmentReport): boolean {
+  return environment.node.ok && environment.npm.ok && environment.spec.valid && environment.dependencies.ok;
+}
+
+/** Collects the full status report for a project directory. */
+export async function collectStatus(projectDir: string): Promise<StatusReport> {
+  const dir = resolve(projectDir);
+  const { environment, spec } = collectEnvironment(dir);
 
   // Stack -----------------------------------------------------------------
   const [{ kernel, status }, gateway] = await Promise.all([
@@ -473,7 +489,7 @@ export async function collectStatus(projectDir: string): Promise<StatusReport> {
   const stack: StackReport = { run: buildRun(dir), kernel, gateway, workers, apps };
 
   // Aggregate -------------------------------------------------------------
-  const envOk = environment.node.ok && environment.npm.ok && environment.spec.valid && environment.dependencies.ok;
+  const envOk = environmentOk(environment);
   let health: Health;
   if (kernel.state === 'down') {
     health = 'down';

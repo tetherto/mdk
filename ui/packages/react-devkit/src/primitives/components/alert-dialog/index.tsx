@@ -90,7 +90,7 @@ const AlertDialogFooter = ({
 AlertDialogFooter.displayName = 'AlertDialogFooter'
 
 /**
- * Prominent title text inside an `<AlertDialog>` summarising the action that requires confirmation.
+ * Prominent title text inside an `<AlertDialog>` summarizing the action that requires confirmation.
  *
  * @category dialogs
  * @domain generic

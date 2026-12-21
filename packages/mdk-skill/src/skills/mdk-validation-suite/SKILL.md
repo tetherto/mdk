@@ -17,7 +17,7 @@ license: Apache-2.0
 # Validate an MDK checkout and report on it
 
 Runs every check a release needs on the local checkout and turns the results into one report: what ran, how, and what it
-found. Scripts collect and render the mechanical results; you add the parts that need judgement (the security blueprint
+found. Scripts collect and render the mechanical results; you add the parts that need judgment (the security blueprint
 review, interpretation, follow-ups).
 
 **Never commit, push or stage anything.** The report is an untracked file. If a check needs a code change to pass, report

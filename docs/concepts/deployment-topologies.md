@@ -1,34 +1,27 @@
 ---
 title: Deployment topologies
-description: How to run MDK as a single process, as local same-machine services, or as distributed microservices — the footprint vs. isolation trade-off
-lastReviewedAt: "0.15.0"
+description: How to run MDK as a single process, as local same-machine services, or as distributed microservices, and the footprint vs. isolation trade-off
+lastReviewedAt: "1.0.0"
 ---
-
-This page explains the three supported deployment shapes and when to pick each.
 
 ## Overview
 
-MDK's runtime pieces — the [Kernel][architecture], the Gateway, and one or more Workers — can run together
-in a single process or be split across several. This is a **packaging and operations** choice, and it's
+This page explains the supported deployment shapes and when to pick each. MDK's runtime pieces (the [Kernel][architecture], the Gateway, and one or
+more Workers) can run together in a single process or be split across several. This is a **packaging and operations** choice, and it's
 independent of how MDK [scales logically][scaling] (adding Workers, adding sites).
 
 > [!NOTE]
-> If Kernel, Worker, manager, or thing are unfamiliar, read the [`glossary.md`][glossary] first.
+> If Kernel, Worker, manager, or thing are unfamiliar, read the [MDK terms][glossary] first.
 
 ## Connection model
 
-Before choosing a shape, it helps to understand which components initiate connections:
+Before choosing a shape, it helps to understand which component initiates each connection, because that drives the transport and
+discovery configuration:
 
-- Each app runtime dials Kernel for device traffic, over [Hyperswarm RPC (HRPC)][hrpc-glossary] using the Kernel's public key (read
-  from the well-known key file on the same host, or passed as `kernelKey` for a remote host). The Gateway uses an in-process Kernel
-  directly; with a Kernel in another process it dials the same way, as its own service account, for identity and policy. Whoever
-  connects is the active side
-- Kernel discovers Workers and initiates every RPC call — Workers are passive; they become reachable and wait
-- Kernel initiates all telemetry pulls and commands. Workers answer those requests; they do not push telemetry. Workers still
-  participate in DHT networking to make themselves reachable.
-
-This directionality is what drives the transport and discovery configuration in each shape below.
-For detail, see the [Workers discovery model][architecture-workers] and the [Gateway Kernel connection][gateway-kernel-connection].
+- [Each app runtime dials Kernel][gateway-kernel-connection] for device traffic: whoever connects is the active side
+- [Kernel discovers Workers][worker-communication] and initiates every RPC call (including all telemetry pulls and commands)
+- Workers are passive: while they do participate in DHT networking to make themselves reachable, they only answer requests and
+  never push telemetry
 
 ## Discovery vs. transport
 
@@ -46,17 +39,30 @@ process off the public network.
 Every shape needs UDP access to its configured bootstrap nodes, public or private. The [network checks][network-checks] cover the
 symptoms when that access is blocked.
 
-| Shape          | How Kernel learns the Worker key                              | Transport                     | Network reach the transport needs                   |
-| -------------- | ------------------------------------------------------------- | ----------------------------- | --------------------------------------------------- |
-| Single process | In-process registration with `kernel.registerWorker()`        | HRPC over HyperDHT            | Outbound UDP to the bootstrap nodes, public or private |
-| Local          | A shared directory on one machine, `<root>/.worker-keys`      | HRPC over HyperDHT            | Outbound UDP to the bootstrap nodes, public or private |
-| Microservices  | A HyperDHT topic the Kernel and every Worker join             | HRPC over HyperDHT            | Outbound UDP to the bootstrap nodes, public or private, and peer reachability between hosts |
+| Shape          | How Kernel learns the Worker key                           | Transport            | Network reach the transport needs                   |
+| -------------- | ---------------------------------------------------------- | -------------------- | --------------------------------------------------- |
+| Single process | In-process registration with `kernel.registerWorker()`     | HRPC over HyperDHT   | Outbound UDP to the bootstrap nodes, public or private |
+| Local          | A shared directory on one machine, `<root>/.worker-keys`   | HRPC over HyperDHT   | Outbound UDP to the bootstrap nodes, public or private |
+| Microservices  | A HyperDHT topic the Kernel and every Worker join          | HRPC over HyperDHT   | Outbound UDP to the bootstrap nodes, public or private, and peer reachability between hosts |
 
 There is no host and port transport to fall back to. The only transport choices are which bootstrap list the DHT node uses, which
 interface it binds, and which discovery mode supplies the keys. `mdk run` always uses local or in-process discovery; a stack that needs the DHT topic runs
 [`worker.js`][worker-entry] or its own process script under a supervisor.
 
-## The three shapes
+What you run the stack with decides the shape, and so whether a topic is involved:
+
+| You run the stack with           | Shape                   | How Kernel learns the Worker key    | Shared topic | Who admits the Worker |
+| -------------------------------- | ----------------------- | ----------------------------------- | ------------ | --------------------- |
+| `mdk run`                        | Single process or local | `mdk run` registers each Worker it hosts in process; a Worker started on its own with `mdk run worker <name>` publishes its key to the project's key folder | No | `mdk run`, for the Workers `mdk.yaml` lists |
+| One script that hosts the Kernel and the Worker | Single process | The script calls `kernel.registerWorker()` | No | Your script |
+| `startServices`, or `worker.js` per service | Microservices | The DHT topic | Yes | The Kernel, from `discovery.workerKeys`, or every Worker on the topic with `allowAnyWorker: true` for local development |
+
+With a topic, the Kernel and the Workers read it from the same file, `~/.mdk/.dht-topic` unless told otherwise, so whichever
+starts first has to leave it there for the other. A Worker writes the file when it is absent, but `getKernel()` does not: a
+Kernel that starts first makes a topic it keeps only in memory, and no Worker finds it. To start the Kernel first, write the
+file before it boots, as the [`pm2-services` example's `kernel.js`][pm2-services-kernel] does.
+
+## Shapes
 
 ### Single process
 
@@ -112,8 +118,9 @@ Pick **single-process** when:
 
 Pick **local** when:
 
-- All services run on one machine and you want independent process restarts
-- You want process isolation and independent restarts without managing a discovery topic and Worker key list
+- All services run on one machine
+- You want independent process restarts
+- You want process isolation without managing a discovery topic and Worker key list
 
 Pick **microservices** when:
 
@@ -143,21 +150,30 @@ and its Workers share a host, pick local or single-process discovery and run no 
 still how Kernel finds Workers, and the pinned `discovery.workerKeys` list is what admits them. Neither choice removes the DHT: the
 transport still starts a HyperDHT node and needs outbound UDP to its bootstrap nodes. A site that blocks that traffic runs the
 [local and air-gapped profile][private-dht], with a private bootstrap every component joins. What the DHT costs a managed site is
-[measured against a known-endpoint RPC][transport-comparison] for setup, failures, latency and diagnosability.
+[measured against a known-endpoint RPC][transport-comparison] for setup, failures, latency, and diagnosability.
 
-## Where [`worker.js`][worker-entry] fits
+## Where `worker.js` fits
 
-The microservices shape is built on [`backend/core/mdk/worker.js`][worker-entry], a shared process entry compatible with pm2, another supervisor, or a direct `node worker.js`. It is driven by environment variables (`SERVICE`, and for a Worker `WORKER`/`TYPE`/`RACK` and `MDK_REPO_ROOT`) rather than CLI flags.
-Its Workers join the DHT topic, so the Kernel must list their RPC keys in `discovery.workerKeys`; topic admission is closed by default. One [`worker.js`][worker-entry] runs per service, and the supervisor (for example pm2) owns its lifecycle and resource limits. The [standalone `worker.js` install pattern][install-pattern] defines the per-Worker mechanics.
+The microservices shape is built on [`backend/core/mdk/worker.js`][worker-entry], a shared process entry compatible with pm2,
+another supervisor, or a direct `node worker.js`. It is driven by [environment variables][env-service] rather than CLI flags. It
+resolves a Worker by package name from where `@tetherto/mdk-core` is installed; `MDK_REPO_ROOT` names where it writes config, not
+where the Worker comes from.
 
-The single-process and local shapes both call the programmatic APIs directly: `getKernel()` and `startGateway()` from [`@tetherto/mdk-core`][mdk-readme],
-and each Worker's own boot function (there is no single generic `startWorker`). Local mode passes `discovery: { mode: 'local' }` to `getKernel()` and
-publishes each Worker's RPC key to the same shared directory with `publishWorkerKey()`. The [local Worker discovery][worker-discovery-local] section
+Its Workers join the DHT topic, so the Kernel must list their RPC keys in `discovery.workerKeys`; topic admission is closed by
+default. One [`worker.js`][worker-entry] runs per service, and the supervisor (for example pm2) owns its lifecycle and resource
+limits. The [standalone `worker.js` install pattern][install-pattern] defines the per-Worker mechanics.
+
+A host script for the single-process or local shape calls the programmatic APIs directly: `getKernel()` and `startGateway()` from
+[`@tetherto/mdk-core`][mdk-readme], and it constructs [`WorkerRuntimeV2`][worker-runtime-v2] on each Worker package directory, as [`mdk run`][cli-run] does. Local
+mode passes `discovery: { mode: 'local' }` to `getKernel()` and publishes each Worker's RPC key to the same shared directory with
+`publishWorkerKey()` from `@tetherto/mdk-core/lib/local-discovery`. The [local Worker discovery][worker-discovery-local] section
 covers how both sides resolve that directory and how Kernel picks up keys as they appear.
 
 ## Relationship to scaling
 
-Topology is orthogonal to scale. [Logical scaling][scaling] is about *how many* Workers and Kernel kernels you run (parallel Workers, per-site kernels, multi-site oversight). Deployment topology is about *how those processes are packaged* on a given host. You choose both: for example, a production site typically runs multiple processes (this page) and multiple parallel Workers per kernel ([scaling][scaling]).
+Topology is orthogonal to scale. [Logical scaling][scaling] is about *how many* Workers and Kernels you run (parallel Workers,
+per-site Kernels, multi-site oversight); topology is about *how those processes are packaged* on a given host. You choose both: a
+production site typically runs multiple processes and multiple parallel Workers per Kernel.
 
 ## Next steps
 
@@ -172,29 +188,29 @@ Topology is orthogonal to scale. [Logical scaling][scaling] is about *how many* 
 [architecture]: architecture.md
 <!-- docs@tether.io: architecture → concepts/architecture -->
 
-[architecture-workers]: architecture.md#the-three-tiers
-<!-- docs@tether.io: architecture-workers → concepts/architecture#the-three-tiers -->
-
 [worker-communication]: architecture.md#how-kernel-communicates-with-a-worker
 <!-- docs@tether.io: worker-communication → concepts/architecture#how-kernel-communicates-with-a-worker -->
 
 [gateway-kernel-connection]: ../../backend/core/gateway/README.md#kernel-connection
-<!-- docs@tether.io: gateway-kernel-connection → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md#kernel-connection -->
+<!-- docs@tether.io: gateway-kernel-connection → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md#kernel-connection -->
 
 [scaling]: scalability.md
 <!-- docs@tether.io: scaling → concepts/scalability -->
 
 [worker-entry]: ../../backend/core/mdk/worker.js
-<!-- docs@tether.io: worker-entry → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/worker.js -->
+<!-- docs@tether.io: worker-entry → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk/worker.js -->
 
 [mdk-readme]: ../../backend/core/mdk/README.md
-<!-- docs@tether.io: mdk-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md -->
+<!-- docs@tether.io: mdk-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk/README.md -->
 
 [install-pattern]: ../../backend/workers/docs/install-pattern.md#standalone-via-workerjs
-<!-- docs@tether.io: install-pattern → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/install-pattern.md#standalone-via-workerjs -->
+<!-- docs@tether.io: install-pattern → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/docs/install-pattern.md#standalone-via-workerjs -->
 
 [multi-how-to]: ../guides/deployment/run-all-workers-site.md
 <!-- docs@tether.io: multi-how-to → guides/deployment/run-all-workers-site -->
+
+[pm2-services-kernel]: ../../examples/pm2-services/kernel.js
+<!-- docs@tether.io: pm2-services-kernel → https://github.com/tetherto/mdk/blob/v1.0.0/examples/pm2-services/kernel.js -->
 
 [private-dht]: ../guides/deployment/private-dht.md
 <!-- docs@tether.io: private-dht → guides/deployment/private-dht -->
@@ -203,7 +219,7 @@ Topology is orthogonal to scale. [Logical scaling][scaling] is about *how many* 
 <!-- docs@tether.io: miner-how-to → guides/miners -->
 
 [worker-discovery-local]: ../../backend/workers/docs/architecture.md#local-mode
-<!-- docs@tether.io: worker-discovery-local → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/architecture.md#local-mode -->
+<!-- docs@tether.io: worker-discovery-local → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/docs/architecture.md#local-mode -->
 
 [glossary]: ../reference/glossary.md
 <!-- docs@tether.io: glossary → reference/glossary -->
@@ -219,3 +235,12 @@ Topology is orthogonal to scale. [Logical scaling][scaling] is about *how many* 
 
 [transport-comparison]: transport-comparison.md
 <!-- docs@tether.io: transport-comparison → concepts/transport-comparison -->
+
+[env-service]: ../reference/setup/environment.md#service-processes
+<!-- docs@tether.io: env-service → reference/setup/environment#service-processes -->
+
+[worker-runtime-v2]: ../../backend/core/mdk-worker/README.md
+<!-- docs@tether.io: worker-runtime-v2 → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md -->
+
+[cli-run]: ../reference/command-line/cli.md#mdk-run-target-name
+<!-- docs@tether.io: cli-run → reference/command-line/cli#mdk-run-target-name -->

@@ -2,7 +2,7 @@
 title: Install the CLI
 description: "[⏱️ ~3 min] Get `mdk` installed and verified from npm"
 docs@tether_slug: guides/cli/run-with-npm
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
 ## TL;DR
@@ -44,7 +44,7 @@ npm install -g @tetherto/mdk-cli
 
 > [!TIP]
 > This installs the newest published release. To install a specific release, add its version after the package name, for
-> example `npm install -g @tetherto/mdk-cli@0.15.0`, and follow the docs for that release.
+> example `npm install -g @tetherto/mdk-cli@1.0.0`, and follow the docs for that release.
 >
 > `npx @tetherto/mdk-cli <command>` [runs a single command without installing anything globally][run-with-npx], which
 > suits CI and one-off scaffolding.
@@ -56,23 +56,25 @@ Contributors who are changing the CLI's own source build it and link that build 
 ```bash
 git clone https://github.com/tetherto/mdk.git
 cd mdk
-npm install && cd packages/cli && npm run build && npm link
+npm install && cd packages/cli && npm run build && npm link && cd ../..
 ```
 
-The last line runs from the repository root, `mdk/`. `npm install` there installs every workspace, which the CLI's
-sibling packages need, and the line can be run again from `mdk/` after a `git pull` or a tag checkout.
+The last line starts and ends in `mdk/`, so you can rerun it after a `git pull` or a tag checkout. Its `npm install`
+installs every workspace, which the CLI's sibling packages need. npm 11 can print
+[`npm warn install-scripts` lines][cli-install-scripts] naming packages such as `esbuild`.
 
-A CLI built from source scaffolds from the checkout's own templates, so `mdk create app` and `mdk create dashboard`
-need the checkout's UI packages built. Build them once from `mdk/`:
+A CLI built from source scaffolds from the checkout's own templates, so `mdk create app`, `mdk create dashboard`, and
+`mdk onboard` need the checkout's UI packages built. Build them once from `mdk/`:
 
 ```bash
 npm run setup:ui && npm run build:ui
 ```
 
-Without them, those commands skip the starter UI and print the same command.
+Without them, `mdk create app` skips the starter UI and prints that command, and `mdk create dashboard` and `mdk onboard`
+create the dashboard, which doesn't run until the packages are built.
 
 To pin a tagged release, pick a tag from [mdk tags][mdk-tags] and check it out before installing, for example
-`git checkout -b local/v0.15.0 v0.15.0`.
+`git checkout -b local/v1.0.0 v1.0.0`.
 
 </Step>
 
@@ -84,7 +86,7 @@ To pin a tagged release, pick a tag from [mdk tags][mdk-tags] and check it out b
 mdk --version
 ```
 
-It prints the installed version, for example `0.15.0`.
+It prints the installed version, for example `1.0.0`.
 
 </Step>
 
@@ -108,7 +110,7 @@ Commands grouped by purpose:
 | ------ | -------------------------------------------------------------------------------------------------------------------------------- |
 | Set up | `mdk onboard`                                                                                                                    |
 | Build  | `mdk create worker\|app\|dashboard`, `mdk add app\|worker <source>`, `mdk remove app <name>`, `mdk validate app\|worker [name]` |
-| Run    | `mdk run [target] [name]`, `mdk stop`, `mdk restart`, `mdk status`                                                               |
+| Run    | `mdk run [target] [name]`, `mdk stop`, `mdk restart`, `mdk status`, `mdk doctor`                                                 |
 | Auth   | `mdk rbac init\|apply\|show`, `mdk user`, `mdk serviceaccount`, `mdk login`, `mdk logout`, `mdk whoami`                          |
 | Other  | `mdk skill add`, `mdk version`, `mdk help`                                                                                       |
 
@@ -122,7 +124,7 @@ npm install -g @tetherto/mdk-cli
 
 > [!TIP]
 > This replaces the installed CLI with the newest published release. To move to a specific release, install it by version,
-> for example `npm install -g @tetherto/mdk-cli@0.15.0`, and follow the docs for that release.
+> for example `npm install -g @tetherto/mdk-cli@1.0.0`, and follow the docs for that release.
 
 ### Update a source checkout
 
@@ -137,13 +139,13 @@ git pull
 npm install && npm --workspace packages/cli run build
 ```
 
-On a pinned tag, such as a `local/v0.14.0` branch, `git pull` fails with `There is no tracking information for the current
+On a pinned tag, such as a `local/v0.15.0` branch, `git pull` fails with `There is no tracking information for the current
 branch`, since a branch created from a tag tracks no remote branch. Fetch the tags and check out the new one instead, for
-example `v0.15.0`:
+example `v1.0.0`:
 
 ```bash
 git fetch --tags
-git checkout -b local/v0.15.0 v0.15.0
+git checkout -b local/v1.0.0 v1.0.0
 npm install && npm --workspace packages/cli run build
 ```
 
@@ -175,6 +177,9 @@ npm rm -g @tetherto/mdk-cli
 
 [cli-reference]: ../../reference/command-line/cli.md
 <!-- docs@tether.io: cli-reference → reference/command-line/cli -->
+
+[cli-install-scripts]: ../../reference/command-line/cli.md#build
+<!-- docs@tether.io: cli-install-scripts → reference/command-line/cli#build -->
 
 [first-operator]: ../security/create-the-first-operator.md
 <!-- docs@tether.io: first-operator → guides/security/create-the-first-operator -->

@@ -14,6 +14,7 @@ $labeled-card-cut-before-edge-size: 7.5px;
   position: relative;
   overflow: hidden;
   box-sizing: border-box;
+  font-family: var(--font-mono);
   transition: border-color $transsition-duration;
   background-color: var(--mdk-color-surface);
   border: 1px solid var(--mdk-border-default-color);
@@ -94,7 +95,6 @@ $labeled-card-cut-before-edge-size: 7.5px;
     font-size: 14px;
     font-weight: 500;
     text-decoration: none;
-    font-family: var(--font-mono);
     color: var(--mdk-color-white);
   }
 

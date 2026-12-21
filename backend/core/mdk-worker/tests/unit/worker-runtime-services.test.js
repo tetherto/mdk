@@ -103,6 +103,15 @@ test('without services the ctx carries services: null and write calls stay unkno
   t.ok(res.payload.error.startsWith('ERR_UNKNOWN_ACTION'))
 })
 
+test('config.writeActions answers write calls without handing the allowlist to handlers', async (t) => {
+  const runtime = new WorkerRuntime(simPlugin, { workerId: 'sim-rack-1', devices: DEVICES, config: { writeActions: { reboot: 2 } } })
+  await runtime._openContexts()
+  t.is(runtime.getDeviceContext('SIM-001').services, null, 'ctx.services cannot reach the operator allowlist')
+
+  const res = await runtime.handleRequest(req(ACTIONS.WRITE_CALLS_REQUEST, { query: { id: 'SIM-002' }, action: 'reboot', params: [] }))
+  t.alike(res.payload, { reqVotes: 2, calls: [{ id: 'SIM-002', tags: [] }] })
+})
+
 test('capability pull merges built-in command entries when services are present', async (t) => {
   const runtime = await createRuntime(createServicesStub())
   const res = await runtime.handleRequest(req(ACTIONS.CAPABILITY_REQUEST))
@@ -493,10 +502,17 @@ test('forgetThings addressed to a device forgets that device only, whatever quer
 
   const res = await runtime.handleRequest(command('forgetThings', { query: {} }, 'SIM-001'))
   t.is(res.payload.status, 'SUCCESS')
-  t.alike(services.calls[0], ['forgetThings', { query: { id: 'SIM-001' } }])
+  t.alike(services.calls[0], ['forgetThings', { all: false, query: { id: 'SIM-001' } }])
 
   await runtime.handleRequest(command('forgetThings', { query: { id: 'SIM-002' } }))
   t.alike(services.calls[1], ['forgetThings', { query: { id: 'SIM-002' } }], 'a Worker-scoped forget keeps its query')
+
+  // `all` is the other way to widen the query: forgetThings reads `all: true` as
+  // permission to replace it with every device, so a caller admitted for one
+  // device could otherwise clear the Worker's whole store.
+  await runtime.handleRequest(command('forgetThings', { all: true }, 'SIM-001'))
+  t.alike(services.calls[2], ['forgetThings', { all: false, query: { id: 'SIM-001' } }],
+    'a device-addressed forget cannot be widened to the whole store with all: true')
 })
 
 function commentsRecorder () {

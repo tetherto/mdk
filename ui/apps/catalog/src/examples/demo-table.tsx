@@ -3,9 +3,11 @@ import type {
   DataTableExpandedState,
   DataTableRow,
   DataTableRowSelectionState,
+  DataTableSortingState,
 } from '@tetherto/mdk-react-devkit/primitives'
 import { type JSX, type ReactNode, useMemo, useState } from 'react'
 
+import { DemoBlock } from '../components/demo-block'
 import { useDemoToast } from '../utils/use-demo-toast'
 
 const miners = Array.from({ length: 105 })
@@ -206,11 +208,52 @@ export const ControlledTable = (): JSX.Element => {
   )
 }
 
+// Stands in for a server that sorts the whole list and returns one page of it.
+const sortMiners = (sorting: DataTableSortingState): Miner[] => {
+  const [sort] = sorting
+  if (!sort) return miners
+  const key = sort.id as keyof Miner
+  const direction = sort.desc ? -1 : 1
+  return [...miners].sort((a, b) => {
+    if (a[key] === b[key]) return 0
+    return a[key]! > b[key]! ? direction : -direction
+  })
+}
+
+export const ServerSortedTable = (): JSX.Element => {
+  const { showToast, ToasterSlot } = useDemoToast()
+  const [sorting, setSorting] = useState<DataTableSortingState>([{ id: 'value', desc: true }])
+  const rows = useMemo(() => sortMiners(sorting).slice(0, 5), [sorting])
+  const tableColumns = useMemo(() => columns.slice(0, 4), [])
+
+  return (
+    <DemoBlock
+      title="Rows sorted by the caller, with a row chevron"
+      description="`manualSorting` keeps the rows in the order given while the headers report the sort; `showRowChevron` marks rows that open something."
+    >
+      <div className="demo-table-block">
+        <DataTable
+          data={rows}
+          columns={tableColumns}
+          enablePagination={false}
+          sorting={sorting}
+          onSortingChange={setSorting}
+          manualSorting
+          onRowClick={(row) => showToast('Miner Details', { description: JSON.stringify(row) })}
+          showRowChevron
+        />
+      </div>
+      <ToasterSlot />
+    </DemoBlock>
+  )
+}
+
 export const DemoTable = (): JSX.Element => {
   return (
     <>
       <BasicTable />
       <ControlledTable />
+      <ServerSortedTable />
       <ShortTable />
     </>
   )

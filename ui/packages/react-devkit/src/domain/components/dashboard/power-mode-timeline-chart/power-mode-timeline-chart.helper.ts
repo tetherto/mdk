@@ -40,6 +40,25 @@ export type PowerModeTimelineChartData = {
   datasets: PowerModeTimelineDataset[]
 }
 
+/**
+ * The string a map holds for exactly this key, or nothing.
+ *
+ * Every map read in this file is a plain object keyed by fleet data — a miner
+ * name or a power mode — so indexing one directly walks `Object.prototype`. A
+ * miner named `constructor` reads back the `Object` function and `__proto__`
+ * reads back the prototype itself; both are truthy, so neither `||` nor `??`
+ * falls through to the intended default, and the value travels on as if it
+ * were a mode, a label or a color.
+ */
+const ownString = (
+  map: Record<string, string | undefined> | undefined,
+  key: string,
+): string | undefined => {
+  if (map === undefined || !Object.hasOwn(map, key)) return undefined
+  const value = map[key]
+  return typeof value === 'string' ? value : undefined
+}
+
 export const getCombinedPowerModeTimelineByMiner = (
   data: PowerModeTimelineEntry[],
 ): Record<string, MinerPowerModeTimeline[]> =>
@@ -56,7 +75,9 @@ export const getCombinedPowerModeTimelineByMiner = (
           if (!acc[miner]) {
             acc[miner] = []
           }
-          const powerMode = powerModeGroup?.[miner] || statusGroup[miner]
+          /* `||`, not `??`: an empty mode falls through to the status, which is
+           * what this did before the lookups were guarded. */
+          const powerMode = ownString(powerModeGroup, miner) || ownString(statusGroup, miner)
           const lastIndex = acc[miner].length - 1
           const lastEntry = acc[miner][lastIndex]
 
@@ -77,7 +98,13 @@ export const getCombinedPowerModeTimelineByMiner = (
 
       return acc
     },
-    {} as Record<string, MinerPowerModeTimeline[]>,
+    /* Null-prototype, not `{}`: the keys are miner names straight off the
+     * fleet, so `acc['constructor']` on a plain object is the `Object`
+     * function — truthy, so the array below is never created and the `push`
+     * throws, taking the whole chart down. A site naming a unit `constructor`
+     * or `toString` is a naming accident, not an attack, and it should not be
+     * able to do that. */
+    Object.create(null) as Record<string, MinerPowerModeTimeline[]>,
   )
 
 const getTimezoneTs = (x: number | undefined, timezone: string): number => {
@@ -87,21 +114,10 @@ const getTimezoneTs = (x: number | undefined, timezone: string): number => {
   return x + offset
 }
 
-const getPowerModeColor = (powerMode: string): string => {
-  const powerModeValue = PowerModeColors[powerMode as keyof typeof PowerModeColors]
-
-  if (powerModeValue) {
-    return powerModeValue
-  }
-
-  const minerStatusValue = MinerStatusColors[powerMode as keyof typeof MinerStatusColors]
-
-  if (minerStatusValue) {
-    return minerStatusValue
-  }
-
-  return 'var(--mdk-color-gray-500)'
-}
+const getPowerModeColor = (powerMode: string): string =>
+  ownString(PowerModeColors, powerMode)
+  ?? ownString(MinerStatusColors, powerMode)
+  ?? 'var(--mdk-color-gray-500)'
 
 export const getPowerModeTimelineDatasetObject = (
   combinedPowerModeTimelineByMiner: Record<string, MinerPowerModeTimeline[]>,
@@ -130,7 +146,8 @@ export const getPowerModeTimelineDatasetObject = (
       })
       return acc
     },
-    {} as Record<string, PowerModeTimelineDataset>,
+    /* Same reason as above, keyed on the power mode rather than the miner. */
+    Object.create(null) as Record<string, PowerModeTimelineDataset>,
   )
 
 export const getPowerModeTimelineChartData = (

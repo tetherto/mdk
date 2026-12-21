@@ -34,7 +34,7 @@ the code still does what the blueprint says. It is read-only: never change code 
 
 `status` is `MATCH`, `MATCH (default)` or `DRIFT`. Each DRIFT control should have a matching entry in `drifts`.
 
-## Starting checklist (as of MDK 0.15.0)
+## Starting checklist
 
 Pointers are where each control lived when this list was written. Treat them as places to start reading.
 
@@ -70,13 +70,13 @@ Pointers are where each control lived when this list was written. Treat them as 
 | 28 | Device passwords from env, unset `${VAR}` refused | `packages/cli/src/lib/spec.ts` |
 | 29 | No committed keys or secrets | the security phase's tracked-file scan |
 
-Known state at 0.15.0: control 24 was DRIFT. `passwordAuth()` defaults to the persisted `authStore`, which writes the token
-to `localStorage['mdk:auth']`, and the only covering test passes an explicit `createAuthStore()`. Check whether it has been
-fixed rather than assuming either way.
+Control 24 is `MATCH (default)`: `passwordAuth()` defaults to a fresh in-memory `createAuthStore()`. An app that passes the
+`authStore` singleton writes the token to `localStorage['mdk:auth']`, an edge case to record.
 
-Deliberate deviations seen at 0.15.0:
+These deliberate deviations were recorded at 0.15.0. Confirm each one still holds before you report it:
 
 - Benchmark harness: Gateway rate limit off, one `*`/`*` admin role bound to every service account, `allowAnyWorker: true`
   in DHT mode, per-run credentials written at 0600
-- `examples/mvp-site`: shared demo password, mock miner passwords, Gateway on `0.0.0.0` over plain HTTP, `allowAnyWorker: true`
-  when `discovery: dht`, pool API keys falling back to mock keys
+- `examples/mvp-site`: shared demo password, mock miner passwords, Gateway over plain HTTP (bound to `127.0.0.1` unless
+  `gateway.host` in `config/site.deploy.json` says otherwise), `allowAnyWorker: true` when `discovery: dht`, pool API keys
+  falling back to mock keys

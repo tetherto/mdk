@@ -86,4 +86,42 @@ describe('getRolesFromAuthToken', () => {
       expect(getRolesFromAuthToken('attacker_roles:*')).toEqual([])
     })
   })
+
+  /*
+   * Every fixture above is invented. These are not: this is the template
+   * `_issueDbToken` writes in `@tetherto/svc-facs-auth`, the facility the legacy
+   * mining Gateway issues tokens with —
+   *
+   *   `${pfx}:${scope}:${uuid}-${userId}${strRoles}`
+   *   strRoles = roles.length ? '-roles:' + roles.join(':') : ''
+   *
+   * — so the marker arrives glued to the user id by a hyphen and is not a
+   * colon-delimited segment of its own. Anchoring on a whole `roles` segment
+   * therefore matched nothing, and `gatewayRedirectAuth.refresh()` posted an
+   * empty role list every 250 s; `regenerateToken` defaults `roles` to `[]`, so
+   * the reissued token came back carrying none.
+   *
+   * The uuid is synthetic — these are not captured credentials.
+   */
+  describe('the shape the mining Gateway issues', () => {
+    const UUID = '00000000-0000-4000-8000-000000000000'
+
+    it('reads the roles off a token the Gateway would issue', () => {
+      expect(getRolesFromAuthToken(`pub:api:${UUID}-2-roles:site_manager:field_operator`)).toEqual([
+        'site_manager',
+        'field_operator',
+      ])
+    })
+
+    it('reads a single role, and the superadmin wildcard', () => {
+      expect(getRolesFromAuthToken(`pub:api:${UUID}-1-roles:admin`)).toEqual(['admin'])
+      expect(getRolesFromAuthToken(`pub:api:${UUID}-1-roles:*`)).toEqual(['*'])
+    })
+
+    it('returns none for the role-less token the facility writes when roles are empty', () => {
+      /* `strRoles` is '' when the list is empty, so there is no marker at all —
+       * this is exactly what a refresh that sent no roles got back. */
+      expect(getRolesFromAuthToken(`pub:api:${UUID}-2`)).toEqual([])
+    })
+  })
 })

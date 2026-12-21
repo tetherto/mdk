@@ -6,8 +6,9 @@
 // The Kernel client for one request. For a signed-in user the app runtime
 // hands the controller req.mdk, which carries the user's token beside the
 // app's: the Kernel allows each call only when both the app's and the user's
-// roles allow it, and logs the user as the one who sent a command. Without one
-// (an MCP agent's call) it is the app's own client.
+// roles allow it, and logs the user as the one who sent a command. For an MCP
+// agent's call req.mdk acts as the app alone, and the Kernel logs the agent as
+// the one who sent a command, via the app. Without req.mdk it is the app's own client.
 //
 // `ctx` is a test-only seam: a real route call always passes just `req`.
 // Tests pass `{ mdkClient }` directly instead of loading the plugin.

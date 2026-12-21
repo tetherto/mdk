@@ -71,6 +71,29 @@ test('dhtFromProject - the resolved settings mdk run published, or {} for the pu
   t.alike(dhtFromProject(projectWithNetwork(t, '{"bootstrap":["10.0.0.5:49737"]}')), { bootstrap: ['10.0.0.5:49737'] })
 })
 
+test('dhtFromProject - stack reads the network file of a stack started with --file', (t) => {
+  const dir = projectWithNetwork(t, '{"bootstrap":["127.0.0.1:49737"]}')
+  const file = path.join(dir, '.mdk', 'stacks', 'lab', 'network.json')
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, '{"bootstrap":["127.0.0.1:49800"],"dhtHost":"127.0.0.1"}')
+  t.alike(dhtFromProject(dir, { stack: 'lab' }), { bootstrap: ['127.0.0.1:49800'], dhtHost: '127.0.0.1' })
+  t.alike(dhtFromProject(dir), { bootstrap: ['127.0.0.1:49737'] }, 'the default stack is unchanged')
+  t.alike(dhtFromProject(dir, { stack: 'edge' }), {}, 'a stack that never ran')
+  for (const stack of ['../x', 'a/b', 'lab/', '..', '.', '', 'a\0b', 42]) {
+    t.exception(() => dhtFromProject(dir, { stack }), /ERR_MDK_STACK_NAME_INVALID/, String(stack))
+  }
+})
+
+test('dhtFromProject - stack takes any spec file name mdk run --file does', (t) => {
+  const dir = projectWithNetwork(t)
+  for (const stack of ['_lab', '.lab', 'my lab', '-edge', 'site.eu']) {
+    const file = path.join(dir, '.mdk', 'stacks', stack, 'network.json')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, '{"bootstrap":["127.0.0.1:49800"]}')
+    t.alike(dhtFromProject(dir, { stack }), { bootstrap: ['127.0.0.1:49800'] }, stack)
+  }
+})
+
 test('dhtFromProject - a file it cannot trust throws instead of joining the public DHT', (t) => {
   t.exception(() => dhtFromProject(projectWithNetwork(t, 'not json')), /ERR_MDK_NETWORK_FILE_INVALID/)
   t.exception(() => dhtFromProject(projectWithNetwork(t, '["127.0.0.1:49737"]')), /ERR_MDK_NETWORK_FILE_INVALID/)

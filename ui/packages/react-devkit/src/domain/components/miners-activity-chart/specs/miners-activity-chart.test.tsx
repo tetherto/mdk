@@ -39,10 +39,13 @@ vi.mock(
     const ITEM_B = 'error'
     const ITEM_C = 'normal'
 
+    // Same shape as the real lists: shared items, then `disconnected` (empty sockets),
+    // which `withMaintenance` swaps for `maintenance`.
     return {
       MINERS_ACTIVITY_ITEMS: {
         EXTENDED: {
-          WOUT_MAINTENANCE: [ITEM_A, ITEM_B, ITEM_C],
+          WOUT_MAINTENANCE: [ITEM_A, ITEM_B, ITEM_C, 'disconnected'],
+          WITH_MAINTENANCE: [ITEM_A, ITEM_B, ITEM_C, 'maintenance'],
         },
       },
       MINERS_ACTIVITY_LABELS: {
@@ -130,7 +133,7 @@ describe('MinersActivityChart', () => {
     it('renders one Indicator per item', () => {
       render(<MinersActivityChart />)
 
-      expect(screen.getAllByTestId('indicator')).toHaveLength(3)
+      expect(screen.getAllByTestId('indicator')).toHaveLength(4)
     })
   })
 
@@ -239,13 +242,13 @@ describe('MinersActivityChart', () => {
     it('renders 0 for items missing from data', () => {
       render(<MinersActivityChart data={{}} />)
 
-      expect(screen.getAllByText('0')).toHaveLength(3)
+      expect(screen.getAllByText('0')).toHaveLength(4)
     })
 
     it('uses empty data when isError and isDemoMode are both true', () => {
       render(<MinersActivityChart isError isDemoMode data={{ offline: 5, error: 2, normal: 10 }} />)
 
-      expect(screen.getAllByText('0')).toHaveLength(3)
+      expect(screen.getAllByText('0')).toHaveLength(4)
     })
   })
 
@@ -268,7 +271,7 @@ describe('MinersActivityChart', () => {
     it('does not wrap items without tooltips in SimpleTooltip', () => {
       render(<MinersActivityChart />)
 
-      // Only 1 of 3 items has a tooltip
+      // Only 1 of 4 items has a tooltip
       expect(screen.getAllByTestId('simple-tooltip')).toHaveLength(1)
     })
   })
@@ -283,6 +286,25 @@ describe('MinersActivityChart', () => {
       expect(screen.getByText('empty')).toBeInTheDocument()
       expect(screen.getByText('error')).toBeInTheDocument()
       expect(screen.getByText('4')).toBeInTheDocument()
+    })
+  })
+
+  describe('withMaintenance', () => {
+    it('replaces empty sockets with maintenance and keeps the rest', () => {
+      render(<MinersActivityChart variant="tiles" withMaintenance data={{ maintenance: 3 }} />)
+
+      expect(screen.getByText('maintenance')).toBeInTheDocument()
+      expect(screen.getByText('3')).toBeInTheDocument()
+      expect(screen.getByText('normal')).toBeInTheDocument()
+      expect(screen.queryByText('disconnected')).not.toBeInTheDocument()
+    })
+
+    it('shows empty sockets, not maintenance, without it', () => {
+      render(<MinersActivityChart variant="tiles" data={{ maintenance: 3 }} />)
+
+      expect(screen.queryByText('maintenance')).not.toBeInTheDocument()
+      expect(screen.getByText('normal')).toBeInTheDocument()
+      expect(screen.getByText('disconnected')).toBeInTheDocument()
     })
   })
 })

@@ -118,6 +118,11 @@ describe('backend and UI scaffolded by one CLI', () => {
     expect(worker.stdout).toContain('is a valid worker');
   });
 
+  it('passes the security checks', () => {
+    const doctor = mdk('doctor', '--security');
+    expect(doctor.status, doctor.stdout + doctor.stderr).toBe(0);
+  });
+
   it(
     'typechecks the app\'s controllers and starter UI',
     () => {

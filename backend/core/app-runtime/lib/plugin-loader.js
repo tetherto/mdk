@@ -141,7 +141,7 @@ function _validateManifest (manifest, pluginDir) {
 
 // A manifest names handlers relative to its own dir; one that resolves outside
 // it (../, an absolute path) would load code the operator never pointed at.
-function _confinedHandlerPath (pluginDir, handlerFile, what) {
+function confinedHandlerPath (pluginDir, handlerFile, what) {
   const root = path.resolve(pluginDir)
   const handlerPath = path.resolve(root, handlerFile)
   const rel = path.relative(root, handlerPath)
@@ -149,6 +149,27 @@ function _confinedHandlerPath (pluginDir, handlerFile, what) {
     throw new Error(`ERR_PLUGIN_HANDLER_OUTSIDE_PLUGIN: ${pluginDir}: ${what} must be inside the plugin dir`)
   }
   return handlerPath
+}
+
+// The file Node would load for `handlerPath` (from confinedHandlerPath), which
+// must still be inside the plugin dir once symlinks are followed:
+// confinedHandlerPath() checks the path as written, so a symlink inside the dir
+// (a file, or a dir on the way) could otherwise point the handler at any file
+// on disk. `moduleContext.root` is the context's own realpath'd dir. Null when
+// nothing resolves, so the caller reports NOT_FOUND as before.
+function resolveConfinedHandler (moduleContext, pluginDir, handlerPath, what) {
+  let file
+  try {
+    file = moduleContext.resolve(handlerPath)
+  } catch (err) {
+    if (err.code === 'MODULE_NOT_FOUND') return null
+    throw err
+  }
+  const rel = path.relative(moduleContext.root, file)
+  if (!rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) {
+    throw new Error(`ERR_PLUGIN_HANDLER_OUTSIDE_PLUGIN: ${pluginDir}: ${what} resolves outside the plugin dir`)
+  }
+  return file
 }
 
 function _resolvable (file) {
@@ -165,12 +186,16 @@ function _resolvable (file) {
 // throw at load time) is LOAD_FAILED with the real cause, not NOT_FOUND.
 function _loadExport (moduleContext, pluginDir, spec, what) {
   const [file, namedExport] = spec.split('#')
-  const filePath = _confinedHandlerPath(pluginDir, file, `${what} "${file}"`)
+  const filePath = confinedHandlerPath(pluginDir, file, `${what} "${file}"`)
+  // Load the very file the check resolved, not `filePath` again: resolving it a
+  // second time would let a symlink swapped in between get past the check.
+  const resolved = resolveConfinedHandler(moduleContext, pluginDir, filePath, `${what} "${file}"`)
+  if (!resolved) throw new Error(`ERR_PLUGIN_HANDLER_NOT_FOUND: ${pluginDir}: ${what} "${spec}"`)
   let mod
   try {
-    mod = moduleContext.load(filePath)
+    mod = moduleContext.load(resolved)
   } catch (err) {
-    if (err.code === 'MODULE_NOT_FOUND' && !_resolvable(filePath)) {
+    if (err.code === 'MODULE_NOT_FOUND' && !_resolvable(resolved)) {
       throw new Error(`ERR_PLUGIN_HANDLER_NOT_FOUND: ${pluginDir}: ${what} "${spec}"`)
     }
     throw new Error(`ERR_PLUGIN_HANDLER_LOAD_FAILED: ${pluginDir}: ${what} "${spec}": ${err.message}`, { cause: err })
@@ -223,4 +248,4 @@ function loadPlugin (pluginDir, context, { handlers = true } = {}) {
   return { manifest, routes, load }
 }
 
-module.exports = { loadPlugin, normalizeRoute, validateManifest: _validateManifest }
+module.exports = { loadPlugin, normalizeRoute, confinedHandlerPath, resolveConfinedHandler, validateManifest: _validateManifest }

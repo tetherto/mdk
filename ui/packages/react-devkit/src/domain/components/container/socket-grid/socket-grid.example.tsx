@@ -33,6 +33,26 @@ const layoutFaceOf = ({ miner, currentA }: LayoutSocket): SocketFace | undefined
 export const SocketGridExample = () => {
   const [zoom, setZoom] = useState<Zoom>(DEFAULT_ZOOM)
   const { selected, isSelected, onSelect } = useSocketSelection(exampleLayout)
+  // An empty socket can be picked too (`onSelectEmpty`), so the panel can say
+  // it holds no miner. Picking either kind replaces the other.
+  const [emptyPosition, setEmptyPosition] = useState<string | undefined>(undefined)
+
+  const onSelectMiner: typeof onSelect = (miner) => {
+    setEmptyPosition(undefined)
+    onSelect(miner)
+  }
+
+  const onSelectEmpty = (socket: LayoutSocket) => {
+    if (selected !== undefined) onSelect(selected.miner)
+    setEmptyPosition((current) => (current === socket.position ? undefined : socket.position))
+  }
+
+  const subtitle =
+    selected !== undefined
+      ? socketLabelOf(selected)
+      : emptyPosition !== undefined
+        ? `Socket ${emptyPosition}`
+        : NO_SOCKET_SELECTED
 
   return (
     <div className="mdk-socket-workbench">
@@ -43,17 +63,20 @@ export const SocketGridExample = () => {
           zoom={zoom}
           faceOf={layoutFaceOf}
           isSelected={isSelected}
-          onSelect={onSelect}
+          onSelect={onSelectMiner}
+          isEmptySelected={(socket) => socket.position === emptyPosition}
+          onSelectEmpty={onSelectEmpty}
         />
         {/* Picking the selected miner again clears it, so the panel's close
             button and the grid agree on what dismissing means. */}
-        <SidePanel
-          title={exampleLayout.container.name}
-          subtitle={selected === undefined ? NO_SOCKET_SELECTED : socketLabelOf(selected)}
-        >
+        <SidePanel title={exampleLayout.container.name} subtitle={subtitle}>
           <PanelSection title="Miner Metrics">
             {selected === undefined ? (
-              <PanelHint>Select a socket to see its miner.</PanelHint>
+              <PanelHint>
+                {emptyPosition === undefined
+                  ? 'Select a socket to see its miner.'
+                  : 'No miner in this socket.'}
+              </PanelHint>
             ) : (
               <MetricGrid rows={layoutMetricsOf(selected.miner)} />
             )}

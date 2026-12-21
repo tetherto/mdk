@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 
 /** A single heatmap cell. */
 export type HeatmapCell = {
-  /** Numeric value driving the cell colour; `null` renders the empty colour. */
+  /** Numeric value driving the cell color; `null` renders the empty color. */
   value: number | null
   /** Text shown in the cell (defaults to the value when `showValues` is on). */
   label?: string
@@ -12,7 +12,7 @@ export type HeatmapCell = {
 
 /** Context handed to `renderCell` for a single cell. */
 export type HeatmapCellContext = {
-  /** The colour resolved for this cell from the gradient (or the empty colour). */
+  /** The color resolved for this cell from the gradient (or the empty color). */
   color: string
   /** Zero-based row index. */
   row: number
@@ -39,7 +39,7 @@ export type HeatmapProps = {
    */
   colors?: readonly string[]
   /**
-   * Colour used for `null` cells.
+   * Color used for `null` cells.
    * @default #000000
    */
   emptyColor?: string
@@ -51,7 +51,7 @@ export type HeatmapProps = {
   /**
    * Override the cell's inner content — e.g. to overlay socket borders,
    * selection, or tooltips for a PDU grid. The primitive still owns the cell's
-   * background colour (passed via `context.color`).
+   * background color (passed via `context.color`).
    */
   renderCell?: (cell: HeatmapCell, context: HeatmapCellContext) => ReactNode
   /**
@@ -65,9 +65,9 @@ export type HeatmapProps = {
 
 /**
  * How a `HeatmapLegend` draws its scale. `GRADIENT` is a continuous bar, for a
- * heatmap whose colours interpolate; `STEPPED` is discrete swatches, for one
+ * heatmap whose colors interpolate; `STEPPED` is discrete swatches, for one
  * that buckets values into fixed steps — a continuous bar there would promise
- * a precision the colours do not have.
+ * a precision the colors do not have.
  *
  * @category charts
  * @domain generic
@@ -92,7 +92,7 @@ export type HeatmapLegendProps = {
   label?: string
   /**
    * Gradient stops low→high, as plain `#RRGGBB`. A stop whose channels cannot
-   * be read — `rgb(var(--token))`, a named colour — cannot be interpolated.
+   * be read — `rgb(var(--token))`, a named color — cannot be interpolated.
    * @default HEATMAP_GRADIENT
    */
   colors?: readonly string[]
@@ -105,9 +105,9 @@ export type HeatmapLegendProps = {
    * How many swatches a `stepped` legend draws. Ignored by `gradient`.
    *
    * Give `colors` one entry per step whenever the heatmap beside it paints
-   * fixed buckets, so each swatch is the colour that bucket actually gets.
+   * fixed buckets, so each swatch is the color that bucket actually gets.
    * Other counts are blended across the range rather than snapped to the
-   * nearest stop, which would show one colour twice.
+   * nearest stop, which would show one color twice.
    * @default colors.length
    */
   steps?: number

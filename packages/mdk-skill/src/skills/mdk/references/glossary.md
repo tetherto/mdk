@@ -2,7 +2,7 @@
 
 | Term | Meaning |
 | --- | --- |
-| **MDK** | Mining Device Kit — the whole platform: Kernel, Workers, Gateway, client, UI toolkit. |
+| **MDK** | Mining Development Kit — the whole platform: Kernel, Workers, Gateway, client, UI toolkit. |
 | **Kernel** | The orchestration core ([`backend/core/kernel`](../../../../../../backend/core/kernel/README.md), `@tetherto/mdk-kernel`): discovery, telemetry pulls, command dispatch, health. |
 | **Worker** | A device-type adapter process: `WorkerRuntime` or `WorkerRuntimeV2` hosting a Worker Plugin, speaking MDK envelopes upward and the vendor protocol downward. |
 | **Worker Plugin** | What a Worker package ships, in one of two shapes. A module-exporting package has a `plugin/index.js` that exports `{ contract, dir, connect, disconnect? }`, with handler modules under `plugin/src/`; `WorkerRuntime` still loads it for packages already built on it, and a new Worker uses the directory-loaded shape instead. A directory-loaded package exports no module of its own, just `mdk-contract.json` at its root plus `src/` handlers; `mdk create worker` scaffolds this shape (for example, Avalon). Neither subclasses the runtime. |

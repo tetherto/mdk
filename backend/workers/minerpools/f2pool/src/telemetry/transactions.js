@@ -42,11 +42,12 @@ function aggregateHourly (rows, { start, end }) {
   return ranges.map(({ end }) => ({ ts: end, revenue }))
 }
 
-module.exports = async (params = {}) => {
+module.exports = async (params = {}, { signal } = {}) => {
   const { start, end, sweep } = range(params)
   const rows = await pool.call(async () => {
     let all = []
     for (const username of pool.accounts) {
+      if (signal) signal.throwIfAborted()
       const txs = await pool.api.getTransactions(start, end, TRANSACTION_TYPES.REVENUE, username)
       all = all.concat(txs.map((tx) => ({ username, ts: tx.created_at * 1000, ...tx })))
     }
@@ -54,7 +55,8 @@ module.exports = async (params = {}) => {
   })
   // A row created inside the window but stamped at its very end would be
   // re-read next sweep; the pool stamps revenue rows at their settle time, so
-  // the next sweep starts where this one ended.
-  if (sweep) sweptTo = end
+  // the next sweep starts where this one ended. Rows the runtime stopped
+  // waiting for were dropped, so the next sweep reads their window again.
+  if (sweep && !(signal && signal.aborted)) sweptTo = end
   return params.aggrHourly ? aggregateHourly(rows, { start, end }) : rows
 }

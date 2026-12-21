@@ -1,7 +1,8 @@
 {
-  "$schema": "https://raw.githubusercontent.com/tetherto/mdk/v0.15.0/backend/core/mdk-worker/mdk-contract.schema.json",
+  "$schema": "https://raw.githubusercontent.com/tetherto/mdk/v1.0.0/backend/core/mdk-worker/mdk-contract.schema.json",
   "contractVersion": "1",
   "telemetryPollIntervalMs": 300000,
+  "telemetryTimeoutMs": 120000,
   "metadata": {
     "provider": "f2pool",
     "deviceFamily": "minerpool",
@@ -67,6 +68,7 @@
     "errors": {
       "ERR_ACCOUNTS_REQUIRED": "Device opts.accounts must be a non-empty list of F2Pool mining user names.",
       "ERR_API_SECRET_REQUIRED": "No API secret: set F2POOL_API_SECRET in the Worker's environment (or opts.apiSecret).",
+      "ERR_API_URL_INSECURE": "Device opts name a port but no apiUrl, on a host that is not loopback: the plain HTTP URL built from them would send the API secret unencrypted. Set apiUrl.",
       "ERR_POOL_API": "The F2Pool REST API call failed, timed out or returned a non-2xx status.",
       "ERR_START_INVALID": "end was given without start.",
       "ERR_END_INVALID": "start was given without end.",

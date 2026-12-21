@@ -2,10 +2,10 @@
 title: Test a new Worker
 description: Test a third-party Worker package
 docs@tether_slug: guides/workers/test-a-worker
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
-This guide is for users of third-party Worker packages, and for partners who have integrated their own hardware, firmware,
+This guide is for users of third-party Worker packages, and for anyone who has integrated their own hardware, firmware,
 or data feed with MDK by shipping a [Worker plugin package][build-a-worker].
 
 ## TL;DR
@@ -73,7 +73,7 @@ mock. A hand-built package copies [the scaffold's smoke config][smoke-config-tem
 | `env`              | Device env the handlers see                                                                                 |
 | `pluginConfig`     | Plugin config the handlers see                                                                              |
 | `commands`         | Sample params per command name, each run against the mock. Leave out commands that reboot or disconnect a device. |
-| `teardown`         | Stops the mock. Without it, `--smoke` skips the device-stopped checks, prints a warning, and never exits after the pass line, because the mock keeps the process running. In CI, always set it |
+| `teardown`         | Stops the mock. A `setup()` that returns none fails `--smoke` with `ERR_SMOKE_NO_TEARDOWN`. Only plain device opts (inline JSON, a `.json` file, or a module without `setup`) owe none. |
 | `offlineTelemetry` | Telemetry channels served from the Worker's own store, such as a `history` log, that keep answering once the device stops |
 
 While the mock runs, every telemetry channel must return its declared type, and every sample command must succeed. The
@@ -85,6 +85,10 @@ exempt:
 
 - A `health` channel may report a status other than `OK` instead of failing
 - A channel listed in `offlineTelemetry` must still return its declared type
+
+A `--smoke` run exits with its verdict as soon as it has reported, even when the package leaves a socket or a timer open, so a
+CI job never waits on it. That exit does not stop a mock `setup()` started as a separate process, such as a simulator binary or
+a container, when `teardown()` is missing or times out. Start such a mock so that it ends with its parent process.
 
 </Step>
 
@@ -107,8 +111,8 @@ npm install @tetherto/mdk-worker @tetherto/mdk-core @tetherto/mdk-client @tether
 
 > [!TIP]
 > This installs the newest published release of each package. To test against a specific release, give every package the
-> same version and [pin it exactly][versioning-before-1] with `--save-exact`, for example
-> `npm install --save-exact @tetherto/mdk-worker@0.15.0`. Without `--save-exact`, npm saves a `^` range.
+> same version and [pin it exactly][pin-exact] with `--save-exact`, for example
+> `npm install --save-exact @tetherto/mdk-worker@1.0.0`. Without `--save-exact`, npm saves a `^` range.
 
 `@tetherto/mdk-worker` ships `WorkerRuntimeV2`. `@tetherto/mdk-core` ships `getKernel`, `waitForDiscovery`,
 and `shutdown`, used to [register with a live Kernel](#register-directly-with-a-live-kernel), and exposes the local
@@ -182,6 +186,9 @@ process that needs to act on a live device drives it the same way a Gateway requ
 <Step>
 
 ### Register directly with a live Kernel
+
+<!-- mdk-monorepo: the Antminer, Whatsminer, and Avalon guides' own-service sections edit this script by name:
+vendorMock, onceListening, let mock, seedDevices, "vendor-0", and hashrate_rt. Rename any of them there too. -->
 
 When Kernel and the Worker host share a process, register the runtime's public key directly. The following
 host script (save it as `your-worker-host/run-live.js`) proves that Kernel accepted the Worker, that it
@@ -397,7 +404,8 @@ The Kernel checks `telemetry.pull` as `devices: read` on the target device, and 
 > A throwaway test can skip the policy: `grantTestAdmin(kernel)` from `@tetherto/mdk-kernel/testing` registers a
 > `test-admin` account bound to every resource and verb, and returns the `{ name, privateKey }` to pass as
 > `kernelCredential`. Run `npm install @tetherto/mdk-kernel` first, at the same version as the other packages: the install
-> line does not list it.
+> line does not list it. The helper runs only under `NODE_ENV=test`, or with `MDK_ALLOW_TESTING=1` outside a test runner,
+> and throws `ERR_KERNEL_TESTING_DISABLED` otherwise.
 
 > [!WARNING]
 > `grantTestAdmin` replaces whatever policy the Kernel already had: only other subjects already bound to `test-admin`
@@ -582,9 +590,10 @@ Run it from `your-worker-host/` with `node run-dht.js`. Expected output:
 READY vendor-demo: vendor-0
 ```
 
-The script's device points at `10.0.0.20`, a placeholder for real hardware. If nothing answers there, the first telemetry poll
-waits for its timeout, and stopping the Worker waits for that poll: the run takes about half a minute longer to exit. Use
-`127.0.0.1` to try it against the mock.
+The script's device points at `10.0.0.20`, a placeholder for real hardware. If nothing answers there, its telemetry reads
+fail, and the run still exits as soon as it prints. Stopping the Worker stops waiting for a read in progress, and the
+[Build a Worker][build-a-worker] client passes the read's `signal` to `fetch`, which cancels the request. Use `127.0.0.1`
+to try it against the mock.
 
 For separate production processes, each process must install signal handlers and close every handle it owns. DHT
 topics enable rendezvous; they are not authentication secrets or command-authorization tokens. See the
@@ -673,18 +682,18 @@ See the end-user experience of controlling and monitoring your device via the Wo
   `mdk run dashboard` shows it, with no app code
 - Point [the operator agent][agent-guides] at the same stack to query and command your Workers over MCP
 - Build a [minimal dashboard][minimal-dashboard] by hand when the scaffolded app is not enough
-- Run the [Starter site example][mvp-site] to see a supervised, multi-Worker fleet
+- Run the [MVP site example][mvp-site], MDK's example mining site, to see a supervised, multi-Worker fleet
 
 ## Links
 
 [smoke-config-template]: ../../../packages/cli/templates/worker/smoke.config.js
-<!-- docs@tether.io: smoke-config-template → https://github.com/tetherto/mdk/blob/v0.15.0/packages/cli/templates/worker/smoke.config.js -->
+<!-- docs@tether.io: smoke-config-template → https://github.com/tetherto/mdk/blob/v1.0.0/packages/cli/templates/worker/smoke.config.js -->
 
 [cli-validate]: ../../reference/command-line/cli.md#mdk-validate-app-name-and-mdk-validate-worker-name
 <!-- docs@tether.io: cli-validate → reference/command-line/cli#mdk-validate-app-name-and-mdk-validate-worker-name -->
 
-[versioning-before-1]: ../../reference/versioning.md#before-10
-<!-- docs@tether.io: versioning-before-1 → reference/versioning#before-10 -->
+[pin-exact]: ../../reference/releases.md#where-fixes-ship
+<!-- docs@tether.io: pin-exact → reference/releases#where-fixes-ship -->
 
 [cli-install]: ../cli/install.md
 <!-- docs@tether.io: cli-install → guides/cli/run-with-npm -->
@@ -718,16 +727,16 @@ See the end-user experience of controlling and monitoring your device via the Wo
 
 
 [discovery-model]: ../../../backend/workers/docs/architecture.md#discovery-model
-<!-- docs@tether.io: discovery-model → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/architecture.md#discovery-model -->
+<!-- docs@tether.io: discovery-model → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/docs/architecture.md#discovery-model -->
 
 [security-boundaries]: ../../concepts/security-boundaries.md
 <!-- docs@tether.io: security-boundaries → concepts/security-boundaries -->
 
 [trust-and-admission]: ../../../backend/core/mdk/README.md#trust-and-admission
-<!-- docs@tether.io: trust-and-admission → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md#trust-and-admission -->
+<!-- docs@tether.io: trust-and-admission → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk/README.md#trust-and-admission -->
 
 [client-credential]: ../../../backend/core/client/README.md#createmdkclientconfig-opts--auto-connecting-client
-<!-- docs@tether.io: client-credential → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md#createmdkclientconfig-opts--auto-connecting-client -->
+<!-- docs@tether.io: client-credential → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/client/README.md#createmdkclientconfig-opts--auto-connecting-client -->
 
 [cli-access-policy]: ../../reference/command-line/cli.md#mdk-rbac
 <!-- docs@tether.io: cli-access-policy → reference/command-line/cli#mdk-rbac -->
@@ -736,19 +745,19 @@ See the end-user experience of controlling and monitoring your device via the Wo
 <!-- docs@tether.io: cli-service-accounts → reference/command-line/cli#mdk-serviceaccount -->
 
 [rbac-policy]: ../../../backend/core/rbac/README.md#policy
-<!-- docs@tether.io: rbac-policy → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/rbac/README.md#policy -->
+<!-- docs@tether.io: rbac-policy → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/rbac/README.md#policy -->
 
 [rbac-vocabulary]: ../../../backend/core/rbac/README.md#vocabulary
-<!-- docs@tether.io: rbac-vocabulary → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/rbac/README.md#vocabulary -->
+<!-- docs@tether.io: rbac-vocabulary → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/rbac/README.md#vocabulary -->
 
 [worker-runtime-store]: ../../../backend/core/mdk-worker/README.md#store-services
-<!-- docs@tether.io: worker-runtime-store → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#store-services -->
+<!-- docs@tether.io: worker-runtime-store → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md#store-services -->
 
 [minimal-dashboard]: ../../tutorials/build-a-dashboard.md
 <!-- docs@tether.io: minimal-dashboard → tutorials/build-a-dashboard -->
 
 [mvp-site]: ../../../examples/mvp-site/README.md
-<!-- docs@tether.io: mvp-site → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/README.md -->
+<!-- docs@tether.io: mvp-site → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/README.md -->
 
 [agent-guides]: ../agent/index.md
 <!-- docs@tether.io: agent-guides → guides/agent -->

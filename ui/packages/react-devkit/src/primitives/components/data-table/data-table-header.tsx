@@ -30,6 +30,7 @@ export const TableHeader = <I = unknown,>({ table }: TableHeaderProps<I>): JSX.E
             sorted: !!header.column.getIsSorted(),
           },
           getTableCellAlignClassName(align),
+          { 'mdk-table__cell--row-chevron': header.column.id === columnIds.rowChevron },
         )}
         onClick={header.column.getToggleSortingHandler()}
       >

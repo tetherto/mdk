@@ -442,6 +442,19 @@ test('buildFastifyRoutes - forwards with the verified identity and a timeout (60
   await buildFastifyRoutes(app, client, { conf: {} }, { authority })[0].handler({ ...req, _info: { kind: 'user', sub: 'op' }, _actorToken: 'op-token' }, rep)
   t.is(calls[2].opts.actor, `app:${app.name}<-8`, 'the operator\'s token, delegated to the app, goes beside the identity')
   t.absent(JSON.stringify(calls[2]).includes('op-token'), 'the operator\'s own token is never forwarded')
+  t.is(calls[2].opts.account, undefined)
+
+  // A service account (an agent) rides as `account`, which the Kernel records
+  // but does not authorize. It is delegated to the app all the same: app code
+  // that captured the raw token could replay it here with the agent's roles.
+  await buildFastifyRoutes(app, client, { conf: {} }, { authority })[0].handler({ ...req, _info: { kind: 'serviceaccount', sub: 'operator-agent' }, _accountToken: 'agent-token' }, rep)
+  t.alike([calls[3].opts.actor, calls[3].opts.account], [null, `app:${app.name}<-11`], 'a service account\'s token, delegated to the app, goes as the account')
+  t.absent(JSON.stringify(calls[3]).includes('agent-token'), 'the account\'s own token is never forwarded')
+
+  // The issuer refusing it: the request is not forwarded at all.
+  const refusing = { delegate: async () => { throw Object.assign(new Error('ERR_IDENTITY_DELEGATE_INVALID: x'), { code: 'ERR_IDENTITY_DELEGATE_INVALID' }) } }
+  await t.exception(buildFastifyRoutes(app, client, { conf: {} }, { authority: refusing })[0].handler({ ...req, _info: { kind: 'serviceaccount', sub: 'operator-agent' }, _accountToken: 'agent-token-2' }, rep), /ERR_GATEWAY_ACCOUNT_REFUSED/)
+  t.is(calls.length, 4, 'nothing forwarded when the account cannot be delegated')
 })
 
 test('buildFastifyRoutes - credentials stay at the Gateway; a client that leaves aborts its call', async (t) => {

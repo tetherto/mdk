@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   buildBarChartData,
   buildBarChartOptions,
+  canvasLabel,
   colorWithAlpha,
   computeStats,
   defaultChartOptions,
@@ -136,9 +137,7 @@ describe('resolveLineSeriesColor', () => {
 
   it('matches legend stroke for hex colors', () => {
     const color = '#4ade80'
-    expect(resolveLineSeriesColor(color)).toBe(
-      getChartLegendItemStyles(color).stroke,
-    )
+    expect(resolveLineSeriesColor(color)).toBe(getChartLegendItemStyles(color).stroke)
   })
 })
 
@@ -459,6 +458,33 @@ describe('buildBarChartOptions', () => {
     expect(scales.y?.title).toBeUndefined()
   })
 
+  it('limits the value axis ticks to the precision asked', () => {
+    type Scales = Record<string, { ticks: { precision?: number } }>
+    const scales = buildBarChartOptions({ yTicksPrecision: 0 }).scales as Scales
+    expect(scales.y?.ticks.precision).toBe(0)
+    expect(scales.x?.ticks.precision).toBeUndefined()
+    const horizontal = buildBarChartOptions({ yTicksPrecision: 0, isHorizontal: true })
+      .scales as Scales
+    expect(horizontal.x?.ticks.precision).toBe(0)
+    const defaults = buildBarChartOptions().scales as Scales
+    expect(defaults.y?.ticks).not.toHaveProperty('precision')
+  })
+
+  it('limits the right axis ticks to their own precision', () => {
+    type Scales = Record<string, { ticks: { precision?: number } }>
+    const scales = buildBarChartOptions({
+      yRightTicksFormatter: (v) => `${v}%`,
+      yRightTicksPrecision: 0,
+    }).scales as Scales
+    expect(scales.y1?.ticks.precision).toBe(0)
+    expect(scales.y?.ticks).not.toHaveProperty('precision')
+    const leftOnly = buildBarChartOptions({
+      yRightTicksFormatter: (v) => `${v}%`,
+      yTicksPrecision: 0,
+    }).scales as Scales
+    expect(leftOnly.y1?.ticks).not.toHaveProperty('precision')
+  })
+
   it('spaces out category labels when asked', () => {
     const scales = buildBarChartOptions({ categoryTicksPadding: 24 }).scales as Record<
       string,
@@ -674,9 +700,9 @@ describe('buildBarChartOptions', () => {
       vi.mocked(buildChartTooltip).mockClear()
       buildBarChartOptions({ isHorizontal: true, tooltipUnits: { y: 'W' }, tooltip: {} })
       const horizontal = vi.mocked(buildChartTooltip).mock.calls[0]?.[0]?.valueFormatter
-      expect(
-        horizontal?.(3400, { raw: 3400, parsed: { x: 3400, y: 2 }, dataset: {} } as any),
-      ).toBe('3400 W')
+      expect(horizontal?.(3400, { raw: 3400, parsed: { x: 3400, y: 2 }, dataset: {} } as any)).toBe(
+        '3400 W',
+      )
       expect(horizontal?.(2, { raw: null, parsed: { x: null, y: 2 }, dataset: {} } as any)).toBe(
         '-',
       )
@@ -803,5 +829,19 @@ describe('defaultChartOptions – buildLegendLabels', () => {
     }
 
     expect(generateLabels(mockChart as any)).toEqual([])
+  })
+})
+
+describe('canvasLabel', () => {
+  it('gives the canvas an image role and the label', () => {
+    expect(canvasLabel('Revenue by month')).toEqual({
+      role: 'img',
+      'aria-label': 'Revenue by month',
+    })
+  })
+
+  it('adds nothing without a label', () => {
+    expect(canvasLabel(undefined)).toEqual({})
+    expect(canvasLabel('')).toEqual({})
   })
 })

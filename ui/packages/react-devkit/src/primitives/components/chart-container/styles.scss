@@ -83,6 +83,16 @@ $chart-container-compact-width: 560px;
     font-size: 0.875rem;
     font-weight: 500;
     color: var(--mdk-chart-container-title);
+
+    &--md {
+      font-size: 1.125rem;
+      font-weight: 400;
+    }
+
+    &--lg {
+      font-size: 1.25rem;
+      font-weight: 400;
+    }
   }
 
   &__range {
@@ -168,6 +178,11 @@ $chart-container-compact-width: 560px;
       flex: 0 0 auto;
       flex-shrink: 0;
       white-space: nowrap;
+    }
+
+    // With no legend beside it, `space-between` leaves a lone value on the left.
+    .mdk-chart-container__highlight-area--end {
+      margin-left: auto;
     }
   }
 

@@ -7,10 +7,8 @@
 
 ## Overview
 
-This monorepo applies a single source of truth philosophy.
-
-This includes the user docs at [https://docs.mdk.tether.io/](https://docs.mdk.tether.io/) that
-consume this repo's data rather than risk drift between the two sites. These strategies hold that line:
+This monorepo keeps a single source of truth, and the user docs at [https://docs.mdk.tether.io/](https://docs.mdk.tether.io/) consume
+its data rather than keep a copy that drifts. These strategies hold that line:
 
 1. [Port signals](#port-signals): pages carry porting hints, and a sync script ports the monorepo docs to the user docs.
 
@@ -42,7 +40,7 @@ Reference-style link definitions in `## Links` blocks (or anywhere in Markdown) 
 | `<!-- mdk-monorepo: <note> -->` | Internal-only flag (e.g. temp link awaiting a code/README destination); pipeline ignores entirely |
 | _(no comment) on `[slug]: #anchor`_ | In-page anchor: preserve verbatim alongside the parent page-to-page mapping |
 
-A non-anchor link definition with **no signal** is a pipeline error: the slug has no routing rule. The `check:port-signals` gate would catch it once adopted.
+A non-anchor link definition with **no signal** is a pipeline error: the slug has no routing rule.
 
 A definition may carry **multiple comment lines** (e.g. one `docs@tether.io:` and one `mdk-monorepo:`); each is read independently.
 
@@ -76,7 +74,7 @@ Engineer-facing code link with no upstream parity:
 <!-- docs@tether.io: no parity link -->
 ```
 
-Code link with a temp flag, for a target not yet populated (illustrative syntax only; `backend/core/client/` has since been populated, so treat the path as a placeholder, not a current status claim):
+Code link with a temp flag, for a target not yet populated (the path is a placeholder):
 
 ```markdown
 [client-package]: ../../backend/core/client/
@@ -110,7 +108,7 @@ Fumadocs also ships `<Callout type="success">`, which has no GFM equivalent. To 
 > Deployment finished cleanly.
 ```
 
-The port-sync reads `<!-- callout: <type> -->` directly above the alert and uses that type instead of the default; without an override, the table applies. The comment is invisible on GitHub, so authoring stays GitHub-native.
+Without an override, the table applies. The comment is invisible on GitHub, so authoring stays GitHub-native.
 
 ## UI manifests
 
@@ -122,7 +120,9 @@ The UI packages ship machine-readable manifests under `dist/` (`registry.json`, 
 
 **These are build artifacts, not source files.** `ui/packages/*/dist/` is gitignored: manifests are generated on every `npm run build` and never committed. They **are** included in the published npm packages, so consumers get manifests that match the installed version.
 
-That holds for this repo, which tracks no copy of them. It does not hold for the docs site, which reads them out of a local checkout of this repo where nothing rebuilds them on its own: a manifest left over from an earlier build goes on being published until someone regenerates. `npm run regenerate-docs` is what refreshes them here — see [the per-target commands](#regenerating). A correction made in component source reaches the docs site only once these are rebuilt there; until then the site publishes the manifest it has, and a reference marked agent-ready can carry a fact the source no longer supports.
+The docs site is the exception. It reads them from a local checkout of this repo, where nothing rebuilds them, so it keeps publishing an
+old manifest until someone runs `npm run regenerate-docs` there ([per-target commands](#regenerating)). Until then, a reference marked
+agent-ready can carry a fact the source no longer supports.
 
 **Source of truth:**
 
@@ -132,7 +132,7 @@ That holds for this repo, which tracks no copy of them. It does not hold for the
 
 ### PR workflow
 
-When a PR changes component source (JSDoc tags, props, `USAGE.md`), the `dist/` manifests update on the next `npm run build`, locally or in CI. **Do not commit `dist/*.json` files.** They are gitignored to avoid merge conflicts and drift: CI rebuilds them on every run, and published packages include the build output. Neither of those reaches the docs site's checkout, which is the consumer that can go stale; run `npm run regenerate-docs` there.
+When a PR changes component source (JSDoc tags, props, `USAGE.md`), the `dist/` manifests update on the next `npm run build`, locally or in CI. **Do not commit `dist/*.json` files.** They are gitignored to avoid merge conflicts and drift.
 
 The skill's committed `ui-registry/` copy is the exception: a generation target whose regeneration and freshness gate live with the others under [Generation scripts](#generation-scripts) (the [component reference target](#component-reference-in-the-mdk-ui-component-skill), checked by [freshness in CI](#freshness-in-ci)).
 
@@ -143,13 +143,13 @@ cd ui
 npm run check:agent-ready --workspace @tetherto/mdk-react-devkit
 ```
 
-This gate runs in root CI as the **🤖 Agent-readiness contract (UI)** job in [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml), on any pull request that changes `ui/` or CI infrastructure. It builds the registry and checks registry completeness, the `USAGE.md` prop-table policy, and agent-ready metadata as one contract. A paired **🔒 USAGE baseline monotonicity** job compares `usage-proptable-baseline.json` against the pull request base as sets, so a new prop-table path is reported: additions fail the step, removals pass. Both jobs are advisory. `continue-on-error` sits on the checking step rather than the job, so the job ends green and a violation is reported on the pull request without blocking the merge. Neither belongs in the required status checks, and a red step still has to be read and acted on. See [`ui/packages/react-devkit/AGENT_READY.md`](../../../ui/packages/react-devkit/AGENT_READY.md) for the rules it enforces.
+This gate runs in root CI as the **🤖 Agent-readiness contract (UI)** job in `ci.yml` in `.github/workflows/`, on any pull request that changes `ui/` or CI infrastructure. It builds the registry and checks registry completeness, the `USAGE.md` prop-table policy, and agent-ready metadata as one contract. A paired **🔒 USAGE baseline monotonicity** job compares `usage-proptable-baseline.json` against the pull request base as sets, so a new prop-table path is reported: additions fail the step, removals pass. Both jobs are advisory. `continue-on-error` sits on the checking step rather than the job, so the job ends green and a violation is reported on the pull request without blocking the merge. Neither belongs in the required status checks, and a red step still has to be read and acted on. [`ui/packages/react-devkit/AGENT_READY.md`](../../../ui/packages/react-devkit/AGENT_READY.md) defines the rules it enforces.
 
-[`ia.md`](ia.md) treats these manifests as the source of truth for UI component tiers, categories, domains, and Kernel capabilities, and tracks the proposed `check:facets-fresh` gate (see [`ia.md § QA gates`](ia.md#qa-gates)). Until it lands, maintainers track new agent-ready components manually during IA audits.
+[`ia.md`](ia.md) treats these manifests as the source of truth for UI component tiers, categories, domains, and Kernel capabilities, and tracks the proposed [`check:facets-fresh`](ia.md#checkfacets-fresh) gate. Until it lands, maintainers track new agent-ready components manually during IA audits.
 
 ### Socket firewall note
 
-If an `sfw`-routed `npm run build` or `npm run build:registry` hangs, Socket Firewall is blocking the hosts the toolchain reaches. Source the repo allowlist; setup and the full host list live with the other lint tooling in [`linters.md § Nightly and PR diff link verification — linkinator`](linters.md#nightly-and-pr-diff-link-verification--linkinator).
+If an `sfw`-routed `npm run build` or `npm run build:registry` hangs, Socket Firewall is blocking the hosts the toolchain reaches. Source the repo allowlist: [Firewall allowlist](linters.md#firewall-allowlist) has the setup and the host list.
 
 ## Generation scripts
 
@@ -163,7 +163,7 @@ Generated docs are a **checked projection of the facts that ship**, not a second
 | Component registry | Skill component reference, `## Props` sections in devkit `USAGE.md` files, docs-site props tables |
 | CLI command definitions | [CLI reference](#cli-reference), hand-maintained until its generator lands |
 
-Change a fact once at its source (a prop type, option, default, or JSDoc description; a Worker contract) and every projection follows on the next regeneration. Forget, and CI names the exact drift before it merges. The `check:usage-proptables` gate stops new hand-authored props tables from becoming competing sources of truth: existing debt is baselined, removals are allowed, additions or swaps fail.
+Change a fact once at its source (a prop type, option, default, or JSDoc description; a Worker contract) and every projection follows on the next regeneration. Forget, and CI names the exact drift before it merges. The [`check:usage-proptables` gate](#pr-workflow) stops new hand-authored props tables from becoming competing sources of truth.
 
 [`docs/scripts/regenerate-docs.mjs`](../../scripts/regenerate-docs.mjs) runs every generator; its `TARGETS` list is the authoritative inventory. It orchestrates only, calling each generator where it lives — a generator sits beside what it reads, which is a question about placement, not about who maintains it. Exit codes: `0` every checked projection is current, `3` committed generated files are stale, `1` generation itself broke or a target could not run. Keep them blocking wherever stale generated content could merge.
 
@@ -214,38 +214,47 @@ Behaviors to know:
 - Report mode declines to run when a generated file already carries uncommitted edits, because it cannot tell a stale page from work in progress. Commit or stash first.
 - The component reference and the `USAGE.md` props sections need [`ui/`](../../../ui/README.md)'s dependencies installed. Without them the run fails and names those targets. Run [`npm run setup`](../../../CONTRIBUTING.md#development-environment-setup) to install them, or `--allow-skip` to proceed without.
 
-**What a passing `--check` covers.** Every committed target, because a target that cannot run fails the run and is named. A green `--check` therefore means what it says, in CI and at a terminal alike — the exit code is the whole verdict, with no output left to read for a caveat.
+**What a passing `--check` covers.** Every committed target, because a target that cannot run fails the run and is named. The exit code is the whole verdict, in CI and at a terminal.
 
-A target can only fail this way when `ui/`'s dependencies are missing, which [`npm run setup`](../../../CONTRIBUTING.md#development-environment-setup) installs. To accept partial coverage anyway, mid-setup:
+A target fails this way only when `ui/`'s dependencies are missing. To accept partial coverage anyway, mid-setup:
 
 ```bash
 npm run regenerate-docs -- --check --allow-skip
 ```
 
-That reports the skip, carries on, and exits `0` on what it could check. The `dist/` manifests above sit outside `--check` either way: nothing commits them, so there is nothing to compare them against.
+That reports the skip, carries on, and exits `0` on what it could check.
 
 ### Supported Workers catalog
 
-Generates the Supported Workers tables from Worker contract files, split by maintainer, with "Partner-maintained Workers" listed first:
+Generates the Supported Workers tables from Worker contract files, split by maintainer, with "Vendor-built Workers" listed first:
 
-- Partner-maintained Workers: built by the partner, a device manufacturer or a mining pool, in their own repository
-- MDK-maintained Workers: built in this repo
+- Vendor-built Workers: built by the vendor, a device manufacturer or a mining pool, in their own repository
+- Tether-built Workers: built in this repo
 
-**Source:** `backend/workers/**/mdk-contract.json` for in-repo Workers, plus every entry in [`backend/workers/external-workers.json`](../../../backend/workers/external-workers.json) for partner-maintained ones.
+**Source:** `backend/workers/**/mdk-contract.json` for in-repo Workers, plus every entry in [`backend/workers/external-workers.json`](../../../backend/workers/external-workers.json) for vendor-built ones.
 
 **Output:** [`backend/workers/docs/supported-workers.md`](../../../backend/workers/docs/supported-workers.md) and its machine-readable twin [`backend/workers/docs/catalog.json`](../../../backend/workers/docs/catalog.json).
+Mock types, ports, and manager-class names are not part of the contract; they live in each Worker's `USAGE.md` and the
+[workers manifest](../../../backend/workers/docs/workers-manifest.yaml).
+
+The generator also writes [`backend/workers/docs/listed-workers.json`](../../../backend/workers/docs/listed-workers.json), the Workers the MDK site lists. It holds only the Workers whose contract was read this run, conforms to the schema, and passes the semantic checks of `mdk validate worker`. A Worker the catalog flags as non-conformant or "not confirmed this run" stays on the GitHub page with its gaps but drops out of this file. A Worker that fails only a semantic check also drops out, while the GitHub page still shows it as conformant, since the page reports schema conformance only. A Worker with only v1 strictness gaps stays listed: `mdk validate worker` reports those as warnings unless it runs with `--strict`, and the Worker [listing criterion](../../../CONTRIBUTING.md#listing-criteria) runs without it.
+
+The semantic checks cover what the schema cannot express: no duplicate telemetry or command names, coherent `min`/`max`/`default` on number params, well-formed telemetry `path` keypaths, coherent `telemetryRetention` windows, and, for an in-repo Worker, every handler file present. For a vendor-built Worker, only the contract file is fetched, so passing them means only the checks the JSON alone can answer passed. It does not show the contract's handlers exist, and says nothing about whether the Worker loads or runs.
+
+Each entry in `listed-workers.json` keeps the `catalog.json` field names and adds `providerName`, the provider's display name. Its links are absolute URLs, so a reader outside this repo can open them: a vendor's repository and pinned contract, or the Worker's folder and contract in the public [`tetherto/mdk`](https://github.com/tetherto/mdk) repository on `main`.
 
 **Generator:** [`backend/workers/scripts/generate-catalog.js`](../../../backend/workers/scripts/generate-catalog.js), runnable on its own with `npm run generate:catalog` from the repo root. It lives beside the contracts it reads rather than under `docs/scripts/`, and it calls engineering's schema validator — but it is maintained with the other generators that feed docs pages.
 
-Fetching a partner's contract:
+Fetching a vendor's contract:
 
-- The generator reads each `external-workers.json` entry's `mdk-contract.json` live over HTTPS at generation time, from its `repoUrl`, `ref` and `contractPath`. Nothing from the partner's repository is installed or executed; only that one file is read.
+- The generator reads each `external-workers.json` entry's `mdk-contract.json` live over HTTPS at generation time, from its `repoUrl`, `ref` and `contractPath`. Nothing from the vendor's repository is installed or executed; only that one file is read.
 - `repoUrl` must be a plain `https://github.com/<owner>/<repo>` URL: the fetch goes to `raw.githubusercontent.com` unauthenticated, so only public GitHub repositories work today. Private repos and non-GitHub hosts are unsupported.
 - Every contract, in-repo or fetched, is validated against [`backend/core/mdk-worker/mdk-contract.schema.json`](../../../backend/core/mdk-worker/mdk-contract.schema.json).
 
-Pin `ref` to an immutable commit SHA, not a tag or branch. A branch moves on every push; a tag can be repointed (`git tag -f`, or a delete-and-recreate, as happens when re-cutting a botched release), so what gets fetched and validated next time could silently stop being what was last reviewed. A SHA cannot move.
+Pin `ref` to an immutable commit SHA, not a tag or branch. A branch moves on every push and a tag can be repointed (`git tag -f`, or a
+delete and recreate when re-cutting a release), so the next fetch could validate something other than what was reviewed. A SHA cannot move.
 
-**To add or update a partner-maintained Worker,** edit `external-workers.json` with:
+**To add or update a vendor-built Worker,** edit `external-workers.json` with:
 
 - `name`, `repoUrl`, `ref` (a commit SHA, per above), and `contractPath` (the path to their `mdk-contract.json` in that repository at that ref)
 - `brand`, `provider` and `family` (one of `miner`, `container`, `power-meter`, `sensor` or `minerpool`): these place and label the row even before a fetch succeeds; a successful fetch's own `metadata.brand`/`provider`/`deviceFamily` take priority once confirmed
@@ -255,25 +264,27 @@ Then regenerate and commit the result; there is no separate registration step.
 Failure handling is per-entry and warn-only: an unreachable repository, a missing file at the ref/path, malformed JSON, or a schema violation is reported (not thrown), and only that one entry is affected. Every other entry still generates normally. A genuinely broken run, an exception outside this handling, exits non-zero.
 
 > [!IMPORTANT]
-> A partner contract that can't be confirmed this run (for example, no network) still gets a row in the output table,
-> flagged "not confirmed this run" using only the manifest's own declared fields; it does not silently disappear.
-> `npm run generate:catalog` needs network access to fetch external contracts, so an offline maintainer can see that a row
-> wasn't actually re-verified, rather than shipping a page that looks like the partner quietly stopped being supported.
+> A vendor contract that can't be confirmed this run (for example, no network) still gets a row, flagged "not confirmed this run" and
+> built from the manifest's own declared fields. An offline maintainer therefore sees the row was not re-verified, instead of shipping a
+> page where the vendor seems to have dropped support. `npm run generate:catalog` needs network access to fetch external contracts.
+>
+> `listed-workers.json` leaves that vendor out until a run confirms it again. An offline run therefore drops every vendor
+> from the file; regenerate with network access before committing it.
 
 Reported gaps land in:
 
 - stderr on a manual run
 - `catalog.json`'s `conformanceGaps` array, each entry tagged `source: "external"` or `source: "in-repo"`
+- `catalog.json`'s `semanticGaps` array, same shape, for a contract that conforms to the schema but fails a semantic check. These only leave the Worker out of `listed-workers.json` and are not rendered on the generated page
+- each Worker entry's `semanticConformant` flag in `catalog.json`, `true` only when its contract conforms to the schema and has no semantic gap
 - a "Contract conformance" section at the bottom of the generated Markdown, naming exactly what to check: network connectivity, or the `repoUrl`/`ref`/`contractPath` fields in `external-workers.json`
 
-The generator runs only from a pull request that touches a file in this repo, so a partner-side change never triggers it. The nightly `External contract check` workflow (`.github/workflows/external-contract-check.yml`) closes that gap: it re-fetches every pinned contract via `npm run check:external-contracts` ([`docs/scripts/check-external-contracts.mjs`](../../scripts/check-external-contracts.mjs)) and refreshes its `external-contract` [tracking issue](linters.md#tracking-issues) on breakage (unreachable, private, GC'd SHA, schema violation). A reachable-but-stale pin, behind the partner's latest change, is a tracked follow-up, not a failure.
+The generator runs only from a pull request that touches a file in this repo, so a vendor-side change never triggers it. The nightly `External contract check` workflow (`external-contract-check.yml` in `.github/workflows/`) closes that gap: it re-fetches every pinned contract via `npm run check:external-contracts` ([`docs/scripts/check-external-contracts.mjs`](../../scripts/check-external-contracts.mjs)) and refreshes its `external-contract` [tracking issue](linters.md#tracking-issues) on breakage (unreachable, private, GC'd SHA, schema violation). A reachable-but-stale pin, behind the vendor's latest change, is a tracked follow-up, not a failure.
 The same nightly also checks that each `repoUrl` itself still resolves, since the generator reads only the raw contract file. Whether
 the registry covers every Worker `examples/mvp-site` pins, at the same commit, is checked on every pull request by
 `test/external-workers-registry.test.mjs`.
 
-The [contract validation and catalog generation process](ia.md#checkintegrations-fresh) covers what the generator checks before it writes.
-
-#### Known issues with partner contract pins
+#### Known issues with vendor contract pins
 
 This pipeline is temporary: supported Workers are moving to separately published npm packages, which replaces fetch-and-pin. The note should expire before V1. Known limits until then:
 
@@ -412,12 +423,12 @@ carries the usual `DO NOT EDIT` header for its generated regions.
 
 ### Freshness in CI
 
-`.github/workflows/docs-freshness.yml` runs `regenerate-docs --check` on every pull request. The job is a required status check, and a required check that never reports leaves the pull request unmergeable, so the workflow has no path filter: a change that touches neither the sources nor the generated pages still gets a quick, passing run. It installs the UI workspace, and a target that cannot run fails the job on the tool's own exit code. It **blocks** the pull request whenever any generated page is stale — a stale page ships facts the sources no longer support — and lists every stale path in the job summary. When a source change requires regenerated output, run `npm run regenerate-docs` from the repo root and commit the deterministic result in the same pull request. A generator that crashes, or any target skipped in CI, also blocks, because then the run did not verify every page.
+[`.github/workflows/docs-freshness.yml`](../../../.github/workflows/docs-freshness.yml) runs `regenerate-docs --check` on every pull request. The job is a required status check, and a required check that never reports leaves the pull request unmergeable, so the workflow has no path filter: a change that touches neither the sources nor the generated pages still gets a quick, passing run. It installs the UI workspace. It **blocks** the pull request whenever any generated page is stale, since a stale page ships facts the sources no longer support, and lists every stale path in the job summary. When a source change requires regenerated output, run `npm run regenerate-docs` from the repo root and commit the deterministic result in the same pull request. A generator that crashes, or any target skipped in CI, also blocks, because then the run did not verify every page.
 
 ## Next steps
 
 - [`ui/AGENTS.md`](../../../ui/AGENTS.md): agent/consumer guide for UI manifests (CLI commands, what they contain)
 - [`ui/packages/react-devkit/AGENT_READY.md`](../../../ui/packages/react-devkit/AGENT_READY.md): export contract every public component must satisfy
 - [`agent-ready-sdk.md`](agent-ready-sdk.md): backend/Workers contract (mdk-contract.json, USAGE.md, examples)
-- [`ia.md`](ia.md): information architecture and QA gates (check:port-signals, check:facets-fresh, check:integrations-fresh)
-- [`linters.md`](linters.md): link verification and example-path checking gates already wired in CI
+- [`ia.md`](ia.md): information architecture and QA gates (check:port-signals, check:facets-fresh)
+- [`linters.md`](linters.md): the docs checks: what each runs, where, and whether it blocks

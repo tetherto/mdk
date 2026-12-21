@@ -94,10 +94,10 @@ test('runSweep: stops when a profile fails or writes no result', (t) => {
   t.is(missing.length, 1, 'a profile with no result file ends the sweep')
 })
 
-test('runProfileProcess: a profile that exits 1 still counts as completed', (t) => {
-  // An unregistered worker type fails fast in run-process.js (exit 1, the
-  // same code a measured-but-red run uses) before any process is spawned.
-  t.is(runProfileProcess({ id: 'unit-invalid', workers: [{ type: 'mdk-worker-nope', model: 'x', devices: 1 }] }), true)
+test('runProfileProcess: a profile whose run fails is not completed', (t) => {
+  // An unregistered worker type fails fast in run-process.js, before any
+  // process is spawned: exit 2, not the 1 of a measured run that went red.
+  t.is(runProfileProcess({ id: 'unit-invalid', workers: [{ type: 'mdk-worker-nope', model: 'x', devices: 1 }] }, { stdio: 'ignore' }), false)
 })
 
 test('main: reports the breaking point, or that none was found', (t) => {

@@ -66,8 +66,9 @@ describe('applyStackRbac', () => {
     expect(mockClient.applyRbac).toHaveBeenCalledWith(RBAC, expect.objectContaining({ timeout: expect.any(Number) }));
     expect(createMdkClientMock).toHaveBeenCalledWith(expect.objectContaining({
       kernelKey: 'ab'.repeat(32),
-      kernelCredential: { name: 'mdk-cli', privateKey: expect.stringContaining('PRIVATE KEY') },
+      kernelCredential: { name: 'mdk-cli', privateKey: expect.any(Function) },
     }));
+    expect(createMdkClientMock.mock.calls.at(-1)?.[0].kernelCredential.privateKey()).toContain('PRIVATE KEY');
     expect(mockClient.connect).toHaveBeenCalledWith({ warmup: true, warmupTimeoutMs: 5000 });
     expect(mockClient.close).toHaveBeenCalled();
   });

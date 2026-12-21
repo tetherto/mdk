@@ -6,12 +6,11 @@ docs@tether_slug: reference/setup/mdk-yaml
 
 ## Overview
 
-`mdk.yaml` declares a stack: the Kernel, the Gateway, and the Workers, apps, and access policy that run with them. Every `mdk`
-command that reads a project loads it from the project directory. This page shows the file the commands in
-[Run your Worker with the CLI][run-your-worker] generate, and each `[n]` in it has a note on what the CLI does with those lines
-and the page that teaches them. A stack started from code with `@tetherto/mdk-core` doesn't need the file: the
-[MVP site example][mvp-site-example] runs a full site under PM2 from its own config, and [Start apps from code][apps-from-code]
-shows the calls.
+`mdk.yaml` declares a stack: the Kernel, the Gateway, and the Workers, apps, and access policy that run with them. Every `mdk` command that reads a
+project loads it from the project directory. This page shows the file the commands in [Run your Worker with the CLI][run-your-worker] generate, and
+each `[n]` in it has a note on what the CLI does with those lines and the page that teaches them. A stack started from code with
+`@tetherto/mdk-core` doesn't need the file: the [MVP site example][mvp-site-example], MDK's example mining site in `examples/mvp-site`, runs a full
+site under PM2 from its own config, and [Start apps from code][apps-from-code] shows the calls.
 
 ## The generated file
 
@@ -149,7 +148,8 @@ access its `mdk-app.yaml` requests. The Gateway serves it under `/apps/site`. `s
 the Kernel as, and the loader accepts only `app:<name>`. `permissionsDigest` records the request last granted:
 [`planAppGrant`][src-rbac] keeps the app's role as it stands while the request matches it. The loader refuses a value that isn't
 16 lowercase hexadecimal digits with ``is written by `mdk add app`; remove it rather than editing it.``
-[Declaring and mounting an app][declare-app] covers the entry.
+[Declaring and mounting an app][declare-app] covers the entry, and [App config and mount][app-config-mount] what its
+`config` and `mount` keys do.
 
 ### [8] `rbac`: a default-deny policy and its roles
 
@@ -170,13 +170,72 @@ first operator and binds it to `admin`, as [Create the first operator][first-ope
 | Key                                                                                  | What it does | Taught by |
 | ------------------------------------------------------------------------------------ | ------------ | --------- |
 | `spec.workers[].config.telemetryPollIntervalMs`                                      | Sets the Worker's telemetry sweep, over the contract's. `null` turns polling off, and with no interval anywhere `snapshot` and `aggregate` reads fail with `ERR_TELEMETRY_STORE_DISABLED`. `mdk add worker` leaves it out when the package's contract sets an interval, as the example's Avalon contract does, and writes `60000` when the contract sets none. | [Telemetry collector][worker-collector] |
+| `spec.workers[].config.telemetryTimeoutMs`                                           | Sets how long a live read of one device may take before its channels answer `ERR_DEVICE_TIMEOUT`, over the contract's. Default `8000`; above about `9000` a caller's read of a silent device can fail with `CHANNEL_DESTROYED` instead, and an invalid value stops the Worker with `ERR_TELEMETRY_TIMEOUT_INVALID` | [Device read time limit][worker-read-limit] |
+| `spec.workers[].config.telemetryConcurrency`                                         | Sets how many devices a sweep or an all-devices read reads at once, over the contract's. Default `1`, at most `64`; a value that is not an integer in `1`–`64` stops the Worker with `ERR_TELEMETRY_CONCURRENCY_INVALID` | [Device read time limit][worker-read-limit] |
+| `spec.workers[].config.writeActions`                                                 | Maps each command a write action may stage on this Worker to the approve votes it needs, from 1 to 10, such as `reboot: 2`. Without it, every push to the Worker's devices fails with `ERR_KERNEL_ACTION_CALLS_EMPTY`, and a name the Worker does not publish or a vote count outside 1 to 10 stops it with `ERR_WRITE_ACTIONS_INVALID` | [Write actions][worker-write-actions] |
 | `spec.workers[].config.metadata`, `spec.workers[].config.devices[].metadata`         | Declares the label fields a Worker's devices carry and each device's values; the Kernel keeps them by device id, and aggregate reads can group by them | [Device metadata][kernel-metadata] |
 | `${VAR}` in `spec.gateway.config`, `spec.workers[].env`, `spec.workers[].config`, `spec.apps[].config` | Resolved from the environment, then the project's `.env`. An unset one stops the load, and `$${VAR}` is the literal text `${VAR}`. | [Variables in `mdk.yaml`][env-vars], [Write a value in `.env`][env-file] |
 | `spec.mcp.allowTools`                                                                | Exposes only the listed tool ids, including a write tool, without `allowWrite` | [`mdk run mcp`][cli-run] |
-| `spec.apps[].mount`                                                                  | Serves the app at that path, such as `/`, instead of `/apps/<name>` | [Declaring and mounting an app][declare-app] |
+| `spec.apps[].mount`                                                                  | Serves the app at that path, such as `/`, instead of `/apps/<name>`. [Where `mount` serves the routes][app-mount-values] lists the accepted values and the clashes. | [Declaring and mounting an app][declare-app] |
 | `spec.network.dht.bootstrap`                                                         | Joins a private bootstrap list already running elsewhere instead of starting one | [Running on a private DHT][private-dht] |
 | `spec.rbac.bindings[].subjects[].kind: Group`                                        | Binds a role to everyone whose token carries that group | [Writing the access policy][security-policy] |
 | `spec.rbac.roles[].rules[].resourceNames`                                            | Limits a rule to named instances, where `*` matches any run of characters, `/` included | [Writing the access policy][security-policy] |
+
+## App config and mount
+
+### How `spec.apps[].config` reaches the app
+
+An app ships its defaults under `config` in its `mdk-app.yaml`, and `spec.apps[].config` lays this site's settings over them. The
+app receives the merged result:
+
+| In `spec.apps[].config`                                                                    | What the app receives |
+| ------------------------------------------------------------------------------------------ | --------------------- |
+| A mapping                                                                                  | The default and the override merged key by key, at any depth. A key only the default sets is kept. |
+| An array, a scalar, or `null`                                                              | The override, replacing the default whole, even when the default is a mapping |
+| A key the app has no default for                                                           | The key as written. Nothing checks config keys against the app, so a misspelled key raises no error. |
+| `mdkClient`, `dataDir`                                                                     | The runtime's own [Kernel client and data directory][app-runtime-options], whatever either layer sets |
+| `kernelKey`, `kernelKeyPair`, `kernelBootstrap`, `kernelDhtHost`, `kernelCredential`       | Nothing: the runtime drops them from both layers, without a warning |
+| `${VAR}`                                                                                   | The variable's value, [resolved from the environment, then `.env`][env-vars]. Under `config` in `mdk-app.yaml` it is not resolved: the app receives the text `${VAR}`. |
+
+With `history: { retentionDays: 10, sampleIntervalMs: 1000 }` and `sites: [a, b, c]` as the defaults, a `config` of
+`{ history: { retentionDays: 200 }, sites: [z] }` gives the app `retentionDays: 200`, `sampleIntervalMs: 1000`, and `sites: [z]`.
+
+The loader refuses a `config` that is a list or a scalar with
+`` <project>/mdk.yaml: `spec.apps[0].config` must be a mapping. ``
+
+### Where `spec.apps[].mount` serves the routes
+
+`mount` is `/`, or `/` followed by literal path segments. A trailing or doubled slash is ignored, so `/ops/` serves at `/ops`. For
+an app named `fleet` whose route table declares `/api/fleet/summary`:
+
+| `mount`  | The route answers at              |
+| -------- | --------------------------------- |
+| Not set  | `/apps/fleet/api/fleet/summary`   |
+| `/`      | `/api/fleet/summary`              |
+| `/ops`   | `/ops/api/fleet/summary`          |
+| `/a/b`   | `/a/b/api/fleet/summary`          |
+
+The route answers at that path only: with `mount` set, `/apps/fleet/...` returns `404`. `mdk validate app <name>` and `mdk run`
+both refuse any other value, such as `ops`, `/a/:b`, or `/..`, with
+`` <project>/mdk.yaml: `spec.apps[0].mount` must be a path of literal segments starting with "/", e.g. / or /ops. ``
+
+Apps can share the root, and a clash stops the Gateway when `mdk run` starts it. `mdk validate app <name>` does not report one:
+
+| Entries                                                                                              | Result |
+| ---------------------------------------------------------------------------------------------------- | ------ |
+| Apps at `/` with different routes, or one app at `/a` and another at `/a/b`                          | Every route is served |
+| Apps with the same `mount` other than `/`, or a `mount` equal to another app's `/apps/<name>`        | The Gateway stops with `ERR_GATEWAY_APP_MOUNT_DUPLICATE: <name> and <name> are both mounted at <path>` |
+| Apps at `/` that declare the same method and path                                                    | The Gateway stops with `FST_ERR_DUPLICATED_ROUTE` for that method and route |
+| An app at `/` that declares a route the Gateway serves, such as `GET /auth/me`                       | The Gateway stops with `FST_ERR_DUPLICATED_ROUTE` for that method and route |
+
+### When a change takes effect
+
+The stack reads `config` and `mount` when it starts, and a running stack keeps the values it started with. To apply an edit:
+
+| Stack started with  | Apply the edit with |
+| ------------------- | ------------------- |
+| `mdk run --detach`  | [`mdk restart`][cli-restart], which reads `mdk.yaml` and `.env` again but keeps the environment `mdk run --detach` started in |
+| `mdk run`           | `mdk stop`, then `mdk run` |
 
 ## Next steps
 
@@ -200,6 +259,16 @@ first operator and binds it to `admin`, as [Create the first operator][first-ope
 
 [cli-run]: ../command-line/cli.md#mdk-run-target-name
 <!-- docs@tether.io: cli-run → reference/command-line/cli#mdk-run-target-name -->
+
+[app-config-mount]: #app-config-and-mount
+
+[app-mount-values]: #where-specappsmount-serves-the-routes
+
+[cli-restart]: ../command-line/cli.md#mdk-restart
+<!-- docs@tether.io: cli-restart → reference/command-line/cli#mdk-restart -->
+
+[app-runtime-options]: ../../../backend/core/app-runtime/README.md#options
+<!-- docs@tether.io: app-runtime-options → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/app-runtime/README.md#options -->
 
 [cli-reference]: ../command-line/cli.md
 <!-- docs@tether.io: cli-reference → reference/command-line/cli -->
@@ -231,14 +300,20 @@ first operator and binds it to `admin`, as [Create the first operator][first-ope
 [env-file]: environment.md#write-a-value-in-env
 <!-- docs@tether.io: env-file → reference/setup/environment#write-a-value-in-env -->
 
+[worker-read-limit]: ../../../backend/core/mdk-worker/README.md#device-read-time-limit
+<!-- docs@tether.io: worker-read-limit → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md#device-read-time-limit -->
+
 [worker-collector]: ../../../backend/core/mdk-worker/README.md#telemetry-collector
-<!-- docs@tether.io: worker-collector → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#telemetry-collector -->
+<!-- docs@tether.io: worker-collector → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md#telemetry-collector -->
+
+[worker-write-actions]: ../../../backend/core/mdk-worker/README.md#write-actions
+<!-- docs@tether.io: worker-write-actions → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md#write-actions -->
 
 [kernel-metadata]: ../../../backend/core/kernel/README.md#device-metadata
-<!-- docs@tether.io: kernel-metadata → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#device-metadata -->
+<!-- docs@tether.io: kernel-metadata → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md#device-metadata -->
 
 [mvp-site-example]: ../../../examples/mvp-site/README.md
-<!-- docs@tether.io: mvp-site-example → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/README.md -->
+<!-- docs@tether.io: mvp-site-example → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/README.md -->
 
 [apps-from-code]: ../../guides/gateway/apps.md#start-apps-from-code
 <!-- docs@tether.io: apps-from-code → guides/gateway/apps#start-apps-from-code -->
@@ -247,22 +322,22 @@ first operator and binds it to `admin`, as [Create the first operator][first-ope
 <!-- docs@tether.io: run-your-worker → guides/cli/run-your-worker -->
 
 [app-template-manifest]: ../../../packages/cli/templates/app/mdk-app.yaml
-<!-- docs@tether.io: app-template-manifest → https://github.com/tetherto/mdk/blob/v0.15.0/packages/cli/templates/app/mdk-app.yaml -->
+<!-- docs@tether.io: app-template-manifest → https://github.com/tetherto/mdk/blob/v1.0.0/packages/cli/templates/app/mdk-app.yaml -->
 
 [src-spec]: ../../../packages/cli/src/lib/spec.ts
-<!-- docs@tether.io: src-spec → https://github.com/tetherto/mdk/blob/v0.15.0/packages/cli/src/lib/spec.ts -->
+<!-- docs@tether.io: src-spec → https://github.com/tetherto/mdk/blob/v1.0.0/packages/cli/src/lib/spec.ts -->
 
 [src-runtime]: ../../../packages/cli/src/lib/runtime.ts
-<!-- docs@tether.io: src-runtime → https://github.com/tetherto/mdk/blob/v0.15.0/packages/cli/src/lib/runtime.ts -->
+<!-- docs@tether.io: src-runtime → https://github.com/tetherto/mdk/blob/v1.0.0/packages/cli/src/lib/runtime.ts -->
 
 [src-add-package]: ../../../packages/cli/src/lib/add-package.ts
-<!-- docs@tether.io: src-add-package → https://github.com/tetherto/mdk/blob/v0.15.0/packages/cli/src/lib/add-package.ts -->
+<!-- docs@tether.io: src-add-package → https://github.com/tetherto/mdk/blob/v1.0.0/packages/cli/src/lib/add-package.ts -->
 
 [src-example-config]: ../../../packages/cli/src/lib/worker-example-config.ts
-<!-- docs@tether.io: src-example-config → https://github.com/tetherto/mdk/blob/v0.15.0/packages/cli/src/lib/worker-example-config.ts -->
+<!-- docs@tether.io: src-example-config → https://github.com/tetherto/mdk/blob/v1.0.0/packages/cli/src/lib/worker-example-config.ts -->
 
 [src-rbac]: ../../../packages/cli/src/lib/rbac.ts
-<!-- docs@tether.io: src-rbac → https://github.com/tetherto/mdk/blob/v0.15.0/packages/cli/src/lib/rbac.ts -->
+<!-- docs@tether.io: src-rbac → https://github.com/tetherto/mdk/blob/v1.0.0/packages/cli/src/lib/rbac.ts -->
 
 [src-mcp-server]: ../../../backend/core/mcp/server.js
-<!-- docs@tether.io: src-mcp-server → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mcp/server.js -->
+<!-- docs@tether.io: src-mcp-server → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mcp/server.js -->

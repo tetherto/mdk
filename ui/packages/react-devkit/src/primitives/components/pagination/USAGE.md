@@ -41,5 +41,25 @@ const [pageSize, setPageSize] = useState(20);
 - For server-side pagination, pass `current`/`total` from your fetch state and
   refetch in `onChange`
 - Pair with `DataTable` by reading the table's `pagination` state
-- `showTotal` renders the fixed text `Showing {start}-{end} of {total}` (e.g. `Showing 1-10 of 16`). There is no label or formatter prop; set
+- `showTotal` renders the fixed text `Showing {start}-{end} of {total}` (e.g. `Showing 1-10 of 16`), with thousands grouped (`Showing 1,001-1,010 of 12,345`). There is no label or formatter prop; set
   `showTotal={false}` and render your own text next to the component when you need wording such as "16 miners"
+
+## Sizing
+
+The prev / next, page and ellipsis buttons are `32px` square. Set these custom properties on the pagination
+(`className`) or any ancestor to size them; each falls back to `32px`, so a pagination that sets neither keeps
+the default:
+
+| Custom property                | Applies to                                                          | Default |
+| ------------------------------ | ------------------------------------------------------------------- | ------- |
+| `--mdk-pagination-item-width`  | prev / next width, minimum width of a page button and the ellipsis | `32px`  |
+| `--mdk-pagination-item-height` | height of prev / next, the page buttons and the ellipsis            | `32px`  |
+
+A page number wider than the minimum still grows its button. The page-size select keeps its own `32px` height.
+
+```scss
+.my-pager {
+  --mdk-pagination-item-width: 36px;
+  --mdk-pagination-item-height: 34px;
+}
+```

@@ -1,6 +1,7 @@
 // Shared tools
 @use 'mixins' as *;
 @forward 'base';
+@forward 'scrollbar';
 @forward 'mixins';
 @forward 'colors';
 @forward 'layout';
@@ -73,4 +74,5 @@
 @use '../components/detail-legend/styles' as detail-legend;
 @use '../components/alert/styles' as alert;
 @use '../components/divider/styles' as divider;
+@use '../components/value-with-unit/styles' as value-with-unit;
 @use 'example';

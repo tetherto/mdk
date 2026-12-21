@@ -36,8 +36,9 @@ Worker use `mdk-worker-security`. For MDK's own publishable packages use
 
 The skill never edits the app, never installs it and never runs its code or
 install scripts. The scan reads files, runs `npm pack --dry-run --ignore-scripts`
-and `git rev-parse`, and (when installed alongside) the read-only
-`mdk-app-rbac/scripts/derive-permissions.mjs`.
+and `git rev-parse`, and requires the sibling read-only
+`mdk-app-rbac/scripts/derive-permissions.mjs` (refuses to run and exits `2` with
+`ERR_ENV` if missing).
 
 ## 1. Get exactly what the site installs
 
@@ -75,7 +76,7 @@ step 3.
 | Check | What fails |
 | --- | --- |
 | `route-auth` | `auth` not `true`. With an authority configured the Gateway requires a token and a `spec.rbac` rule on every route, whatever `auth` says. On a Gateway running the older `authVerifier` mode, only `auth: true` routes are checked, so the rest are **open**. High if the route writes, medium for reads |
-| `route-safety` | No `safety`, or `read-only` on a route that reaches `sendCommand`/other writes or is not a GET |
+| `route-safety` | No `safety`, or `read-only` on a route that reaches `sendCommand`/`sendCommandBatch`/other writes or is not a GET |
 | `route-method` / `route-cache` | A GET that changes state; a cached route that changes state |
 | `route-direct` | `sendWorkerCommand` / `pullWorkerTelemetry`: dials the Worker directly, outside `spec.rbac` |
 | `route-admin` | Reaches `applyRbac`, identity, signing-key or `terminateWorker` calls |
@@ -83,7 +84,7 @@ step 3.
 | `route-input` | Handler reads `req.query.x` / `req.body` with no declared schema; declared strings without `enum`/`maxLength`/`pattern`, numbers without `maximum`, bodies allowing extra properties |
 | `route-dos` | Per-request fan-out over every Worker/device with no `cache` |
 | `route-handler` / `plugin-manifest` / `app-manifest` | Missing manifests, handlers outside the plugin dir, missing, or not shipped |
-| `permissions` | Wildcards; `policy`/`identities` granted. Via `derive-permissions --check --strict`: access the code needs but is not declared, access declared but unused, direct Worker calls |
+| `permissions` | Wildcards; `policy`/`identities` granted. Via `derive-permissions --check --strict`: access the code needs but is not declared, access declared but unused |
 | `kernel-client` | Plugin builds its own Kernel client instead of using the runtime's `config.mdkClient`, so it does not run as `app:<name>` |
 | `external-host` | A non-local URL in plugin or UI code: fleet data leaving the site, or third-party code in the operator session |
 | `ui-cdn` | `<script>`/`<link>` from a CDN, worse without SRI |
@@ -155,6 +156,6 @@ directory). Never commit it unless asked.
 | Severity | Meaning | Add? |
 | --- | --- | --- |
 | **Critical** | Unauthenticated device control, code execution in the app runtime, credential or fleet-data exfiltration, RBAC/identity takeover | No |
-| **High** | An open or mislabelled write route, a direct-Worker bypass, wildcard or admin permissions without need, UI XSS from device strings, a mutable pin | Fix first |
+| **High** | An open or mislabeled write route, a direct-Worker bypass, wildcard or admin permissions without need, UI XSS from device strings, a mutable pin | Fix first |
 | **Medium** | Open read routes (under `authVerifier` mode), unvalidated input with limited reach, excess but non-admin permissions, per-request fan-out DoS, error detail leaks | Fix or accept explicitly |
 | **Low** | Hygiene: docs, metadata, shipped tests, missing `safety` | Track |

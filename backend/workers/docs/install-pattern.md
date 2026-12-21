@@ -41,7 +41,7 @@ const runtime = new WorkerRuntimeV2(path.dirname(require.resolve('@tetherto/mdk-
   workerId: 'avalon-rack-1',
   storeDir: './data/avalon',
   allowedKeys: [kernel.getClientPublicKey()],
-  devices: [{ deviceId: 'AV-001', config: { address: '127.0.0.1', port: 14030, password: 'admin' } }]
+  devices: [{ deviceId: 'AV-001', config: { address: '127.0.0.1', port: 14030, password: 'root' } }]
 })
 await runtime.start()
 await kernel.registerWorker(runtime.getPublicKey())
@@ -54,9 +54,9 @@ The per-package `README.md` documents each Worker's device options and mock, and
 
 ### Standalone via [`worker.js`](../../core/mdk/worker.js)
 
-`@tetherto/mdk-core` ships [`backend/core/mdk/worker.js`](../../core/mdk/worker.js): a shared process entry compatible with pm2, Docker, or `node worker.js`
+`@tetherto/mdk-core` ships [`backend/core/mdk/worker.js`](../../core/mdk/worker.js): a shared process entry compatible with pm2, your own supervisor, or `node worker.js`
 directly. It is driven by environment variables, not CLI flags — [`utils/service-bootstrap.js`](../../core/mdk/utils/service-bootstrap.js) reads `SERVICE`
-(and, for a Worker, `WORKER`/`TYPE`/`RACK`, plus `MDK_REPO_ROOT` naming the MDK source checkout) and bootstraps the matching manager.
+(and, for a Worker, `WORKER`/`TYPE`/`RACK`, plus `MDK_REPO_ROOT` naming a writable folder for the config tree) and bootstraps the matching manager.
 `WORKER` names the Worker package, such as `@tetherto/mdk-worker-avalon`, and its `mdk-contract.json` says how it boots. Every
 Worker package is hosted on `WorkerRuntimeV2` with its device list from
 `MDK_WORKER_DEVICES` (a JSON array in the `mdk.yaml` `devices` shape) or `MDK_WORKER_DEVICES_FILE`, and its worker env from
@@ -67,7 +67,7 @@ A Worker started this way joins the DHT topic, and the Kernel admits it only if 
 miner Workers run with a fixed internal `wtype`.)
 
 Choosing this over the library shape is a deployment-topology decision, not just "for production": running each service as its own OS process
-(under pm2 or Docker) is what lets a supervisor allocate resources per process/container, restart or scale one Worker independently, and keep a
+(under pm2 or another supervisor) is what lets a supervisor allocate resources per process/container, restart or scale one Worker independently, and keep a
 Worker crash from taking down its siblings or the Gateway. The library shape instead runs everything in one Node heap (lower footprint, simplest).
 See [`docs/concepts/deployment-topologies.md`](../../../docs/concepts/deployment-topologies.md) for the full trade-off.
 
@@ -119,11 +119,11 @@ holds the device spec `mdk validate worker --smoke` runs against the bundled moc
 
 | Worker | USAGE.md | examples | manifest entry |
 | --- | --- | --- | --- |
-| [`miners/avalon`](../miners/avalon/README.md) | [USAGE.md](../miners/avalon/USAGE.md) | [`avalon-dev.js`](../../../docs/guides/miners/run-avalon-worker.md) | [workers-manifest.yaml](workers-manifest.yaml) |
+| [`miners/avalon`](../miners/avalon/README.md) | [USAGE.md](../miners/avalon/USAGE.md) | [own service](../../../docs/guides/miners/run-avalon-worker.md#23-optional-host-the-worker-in-your-own-service) | [workers-manifest.yaml](workers-manifest.yaml) |
 | containers, minerpools, power-meter, temperature | _Phase 3+_ | `npm run mock` plus the per-family guide | _Phase 3+_ |
 
 The full model coverage for every Worker (all families) is generated from the contracts: see [`docs/supported-workers.md`](supported-workers.md).
-Partner-maintained Workers (Antminer, Whatsminer) are plain contract plugins in their own repositories, hosted on
+Vendor-built Workers (Antminer, Whatsminer) are plain contract plugins in their own repositories, hosted on
 `WorkerRuntimeV2` rather than through a boot function — see [`run-antminer-worker.md`](../../../docs/guides/miners/run-antminer-worker.md).
 
 ## Next steps

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 import { WEBAPP_SHORT_NAME } from '../../../constants'
@@ -7,6 +7,7 @@ import { HeaderConsumptionBox } from '../header-consumption-box'
 import { HeaderEfficiencyBox } from '../header-efficiency-box'
 import { HeaderHashrateBox } from '../header-hashrate-box'
 import { HeaderMinersBox } from '../header-miners-box'
+import { consumptionLevelOf, poolInactiveOf, scaleHashrate } from '../header-stat-values'
 
 describe('HeaderConsumptionBox', () => {
   it('formats a numeric value with three fraction digits and renders the default unit', () => {
@@ -164,5 +165,122 @@ describe('HeaderMinersBox', () => {
   it('accepts a custom icon override', () => {
     render(<HeaderMinersBox icon={<span data-testid="miners-icon" />} />)
     expect(screen.getByTestId('miners-icon')).toBeInTheDocument()
+  })
+})
+
+describe('HeaderMinersBox pool inactive count', () => {
+  it("shows the caller's inactive count as given", () => {
+    render(<HeaderMinersBox poolTotal={2943} poolOnline={21} poolMismatch={7} />)
+    expect(screen.getByText('7')).toBeInTheDocument()
+  })
+
+  it('shows a dash when no inactive count is given', () => {
+    const { container } = render(<HeaderMinersBox poolTotal={2943} poolOnline={21} />)
+    const danger = container.querySelectorAll('.mdk-header-stat-box__danger')
+    expect(danger[danger.length - 1]).toHaveTextContent('—')
+  })
+
+  it('lets the keyboard reach every figure that explains itself on hover', () => {
+    const { container } = render(
+      <HeaderMinersBox online={1} error={2} offline={3} total={6} poolTotal={4} poolOnline={3} />,
+    )
+    expect(container.querySelectorAll('[tabindex="0"]')).toHaveLength(7)
+  })
+
+  it('draws all three circles of the default icon', () => {
+    const { container } = render(<HeaderMinersBox />)
+    const d = container.querySelector('.mdk-header-stat-box__icon path')?.getAttribute('d') ?? ''
+    expect(d.match(/[Mm]/g)).toHaveLength(6)
+  })
+})
+
+describe('poolInactiveOf', () => {
+  it('works out the inactive workers as total minus active', () => {
+    expect(poolInactiveOf(2943, 21)).toBe(2922)
+  })
+
+  it('never goes below 0', () => {
+    expect(poolInactiveOf(5, 9)).toBe(0)
+  })
+
+  it('is unknown when either figure is missing', () => {
+    expect(poolInactiveOf(undefined, 21)).toBeUndefined()
+    expect(poolInactiveOf(2943, undefined)).toBeUndefined()
+  })
+})
+
+describe('scaleHashrate', () => {
+  it('shows a value under 1 PH/s in TH/s', () => {
+    expect(scaleHashrate(0.103)).toEqual({ value: 103, unit: 'TH/s' })
+  })
+
+  it('shows a value from 1,000 PH/s in EH/s', () => {
+    expect(scaleHashrate(1500)).toEqual({ value: 1.5, unit: 'EH/s' })
+  })
+
+  it('keeps PH/s in between, and for 0 or no value', () => {
+    expect(scaleHashrate(354.7)).toEqual({ value: 354.7, unit: 'PH/s' })
+    expect(scaleHashrate(0)).toEqual({ value: 0, unit: 'PH/s' })
+    expect(scaleHashrate(undefined)).toEqual({ value: undefined, unit: 'PH/s' })
+  })
+})
+
+describe('HeaderHashrateBox units', () => {
+  it('shows each row in its own unit', () => {
+    render(<HeaderHashrateBox appPhs={354.106} poolPhs={103} poolUnit="TH/s" />)
+    expect(screen.getByText('354.106')).toBeInTheDocument()
+    expect(screen.getByText('PH/s')).toBeInTheDocument()
+    expect(screen.getByText('103.000')).toBeInTheDocument()
+    expect(screen.getByText('TH/s')).toBeInTheDocument()
+  })
+})
+
+describe('HeaderConsumptionBox levels', () => {
+  const levels = { low: 2, medium: 4, high: 6, critical: 8 }
+
+  it.each([
+    [undefined, 'normal'],
+    [0, 'normal'],
+    [1, 'normal'],
+    [2, 'low'],
+    [4, 'medium'],
+    [6, 'high'],
+    [8, 'critical'],
+    [9, 'critical'],
+  ] as const)('puts %s MW in the %s band', (value, band) => {
+    expect(consumptionLevelOf(value, levels)).toBe(band)
+  })
+
+  it('stays plain without levels', () => {
+    expect(consumptionLevelOf(100, undefined)).toBe('normal')
+  })
+
+  it('marks the box with its band', () => {
+    const { container } = render(<HeaderConsumptionBox valueMw={8.43} level="critical" />)
+    expect(container.firstElementChild).toHaveAttribute('data-level', 'critical')
+    expect(container.firstElementChild).toHaveClass('mdk-header-stat-box--level-critical')
+  })
+
+  it('swaps the stat icon for a warning icon when there is an alert', () => {
+    const { container } = render(
+      <HeaderConsumptionBox valueMw={1} icon={<span data-testid="c-icon" />} alert="Over limit" />,
+    )
+    expect(screen.queryByTestId('c-icon')).not.toBeInTheDocument()
+    expect(container.querySelector('.mdk-header-stat-box__icon--alert svg')).not.toBeNull()
+  })
+
+  it('lets the keyboard reach the alert text', async () => {
+    const { container } = render(<HeaderConsumptionBox valueMw={1} alert="Over limit" />)
+    const icon = container.querySelector<HTMLElement>('.mdk-header-stat-box__icon--alert')!
+    expect(icon).toHaveAttribute('tabindex', '0')
+    fireEvent.focus(icon)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Over limit')
+  })
+})
+
+describe('HeaderEfficiencyBox edge cases', () => {
+  it.each([Number.NaN, Number.POSITIVE_INFINITY])('shows a dash for %s', (value) => {
+    render(<HeaderEfficiencyBox valueWthS={value} />)
+    expect(screen.getByText('—')).toBeInTheDocument()
   })
 })

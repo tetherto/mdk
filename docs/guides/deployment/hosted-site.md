@@ -165,6 +165,7 @@ The [trust and admission reference][trust-and-admission] describes automatic key
 | Gateway `allowedHosts`           | `spec.gateway.config.allowedHosts`          | `startGateway({ allowedHosts })`                          | The names operators type          | Same                                       |
 | Gateway `trustProxy`             | `spec.gateway.config.trustProxy`            | `startGateway({ trustProxy })`                            | Your proxy's address or subnet, never `true` | Same                          |
 | Gateway `rateLimit`              | `spec.gateway.config.rateLimit`             | `startGateway({ rateLimit })`                             | Default `300` per minute per IP   | Lower on write routes                      |
+| Gateway `authRateLimit`          | `spec.gateway.config.authRateLimit`         | `startGateway({ authRateLimit })`                         | Default `10` failed sign-ins per minute per client address and username on `/auth/login` (per address and service account on `/auth/token`), `100` requests per address across all names (`maxPerAddress`), and `50` failures per username across all addresses (`maxPerAccount`, `/auth/login` only). Successful sign-ins never count toward the per-account limits. Set `trustProxy` behind a proxy, or every client shares one address | Same, or lower |
 | Gateway identity                 | Not exposed; `spec.gateway.config.authVerifier` is refused | `startGateway({ kernel })` in process, or `startGateway({ gatewayCredential })` against a Kernel elsewhere | The Kernel's token issuer | Same |
 | MCP                              | `spec.mcp` absent, or `port`, `allowWrite`, `allowTools` | `createMcpServer(root, port, config, pluginDirs, apps, options)` | Absent, or defaults | `allowWrite` only for agents whose rules cover the tools |
 | Signal handling                  | handled by `mdk run`                        | `handleSignals: true` on `getKernel`, `createMcpServer` and a standalone `startGateway` (ignored with an in-process `kernel`); `worker.js` installs no handlers | Set where offered, so a supervisor stop runs cleanup | Same |
@@ -186,10 +187,10 @@ When Gateway is started with `startGateway({ kernel })` using a Kernel returned 
 ## Links
 
 [shutdown-api]: ../../../backend/core/mdk/README.md#shutdownhandle--promisevoid
-<!-- docs@tether.io: shutdown-api → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md#shutdownhandle--promisevoid -->
+<!-- docs@tether.io: shutdown-api → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk/README.md#shutdownhandle--promisevoid -->
 
 [trust-and-admission]: ../../../backend/core/mdk/README.md#trust-and-admission
-<!-- docs@tether.io: trust-and-admission → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md#trust-and-admission -->
+<!-- docs@tether.io: trust-and-admission → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk/README.md#trust-and-admission -->
 
 [private-dht]: private-dht.md
 <!-- docs@tether.io: private-dht → guides/deployment/private-dht -->
@@ -198,19 +199,19 @@ When Gateway is started with `startGateway({ kernel })` using a Kernel returned 
 <!-- docs@tether.io: security-blueprint → guides/security -->
 
 [locked-down-site]: ../../concepts/deployment-topologies.md#locked-down-managed-site
-<!-- docs@tether.io: locked-down-site → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/deployment-topologies.md#locked-down-managed-site -->
+<!-- docs@tether.io: locked-down-site → https://github.com/tetherto/mdk/blob/v1.0.0/docs/concepts/deployment-topologies.md#locked-down-managed-site -->
 
 [transport-comparison]: ../../concepts/transport-comparison.md
 <!-- docs@tether.io: transport-comparison → concepts/transport-comparison -->
 
 [kernel-admission]: ../../../backend/core/kernel/README.md#caller-admission-and-authorization
-<!-- docs@tether.io: kernel-admission → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#caller-admission-and-authorization -->
+<!-- docs@tether.io: kernel-admission → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md#caller-admission-and-authorization -->
 
 [write-command-log]: ../../../backend/core/kernel/README.md#write-command-log
-<!-- docs@tether.io: write-command-log → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#write-command-log -->
+<!-- docs@tether.io: write-command-log → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md#write-command-log -->
 
 [rbac-policy]: ../../../backend/core/rbac/README.md
-<!-- docs@tether.io: rbac-policy → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/rbac/README.md -->
+<!-- docs@tether.io: rbac-policy → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/rbac/README.md -->
 
 [cli-access-policy]: ../../reference/command-line/cli.md#mdk-rbac
 <!-- docs@tether.io: cli-access-policy → reference/command-line/cli#mdk-rbac -->
@@ -219,11 +220,11 @@ When Gateway is started with `startGateway({ kernel })` using a Kernel returned 
 <!-- docs@tether.io: first-operator → guides/security/create-the-first-operator -->
 
 [worker-allowlist]: ../../../backend/core/mdk-worker/README.md#caller-allowlist
-<!-- docs@tether.io: worker-allowlist → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#caller-allowlist -->
+<!-- docs@tether.io: worker-allowlist → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md#caller-allowlist -->
 
 
 [app-runtime]: ../../../backend/core/app-runtime/README.md
-<!-- docs@tether.io: app-runtime → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/app-runtime/README.md -->
+<!-- docs@tether.io: app-runtime → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/app-runtime/README.md -->
 
 [write-actions]: ../gateway/write-actions.md
 <!-- docs@tether.io: write-actions → guides/gateway/write-actions -->
@@ -247,4 +248,4 @@ When Gateway is started with `startGateway({ kernel })` using a Kernel returned 
 <!-- docs@tether.io: run-antminer → guides/miners/run-antminer-worker -->
 
 [mcp-readme]: ../../../backend/core/mcp/README.md
-<!-- docs@tether.io: mcp-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mcp/README.md -->
+<!-- docs@tether.io: mcp-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mcp/README.md -->

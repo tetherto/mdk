@@ -6,6 +6,18 @@ contract as a conversation.
 
 ## Install
 
+```bash
+npm install @tetherto/mdk-ui-agent @tetherto/mdk-react-devkit @tetherto/mdk-react-adapter @tetherto/mdk-ui-foundation zustand @tanstack/react-query react-hook-form zod
+```
+
+> [!NOTE]
+> `@tetherto/mdk-react-devkit`, `@tetherto/mdk-react-adapter`, `@tetherto/mdk-ui-foundation`, and `zustand` are peer
+> dependencies, as are `react` and `react-dom` 19. `@tanstack/react-query` is one through `@tetherto/mdk-react-adapter`,
+> and `react-hook-form` and `zod` through `@tetherto/mdk-react-devkit`. A shell mounting the co-pilot already has all of
+> them. They are peers because the panel reads the session the app signed in with (through
+> `authStore` and the registry `mdkFetch` resolves, both module-scope state in ui-foundation), so it has to be given the
+> app's copy and not one of its own. A second copy leaves the panel watching a store nobody signed into, with no error.
+
 ```tsx
 // App.tsx — mounted once, at the app root
 import { CoPilot } from '@tetherto/mdk-ui-agent'
@@ -38,12 +50,13 @@ spec:
       package: "@tetherto/mdk-app-agent"
       mount: /
       config:
-        agent: { provider: { kind: qvac, model: qwen3-4b, baseURL: http://127.0.0.1:11500/v1 }, mcp: { url: http://127.0.0.1:3101/mcp } }
+        agent: { provider: { kind: qvac, model: qwen3-4b, baseURL: http://127.0.0.1:11500/v1 }, mcp: { url: http://127.0.0.1:3101/mcp, token: <token> } }
 ```
 
-Port `3101` is the [`mvp-site` example](../../../examples/mvp-site/README.md)'s MCP tool server, which checks no token. Against
-`mdk run mcp`, creating a session answers `503 ERR_AGENT_UNAVAILABLE` until you
-[give the agent a service account](../../../docs/guides/agent/gateway-deployment.md#give-the-agent-a-service-account).
+Port `3101` is the MCP tool server of the [MVP site example](../../../examples/mvp-site/README.md), MDK's example mining site. It takes a
+fixed token, made on its first start in `examples/mvp-site/.site-data/mcp/token`: replace `<token>` with it. Against `mdk run mcp`, drop
+`token` and [give the agent a service account](../../../docs/guides/agent/gateway-deployment.md#give-the-agent-a-service-account)
+instead, or creating a session answers `503 ERR_AGENT_UNAVAILABLE`.
 
 > [!IMPORTANT]
 > The panel calls `/agent/sessions…` at the Gateway root. The Gateway serves an app under `/apps/<name>` unless its entry sets
@@ -87,25 +100,59 @@ come from the provider's auth seam. Outside one it falls back to relative URLs a
 no token, which the agent routes answer with `401`, so mount it inside a provider.
 
 Useful props: `title`, `status` (the line under the title), `toolLabels`,
-`placeholder`, `defaultOpen`, `position`, `idleTimeoutMs` /
+`suggestions`, `placeholder`, `defaultOpen`, `position`, `idleTimeoutMs` /
 `approvalIdleTimeoutMs` / `firstEventIdleTimeoutMs`, which override the idle windows
 *Sockets that go quiet* describes.
 
-History is per browser, in `localStorage` — the Gateway keeps no transcripts. Two
-tabs on the same app share that key, and each merges the other's writes rather
-than overwriting them, since a lost transcript exists nowhere else.
+### Suggested questions
 
-It belongs to one session, though. A transcript holds fleet names and the head of
-every tool result, so it is dropped whenever the `authStore` token appears or
-disappears — a sign-out or a sign-in empties it in every tab, and a browser shared
-between operators hands nothing over. A token merely rotating, which is what a
-silent refresh does every few minutes, is not a change of operator and keeps the
-history, and a live turn is dropped and its stream aborted along with the
-transcript. Supply `session` to `createConversationStore` for a host whose
-sessions live somewhere other than `authStore`, or call
-`conversationStore.getState().reset()` from your own sign-out — which a custom
-`AuthProvider` must do if it writes one operator's token straight over another's,
-since presence is the only signal a rotating token gives. A store built per page
+The empty transcript says "Ask about your fleet", which is true and not much
+help: the agent's tools come from whichever MCP server it is pointed at, so
+*this package* cannot know what it can answer. The host can.
+
+```tsx
+<CoPilot suggestions={[
+  'How is the site doing?',
+  'Which miners are running hottest?',
+  'How many miners are offline?',
+]} />
+```
+
+Each is sent as if the operator had typed it. They appear under the empty-state
+note only, so they never sit above a conversation already in progress, and they
+are disabled while a turn is running, exactly as the composer is.
+Nothing renders without them, so the default is unchanged.
+
+Worth doing wherever the person at the keyboard did not configure the agent: a
+public demo, a shared NOC screen, anyone's first week. Keep them short enough to
+read at a glance and name things the tools actually return, or the first click
+teaches the operator that the panel over-promises.
+
+History is per browser, in `localStorage` — the Gateway keeps no transcripts. The
+key carries the login it belongs to (`mdk-ui-agent:conversations:v1:<id>`), so two
+tabs share it only while they are in the same sign-in, and each merges the other's
+writes rather than overwriting them, since a lost transcript exists nowhere else.
+
+It belongs to one sign-in, though, not to one person. A transcript holds fleet
+names and the head of every tool result, so it is keyed by the sign-in's id, which
+`passwordAuth` and the Gateway redirect mint
+([`subscribeToSessionEpoch`](../ui-foundation/README.md#sessions)), and sign-ins
+and sign-outs are read from the active auth store (`authStore` unless a provider
+set another). A reload keeps it, and so does a token rotating, which is what a silent refresh does every few
+minutes; signing out and in again, even as the same operator, starts empty. A
+sign-out removes that sign-in's key, which empties every tab on it and stops them
+saving. A browser shared between operators hands nothing over: a new sign-in reads
+a key the previous one cannot name, and a sign-in through `passwordAuth` or the
+Gateway redirect sweeps every other conversations key away, including anything
+written before the key carried a login. A live turn is dropped and its
+stream aborted along with the transcript. Supply `session` to
+`createConversationStore` for a host whose sessions live somewhere other than the
+auth store. A custom `AuthProvider` calls `beginSessionEpoch()` on sign-in and
+`endSessionEpoch()` on sign-out; without them there is no id to key by, so every
+sign-in, and every reload of a token held in memory, starts empty. Call
+`conversationStore.getState().reset()` from your own sign-out if a provider writes
+one operator's token straight over another's, since presence is the only signal a
+rotating token gives. A store built per page
 rather than the singleton holds listeners on the session and on `storage`: call
 `destroy()` on it when its owner unmounts.
 
@@ -147,6 +194,14 @@ against it. These are handled here, and each is pinned by a test:
   producer's own per-model-call budget, so the server always gives up first and
   says why. Override each per host with `idleTimeoutMs` /
   `approvalIdleTimeoutMs` / `firstEventIdleTimeoutMs`.
+- **Sockets that go loud.** The sibling failure, which those deadlines cannot see:
+  a producer that keeps sending but never writes the blank line ending a frame.
+  Every read resolves promptly, so the idle clock is reset each time, while the
+  reassembly buffer grows for as long as the socket stays open — a tab killed by
+  an upstream reply, with nothing thrown and nothing rendered. A frame being
+  assembled is capped at `MAX_FRAME_CHARS` (1,000,000), measured on the
+  unterminated tail after complete frames are taken off, so a long answer — whose
+  total length is unbounded by design — is never what trips it.
 - **Stop.** A turn going visibly wrong is interrupted from the composer, and what
   streamed is kept — marked as stopped early, so half an answer never reads back
   as the whole one. A failed turn offers a retry rather than asking for the
@@ -164,7 +219,7 @@ against it. These are handled here, and each is pinned by a test:
 - **Leaked tool calls.** The agent's tool loop is prompt-based and classifies a
   reply as a tool call from its first character being `{`. A model that fences its
   JSON gets classified as prose, and the raw call reaches the operator as the
-  answer. That is detected and labelled instead of dumped.
+  answer. That is detected and labeled instead of dumped.
 
 ## Errors
 
@@ -180,11 +235,12 @@ misbehaves; the Gateway route returns the rest.
 | `ERR_AGENT_MESSAGE_TEXT_REQUIRED` | The message `text` sent to the Gateway is missing, not a string, or empty after trimming (`400`) | Don't send an empty message |
 | `ERR_AGENT_STREAM_IDLE`      | No event arrived within the idle window for the current phase (`STREAM_IDLE_TIMEOUT_MS` mid-turn, `FIRST_EVENT_IDLE_TIMEOUT_MS` before the first event, `APPROVAL_IDLE_TIMEOUT_MS` while an approval is outstanding) | Usually a wedged agent or a half-closed proxy; retry the turn |
 | `ERR_AGENT_STREAM_TRUNCATED` | The stream ended with no terminal event and no idle timeout fired — the socket closed on its own (a failure after the SSE headers were already sent, which arrives with no `error` frame and no `done`) | Retry the turn; what already streamed is kept |
+| `ERR_AGENT_STREAM_OVERFLOW`  | The Gateway kept streaming without ever ending a frame, and the one being assembled passed `MAX_FRAME_CHARS` (1,000,000) | A broken producer or something rewriting the body in transit — no legitimate frame comes close; retry the turn, and check what sits between the browser and the Gateway |
 | `ERR_AGENT_STREAM_EMPTY`     | The Gateway answered the message request without a readable stream body at all | An environment gap (a `fetch` polyfill without streaming body support) rather than an agent failure; check the runtime |
 
 ## Rendering
 
-Answers render as GitHub-flavoured Markdown once the turn finishes, and as plain
+Answers render as GitHub-flavored Markdown once the turn finishes, and as plain
 text while it streams — a half-written fence breaks the parser and re-parsing on
 every token is wasted work. Raw HTML is deliberately not enabled, so untrusted
 model output cannot inject markup. Do not add `rehype-raw`.
@@ -206,7 +262,7 @@ authenticated session to a server of someone else's choosing. The panel renders 
 placeholder naming the destination host instead, so the attempt is visible and
 following it is a deliberate click in a new tab.
 
-Fenced code is highlighted for `json`, `bash` and `yaml`, coloured from the same
+Fenced code is highlighted for `json`, `bash` and `yaml`, colored from the same
 `--mdk-agent-*` tokens as the rest of the panel rather than from a highlight.js
 theme. The grammar set is deliberately small: `rehype-highlight` would pull in
 lowlight's 37-grammar `common` set, which measured 179 kB raw / 55 kB gzip against
@@ -258,7 +314,7 @@ so start the tool server and retry.
 
 Anything that speaks the OpenAI `/v1/chat/completions` API. QVAC is the
 supported path — see
-[serving the model](../../../docs/guides/agent/run-standalone.md#serve-the-model-with-qvac).
+[serving the model](../../../docs/guides/agent/run-standalone.md#b-run-your-own-model-server).
 Any other local server works too: the provider is pointed at a URL, not at a
 vendor.
 
@@ -282,7 +338,7 @@ that and takes a while.
 This is the same MCP server the agent CLI uses, exposing `summarize_site`,
 `count_devices`, `list_devices`, `get_device`, `rank_devices` and `act_device`.
 
-**Its gateway is not the agent gateway.** `mvp-site` serves a UI of its own on
+**Its gateway is not the agent gateway.** The MVP site serves a UI of its own on
 `:3000` and carries no agent app; step 3 is a separate stack that reaches
 across to the tool server on `:3101`. Nothing in the repo boots both halves
 together yet.
@@ -334,8 +390,8 @@ A tool chip on the fleet questions is the thing to look for. If they answer
 without one, MCP was not up when the session was created — reload the page to
 mint a new one.
 
-Against `mvp-site` with the example `config/devices.json`, the fleet is 8 miners (5 Whatsminer, 3 Antminer), plus a
-powermeter and a pool, so "how many miners are there?" answers 8.
+Against the MVP site with the example `config/devices.json`, the fleet is 10 miners (5 Whatsminer, 3 Antminer, 2
+SealMiner), plus a powermeter and 4 pools, so "how many miners are there?" answers 10.
 
 Without the UI:
 
@@ -361,3 +417,7 @@ curl -N -X POST localhost:3847/agent/sessions/$SESSION/messages \
   `approvalTimeoutMs` (120s by default). The stream then resumes on its own.
 - **No CORS, ever.** The stream route hijacks the reply, so the dev proxy in
   step 4 is not optional if the UI is on another port.
+
+## License
+
+This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details. Attribution notices are in the [NOTICE](NOTICE) file.

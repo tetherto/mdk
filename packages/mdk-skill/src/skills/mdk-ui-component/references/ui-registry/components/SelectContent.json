@@ -1,0 +1,1 @@
+{"name":"SelectContent","path":"src/primitives/components/select/index.tsx","description":"Floating dropdown panel inside `<Select>` that hosts the list of `<SelectItem>`s","tier":"advanced","public":true,"category":"forms","domainContext":"generic","props":[]}

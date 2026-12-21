@@ -34,7 +34,9 @@ class CommandDispatcher {
    *   transport public key); falls back to envelope.sender for in-process calls
    * @param {string[]} [opts.roles] - the roles spec.rbac binds to the caller, for the log
    * @param {{ requesterId: string, roles: string[] }} [opts.via] - the app that acted for
-   *   the requester (an operator), when it did
+   *   the requester (an operator or a service account), when it did
+   * @param {string} [opts.approvedBy] - who the requester (a service account) reports
+   *   approved the command: logged as reported, never checked
    */
   async dispatch (envelope, opts) {
     const result = await this._admit(envelope, opts)
@@ -87,6 +89,7 @@ class CommandDispatcher {
         commandId: result.commandId || null,
         caller: { key: (opts && opts.requesterId) || (envelope && envelope.sender) || null, roles: (opts && opts.roles) || null },
         ...(opts && opts.via ? { via: { key: opts.via.requesterId, roles: opts.via.roles || null } } : {}),
+        ...(opts && opts.approvedBy ? { approvedBy: { key: opts.approvedBy, reportedBy: opts.requesterId } } : {}),
         command: payload.command || null,
         scope: payload.scope || COMMAND_SCOPES.DEVICE,
         deviceId: (envelope && envelope.deviceId) || null,

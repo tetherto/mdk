@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,7 +12,7 @@ const clack = vi.hoisted(() => ({
   intro: vi.fn(),
   outro: vi.fn(),
   note: vi.fn(),
-  log: { step: vi.fn(), warn: vi.fn(), message: vi.fn(), error: vi.fn(), success: vi.fn() },
+  log: { step: vi.fn(), info: vi.fn(), warn: vi.fn(), message: vi.fn(), error: vi.fn(), success: vi.fn() },
   cancel: vi.fn(),
   spinner: vi.fn(() => ({ start: vi.fn(), stop: vi.fn() })),
   text: vi.fn(),
@@ -67,6 +67,18 @@ const INSTALL_HARDENING = ['--ignore-scripts', '--save-exact'];
 const installPackagesMock = vi.hoisted(() => vi.fn(() => ({ ok: true })));
 vi.mock('../../src/lib/npm.js', () => ({ installDeps: installDepsMock, installPackages: installPackagesMock }));
 
+// Where the mocked clone lives: outside every test project, as ~/.mdk/src/mdk is.
+const CLONE = '/home/u/.mdk/src/mdk'; // = fsControl.clone
+const ensureMdkCloneMock = vi.hoisted(() => vi.fn());
+const installCloneWorkersMock = vi.hoisted(() => vi.fn());
+// The command builders (cloneCommand, cloneInstallCommand, shellArg) stay real: onboard prints their output.
+vi.mock('../../src/lib/worker-clone.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/lib/worker-clone.js')>()),
+  ensureMdkClone: ensureMdkCloneMock,
+  installCloneWorkers: installCloneWorkersMock,
+  MDK_REPO_URL: 'https://github.com/tetherto/mdk',
+}));
+
 const createDashboardMock = vi.hoisted(() => vi.fn());
 vi.mock('../../src/lib/dashboard.js', () => ({
   createDashboard: createDashboardMock,
@@ -88,7 +100,14 @@ vi.mock('../../src/lib/project.js', async (importOriginal) => {
 // wrapped here behind a flag the "write failure" tests can set, real otherwise.
 const fsControl = vi.hoisted(() => {
   const NO_THROW = Symbol('no-throw');
-  return { NO_THROW, failWrite: NO_THROW as unknown };
+  return {
+    NO_THROW,
+    failWrite: NO_THROW as unknown,
+    // The mocked clone (CLONE) is not on disk: every worker folder in it exists
+    // unless a test lists its repoPath here, as an older clone would lack it.
+    clone: '/home/u/.mdk/src/mdk',
+    missingFromClone: new Set<string>(),
+  };
 });
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
@@ -97,6 +116,13 @@ vi.mock('node:fs', async (importOriginal) => {
     writeFileSync: (...args: Parameters<typeof actual.writeFileSync>) => {
       if (fsControl.failWrite !== fsControl.NO_THROW) throw fsControl.failWrite;
       return actual.writeFileSync(...args);
+    },
+    existsSync: (path: Parameters<typeof actual.existsSync>[0]) => {
+      const p = String(path);
+      if (p.startsWith(`${fsControl.clone}/`) && p.endsWith('/package.json')) {
+        return !fsControl.missingFromClone.has(p.slice(fsControl.clone.length + 1, -'/package.json'.length));
+      }
+      return actual.existsSync(path);
     },
   };
 });
@@ -119,8 +145,15 @@ beforeEach(() => {
   // implementations to, so failures from one test cannot leak into the next.
   findCatalogWorkerMock.mockReset();
   findCatalogAppMock.mockReset();
-  resolveCatalogPackageMock.mockReset();
+  // As for a registry package: available, not linked. Tests about bundled or
+  // unavailable workers give it their own implementation.
+  resolveCatalogPackageMock.mockReset().mockImplementation((entry: { value: string }) => ({
+    packageName: entry.value,
+    bundled: false,
+  }));
   addFileDependencyMock.mockReset();
+  ensureMdkCloneMock.mockReset().mockReturnValue({ ok: true, dir: CLONE, reused: false, ref: 'v1.0.0', commit: 'abc1234' });
+  installCloneWorkersMock.mockReset().mockReturnValue({ ok: true });
   installSkillMock.mockReset();
   createDashboardMock.mockReset();
   installDepsMock.mockReset().mockReturnValue({ ok: true });
@@ -131,6 +164,7 @@ beforeEach(() => {
   });
 
   fsControl.failWrite = fsControl.NO_THROW;
+  fsControl.missingFromClone.clear();
   detectEnvironmentMock.mockReturnValue({
     nodeVersion: '22.0.0',
     nodeOk: true,
@@ -157,7 +191,13 @@ describe('mdk onboard', () => {
     await expect(buildProgram().parseAsync(['node', 'mdk', 'onboard'])).rejects.toThrow(
       ProcessExitSignal,
     );
-    expect(stderr.mock.calls.join('')).toContain('needs an interactive terminal');
+    const out = stderr.mock.calls.join('');
+    expect(out).toContain('is interactive only and needs a terminal');
+    // The way forward for CI and agents, with commands that take flags.
+    expect(out).toMatch(/mdk add worker <source>.*\n.*mdk add app <source>/s);
+    expect(out).toContain('mdk rbac init');
+    // The loopback DHT onboard writes, so the recipe also works where outbound UDP is blocked.
+    expect(out).toContain('spec.network.dht: { host: 127.0.0.1, port: 31737 }');
   });
 
   it('bails cleanly when the first prompt is cancelled', async () => {
@@ -238,6 +278,32 @@ describe('mdk onboard', () => {
     expect(spec.rbac.bindings.map((b) => b.role)).toEqual(['admin', 'gateway', `app-${granted.name}`]);
   });
 
+  it('grants a catalog app high-risk Kernel access only on an explicit yes', async () => {
+    for (const yes of [false, true]) {
+      vi.clearAllMocks();
+      const dir = makeTmpDir();
+      const appDir = makeTmpDir();
+      mkdirSync(join(appDir, 'plugin', 'controllers'), { recursive: true });
+      writeFileSync(join(appDir, 'package.json'), JSON.stringify({ name: 'pkg-gateway-a', version: '0.1.0' }));
+      writeFileSync(join(appDir, 'mdk-app.yaml'), 'id: com.example.a\nversion: 0.1.0\ndisplayName: A\npermissions: [{ resources: [policy], verbs: [write] }]\n');
+      writeFileSync(join(appDir, 'plugin', 'mdk-plugin.json'), JSON.stringify({ name: 'a', version: '0.1.0', routes: [{ id: 'a.s', handler: './controllers/s.js', http: { method: 'GET', path: '/s' } }] }));
+      writeFileSync(join(appDir, 'plugin', 'controllers', 's.js'), 'module.exports = async () => ({})\n');
+      resolveProjectPackageDirMock.mockReturnValue(appDir);
+
+      clack.text.mockResolvedValueOnce(dir).mockResolvedValueOnce('risky');
+      clack.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValueOnce(true).mockResolvedValueOnce(yes);
+      clack.multiselect.mockResolvedValueOnce([]).mockResolvedValueOnce(['pkg-gateway-a']);
+
+      await buildProgram().parseAsync(['node', 'mdk', 'onboard']);
+
+      expect(clack.log.warn).toHaveBeenCalledWith(expect.stringMatching(/requests high-risk Kernel access for role app-[\s\S]*high-risk.*policy: write/));
+      expect(clack.confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringMatching(/high-risk Kernel access/), initialValue: false }));
+      const { spec } = parseYaml(readFileSync(join(dir, 'mdk.yaml'), 'utf8')) as { spec: { rbac: { roles: Array<{ name: string }> } } };
+      expect(spec.rbac.roles.some((r) => r.name.startsWith('app-')), `granted on ${yes}`).toBe(yes);
+      if (!yes) expect(clack.log.warn).toHaveBeenCalledWith(expect.stringMatching(/is not granted in spec\.rbac; review it, then run `mdk rbac init`/));
+    }
+  });
+
   it('warns instead of crashing on an app whose name is a Kernel resource', async () => {
     const dir = makeTmpDir();
     const appDir = makeTmpDir();
@@ -275,7 +341,7 @@ describe('mdk onboard', () => {
     expect(readFileSync(join(dir, 'mdk.yaml'), 'utf8')).not.toContain('app-');
   });
 
-  it('walks the full path: a bundled + an unavailable worker, an app, dashboard and skill', async () => {
+  it('walks the full path: a catalog worker, an app, dashboard and skill', async () => {
     const dir = makeTmpDir();
     clack.text.mockResolvedValueOnce(dir).mockResolvedValueOnce('full-stack');
     clack.select.mockResolvedValueOnce('cursor');
@@ -283,33 +349,18 @@ describe('mdk onboard', () => {
       .mockResolvedValueOnce(true) // add UI dashboard
       .mockResolvedValueOnce(true) // install skill
       .mockResolvedValueOnce(true); // write mdk.yaml
-    clack.multiselect
-      .mockResolvedValueOnce(['pkg-worker-a', 'pkg-worker-unavailable'])
-      .mockResolvedValueOnce(['pkg-gateway-a']);
+    clack.multiselect.mockResolvedValueOnce(['pkg-worker-a']).mockResolvedValueOnce(['pkg-gateway-a']);
 
     findCatalogWorkerMock.mockImplementation((pkg: string) =>
-      pkg === 'pkg-worker-a' || pkg === 'pkg-worker-unavailable'
-        ? { value: pkg, label: pkg, hint: 'h' }
-        : undefined,
-    );
-    resolveCatalogPackageMock.mockImplementation((entry: { value: string }) =>
-      entry.value === 'pkg-worker-a'
-        ? { packageName: entry.value, bundled: true, checkoutDir: '/fake/checkout' }
-        : { packageName: entry.value, bundled: false, unavailable: true },
+      pkg === 'pkg-worker-a' ? { value: pkg, label: pkg, hint: 'h', repoPath: 'backend/workers/a' } : undefined,
     );
     createDashboardMock.mockResolvedValue({ ok: true, appPath: join(dir, 'apps', 'full-stack-dashboard') });
     installSkillMock.mockReturnValue({ ok: true, message: 'installed' });
 
     await buildProgram().parseAsync(['node', 'mdk', 'onboard']);
 
-    expect(clack.log.warn).toHaveBeenCalledWith(expect.stringContaining('pkg-worker-unavailable'));
-    expect(addFileDependencyMock).toHaveBeenCalledWith(join(dir), 'pkg-worker-a', '/fake/checkout');
-    expect(installPackagesMock).toHaveBeenCalledWith(
-      join(dir),
-      expect.arrayContaining(['pkg-worker-unavailable', 'pkg-gateway-a']),
-      true,
-      INSTALL_HARDENING,
-    );
+    expect(addFileDependencyMock).toHaveBeenCalledWith(join(dir), 'pkg-worker-a', join(CLONE, 'backend/workers/a'));
+    expect(installPackagesMock).toHaveBeenCalledWith(join(dir), ['pkg-gateway-a'], true, INSTALL_HARDENING);
     expect(createDashboardMock).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'full-stack-dashboard', parentDir: join(dir) }),
     );
@@ -317,6 +368,151 @@ describe('mdk onboard', () => {
 
     const yaml = readFileSync(join(dir, 'mdk.yaml'), 'utf8');
     expect(yaml).toContain('port: 3847');
+  });
+
+  describe('catalog workers come from a clone of github.com/tetherto/mdk', () => {
+    const catalogWorker = (pkg: string) =>
+      pkg.startsWith('pkg-worker') ? { value: pkg, label: pkg, hint: 'h', repoPath: `backend/workers/${pkg}` } : undefined;
+
+    function answer(dir: string, workers: string[], apps: string[]) {
+      clack.text.mockResolvedValueOnce(dir).mockResolvedValueOnce('clone-stack');
+      clack.confirm
+        .mockResolvedValueOnce(false) // add UI dashboard
+        .mockResolvedValueOnce(false) // install skill
+        .mockResolvedValueOnce(true); // write mdk.yaml
+      clack.multiselect.mockResolvedValueOnce(workers).mockResolvedValueOnce(apps);
+      findCatalogWorkerMock.mockImplementation(catalogWorker);
+    }
+
+    it('clones the repo, installs only the selected workers there and links each from the clone', async () => {
+      const dir = makeTmpDir();
+      answer(dir, ['pkg-worker-a', 'pkg-worker-b'], ['pkg-gateway-a']);
+
+      await buildProgram().parseAsync(['node', 'mdk', 'onboard']);
+
+      const clone = CLONE;
+      expect(ensureMdkCloneMock).toHaveBeenCalledTimes(1);
+      expect(installCloneWorkersMock).toHaveBeenCalledWith(clone, ['backend/workers/pkg-worker-a', 'backend/workers/pkg-worker-b']);
+      expect(addFileDependencyMock).toHaveBeenCalledWith(join(dir), 'pkg-worker-a', join(clone, 'backend/workers/pkg-worker-a'));
+      expect(addFileDependencyMock).toHaveBeenCalledWith(join(dir), 'pkg-worker-b', join(clone, 'backend/workers/pkg-worker-b'));
+      // Workers never go to npm by name: only the app does.
+      expect(installPackagesMock).toHaveBeenCalledWith(join(dir), ['pkg-gateway-a'], true, INSTALL_HARDENING);
+      expect(resolveCatalogPackageMock).not.toHaveBeenCalledWith(expect.objectContaining({ value: 'pkg-worker-a' }));
+      expect(readFileSync(join(dir, 'mdk.yaml'), 'utf8')).toContain('package: pkg-worker-a');
+    });
+
+    it('installs a vendor-built worker from its own GitHub repo, beside one from the clone, and prints its setup note', async () => {
+      const dir = makeTmpDir();
+      answer(dir, ['pkg-worker-a', 'ext-worker'], []);
+      findCatalogWorkerMock.mockImplementation((pkg: string) =>
+        pkg === 'ext-worker'
+          ? { value: pkg, label: pkg, hint: 'h', source: 'github:vendor/ext-worker', deviceOpts: { accounts: ['x'] }, setup: 'set your account.' }
+          : catalogWorker(pkg),
+      );
+
+      await buildProgram().parseAsync(['node', 'mdk', 'onboard']);
+
+      expect(installCloneWorkersMock).toHaveBeenCalledWith(CLONE, ['backend/workers/pkg-worker-a']);
+      expect(addFileDependencyMock).toHaveBeenCalledTimes(1);
+      expect(installPackagesMock).toHaveBeenCalledWith(join(dir), ['github:vendor/ext-worker'], true, INSTALL_HARDENING);
+      expect(clack.log.warn).toHaveBeenCalledWith('ext-worker: set your account.');
+      expect(readFileSync(join(dir, 'mdk.yaml'), 'utf8')).toContain('package: ext-worker');
+    });
+
+    it('skips a worker the reused clone does not have, and still installs the rest and the apps', async () => {
+      const dir = makeTmpDir();
+      answer(dir, ['pkg-worker-a', 'pkg-worker-new'], ['pkg-gateway-a']);
+      ensureMdkCloneMock.mockReturnValue({ ok: true, dir: CLONE, reused: true, ref: 'v1.0.0', commit: 'old1234' });
+      fsControl.missingFromClone.add('backend/workers/pkg-worker-new');
+
+      await buildProgram().parseAsync(['node', 'mdk', 'onboard']);
+
+      expect(clack.log.warn).toHaveBeenCalledWith(
+        expect.stringContaining(`pkg-worker-new is not in the MDK source at ${CLONE} (v1.0.0 @ old1234)`),
+      );
+      expect(installCloneWorkersMock).toHaveBeenCalledWith(CLONE, ['backend/workers/pkg-worker-a']);
+      expect(addFileDependencyMock).toHaveBeenCalledTimes(1);
+      expect(addFileDependencyMock).toHaveBeenCalledWith(join(dir), 'pkg-worker-a', join(CLONE, 'backend/workers/pkg-worker-a'));
+      expect(installPackagesMock).toHaveBeenCalledWith(join(dir), ['pkg-gateway-a'], true, INSTALL_HARDENING);
+    });
+
+    it('installs nothing in the clone when it has none of the selected workers', async () => {
+      const dir = makeTmpDir();
+      answer(dir, ['pkg-worker-new'], []);
+      fsControl.missingFromClone.add('backend/workers/pkg-worker-new');
+
+      await buildProgram().parseAsync(['node', 'mdk', 'onboard']);
+
+      expect(installCloneWorkersMock).not.toHaveBeenCalled();
+      expect(addFileDependencyMock).not.toHaveBeenCalled();
+    });
+
+    it('writes the relink recipe for the linked clone workers into the README', async () => {
+      const dir = makeTmpDir();
+      answer(dir, ['pkg-worker-a'], []);
+
+      await buildProgram().parseAsync(['node', 'mdk', 'onboard']);
+
+      const readme = readFileSync(join(dir, 'README.md'), 'utf8');
+      expect(readme).toContain('## Catalog workers');
+      expect(readme).toContain('npm install --ignore-scripts -w backend/workers/pkg-worker-a');
+      // The folder onboard really cloned into, and the ref and commit the workers came from.
+      expect(readme).toContain(`in \`${CLONE}\` (v1.0.0, commit abc1234)`);
+      expect(readme).toContain(`git clone --depth 1 --branch v1.0.0 https://github.com/tetherto/mdk ${CLONE}`);
+      expect(readme).toContain(`npm install --ignore-scripts ${join(CLONE, 'backend/workers/pkg-worker-a')}`);
+    });
+
+    it('passes on why the workers do not come from the release tag', async () => {
+      const dir = makeTmpDir();
+      answer(dir, ['pkg-worker-a'], []);
+      const warning = 'v1.0.0 could not be fetched from https://github.com/tetherto/mdk (not found), so the workers come from main @ def5678 and may not match this CLI.';
+      ensureMdkCloneMock.mockReturnValue({ ok: true, dir: CLONE, reused: false, ref: 'main', commit: 'def5678', warning });
+
+      await buildProgram().parseAsync(['node', 'mdk', 'onboard']);
+
+      expect(clack.log.warn).toHaveBeenCalledWith(warning);
+      expect(readFileSync(join(dir, 'README.md'), 'utf8')).toContain('(main, commit def5678)');
+    });
+
+    it('does not clone when no catalog worker is selected', async () => {
+      const dir = makeTmpDir();
+      answer(dir, [], ['pkg-gateway-a']);
+
+      await buildProgram().parseAsync(['node', 'mdk', 'onboard']);
+
+      expect(ensureMdkCloneMock).not.toHaveBeenCalled();
+      expect(installCloneWorkersMock).not.toHaveBeenCalled();
+    });
+
+    it('warns and says how to clone by hand when the clone fails, and still installs the apps', async () => {
+      const dir = makeTmpDir();
+      answer(dir, ['pkg-worker-a'], ['pkg-gateway-a']);
+      ensureMdkCloneMock.mockReturnValue({ ok: false, dir: CLONE, message: 'git was not found on PATH.' });
+
+      await buildProgram().parseAsync(['node', 'mdk', 'onboard']);
+
+      expect(installCloneWorkersMock).not.toHaveBeenCalled();
+      expect(addFileDependencyMock).not.toHaveBeenCalled();
+      expect(clack.log.message).toHaveBeenCalledWith(
+        expect.stringMatching(new RegExp(`git clone --depth 1 --branch v\\S+ https://github.com/tetherto/mdk ${CLONE}`)),
+      );
+      expect(installPackagesMock).toHaveBeenCalledWith(join(dir), ['pkg-gateway-a'], true, INSTALL_HARDENING);
+    });
+
+    it('still links the workers when installing their dependencies in the clone fails, and says so', async () => {
+      const dir = makeTmpDir();
+      answer(dir, ['pkg-worker-a'], []);
+      installCloneWorkersMock.mockReturnValue({ ok: false, message: 'npm install exited with code 1.' });
+
+      await buildProgram().parseAsync(['node', 'mdk', 'onboard']);
+
+      expect(clack.log.warn).toHaveBeenCalledWith(expect.stringContaining('Worker dependencies not installed: npm install exited'));
+      expect(addFileDependencyMock).toHaveBeenCalledWith(
+        join(dir),
+        'pkg-worker-a',
+        join(CLONE, 'backend/workers/pkg-worker-a'),
+      );
+    });
   });
 
   it('bails after a write failure while writing project files', async () => {
@@ -447,7 +643,70 @@ describe('mdk onboard', () => {
     expect(yaml).toContain('devices');
   });
 
-  it('logs a warning and skips the worker when linking a bundled worker fails', async () => {
+  it('defaults to keeping an existing mdk.yaml, and backs it up when told to overwrite it', async () => {
+    const dir = makeTmpDir();
+    const previous = 'kind: Stack\nspec:\n  workers:\n    - name: rig\n';
+    writeFileSync(join(dir, 'mdk.yaml'), previous, 'utf8');
+    clack.text.mockResolvedValueOnce(dir).mockResolvedValueOnce('my-stack');
+    clack.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    clack.multiselect.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+
+    await buildProgram().parseAsync(['node', 'mdk', 'onboard']);
+
+    expect(clack.confirm).toHaveBeenLastCalledWith(expect.objectContaining({ initialValue: false }));
+    const backups = readdirSync(dir).filter((f) => /^mdk\.yaml\..+\.bak$/.test(f));
+    expect(backups).toHaveLength(1);
+    expect(readFileSync(join(dir, backups[0]), 'utf8')).toBe(previous);
+    expect(readFileSync(join(dir, 'mdk.yaml'), 'utf8')).not.toBe(previous);
+    expect(clack.log.message).toHaveBeenCalledWith(expect.stringContaining(backups[0]));
+  });
+
+  describe('when mdk.yaml is overwritten', () => {
+    const previous = 'kind: Stack\n';
+    const backup = 'mdk.yaml.2026-01-02T03-04-05.678.bak';
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-01-02T03:04:05.678Z'));
+      clack.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      clack.multiselect.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    });
+    afterEach(() => vi.useRealTimers());
+
+    function projectWithSpec(): string {
+      const dir = makeTmpDir();
+      writeFileSync(join(dir, 'mdk.yaml'), previous, 'utf8');
+      clack.text.mockResolvedValueOnce(dir).mockResolvedValueOnce('my-stack');
+      return dir;
+    }
+
+    it('names the backup when a later write fails', async () => {
+      const dir = projectWithSpec();
+      fsControl.failWrite = new Error('disk full');
+      mockProcessExit();
+
+      await expect(buildProgram().parseAsync(['node', 'mdk', 'onboard'])).rejects.toThrow(ProcessExitSignal);
+
+      expect(readFileSync(join(dir, backup), 'utf8')).toBe(previous);
+      expect(clack.log.message).toHaveBeenCalledWith(
+        expect.stringContaining(`mdk.yaml may be incomplete — the previous one is at ${backup}`),
+      );
+    });
+
+    it('never replaces an earlier backup with the same name', async () => {
+      const dir = projectWithSpec();
+      writeFileSync(join(dir, backup), 'earlier backup\n', 'utf8');
+      mockProcessExit();
+
+      await expect(buildProgram().parseAsync(['node', 'mdk', 'onboard'])).rejects.toThrow(ProcessExitSignal);
+
+      expect(readFileSync(join(dir, backup), 'utf8')).toBe('earlier backup\n');
+      expect(readFileSync(join(dir, 'mdk.yaml'), 'utf8')).toBe(previous);
+      expect(clack.log.error).toHaveBeenCalledWith(expect.stringContaining('EEXIST'));
+    });
+  });
+
+  it('logs a warning and skips the worker when linking a catalog worker fails', async () => {
     const dir = makeTmpDir();
     clack.text.mockResolvedValueOnce(dir).mockResolvedValueOnce('my-stack');
     clack.confirm
@@ -456,12 +715,7 @@ describe('mdk onboard', () => {
       .mockResolvedValueOnce(true);
     clack.multiselect.mockResolvedValueOnce(['pkg-worker-fail-link']).mockResolvedValueOnce([]);
 
-    findCatalogWorkerMock.mockReturnValue({ value: 'pkg-worker-fail-link', label: 'fail', hint: 'h' });
-    resolveCatalogPackageMock.mockReturnValue({
-      packageName: 'pkg-worker-fail-link',
-      bundled: true,
-      checkoutDir: '/fake/checkout',
-    });
+    findCatalogWorkerMock.mockReturnValue({ value: 'pkg-worker-fail-link', label: 'fail', hint: 'h', repoPath: 'backend/workers/x' });
     addFileDependencyMock.mockImplementation(() => {
       throw new Error('no package.json');
     });
@@ -535,7 +789,7 @@ describe('mdk onboard', () => {
     expect(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).dependencies['pkg-gateway-a']).toBe(`github:org/pkg-gateway-a#${sha}`);
   });
 
-  it('installs via installDeps (no registry packages) when only a bundled worker is linked, counting the CLI', async () => {
+  it('installs via installDeps (no registry packages) when only a catalog worker is linked, counting the CLI', async () => {
     const dir = makeTmpDir();
     clack.text.mockResolvedValueOnce(dir).mockResolvedValueOnce('my-stack');
     clack.confirm
@@ -544,12 +798,7 @@ describe('mdk onboard', () => {
       .mockResolvedValueOnce(true);
     clack.multiselect.mockResolvedValueOnce(['pkg-worker-a']).mockResolvedValueOnce([]);
 
-    findCatalogWorkerMock.mockReturnValue({ value: 'pkg-worker-a', label: 'pkg-worker-a', hint: 'h' });
-    resolveCatalogPackageMock.mockReturnValue({
-      packageName: 'pkg-worker-a',
-      bundled: true,
-      checkoutDir: '/fake/checkout',
-    });
+    findCatalogWorkerMock.mockReturnValue({ value: 'pkg-worker-a', label: 'pkg-worker-a', hint: 'h', repoPath: 'backend/workers/a' });
     installDepsMock.mockReturnValue({ ok: false, message: 'no net' });
 
     await buildProgram().parseAsync(['node', 'mdk', 'onboard']);
@@ -830,11 +1079,11 @@ describe('mdk onboard', () => {
         hint: 'h',
         repoPath: 'backend/apps/gone',
       });
-      resolveCatalogPackageMock.mockReturnValue({
-        packageName: 'pkg-gateway-a',
-        bundled: false,
-        unavailable: true,
-      });
+      resolveCatalogPackageMock.mockImplementation((entry: { value: string }) =>
+        entry.value === 'pkg-gateway-a'
+          ? { packageName: 'pkg-gateway-a', bundled: false, unavailable: true }
+          : { packageName: entry.value, bundled: false },
+      );
 
       clack.text.mockResolvedValueOnce(dir).mockResolvedValueOnce('my-stack');
       clack.confirm
@@ -846,7 +1095,8 @@ describe('mdk onboard', () => {
       await buildProgram().parseAsync(['node', 'mdk', 'onboard']);
 
       expect(clack.log.warn).toHaveBeenCalledWith(expect.stringContaining('pkg-gateway-a'));
-      expect(installPackagesMock).toHaveBeenCalledWith(join(dir), ['pkg-gateway-a'], true, INSTALL_HARDENING);
+      // Not on npm: asking npm for it would only 404.
+      expect(installPackagesMock).not.toHaveBeenCalled();
     });
 
     it('bails when a plugin setup question is cancelled', async () => {
@@ -981,7 +1231,7 @@ describe('mdk onboard', () => {
     });
   });
 
-  it('logs a stringified (non-Error) failure when linking a bundled worker throws a plain value', async () => {
+  it('logs a stringified (non-Error) failure when linking a catalog worker throws a plain value', async () => {
     const dir = makeTmpDir();
     clack.text.mockResolvedValueOnce(dir).mockResolvedValueOnce('my-stack');
     clack.confirm
@@ -990,12 +1240,7 @@ describe('mdk onboard', () => {
       .mockResolvedValueOnce(true);
     clack.multiselect.mockResolvedValueOnce(['pkg-worker-fail-link']).mockResolvedValueOnce([]);
 
-    findCatalogWorkerMock.mockReturnValue({ value: 'pkg-worker-fail-link', label: 'fail', hint: 'h' });
-    resolveCatalogPackageMock.mockReturnValue({
-      packageName: 'pkg-worker-fail-link',
-      bundled: true,
-      checkoutDir: '/fake/checkout',
-    });
+    findCatalogWorkerMock.mockReturnValue({ value: 'pkg-worker-fail-link', label: 'fail', hint: 'h', repoPath: 'backend/workers/x' });
     addFileDependencyMock.mockImplementation(() => {
       throw 'nope';
     });

@@ -1,6 +1,10 @@
 /**
  * The Gateway redirect session flow, as an `AuthProvider`.
  *
+ * **Deprecated in 1.0 (MDK-DEP-0007): this targets the legacy mining Gateway, not an MDK one.**
+ * For a redirect sign-in against an MDK stack use `passwordAuth()` and call its
+ * `restore()` — see {@link gatewayRedirectAuth} for why, and what to change.
+ *
  * Sign-in is a full-page redirect to `${oauthBaseUrl}/oauth/google`, the
  * identity app bounces back with `?authToken=`, the token is captured and
  * scrubbed from the address bar, then refreshed via `POST /auth/token` every
@@ -78,6 +82,40 @@ const GOOGLE_OAUTH_PATH = '/oauth/google'
  * longer valid", not a transient fault — retrying it never recovers, so it ends
  * the session the same way a 401 does. */
 const GATEWAY_SESSION_ENDED_STATUSES = new Set([401, 500])
+
+/* Warn at most once per process: the renewal runs on a timer, so an unguarded
+ * message would repeat every `refreshIntervalMs` for as long as the tab is open. */
+let routeMismatchWarned = false
+
+/**
+ * Say so when the renewal is failing because this provider is pointed at an
+ * MDK Gateway rather than the legacy mining one.
+ *
+ * `POST /auth/token` means "renew this session" there and "sign a service
+ * account in with a signed assertion" here, and the MDK route's schema requires
+ * `assertion` — so the body this sends is rejected with 400 by schema
+ * validation, before any handler runs.
+ *
+ * A 400 is deliberately *not* treated as the session ending: it says the
+ * request was wrong, not that the operator's session is over, and signing them
+ * out over a misconfiguration would be worse. But left silent it is a renewal
+ * that fails on a timer until the access token's TTL lapses and the next
+ * request 401s — a session that dies minutes after sign-in, for no visible
+ * reason. The integrator is the only one who can fix it, so tell them.
+ */
+const warnIfNotALegacyGateway = (error: unknown): void => {
+  if (routeMismatchWarned) return
+  if (!(error instanceof MdkFetchError) || error.status !== 400) return
+  routeMismatchWarned = true
+  // oxlint-disable-next-line no-console -- a misconfiguration only the integrator can fix, once per process
+  console.warn(
+    'gatewayRedirectAuth: POST /auth/token was rejected with 400. On an MDK Gateway that '
+    + 'route signs a service account in with an `assertion` and does not renew a session, so '
+    + 'this session will stop being renewed and will lapse when its token expires. '
+    + 'gatewayRedirectAuth targets the legacy mining Gateway; on an MDK stack use '
+    + 'passwordAuth() and await its restore(), which presents the Gateway refresh cookie.',
+  )
+}
 
 /* Trim trailing slashes without a regex: an unanchored `/\/+$/` backtracks
  * polynomially (ReDoS) on long slash-heavy input; this linear scan does not. */
@@ -221,7 +259,20 @@ export type GatewayRedirectAuthOptions = {
    * has nowhere to go and says so.
    */
   oauthBaseUrl?: string
-  /** Token store. Defaults to the persisted `authStore` singleton. */
+  /**
+   * Token store. Defaults to the **persisted** `authStore` singleton, which
+   * writes the access token to `localStorage['mdk:auth']`.
+   *
+   * That is a readable token on disk: it outlives the tab and any injected
+   * script can read it. It is the default here because this flow has nothing
+   * else to restore a session from — the token arrives on the address bar once
+   * and is never reissuable without another full redirect.
+   *
+   * `passwordAuth()` does not have that problem and so does not make that
+   * trade: it defaults to an in-memory store and rebuilds the session from the
+   * refresh cookie. Pass your own `createAuthStore()` here if you would rather
+   * lose the session on reload than keep the token on disk.
+   */
   store?: AuthTokenStore
   /** Override the refresh cadence (ms). Pass `0` to disable polling. */
   refreshIntervalMs?: number
@@ -249,7 +300,7 @@ export type GatewayRedirectAuthOptions = {
 }
 
 /**
- * Build the mining Gateway auth provider.
+ * Build the legacy mining Gateway auth provider.
  *
  * ```tsx
  * <MdkProvider
@@ -258,6 +309,45 @@ export type GatewayRedirectAuthOptions = {
  * >
  * ```
  *
+ * ## Use `passwordAuth()` instead on an MDK stack
+ *
+ * This provider predates the Gateway's own session routes and is built for a
+ * different backend. Two concrete consequences, neither of which is a bug in
+ * the code below:
+ *
+ * 1. **`refresh()` cannot work against an MDK 1.0 Gateway.** It posts to
+ *    `POST /auth/token`, which on the legacy mining Gateway renews a session.
+ *    On an MDK Gateway that same path signs a *service account* in with a
+ *    signed assertion, and its schema requires `assertion` — so the call is
+ *    rejected with 400 before the handler runs. 400 is not one of the statuses
+ *    that end a session here, so nothing signs the operator out: the renewal
+ *    simply fails every `refreshIntervalMs` until the access token's own TTL
+ *    lapses. See the warning `refresh()` now logs.
+ * 2. **The session is weaker than `passwordAuth`'s by construction.** The token
+ *    is persisted (see {@link GatewayRedirectAuthOptions.store}), `signOut()`
+ *    is local only (see the `signOut` note below), and `refresh()` has to decode
+ *    the token in the browser to echo its roles back — not an escalation path
+ *    (the Gateway only lets that list narrow), but work `passwordAuth` does not
+ *    do at all, on a token format only this backend writes.
+ *
+ * A redirect sign-in against an MDK stack does not need any of that.
+ * `passwordAuth().restore()` presents the Gateway's httpOnly, rotating refresh
+ * cookie, and works for a session the page never signed in for — which is
+ * exactly what an OAuth callback is. The access token then lives in memory,
+ * sign-out ends the session at the issuer, and no roles cross the wire:
+ *
+ * ```tsx
+ * const session = passwordAuth({ baseUrl: API_BASE_URL })
+ * await session.restore()            // presents the cookie the callback set
+ * <MdkProvider apiBaseUrl={API_BASE_URL} auth={session} fetcher={session.fetcher}>
+ * ```
+ *
+ * That puts one requirement on your identity app: on the way back it must set
+ * the Gateway's refresh cookie, rather than appending `?authToken=` to the
+ * redirect.
+ *
+ * @deprecated MDK-DEP-0007: use `passwordAuth()` with `restore()`. Removal: 2.0.0.
+ * It targets the legacy mining Gateway.
  * @category auth
  */
 export const gatewayRedirectAuth = (
@@ -270,6 +360,22 @@ export const gatewayRedirectAuth = (
 
   const provider: AuthProvider = {
     ...base,
+
+    /**
+     * Clears the token here and nowhere else.
+     *
+     * Inherited from `bearerTokenAuth`, and it is as much as this flow can do:
+     * the legacy mining Gateway has no revoke route this provider can call, so
+     * the bearer token stays valid there until its own TTL lapses. A copy taken
+     * off `localStorage` before the operator signed out keeps working until
+     * then.
+     *
+     * Spelled out rather than left implicit because the word "sign out" implies
+     * otherwise, and because `passwordAuth().signOut()` does end the session at
+     * the issuer — `POST /auth/logout` — which is the behavior to expect on an
+     * MDK stack.
+     */
+    signOut: base.signOut,
 
     /**
      * Adopt `?authToken=` off the OAuth redirect — but only when it carries the
@@ -351,15 +457,32 @@ export const gatewayRedirectAuth = (
       const token = store.getState().token
       if (token === null || token.length === 0) return null
 
-      /* Re-sends the current roles so the new token carries the same grants —
-       * the Gateway re-issues against what it is given, not against the old
-       * token's claims. */
-      const response = await authTokenMutation(client).mutationFn({
-        roles: getRolesFromAuthToken(token),
-      })
-      const next = response?.token ?? null
-      if (next !== null) applySession(provider, store, next)
-      return next
+      /* Re-sends the current roles, and has to: the legacy mining Gateway's
+       * `regenerateToken` defaults this list to empty and issues against what it
+       * is given, so a refresh that sends nothing hands back a token carrying no
+       * roles at all — a session that silently loses every grant on the next
+       * tick rather than ending.
+       *
+       * It cannot widen anything. The Gateway verifies the presented token
+       * first, then requires every role asked for to be one that token already
+       * holds (`ERR_ROLES_INVALID` otherwise), and the roles are read off the
+       * token string that is itself the lookup key — so a rewritten one is
+       * `ERR_OLD_TOKEN_INVALID`. This list may only narrow.
+       *
+       * Still a reason the provider is deprecated, but a narrower one than it
+       * looks: the browser has to parse the token to echo it, which
+       * `passwordAuth` never does. */
+      try {
+        const response = await authTokenMutation(client).mutationFn({
+          roles: getRolesFromAuthToken(token),
+        })
+        const next = response?.token ?? null
+        if (next !== null) applySession(provider, store, next)
+        return next
+      } catch (error) {
+        warnIfNotALegacyGateway(error)
+        throw error
+      }
     },
 
     refreshIntervalMs: options.refreshIntervalMs ?? GATEWAY_REFRESH_INTERVAL_MS,

@@ -1,7 +1,7 @@
 ---
 name: mdk
 description: >
-  Build on the MDK (Mining Device Kit) platform. Use whenever a task mentions
+  Build on the MDK (Mining Development Kit) platform. Use whenever a task mentions
   MDK, the Kernel, a Worker, a Worker Plugin, mdk-contract.json,
   @tetherto/mdk-* packages, a miner / power meter / sensor / container
   integration, a cross-worker aggregation endpoint, a UI component for
@@ -48,7 +48,7 @@ need more than one skill in order.
 | Scaffold a new MDK App package ready to publish | `mdk-create-app` | [`mdk-create-app/SKILL.md`](../mdk-create-app/SKILL.md) |
 | Give an app the Kernel access its code needs (`permissions`, its role in `spec.rbac`), or fix an app's 403 | `mdk-app-rbac` | [`mdk-app-rbac/references/kernel-access.md`](../mdk-app-rbac/references/kernel-access.md) |
 | Build a UI page, panel or widget (an MDK App's `ui-src/` or a dashboard) for an **existing** route | `mdk-ui-component` | [`mdk-ui-component/SKILL.md`](../mdk-ui-component/SKILL.md) |
-| Deploy / run / register apps in `mdk.yaml` | `mdk-deployment` | project `mdk.yaml` |
+| Set up MDK on a machine, run, stop, restart, or upgrade the stack, install or remove an App, `mdk status`, a stack that is not healthy | `mdk-deployment` | [`mdk-deployment/SKILL.md`](../mdk-deployment/SKILL.md) |
 | Size a site from a description (Workers, host tier, envelope) | `mdk-site-sizing` | [`mdk-site-sizing/references/envelope.json`](../mdk-site-sizing/references/envelope.json) |
 | Security-audit packages before an npm publish | `mdk-publish-security` | [`mdk-publish-security/references/vuln-classes.md`](../mdk-publish-security/references/vuln-classes.md) |
 | Security-review a vendor device Worker before a site installs or upgrades it | `mdk-worker-security` | [`mdk-worker-security/references/worker-review.md`](../mdk-worker-security/references/worker-review.md) |
@@ -66,7 +66,7 @@ Prompts like **"create a UI to show \<metric\> for a \<device\>"** are
 | 2    | `mdk-app-routes`                 | If no Gateway route returns that shaped metric, `mdk create app <name>` (scaffolds + registers under `mdk.yaml` → `spec.apps`; manifest rules in `mdk-create-app`) then write the controller + `plugin/mdk-plugin.json` |
 | 3    | `mdk-deployment`                 | Restart with `mdk restart` (detached) or `mdk run` (or `mdk run app <name>`) as needed |
 | 4    | `mdk-ui-component` | Data (`mdkFetch`) → hook (`toQueryView` view) → presentational component → thin page, registered in the app's `defineMdkApp` (or a dashboard's `routes.ts`); props from [`ui-registry/`](../mdk-ui-component/references/ui-registry/index.json) only |
-| 5    | `mdk-deployment`                 | Verify with `curl` + running dashboard |
+| 5    | `mdk-deployment`                 | Run its status check, `mdk status --wait 60 -o json`, then open the page in the running dashboard |
 
 Skip step 2–3 when the route already exists and returns the right JSON.
 Skip step 1's device work — if the Worker/channel is missing, insert
@@ -97,6 +97,7 @@ User: "show / UI / dashboard for <metric> on <device family>"
 | "Chart the existing `/api/...` in the dashboard"       | `mdk-ui-component`                       |
 | "Integrate a new Modbus meter"                         | `mdk-worker`                             |
 | "Start Kernel + Worker + Gateway"                      | `mdk-deployment`                         |
+| "Set up MDK on this machine" / "upgrade MDK"           | `mdk-deployment`                         |
 | "Size this site / how many Workers for N miners"       | `mdk-site-sizing`                        |
 | "Audit the packages before we publish"                 | `mdk-publish-security`                   |
 | "Is whatsminer-mdk-worker safe to install?"            | `mdk-worker-security`                    |

@@ -4,6 +4,11 @@ const EventEmitter = require('events')
 const debug = require('debug')('mdk:kernel:authz')
 const { KERNEL_ACTIONS, PUBLIC_KERNEL_ACTIONS, deviceName, workerName } = require('@tetherto/mdk-rbac')
 const { identityFromClaims } = require('@tetherto/mdk-identity')
+const { ACTIONS } = require('../protocol/actions')
+
+// `account` is for the write-command log alone, so only a command request reads
+// it: the reads of a long-lived request keep working once its token expires.
+const ACCOUNT_ACTIONS = [ACTIONS.COMMAND_REQUEST, ACTIONS.COMMAND_REQUEST_BATCH]
 
 /**
  * Authorization for every HRPC request the Kernel serves.
@@ -16,7 +21,16 @@ const { identityFromClaims } = require('@tetherto/mdk-identity')
  *      token from this issuer (auth.delegate), handed to the very service
  *      account that sent `envelope.auth`. The operator's own access token is
  *      refused there: it is never meant to reach an app.
- *   4. The token's identity, and the operator's, is evaluated against the
+ *   4. With `envelope.account` on a command request, the service account the
+ *      caller serves the request for (an agent whose MCP call an app runtime forwards) must be a
+ *      current service account token from this issuer, bound to no transport
+ *      key, and delegated (auth.delegate) to the very service account that sent
+ *      `envelope.auth`. The account's own access token is refused there: it is
+ *      never meant to reach an app. It is recorded, never authorized: it is not evaluated against
+ *      spec.rbac and gains nothing the caller does not hold. `actor` and
+ *      `account` together are refused: a request is served for one identity.
+ *      Every other action ignores `account`.
+ *   5. The token's identity, and the operator's, is evaluated against the
  *      spec.rbac in force; both must be allowed. Each is evaluated as the
  *      action's resource and verb (KERNEL_ACTIONS) for each instance it touches:
  *      a device as family/brand/worker/device, a worker as family/brand/worker.
@@ -114,7 +128,7 @@ class KernelAuthorizer extends EventEmitter {
     }
   }
 
-  _decide (identity, envelope, result, actor) {
+  _decide (identity, envelope, result, actor, account) {
     const policy = this.rbac.current()
     const decision = {
       action: envelope.action,
@@ -124,9 +138,12 @@ class KernelAuthorizer extends EventEmitter {
       ...(identity ? { roles: policy.rolesFor(identity) } : {}),
       // The operator the caller acts for, once their token verified.
       ...(actor ? { actorSub: actor.sub, actorRoles: policy.rolesFor(actor) } : {}),
+      // The service account the caller serves, once its token verified: for the log only.
+      ...(account ? { accountSub: account.sub, accountRoles: policy.rolesFor(account) } : {}),
       ...result
     }
-    debug('%s %s%s %s %s', decision.allowed ? 'allow' : 'deny', decision.actorSub ? `${decision.actorSub} via ` : '', decision.sub || '-', decision.action, decision.reason)
+    const onBehalf = decision.actorSub || decision.accountSub
+    debug('%s %s%s %s %s', decision.allowed ? 'allow' : 'deny', onBehalf ? `${onBehalf} via ` : '', decision.sub || '-', decision.action, decision.reason)
     this.emit('decision', decision)
     return decision
   }
@@ -168,10 +185,26 @@ class KernelAuthorizer extends EventEmitter {
     return identityFromClaims(claims)
   }
 
+  // The service account a caller serves a request for: a service account token
+  // from this issuer, current, delegated (auth.delegate) to exactly the caller's
+  // identity, and bound to no transport key. The account's own access token, a
+  // user's, or one delegated to another app never stands in for it, so an app
+  // never holds a token it could replay at a front door as the account.
+  _account (token, identity) {
+    const claims = this.identity.verify(token, { presenter: identity.sub })
+    if (claims.kind !== 'serviceaccount' || claims.cnf || claims.azp !== identity.sub) {
+      throw Object.assign(new Error('not a service account token delegated to this caller'), { code: 'ERR_IDENTITY_TOKEN_CLAIMS' })
+    }
+    return identityFromClaims(claims)
+  }
+
   /**
    * With `envelope.actor` (an app acting for the operator its Gateway route
    * authenticated), the operator is verified and evaluated too: the action is
-   * allowed only when spec.rbac allows both the caller and the operator.
+   * allowed only when spec.rbac allows both the caller and the operator. With
+   * `envelope.account` (an app serving a service account's request) the
+   * account is verified and named in the decision (`accountSub`,
+   * `accountRoles`), but not evaluated.
    *
    * @param {object} envelope - a validated request envelope
    * @param {{ publicKey: string }} caller - the HRPC caller
@@ -191,6 +224,11 @@ class KernelAuthorizer extends EventEmitter {
     }
     const identity = identityFromClaims(claims)
 
+    const accountToken = ACCOUNT_ACTIONS.includes(envelope.action) ? envelope.account : undefined
+    if (envelope.actor && accountToken) {
+      return this._decide(identity, envelope, { allowed: false, reason: 'bad-account', error: 'ERR_KERNEL_ACCOUNT_INVALID: actor and account together' })
+    }
+
     let actor = null
     if (envelope.actor) {
       try {
@@ -200,15 +238,24 @@ class KernelAuthorizer extends EventEmitter {
       }
     }
 
+    let account = null
+    if (accountToken) {
+      try {
+        account = this._account(accountToken, identity)
+      } catch (err) {
+        return this._decide(identity, envelope, { allowed: false, reason: 'bad-account', error: `ERR_KERNEL_ACCOUNT_INVALID: ${err.code || err.message}` })
+      }
+    }
+
     const spec = KERNEL_ACTIONS[envelope.action]
-    if (!spec) return this._decide(identity, envelope, { allowed: false, reason: 'unmapped', error: `ERR_KERNEL_ACTION_FORBIDDEN: ${envelope.action}` }, actor)
+    if (!spec) return this._decide(identity, envelope, { allowed: false, reason: 'unmapped', error: `ERR_KERNEL_ACTION_FORBIDDEN: ${envelope.action}` }, actor, account)
 
     const policy = this.rbac.current()
     const names = await this._names(spec, envelope)
     const refused = this._refusal(policy, identity, spec, names)
     if (refused) {
       const { target, ...rest } = refused
-      return this._decide(identity, envelope, { allowed: false, ...rest, error: `ERR_KERNEL_ACTION_FORBIDDEN: ${identity.sub} may not ${spec.verb} ${target}` }, actor)
+      return this._decide(identity, envelope, { allowed: false, ...rest, error: `ERR_KERNEL_ACTION_FORBIDDEN: ${identity.sub} may not ${spec.verb} ${target}` }, actor, account)
     }
     if (actor) {
       const actorRefused = this._refusal(policy, actor, spec, names)
@@ -217,7 +264,7 @@ class KernelAuthorizer extends EventEmitter {
         return this._decide(identity, envelope, { allowed: false, ...rest, error: `ERR_KERNEL_ACTION_FORBIDDEN: ${actor.sub} (via ${identity.sub}) may not ${spec.verb} ${target}` }, actor)
       }
     }
-    return this._decide(identity, envelope, { allowed: true, reason: 'matched', identity, ...(actor ? { actor } : {}), policyVersion: policy.version, resource: spec.resource }, actor)
+    return this._decide(identity, envelope, { allowed: true, reason: 'matched', identity, ...(actor ? { actor } : {}), policyVersion: policy.version, resource: spec.resource }, actor, account)
   }
 
   /**

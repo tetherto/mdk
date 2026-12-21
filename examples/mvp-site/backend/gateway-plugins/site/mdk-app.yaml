@@ -1,7 +1,7 @@
 id: io.tether.example.mvp-site
-version: 0.15.0
-displayName: MVP Site
-description: "MVP-site example app: aggregates the site (miners, a powermeter, a mining pool) via the MDK protocol client."
+version: 1.0.0
+displayName: MVP site
+description: "MVP site example app: aggregates the site (miners, a powermeter, a mining pool) via the MDK protocol client."
 # The Kernel access the site app's account (app:site) gets: list workers, read
 # devices (telemetry, capabilities) and write them (setPowerMode, setupPools),
 # read the write-command log (the Activity page), and read the policy (to tell

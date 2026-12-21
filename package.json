@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk",
-  "version": "0.15.0",
+  "version": "1.0.0",
   "private": true,
   "description": "MDK umbrella repository - root orchestrator. Every publishable backend package (backend/core/*, backend/workers/**, backend/tests/*), the standalone packages/* tools, and examples/mvp-site are members of the root npm workspace below, so a single root install hoists and links them all. The UI toolkit (ui/) stays a separate Turborepo-driven workspace with its own lockfile; root scripts forward to it by prefix.",
   "license": "Apache-2.0",
@@ -17,6 +17,7 @@
     "packages/mdk-skill"
   ],
   "devDependencies": {
+    "js-yaml": "5.4.1",
     "markdownlint-cli": "^0.50.1"
   },
   "overrides": {
@@ -25,7 +26,12 @@
     "katex": "0.19.0",
     "run-con": {
       "ini": "^6.0.0"
-    }
+    },
+    "glob": {
+      "minimatch": "^11.0.10"
+    },
+    "semver@<7.8.6": ">=7.8.6",
+    "vite@<8.3.7": ">=8.3.7"
   },
   "scripts": {
     "setup": "npm run setup:ui && npm install",

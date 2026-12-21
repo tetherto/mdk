@@ -2,7 +2,7 @@ import react from '@vitejs/plugin-react'
 import { resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
 
-import { testExecArgv } from '../../vitest.config.base.ts'
+import { testEnv, testExecArgv } from '../../vitest.config.base.ts'
 
 const alias = {
   '@domain': resolve(import.meta.dirname, './src/domain'),
@@ -17,6 +17,7 @@ const define = {
 const sharedTestConfig = {
   globals: true,
   execArgv: testExecArgv,
+  env: testEnv,
   mockReset: true,
   restoreMocks: true,
   clearMocks: true,

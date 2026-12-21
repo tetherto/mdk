@@ -1,0 +1,152 @@
+$_line: rgba(var(--mdk-color-white-rgb), 0.1);
+$_narrow: 600px;
+// Cells 15px inside the table's 1px border: text 16px from its outer edge.
+$_cell-padding-inline: 15px;
+$_share-column-width: 276px;
+
+.mdk-share-bar {
+  display: flex;
+  // A bar fills the width it is given: sized by its labels it would be as wide as its text, and
+  // with nothing to split it would have no width at all.
+  width: 100%;
+  height: 32px;
+
+  // Nothing to split: an empty track in the default segment colour.
+  &--empty {
+    border-top: 1px solid rgb(var(--mdk-color-grey-idle));
+    background-color: color-mix(in srgb, rgb(var(--mdk-color-grey-idle)) 25%, transparent);
+  }
+
+  // Each part's share, tinted in its colour with a solid top edge and its name and share inside.
+  &__segment {
+    --mdk-share-bar-color: rgb(var(--mdk-color-grey-idle));
+
+    display: flex;
+    flex-basis: 0;
+    align-items: center;
+    justify-content: center;
+    min-width: 2px;
+    // The label sits 9px into the 32px bar, its top rule included.
+    padding-bottom: 3px;
+    overflow: hidden;
+    border-top: 1px solid var(--mdk-share-bar-color);
+    background-color: color-mix(in srgb, var(--mdk-share-bar-color) 25%, transparent);
+  }
+
+  &__label {
+    display: flex;
+    // Two character cells between a part's name and its share.
+    gap: 2ch;
+    padding-inline: 4px;
+    overflow: hidden;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--mdk-share-bar-color);
+    white-space: nowrap;
+  }
+}
+
+.mdk-consumption-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  // An inline-size container has no width of its own from its content, so it takes its parent's:
+  // without this it collapses to nothing inside a parent that sizes to its children.
+  width: 100%;
+  container-type: inline-size;
+
+  .mdk-table {
+    margin: 0;
+  }
+
+  // The table on the page's own background, its header band on the surface
+  // colour, ruled in the design's faint line.
+  .mdk-table__content-section {
+    border-color: $_line;
+    background-color: transparent;
+
+    .mdk-table__element {
+      thead tr {
+        border-bottom-color: $_line;
+      }
+
+      thead tr th {
+        height: 40px;
+        // The label 2px below the band's centre, as the design sets it.
+        padding: 2px $_cell-padding-inline 0;
+        font-weight: 700;
+        color: rgba(var(--mdk-color-white-rgb), 0.5);
+        background-color: var(--mdk-color-surface);
+      }
+
+      // The table does not sort, so the header keeps no room for a sort icon and lines up with
+      // its column.
+      .mdk-table-header-sort {
+        display: none;
+      }
+
+      tbody .mdk-table__body-row td {
+        height: 48px;
+        padding: 0 $_cell-padding-inline;
+        font-size: 14px;
+        color: rgba(var(--mdk-color-white-rgb), 0.7);
+        border-color: $_line;
+      }
+
+      // The table's own border closes the last row.
+      tbody .mdk-table__body-row:last-child td {
+        border-bottom: 0;
+      }
+    }
+  }
+
+  // Wide: the share column is fixed, so the consumption column ends 292px in
+  // from the table's outer edge.
+  @container (min-width: #{$_narrow + 1px}) {
+    .mdk-table__content-section .mdk-table__element thead tr th:last-child {
+      width: $_share-column-width;
+    }
+  }
+
+  &__source {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: rgba(var(--mdk-color-white-rgb), 0.9);
+
+    &--total {
+      font-weight: 500;
+    }
+  }
+
+  &__swatch {
+    --mdk-consumption-breakdown-color: rgba(var(--mdk-color-white-rgb), 0.35);
+
+    flex-shrink: 0;
+    width: 8px;
+    height: 8px;
+    background-color: var(--mdk-consumption-breakdown-color);
+  }
+
+  // Narrow: the bar keeps each part's share and leaves the names to the table under it.
+  @container (max-width: #{$_narrow}) {
+    .mdk-share-bar__name {
+      display: none;
+    }
+
+    .mdk-table__content-section .mdk-table__element {
+      thead tr th,
+      tbody .mdk-table__body-row td {
+        padding-inline: 8px;
+      }
+
+      tbody .mdk-table__body-row td {
+        font-size: 12px;
+      }
+    }
+
+    .mdk-consumption-breakdown__source {
+      min-width: 14ch;
+    }
+  }
+}

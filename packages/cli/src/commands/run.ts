@@ -23,11 +23,12 @@ import { isValidName } from '../lib/names.js';
 import { DIRS } from '../lib/project.js';
 import { describeDashboardApps } from '../lib/dashboard-apps.js';
 import { installShutdown, type Stoppable } from '../lib/shutdown.js';
-import { acquireRunLocks, isAlive, lockHolder, runningComponents, type RunComponent } from '../lib/run-lock.js';
+import { acquireRunLocks, inspectRunLocks, isAlive, lockHolder, removeStaleLock, runningComponents, type RunComponent } from '../lib/run-lock.js';
 import { theme, tick } from '../lib/theme.js';
 import { isPortFree } from '../lib/ports.js';
 import { nodeVersionWarning } from '../lib/detect.js';
 import { failureText } from '../lib/flags.js';
+import { firstUserHint, gatewayRestartWarning, specChangedSinceGatewayStarted } from '../lib/next-steps.js';
 import {
   PM2_INSTALL,
   findPm2,
@@ -122,19 +123,52 @@ async function runAll(dir: string, spec: StackSpec): Promise<Stoppable[]> {
     releaseUnreachableReports(kernel);
   }
 
+  // An app that cannot start does not stop the stack: it would take the
+  // Kernel, every worker and every other app with it, and installing an app
+  // that wants a config file of its own is enough to cause that. Its routes
+  // answer 503 until a retry gets it up.
   const apps: Stoppable[] = [];
+  const notStarted: string[] = [];
   for (const a of spec.spec.apps) {
-    const handle = await superviseApp(dir, a, kernel, undefined, spec);
+    const handle = await superviseApp(dir, a, kernel, undefined, spec, { tolerateStartFailure: true });
     apps.push({ label: `app ${a.name}`, stop: () => handle.stop() });
+    if (!handle.started) notStarted.push(a.name);
   }
 
+  // Resolved first: runGateway chdirs into the Gateway's state root, after which
+  // a relative `dir` (the default '.') no longer names the project.
+  const projectDir = resolve(dir);
   const gateway = await runGateway(dir, spec, kernel);
   process.stderr.write(`\n${theme.ok('Stack running.')} ${stopHint()}\n`);
+  // Not awaited: runAll returns at once so the caller installs the shutdown
+  // handlers, and the note prints when the Kernel answers (or is skipped). A
+  // late answer after shutdown began is dropped, not printed among its lines.
+  let stopping = false;
+  void firstUserHint(projectDir).then((hint) => {
+    if (hint && !stopping) process.stderr.write(hint);
+  });
+  if (notStarted.length > 0) {
+    const one = notStarted.length === 1;
+    const names = notStarted.map((name) => theme.value(name)).join(', ');
+    process.stderr.write(
+      `${theme.warn('warning')}: ${one ? 'app' : 'apps'} ${names} did not start — see the error above. ` +
+        `${one ? 'Its' : 'Their'} routes answer 503; everything else is serving.\n` +
+        `  Fix what ${one ? 'it' : 'each one'} reported and ${one ? 'it joins' : 'they join'} by ` +
+        `${one ? 'itself' : 'themselves'}, or stop the stack and ` +
+        `${theme.cmd(`mdk remove app ${notStarted[0]}`)} to drop ${one ? 'it' : 'one'}.\n`,
+    );
+  }
 
   // Reverse boot order: stop serving requests, then the apps and workers behind
   // them, then the Kernel they were registered with.
   return [
-    { label: 'gateway', stop: () => stopGateway(gateway) },
+    {
+      label: 'gateway',
+      stop: () => {
+        stopping = true;
+        return stopGateway(gateway);
+      },
+    },
     ...apps,
     ...workers,
     { label: 'kernel', stop: () => kernel.stop() },
@@ -234,6 +268,13 @@ async function runTarget(
         }
         const handle = await runApp(dir, app, spec);
         process.stderr.write(`\n${theme.ok('App running.')} ${stopHint()}\n`);
+        // The Gateway mounts the apps mdk.yaml lists when it starts; one that
+        // started before the app was added answers 404 for it. A spec unchanged
+        // since then already listed the app, so there is nothing to say.
+        const gatewayPid = lockHolder(dir, { kind: 'gateway' });
+        if (gatewayPid !== null && gatewayPid !== process.pid && specChangedSinceGatewayStarted(dir)) {
+          process.stderr.write(gatewayRestartWarning(app.name, app.mount ?? `/apps/${app.name}`, gatewayPid));
+        }
         return [{ label: `app ${app.name}`, stop: () => handle.stop() }];
       }
 
@@ -464,7 +505,9 @@ export function registerStop(program: Command): void {
     .description(
       'Stop this project\'s stack, however it runs: a `mdk run --detach` is removed from PM2 (pm2 delete), and any ' +
         'other process holding a run lock under .mdk/run/ (a foreground `mdk run`, or one component of it) gets ' +
-        'SIGTERM. Either way the stack shuts down in reverse boot order, and this waits until each process has exited ' +
+        'SIGTERM, once it is confirmed to be the process that took the lock (its start time matches the one the lock ' +
+        'records). A lock whose pid now belongs to another process is removed, not signalled; one that cannot be confirmed ' +
+        'is reported and left alone. Either way the stack shuts down in reverse boot order, and this waits until each process has exited ' +
         'and the Gateway port is free. `mdk run dashboard` holds no lock and is left running.',
     )
     .option('-d, --dir <path>', 'Project directory containing mdk.yaml', '.')
@@ -479,13 +522,36 @@ export function registerStop(program: Command): void {
       } catch (error) {
         discovery = error instanceof Error ? error.message : String(error);
       }
-      const running = runningComponents(opts.dir);
+      // Only a process verified to be the one that took the lock is signalled: its
+      // start time matches the lock's, or, for a lock written without one, its
+      // command line is `mdk` and its working directory is this project's. A pid
+      // the OS gave to a later process is a stale lock.
+      const running = new Map<number, string[]>();
+      const unverified = new Map<number, string[]>();
+      const lockFiles = new Map<number, string[]>();
+      for (const entry of inspectRunLocks(opts.dir)) {
+        if (entry.state === 'live' || entry.state === 'unverified') {
+          const into = entry.state === 'live' ? running : unverified;
+          into.set(entry.pid, [...(into.get(entry.pid) ?? []), entry.name]);
+          lockFiles.set(entry.pid, [...(lockFiles.get(entry.pid) ?? []), entry.file]);
+        } else if (entry.state === 'reused') {
+          // Nothing is signalled either way: the process that took the lock is gone.
+          const removed = removeStaleLock(entry, opts.dir);
+          process.stderr.write(
+            removed
+              ? `${theme.warn('!')} Removed a stale lock: ${entry.name} ${theme.muted(`(pid ${entry.pid})`)}. The process that took ` +
+                  `it has exited and its pid now belongs to another process, which was left alone (${entry.file}).\n`
+              : `${theme.warn('!')} Stale lock for ${entry.name} ${theme.muted(`(pid ${entry.pid})`)} was left in place: another ` +
+                  `mdk command was replacing it, or a newer run took it over while this one read it (${entry.file}).\n`,
+          );
+        }
+      }
       const owners = pm2Owners(opts.dir);
       if (discovery) {
         process.stderr.write(`${theme.warn('!')} ${discovery}\n`);
         process.exitCode = 1;
       }
-      if (detached.length === 0 && running.size === 0) {
+      if (detached.length === 0 && running.size === 0 && unverified.size === 0) {
         if (!discovery) process.stderr.write(`${theme.muted('Nothing is running for this project.')}\n`);
         return;
       }
@@ -495,8 +561,11 @@ export function registerStop(program: Command): void {
 
       // Detached: PM2 stops the process (SIGINT, or its 'shutdown' message on Windows) and returns once it exited.
       for (const proc of detached) {
-        const locks = proc.pid !== null ? running.get(proc.pid) ?? [] : [];
-        if (proc.pid !== null) running.delete(proc.pid);
+        const locks = proc.pid !== null ? running.get(proc.pid) ?? unverified.get(proc.pid) ?? [] : [];
+        if (proc.pid !== null) {
+          running.delete(proc.pid);
+          unverified.delete(proc.pid);
+        }
         try {
           pm2Delete(proc.name);
           if (servesGateway(locks)) stoppedGateway = true;
@@ -512,10 +581,11 @@ export function registerStop(program: Command): void {
 
       // A run PM2 owns that PM2 did not list (PM2 not on this PATH, or it could not be asked) is left alone: a signal
       // from anyone but PM2 is a crash to PM2, which starts it again.
-      for (const [pid, locks] of [...running]) {
+      for (const [pid, locks] of [...running, ...unverified]) {
         const name = owners.get(pid);
         if (name === undefined) continue;
         running.delete(pid);
+        unverified.delete(pid);
         const why = discovery ?? (findPm2() ? 'PM2 does not list it' : 'pm2 is not on this PATH');
         process.stderr.write(
           `${theme.warn('!')} Not stopped: ${locks.join(', ')} ${theme.muted(`(pid ${pid})`)} runs under PM2 as ${name}, ` +
@@ -524,7 +594,19 @@ export function registerStop(program: Command): void {
         process.exitCode = 1;
       }
 
-      // Foreground: SIGTERM to each process holding a lock.
+      // A live pid that cannot be shown to be the lock's process is left alone.
+      for (const [pid, locks] of unverified) {
+        process.stderr.write(
+          `${theme.warn('!')} Not stopped: ${locks.join(', ')} ${theme.muted(`(pid ${pid})`)}. mdk cannot confirm pid ${pid} is the ` +
+            'process that took the lock (the lock records no start time and the process cannot be shown to be an mdk command ' +
+            'for this project, or the live start time cannot be read), and the pid may ' +
+            'have been reused. If it is your mdk run, stop it yourself (Ctrl+C, or end that process); if not, remove ' +
+            `${(lockFiles.get(pid) ?? []).map((f) => theme.value(f)).join(', ')}.\n`,
+        );
+        process.exitCode = 1;
+      }
+
+      // Foreground: SIGTERM to each process verified to hold a lock.
       for (const pid of running.keys()) {
         try {
           process.kill(pid, 'SIGTERM');

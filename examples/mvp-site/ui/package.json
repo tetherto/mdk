@@ -1,7 +1,7 @@
 {
   "name": "@tetherto/mdk-mvp-site-ui",
   "type": "module",
-  "version": "0.15.0",
+  "version": "1.0.0",
   "private": true,
   "scripts": {
     "dev": "vite",
@@ -22,7 +22,7 @@
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^4.3.4",
     "typescript": "^7.0.2",
-    "vite": "^6.3.5"
+    "vite": "^6.4.6"
   },
   "overrides": {
     "nanoid@<3.3.18": ">=3.3.18 <4.0.0",

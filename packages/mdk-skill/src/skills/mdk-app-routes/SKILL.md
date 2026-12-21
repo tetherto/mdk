@@ -166,7 +166,7 @@ spec:
 
 `spec.gateway.plugins` is rejected by the CLI; move any such entry to `spec.apps`.
 Then restart (`mdk restart` for a stack started with `mdk run --detach`, else `mdk run`, or `mdk run app <app-name>` beside `mdk run gateway`).
-Wiring and boot order details live in [`mdk-deployment`](../mdk-deployment/SKILL.md).
+[`mdk-deployment`](../mdk-deployment/SKILL.md) restarts the stack and runs the status check that proves it is up.
 
 ### 6. Smoke-check the route
 

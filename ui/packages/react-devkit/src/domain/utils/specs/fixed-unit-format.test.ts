@@ -57,12 +57,12 @@ describe('fixed-unit formatters', () => {
 })
 
 describe('formatEfficiency', () => {
-  it('shows watts per terahash with the card unit by default', () => {
-    expect(formatEfficiency(30)).toBe('30.00 W/TH')
+  it('shows watts per TH/s by default', () => {
+    expect(formatEfficiency(30)).toBe('30.00 W/TH/s')
   })
 
   it('takes another unit when the page shows one', () => {
-    expect(formatEfficiency(30, 'W/TH/s')).toBe('30.00 W/TH/s')
+    expect(formatEfficiency(30, 'J/TH')).toBe('30.00 J/TH')
   })
 
   it('shows the fallback when there is no hashrate to divide by', () => {

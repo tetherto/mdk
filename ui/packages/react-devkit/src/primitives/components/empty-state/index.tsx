@@ -41,7 +41,7 @@ export type EmptyStateProps = {
    */
   action?: ReactNode
   /**
-   * `block` centres the image over the description, to fill a panel or chart; `inline`
+   * `block` centers the image over the description, to fill a panel or chart; `inline`
    * puts a small image beside the description and the action under them, aligned left,
    * for a tile or a line of text
    * @default "block"

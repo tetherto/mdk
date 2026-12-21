@@ -23,6 +23,8 @@ const LIMITS = Object.freeze({
   batchActions: 100,
   ids: 1000,
   queries: 50,
+  // action.query: the most records one query may read (opts.limit).
+  actionQueryResults: 1000,
   params: 256,
   logEntries: 1000,
   // Worker write.calls.response: calls per Worker, and the most approvals a
@@ -330,6 +332,8 @@ function validateActionGetBatch (payload) {
   return tooLong(payload.ids, LIMITS.ids, 'IDS') || { valid: true }
 }
 
+const GROUP_BATCH_STRINGS = ['true', 'false']
+
 function validateActionQuery (payload) {
   if (!payload || typeof payload !== 'object') {
     return { valid: false, error: 'ERR_PAYLOAD_NOT_OBJECT' }
@@ -337,7 +341,50 @@ function validateActionQuery (payload) {
   if (!Array.isArray(payload.queries)) {
     return { valid: false, error: 'ERR_PAYLOAD_QUERIES_REQUIRED' }
   }
-  return tooLong(payload.queries, LIMITS.queries, 'QUERIES') || { valid: true }
+  const len = tooLong(payload.queries, LIMITS.queries, 'QUERIES')
+  if (len) return len
+  // The strings 'true' and 'false' are admitted too; the Kernel reads them as
+  // the booleans.
+  if (payload.groupBatch !== undefined && typeof payload.groupBatch !== 'boolean' && !GROUP_BATCH_STRINGS.includes(payload.groupBatch)) {
+    return { valid: false, error: 'ERR_PAYLOAD_GROUP_BATCH_INVALID' }
+  }
+  if (payload.cursor !== undefined && typeof payload.cursor !== 'boolean') {
+    return { valid: false, error: 'ERR_PAYLOAD_CURSOR_INVALID' }
+  }
+  for (let i = 0; i < payload.queries.length; i++) {
+    const err = actionQueryEntryError(payload.queries[i])
+    if (err) return { valid: false, error: `${err} at index ${i}` }
+  }
+  return { valid: true }
+}
+
+const ACTION_QUERY_RANGE_KEYS = ['gt', 'gte', 'lt', 'lte']
+
+const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+// action.query entry: `filter` is a key range over action ids (integer
+// timestamps), `opts` holds only `limit` and `reverse`. Other keys in either
+// are ignored by the Kernel, which builds the store read itself.
+function actionQueryEntryError (entry) {
+  if (!isPlainObject(entry)) return 'ERR_PAYLOAD_QUERY_INVALID'
+  if (entry.filter !== undefined && entry.filter !== null) {
+    if (!isPlainObject(entry.filter)) return 'ERR_PAYLOAD_QUERY_FILTER_INVALID'
+    for (const key of ACTION_QUERY_RANGE_KEYS) {
+      const value = entry.filter[key]
+      if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
+        return `ERR_PAYLOAD_QUERY_FILTER_INVALID: ${key} must be a non-negative integer`
+      }
+    }
+  }
+  if (entry.opts !== undefined && entry.opts !== null) {
+    if (!isPlainObject(entry.opts)) return 'ERR_PAYLOAD_QUERY_OPTS_INVALID'
+    const { limit, reverse } = entry.opts
+    if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > LIMITS.actionQueryResults)) {
+      return `ERR_PAYLOAD_QUERY_LIMIT_INVALID: integer 1-${LIMITS.actionQueryResults}`
+    }
+    if (reverse !== undefined && typeof reverse !== 'boolean') return 'ERR_PAYLOAD_QUERY_OPTS_INVALID: reverse must be a boolean'
+  }
+  return null
 }
 
 function validateActionVote (payload) {

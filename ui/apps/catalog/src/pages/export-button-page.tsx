@@ -12,7 +12,7 @@ export const ExportButtonPage = (): JSX.Element => {
     <section className="demo-section">
       <DemoPageHeader
         title="Export Button"
-        description="Split-button trigger for downloading the current dashboard state. The left half labels the action; the right half opens a dropdown with the available formats and invokes onExport(format) on selection."
+        description="A two-segment button for downloading the current dashboard state. The left half labels the action and the right half holds the chevron; either opens a dropdown with the available formats, and picking one invokes onExport(format)."
       />
 
       <DemoBlock

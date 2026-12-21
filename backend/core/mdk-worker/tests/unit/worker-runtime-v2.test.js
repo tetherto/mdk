@@ -286,6 +286,19 @@ test('a plugin-declared "health" telemetry channel wins over the runtime one', a
   t.alike(res.payload.value, { custom: true }, 'TELEMETRY_PULL type=health dispatches to the plugin\'s own handler')
 })
 
+test('a telemetry handler gets the read\'s signal as its second argument, in a channel read and in a metrics read', async (t) => {
+  const dir = writeTempPlugin(t, {
+    contract: customHealthContract(),
+    files: { 'src/telemetry/health.js': "'use strict'\n\nmodule.exports = async (params, { signal }) => ({ aborted: signal.aborted })\n" }
+  })
+  const runtime = new WorkerRuntimeV2(dir, { workerId: 'ch-rack', devices: [{ deviceId: 'ch-a', config: {} }] })
+  await runtime._openContexts()
+
+  t.alike((await pullHealth(runtime, 'ch-a')).payload.value, { aborted: false })
+  const res = await runtime.handleRequest(req(ACTIONS.TELEMETRY_PULL, { query: { type: 'metrics' } }, 'ch-a'))
+  t.alike(res.payload.metrics.health, { aborted: false })
+})
+
 test('health query for an unknown deviceId reports ERR_DEVICE_NOT_FOUND', async (t) => {
   const runtime = await createRuntime()
   const res = await pullHealth(runtime, 'cw-999')
@@ -338,4 +351,67 @@ test('the telemetry collector reaches V2 through opts.config and defaults its st
   t.is(devices['cw-a'].metrics.status.value.id, 'cw-a', 'the shim resolved the right instance')
   t.is(devices['cw-b'].metrics.status.value.id, 'cw-b')
   t.ok(fs.existsSync(path.join(storeDir, 'telemetry')))
+})
+
+function writeCalls (runtime, payload) {
+  return runtime.handleRequest(req(ACTIONS.WRITE_CALLS_REQUEST, { params: [], ...payload }))
+}
+
+test('config.writeActions answers write.calls.request with the declared devices the query matches', async (t) => {
+  const runtime = await createRuntime(FIXTURE_DIR, { config: { writeActions: { echo: 2 } } })
+
+  const all = await writeCalls(runtime, { query: {}, action: 'echo' })
+  t.is(all.action, ACTIONS.WRITE_CALLS_RESPONSE)
+  t.alike(all.payload, { reqVotes: 2, calls: [{ id: 'cw-a', tags: [] }, { id: 'cw-b', tags: [] }] })
+
+  const one = await writeCalls(runtime, { query: { id: 'cw-b' }, action: 'echo' })
+  t.alike(one.payload.calls, [{ id: 'cw-b', tags: [] }])
+
+  const byConfig = await writeCalls(runtime, { query: { 'config.label': 'device-a' }, action: 'echo' })
+  t.alike(byConfig.payload.calls, [], 'the device config never reaches the service, so it matches nothing')
+
+  t.is(runtime.services, null, 'the allowlist stays off services, so no handler reaches it through ctx.services')
+})
+
+test('config.writeActions matches a push query on device metadata, and on the deprecated info block', async (t) => {
+  const runtime = await createRuntime(FIXTURE_DIR, {
+    config: { writeActions: { echo: 1 } },
+    metadataSchema: { container: { type: 'string' } },
+    devices: [
+      { deviceId: 'cw-a', config: { label: 'device-a' }, metadata: { container: 'c1' } },
+      { deviceId: 'cw-b', config: { label: 'device-b' }, metadata: { container: 'c2' }, info: { rack: 'r2' } }
+    ]
+  })
+
+  const byMetadata = await writeCalls(runtime, { query: { 'metadata.container': 'c1' }, action: 'echo' })
+  t.alike(byMetadata.payload.calls, [{ id: 'cw-a', tags: [] }])
+
+  const byInfo = await writeCalls(runtime, { query: { 'info.rack': 'r2' }, action: 'echo' })
+  t.alike(byInfo.payload.calls, [{ id: 'cw-b', tags: [] }])
+})
+
+test('config.writeActions stages nothing for an action it does not list', async (t) => {
+  const runtime = await createRuntime(FIXTURE_DIR, { config: { writeActions: { echo: 1 } } })
+  const res = await writeCalls(runtime, { query: {}, action: 'reboot' })
+  t.alike(res.payload, { reqVotes: 1, calls: [] })
+})
+
+test('without config.writeActions (or with an empty map) write.calls.request stays unknown', async (t) => {
+  for (const config of [{}, { writeActions: {} }, { writeActions: null }]) {
+    const runtime = await createRuntime(FIXTURE_DIR, { config })
+    t.is(runtime.services, null)
+    const res = await writeCalls(runtime, { query: {}, action: 'echo' })
+    t.ok(res.payload.error.startsWith('ERR_UNKNOWN_ACTION'))
+  }
+})
+
+test('config.writeActions is checked at construction', (t) => {
+  const make = (writeActions, extra = {}) => () => new WorkerRuntimeV2(FIXTURE_DIR, { workerId: 'cw-rack-1', devices: DEVICES, config: { writeActions }, ...extra })
+  t.exception(make([['echo', 1]]), /ERR_WRITE_ACTIONS_INVALID: expected a map/)
+  t.exception(make({ reboot: 1 }), /ERR_WRITE_ACTIONS_INVALID: reboot is not a command this Worker publishes/)
+  t.exception(make({ echo: 0 }), /ERR_WRITE_ACTIONS_INVALID: echo needs a whole number of votes/)
+  t.exception(make({ echo: '2' }), /ERR_WRITE_ACTIONS_INVALID: echo needs a whole number of votes/)
+  t.exception(make({ echo: 11 }), /ERR_WRITE_ACTIONS_INVALID: echo needs a whole number of votes from 1 to 10, got 11/, 'above the protocol reqVotes limit')
+  t.execution(make({ echo: 10 }), 'the protocol limit itself is accepted')
+  t.exception(make({ echo: 1 }, { services: {} }), /ERR_WRITE_ACTIONS_WITH_SERVICES/)
 })

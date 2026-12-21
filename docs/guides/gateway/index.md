@@ -39,16 +39,16 @@ app's service account. These guides cover how to run the Gateway and how to buil
 ## Links
 
 [mdk-client-readme]: ../../../backend/core/client/README.md
-<!-- docs@tether.io: mdk-client-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md -->
+<!-- docs@tether.io: mdk-client-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/client/README.md -->
 
 [terminology]: ../../reference/glossary.md
 <!-- docs@tether.io: terminology → reference/glossary -->
 
 [gateway-concept]: ../../../backend/core/gateway/README.md
-<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->
+<!-- docs@tether.io: gateway-concept → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md -->
 
 [deployment-topologies]: ../../concepts/deployment-topologies.md
-<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/deployment-topologies.md -->
+<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v1.0.0/docs/concepts/deployment-topologies.md -->
 
 [run]: run.md
 <!-- docs@tether.io: run → guides/gateway/run -->
@@ -60,13 +60,13 @@ app's service account. These guides cover how to run the Gateway and how to buil
 <!-- docs@tether.io: teardown → guides/gateway/teardown -->
 
 [gateway-readme]: ../../../backend/core/gateway/README.md
-<!-- docs@tether.io: gateway-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->
+<!-- docs@tether.io: gateway-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md -->
 
 [write-actions]: write-actions.md
 <!-- docs@tether.io: write-actions → guides/gateway/write-actions -->
 
 [mcp-readme]: ../../../backend/core/mcp/README.md
-<!-- docs@tether.io: mcp-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mcp/README.md -->
+<!-- docs@tether.io: mcp-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mcp/README.md -->
 
 [agent-guides]: ../agent/index.md
 <!-- docs@tether.io: agent-guides → guides/agent -->

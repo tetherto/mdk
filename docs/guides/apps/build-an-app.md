@@ -2,7 +2,7 @@
 title: Build a third-party app
 description: "Ship an MDK app from your own repository: scaffold it, declare its Kernel access, write its routes and UI, then publish and list it"
 docs@tether_slug: guides/apps/build-an-app
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
 ## TL;DR
@@ -20,7 +20,7 @@ The listing gate is the exit code of `mdk validate app --path . --smoke --strict
 > [!TIP]
 > Want a quick tutorial first? [Build your first app with a UI][first-app] takes a clean machine to a running app in about 10 minutes.
 
-This guide is for partners who want to ship an app: a set of HTTP routes over Worker data with a page in the MDK dashboard.
+This guide is for anyone who wants to ship an app: a set of HTTP routes over Worker data with a page in the MDK dashboard.
 The final app lives in your own public or private repository.
 
 Use this guide to walk through creating your app from an empty repository to a listing request: scaffolding the package, declaring its Kernel access,
@@ -53,7 +53,7 @@ scaffold's `files` list ships `mdk-app.yaml`, `plugin/`, `ui/`, and `README.md`,
 
 - [Node.js][node] [>=24][node-version]
 - npm 11 [(< 12)][npm-version]
-- The `mdk` [CLI][cli-install] `>=0.15`
+- The [`mdk` CLI installed][cli-install]
 - A basic understanding of [what an app is][whats-an-app] and [how MDK works][architecture]
 
   > An app serves HTTP routes upward to people and agents and reads and commands devices through the Kernel;
@@ -93,6 +93,17 @@ Expected output includes:
   ✔ Built the starter UI → ui/index.js (source in ui-src/)
 ```
 
+<details>
+<summary>Other lines you may see</summary>
+
+Depending on your git version, `git init` prints a `hint:` block about the default branch name. It changes nothing in this
+guide.
+
+npm 11 can also print `npm warn install-scripts` lines naming `esbuild`, which
+[the CLI reference explains][cli-install-scripts].
+
+</details>
+
 #### 1.2 Name the package
 
 Give the package the `mdk-app-` prefix, the naming convention, in `package.json`:
@@ -103,7 +114,13 @@ Give the package the `mdk-app-` prefix, the naming convention, in `package.json`
 }
 ```
 
-Set `name` in `plugin/mdk-plugin.json` to the same package name, because the scaffold copied the old one there.
+The scaffold copied the old name into `plugin/mdk-plugin.json` too, so set the same name there:
+
+```json
+{
+  "name": "@your-org/mdk-app-fleet"
+}
+```
 
 `mdk add app` installs the app under the name `fleet`, from GitHub or npm alike, because the CLI drops the npm scope and the
 `mdk-app-` prefix. An app carries these names:
@@ -167,7 +184,8 @@ Request the least access the routes use. Add `resourceNames` when the app target
 
 > [!IMPORTANT]
 > When a release changes `permissions`, `mdk add app` shows the old and new rules and refuses until the operator passes `--accept-permissions` or
-> `--keep-permissions`. Widen access only when a route needs it, and say so in your release notes.
+> `--keep-permissions`. Widen access only when a route needs it, and say so in your release notes. The operator has to accept
+> [high-risk access][cli-high-risk] with `--accept-permissions` or at a prompt, so explain in your README why the app needs it.
 
 </Step>
 
@@ -178,7 +196,7 @@ Request the least access the routes use. Add `resourceNames` when the app target
 #### 3.1 Declare the routes
 
 `plugin/mdk-plugin.json` lists one entry per route. The scaffold's `fleet.summary` route is a read. This `fleet.set-power-mode` route is a write,
-modeled on the [Starter site's][mvp-site-routes] `site.miner-command`. Add it to the `routes` array:
+modeled on `site.miner-command` in the [MVP site][mvp-site-routes], MDK's example mining site in `examples/mvp-site`. Add it to the `routes` array:
 
 ```json
 {
@@ -214,7 +232,10 @@ The following fields decide what the Gateway enforces and what operators and age
 - `safety` is `read-only` or `write`. `mdk run mcp` turns routes into agent tools and withholds every write route unless it starts with
   `--allow-write`.
 - `description` is what operators and agents read, so put the constraint in it and not only a label
-- `parameters` and `requestBody` are enforced by the Gateway before your controller runs, and a violation answers `400`
+- `parameters` and `requestBody` are enforced by the Gateway before your controller runs, and a violation answers `400`. Their
+  schemas may not use `pattern`, `patternProperties`, or a `format` outside the Gateway's [safe list][gateway-schema-rules], such as
+  `email` or `uri`: the Gateway refuses the whole app, the MCP server withholds all its tools, and `mdk validate app` and `mdk add app`
+  fail it. Check those in the controller instead.
 - `path` is declared without the `/apps/<name>` prefix, which the Gateway adds, and path parameters use `{param}`
 
 Do not put `permissions` on a route. `spec.rbac` decides who may call a route, so the field gates nothing, and the gate warns about it. Declare a
@@ -273,7 +294,7 @@ A controller can reach the Kernel through either of these clients, and which one
 
 | Client        | Acts as                         | Use it for                                      |
 | ------------- | ------------------------------- | ----------------------------------------------- |
-| `req.mdk`     | The signed-in user, and the app | Work done for a request, so the Kernel checks both and the write-command log records the user |
+| `req.mdk`     | The signed-in user, and the app | Work done for a request, so the Kernel checks both and the write-command log records the user. For an agent's service account, the Kernel checks the app alone and the log records the agent via the app |
 | The client in `plugin/lib/client.js`, from the [app's context][gateway-apps-context] | The app alone, as `app:<name>`  | Work no request owns, such as the setup in `main`. The Kernel does not re-check the signed-in user. |
 
 A thrown `Error('ERR_...')` answers `400`, an integer `statusCode` on the error sets the status, and a Kernel refusal answers `403`:
@@ -568,6 +589,9 @@ Problems the gate, a live stack or an install reports have their [own troublesho
 [test-an-app]: test-an-app.md
 <!-- docs@tether.io: test-an-app → guides/apps/test-an-app -->
 
+[cli-install-scripts]: ../../reference/command-line/cli.md#build
+<!-- docs@tether.io: cli-install-scripts → reference/command-line/cli#build -->
+
 [supported-apps]: ../../reference/apps/supported-apps.md
 <!-- docs@tether.io: supported-apps → reference/apps/supported-apps -->
 
@@ -581,7 +605,7 @@ Problems the gate, a live stack or an install reports have their [own troublesho
 <!-- docs@tether.io: whats-an-app-anatomy → concepts/whats-an-app#anatomy -->
 
 [app-template]: ../../../packages/cli/templates/app/README.md
-<!-- docs@tether.io: app-template → https://github.com/tetherto/mdk/blob/v0.15.0/packages/cli/templates/app/README.md -->
+<!-- docs@tether.io: app-template → https://github.com/tetherto/mdk/blob/v1.0.0/packages/cli/templates/app/README.md -->
 
 [npm-version]: ../../reference/setup/environment.md#why-npm-stays-below-12
 <!-- docs@tether.io: npm-version → reference/setup/environment#why-npm-stays-below-12 -->
@@ -593,16 +617,18 @@ Problems the gate, a live stack or an install reports have their [own troublesho
 <!-- docs@tether.io: architecture → concepts/architecture -->
 
 [rbac-readme]: ../../../backend/core/rbac/README.md
-<!-- docs@tether.io: rbac-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/rbac/README.md -->
+<!-- docs@tether.io: rbac-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/rbac/README.md -->
 
 [client-query-devices]: ../../../backend/core/client/README.md#querydevices-query-fields-limit---promise-devices-
-<!-- docs@tether.io: client-query-devices → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md#querydevices-query-fields-limit---promise-devices- -->
+<!-- docs@tether.io: client-query-devices → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/client/README.md#querydevices-query-fields-limit---promise-devices- -->
 
 [mvp-site-routes]: ../../../examples/mvp-site/backend/gateway-plugins/site/mdk-plugin.json
-<!-- docs@tether.io: mvp-site-routes → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/backend/gateway-plugins/site/mdk-plugin.json -->
+<!-- docs@tether.io: mvp-site-routes → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/backend/gateway-plugins/site/mdk-plugin.json -->
 
 [gateway-coercion]: ../../../backend/core/gateway/README.md#request-forwarding
-<!-- docs@tether.io: gateway-coercion → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md#request-forwarding -->
+<!-- docs@tether.io: gateway-coercion → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md#request-forwarding -->
+[gateway-schema-rules]: ../../../backend/core/gateway/README.md#security-model
+<!-- docs@tether.io: gateway-schema-rules → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md#security-model -->
 
 [gateway-apps-errors]: ../gateway/apps.md#how-a-failure-reaches-the-caller
 <!-- docs@tether.io: gateway-apps-errors → guides/gateway/apps#how-a-failure-reaches-the-caller -->
@@ -665,3 +691,6 @@ Problems the gate, a live stack or an install reports have their [own troublesho
 
 [node-version]: ../../reference/setup/environment.md#nodejs-support
 <!-- docs@tether.io: node-version → reference/setup/environment#nodejs-support -->
+
+[cli-high-risk]: ../../reference/command-line/cli.md#high-risk-app-access
+<!-- docs@tether.io: cli-high-risk → reference/command-line/cli#high-risk-app-access -->

@@ -81,15 +81,31 @@ describe('runWorkerSmoke', () => {
     for (const failure of outcome.failures) expect(failure).toContain('ERR_SMOKE_TIMEOUT');
   }, 10_000);
 
-  it('warns instead of failing when the smoke config has no teardown', async () => {
+  it('fails a setup() that returns no teardown, after running the live checks', async () => {
     const outcome = await runWorkerSmoke(smokeWorker({ teardown: false }));
-    expect(outcome.failures).toEqual([]);
-    expect(outcome.warnings).toEqual([expect.stringContaining('device-stopped behaviour not checked')]);
+    expect(outcome.failures).toEqual([expect.stringMatching(/ERR_SMOKE_NO_TEARDOWN.*or if nothing is started pass plain device opts with --smoke-config/)]);
+    expect(outcome.warnings).toEqual([]);
     expect(outcome.passed).toBe(6);
   });
 
+  it('warns instead of failing when plain device opts leave no teardown to run', async () => {
+    const dir = smokeWorker();
+    const stateFile = join(dir, 'device-state');
+    writeFileSync(stateFile, 'up');
+    const opts = JSON.stringify({ stateFile });
+    writeFileSync(join(dir, 'opts.json'), opts);
+    writeFileSync(join(dir, 'opts.js'), `module.exports = ${opts}\n`);
+    for (const config of [opts, join(dir, 'opts.json'), join(dir, 'opts.js')]) {
+      const outcome = await runWorkerSmoke(dir, { config });
+      expect(outcome.failures).toEqual([]);
+      expect(outcome.warnings).toEqual([expect.stringContaining('device-stopped behaviour not checked')]);
+      // telemetry type, 3 param-gate checks, handler-rejects: plain opts carry no sample commands
+      expect(outcome.passed).toBe(5);
+    }
+  });
+
   it('probes each bound of a multi-param command with the other required params filled in', async () => {
-    const dir = smokeWorker({ teardown: false });
+    const dir = smokeWorker();
     const contract = structuredClone(CONTRACT);
     contract.capabilities.commands.push({
       name: 'setFanTimer',
@@ -111,9 +127,9 @@ describe('runWorkerSmoke', () => {
 
     const outcome = await runWorkerSmoke(dir);
     expect(outcome.failures).toEqual([]);
-    // 6 from the base fixture, plus 3 gate checks for each of the two bounded params,
+    // 8 from the base fixture, plus 3 gate checks for each of the two bounded params,
     // plus the handler's own rejection of interval=0
-    expect(outcome.passed).toBe(6 + 6 + 1);
+    expect(outcome.passed).toBe(8 + 6 + 1);
   });
 
   describe('device-stopped telemetry', () => {
@@ -175,6 +191,15 @@ describe('runWorkerSmoke', () => {
 
     await expect(runWorkerSmoke(dir)).rejects.toThrow('ERR_INSTANCE_HANDLER_LOAD_FAILED');
     expect((globalThis as { __smokeStopped?: boolean }).__smokeStopped).toBe(true);
+  });
+
+  it('refuses a setup() that returns no spec object by name, not with a TypeError', async () => {
+    for (const returned of ['undefined', 'null', "'up'", '[]']) {
+      // A fresh worker each time: require caches smoke.config.js by path.
+      const dir = smokeWorker();
+      writeFileSync(join(dir, 'smoke.config.js'), `exports.setup = async () => ${returned}\n`);
+      await expect(runWorkerSmoke(dir)).rejects.toThrow(/^ERR_SMOKE_CONFIG_INVALID: setup\(\) must return an object/);
+    }
   });
 
   it('refuses to run without a device spec', async () => {

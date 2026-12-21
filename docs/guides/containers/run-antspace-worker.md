@@ -2,7 +2,7 @@
 title: Run an Antspace Worker
 description: Start an MDK Worker for a Bitmain Antspace container (HK3, immersion) against a mock or a real container
 docs@tether_slug: guides/containers/run-antspace-worker
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
 ## TL;DR
@@ -10,8 +10,9 @@ lastReviewedAt: "0.15.0"
 > Run `mdk run` from your project folder (holding `mdk.yaml`). Runtime: `mdk run`, which writes the Kernel key to
 > `.mdk/kernel.key`, or a host script, which writes it to `~/.mdk/.kernel-key` wherever you run it.
 
-- Under `mdk run`, `mock: true` starts the Worker's own mock; a host script needs `npm run mock hk3 18001`, run from the
-  repository root
+- Under `mdk run`, `mock: true` starts the Worker's own mock; a host script starts it with
+  `node node_modules/@tetherto/mdk-worker-antspace/mock/server.js --type hk3 --port 18001`, run from your project; the
+  port is an example, and any free port works when the script names the same one
 - [Check the device reports telemetry](#check-the-device-reports-telemetry) with `curl` through the Gateway: `READY` proves the
   Worker registered, not that its device answers
 
@@ -27,9 +28,8 @@ hosts on [`WorkerRuntimeV2`][worker-runtime-v2]. Select the development (mock) o
 
 Deployment-specific requirements:
 
-- An MDK project with `mdk.yaml` (`mdk onboard`), or a Node.js service or script in your deployment that hosts the
-  Worker. `@tetherto/mdk-worker-antspace` is not published to npm, so the package resolves only through the workspace
-  of an MDK repository clone after `npm install` at its root: keep the project or script inside that clone
+- An MDK project with `mdk.yaml`, made with `mdk onboard` with the Antspace Worker picked, which
+  [links the Worker into the project][worker-package], so `mdk run` and a host script both run from the project directory
 - A supported Antspace container reachable from the machine or container running the Worker over its REST HTTP API, typically port `8000`
 
 <Steps>
@@ -61,11 +61,14 @@ spec:
 mdk run
 ```
 
-Expected output includes a line for the Worker, with your own key:
+<details>
+<summary>Expected output includes a line for the Worker, with your own key</summary>
 
 ```text
 ✔ worker antspace ready 7473f43be06d59af
 ```
+
+</details>
 
 > [!IMPORTANT]
 > A `warning` that the Worker may be missing device options can print with it: [Worker troubleshooting][miner-warnings] covers
@@ -77,7 +80,8 @@ Check the stack from a second terminal in the project directory:
 mdk status
 ```
 
-Expected output ends with:
+<details>
+<summary>Expected output ends with</summary>
 
 ```text
   WORKER    REGISTERED  STATE  HEALTH   DEVICES
@@ -86,20 +90,23 @@ Expected output ends with:
 ✔ Health: healthy
 ```
 
+</details>
+
 > [!IMPORTANT]
 > `READY` and `HEALTHY` prove the Worker registered, not that its device answers: [what a healthy run shows][miner-expected-output]
 > covers the difference. To see a reading, [check the device reports telemetry](#check-the-device-reports-telemetry).
 
 To host the Worker yourself instead of with `mdk run`, stop `mdk run` first, since its mock holds the same port. Then run the
-mock in one terminal and a host script in a second, both from the repository root:
+mock in one terminal and a host script in a second, both from your project directory:
 
-1. Start a mock HK3 container:
+1. Start a mock HK3 container. `18001` is an example: any free port works when the script in the next step names the same
+   one:
 
    ```bash
-   npm run mock hk3 18001
+   node node_modules/@tetherto/mdk-worker-antspace/mock/server.js --type hk3 --port 18001
    ```
 
-2. Save this script as `antspace-dev.js` in the repository root. It is the boot call from Connect a container, pointed
+2. Save this script as `antspace-dev.js` in your project directory. It is the boot call from Connect a container, pointed
    at `127.0.0.1`:
 
    ```js
@@ -138,13 +145,16 @@ mock in one terminal and a host script in a second, both from the repository roo
    node antspace-dev.js
    ```
 
-Expected output, with your own key:
+<details>
+<summary>Expected output, with your own key</summary>
 
 ```text
 Worker registered: antspace-dev
 Kernel HRPC key: de61f30cd7bd65923d9c8089e4fa684335a37371600e1610823a4fc20aba0247
 Ctrl+C to stop.
 ```
+
+</details>
 
 > [!IMPORTANT]
 > A Kernel that refuses the Worker stops the script with `Error: Worker not registered: <error>` and a stack trace instead:
@@ -260,11 +270,14 @@ terminal:
 curl -sS -H "Authorization: Bearer $TOKEN" http://localhost:3847/apps/fleet/api/fleet/devices/HK3-DEV/telemetry
 ```
 
-Expected output against the mock, with your own values, shortened:
+<details>
+<summary>Expected output against the mock, with your own values, shortened</summary>
 
 ```text
 {"deviceId":"HK3-DEV","metrics":{"inlet_temp":49,"outlet_temp":43,"liquid_supply_temp":35,"cooling_status":"running",...
 ```
+
+</details>
 
 For a real container, put its device ID, `HK3-A`, in the path.
 
@@ -283,7 +296,8 @@ console.log('Ctrl+C to stop.')
 
 For a real container, make the same change to the script from Connect a container and pass its device ID, `HK3-A`.
 
-Expected output against the mock, with your own key and values:
+<details>
+<summary>Expected output against the mock, with your own key and values</summary>
 
 ```text
 Worker registered: antspace-dev
@@ -296,6 +310,8 @@ Telemetry from HK3-DEV:
 Ctrl+C to stop.
 ```
 
+</details>
+
 > [!IMPORTANT]
 > An error instead of a value? [Read a failed check][read-failed-check].
 
@@ -307,7 +323,7 @@ Ctrl+C to stop.
 
 An unreachable container doesn't fail at load time: the Worker reports the device online and the failure surfaces as
 `ERR_CONTAINER_UNREACHABLE` inside the telemetry channel or command response that touched the network. If the Worker
-doesn't come up, or a mock port is already in use, the network and port checks in
+doesn't come up, or a mock port such as `18001` is already in use, the network and port checks in
 [Worker troubleshooting][miner-troubleshooting] apply here too: the underlying HRPC and DHT requirements are the same
 across every Worker.
 
@@ -329,16 +345,19 @@ See [Worker bindings][worker-bindings].
 <!-- docs@tether.io: container-guide-assumptions → guides/containers#prerequisites -->
 
 [antspace-readme]: ../../../backend/workers/containers/antspace/README.md
-<!-- docs@tether.io: antspace-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/containers/antspace/README.md -->
+<!-- docs@tether.io: antspace-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/containers/antspace/README.md -->
 
 [install-pattern]: ../../../backend/workers/docs/install-pattern.md
-<!-- docs@tether.io: install-pattern → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/install-pattern.md -->
+<!-- docs@tether.io: install-pattern → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/docs/install-pattern.md -->
 
 [deployment-topologies]: ../../concepts/deployment-topologies.md
-<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/deployment-topologies.md -->
+<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v1.0.0/docs/concepts/deployment-topologies.md -->
+
+[worker-package]: ../../concepts/the-integration-model.md#where-a-workers-package-comes-from
+<!-- docs@tether.io: worker-package → https://github.com/tetherto/mdk/blob/v1.0.0/docs/concepts/the-integration-model.md#where-a-workers-package-comes-from -->
 
 [worker-runtime-v2]: ../../../backend/core/mdk-worker/lib/worker-runtime-v2.js
-<!-- docs@tether.io: worker-runtime-v2 → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/lib/worker-runtime-v2.js -->
+<!-- docs@tether.io: worker-runtime-v2 → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/lib/worker-runtime-v2.js -->
 
 [miner-troubleshooting]: ../miners/troubleshooting.md
 <!-- docs@tether.io: miner-troubleshooting → guides/miners/troubleshooting -->
@@ -353,7 +372,7 @@ See [Worker bindings][worker-bindings].
 <!-- docs@tether.io: miner-warnings → guides/miners/troubleshooting#mdk-run-warns-that-a-worker-may-be-missing-device-options -->
 
 [worker-bindings]: ../../../backend/core/kernel/README.md#worker-bindings
-<!-- docs@tether.io: worker-bindings → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#worker-bindings -->
+<!-- docs@tether.io: worker-bindings → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md#worker-bindings -->
 
 [telemetry-read]: ../miners/troubleshooting.md#under-mdk-run
 <!-- docs@tether.io: telemetry-read → guides/miners/troubleshooting#under-mdk-run -->

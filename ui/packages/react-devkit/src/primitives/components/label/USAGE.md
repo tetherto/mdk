@@ -8,7 +8,7 @@ clicks anywhere on the label focus the associated input.
 
 | Prop | Status | Type / Options | Default | Description |
 |------|--------|----------------|---------|-------------|
-| `htmlFor` | Optional | `string` | - | Id of the input being labelled |
+| `htmlFor` | Optional | `string` | - | Id of the input being labeled |
 <!-- END GENERATED: props -->
 
 ## Example

@@ -13,6 +13,7 @@ export { useAuthToken } from './use-auth-token'
 export type { UseBeepSoundOptions } from './use-beep-sound'
 export { useBeepSound } from './use-beep-sound'
 export { useContextualModal } from './use-contextual-modal'
+export { useDebouncedValue } from './use-debounced-value'
 export type { DeviceResolution } from './use-device-resolution'
 export { BREAKPOINTS, useDeviceResolution } from './use-device-resolution'
 export type {
@@ -23,15 +24,9 @@ export type {
 export { useGetAvailableDevices } from './use-get-available-devices'
 export type { PermissionRequest } from './use-has-perms'
 export { useHasPerms } from './use-has-perms'
-export type {
-  InstalledAppPanel,
-  UseInstalledAppPanelsResult,
-} from './use-installed-app-panels'
+export type { InstalledAppPanel, UseInstalledAppPanelsResult } from './use-installed-app-panels'
 export { useInstalledAppPanels } from './use-installed-app-panels'
-export type {
-  UseInstalledAppUisOptions,
-  UseInstalledAppUisResult,
-} from './use-installed-app-uis'
+export type { UseInstalledAppUisOptions, UseInstalledAppUisResult } from './use-installed-app-uis'
 export { useInstalledAppUis } from './use-installed-app-uis'
 export type { UseInstalledAppsOptions, UseInstalledAppsResult } from './use-installed-apps'
 export { useInstalledApps } from './use-installed-apps'
@@ -41,6 +36,7 @@ export { useLocalStorage } from './use-local-storage'
 export { useMappedView } from './use-mapped-view'
 export type { UseNowOptions } from './use-now'
 export { useNow } from './use-now'
+export { usePageFor } from './use-page-for'
 export type { PaginationArgs, PaginationState, UsePaginationReturn } from './use-pagination'
 export { usePagination } from './use-pagination'
 export { useCheckPerm } from './use-permissions'
@@ -52,6 +48,8 @@ export type { UseQueryViewOptions } from './use-query-view'
 export { useQueryView } from './use-query-view'
 export type { RefreshAction, UseRefreshActionOptions } from './use-refresh-action'
 export { useRefreshAction } from './use-refresh-action'
+export type { UseSearchParamOptionArgs } from './use-search-param-option'
+export { useSearchParamOption } from './use-search-param-option'
 export { useSubtractedTime } from './use-subtracted-time'
 export type { UseTimezoneFormatterReturn } from './use-timezone'
 export { useTimezoneFormatter } from './use-timezone'

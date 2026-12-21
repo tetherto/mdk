@@ -1,6 +1,6 @@
 # `HeatScaleLegend`
 
-The colour scale under a heatmap grid: what is being measured, the two keys a
+The color scale under a heatmap grid: what is being measured, the two keys a
 ramp cannot carry, and the container's own coolest, median and hottest.
 
 <!-- BEGIN GENERATED: props — do not edit; npm run generate:usage-proptables (source: component JSDoc/types via registry.json) -->
@@ -8,7 +8,7 @@ ramp cannot carry, and the container's own coolest, median and hottest.
 
 | Prop | Status | Type / Options | Default | Description |
 |------|--------|----------------|---------|-------------|
-| `metric` | Required | `"inletTempC" \| "chipTempC" \| "hashrateThs" \| "powerW"` | - | Which reading the grid is coloured by; names the scale |
+| `metric` | Required | `"inletTempC" \| "chipTempC" \| "hashrateThs" \| "powerW"` | - | Which reading the grid is colored by; names the scale |
 | `scale` | Required | `HeatScale` | - | The container's spread, from `heatScaleOf` |
 | `className` | Optional | `string` | - | Additional class names |
 <!-- END GENERATED: props -->
@@ -16,7 +16,7 @@ ramp cannot carry, and the container's own coolest, median and hottest.
 ## Notes
 
 - **Not the same thing as `HeatmapLegend`.** That primitive paints a bar from
-  whatever colours it is handed. This one knows the mining scale: that it is
+  whatever colors it is handed. This one knows the mining scale: that it is
   anchored on the *median* rather than the midpoint, and that a socket can be
   silent or empty — neither of which is a point on a ramp.
 

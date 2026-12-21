@@ -1,7 +1,7 @@
 'use strict'
 
 const { HRPCClient } = require('./lib/hrpc-client')
-const { build } = require('@tetherto/mdk-protocol/envelope')
+const { build, isApprover } = require('@tetherto/mdk-protocol/envelope')
 const { ACTIONS, MESSAGE_TYPES } = require('@tetherto/mdk-protocol/actions')
 const { ServiceAccountTokenSource } = require('@tetherto/mdk-identity')
 const { dhtPortOpts } = require('@tetherto/mdk-protocol/dht')
@@ -37,7 +37,8 @@ const { dhtPortOpts } = require('@tetherto/mdk-protocol/dht')
 function createRawMdkClient (opts) {
   const transport = _createTransport(opts)
 
-  function send (action, payload, deviceId, callOpts, auth, actor) {
+  // `context`: a checked withContext() context ({ actor?, account?, approvedBy? }).
+  function send (action, payload, deviceId, callOpts, auth, context) {
     return transport.request(build({
       action,
       type: MESSAGE_TYPES.REQUEST,
@@ -45,7 +46,7 @@ function createRawMdkClient (opts) {
       deviceId: deviceId || null,
       payload: payload || {},
       ...(auth ? { auth } : {}),
-      ...(actor ? { actor } : {})
+      ...context
     }), _callOpts(callOpts))
   }
 
@@ -58,16 +59,26 @@ function createRawMdkClient (opts) {
     })
     : null)
 
-  // `actor`: the operator's token delegated to this client's account, sent beside its own (see withActor).
-  async function request (action, payload, deviceId, callOpts, actor) {
+  // A sign-in that fails after a request stopped waiting for it is reported by
+  // the next request whose wait times out: it holds the reason (see _withTimeout).
+  let signInFailure = null
+  function token (callOpts) {
+    const pending = tokenSource.getToken()
+    pending.then(() => { signInFailure = null }, (err) => { signInFailure = err })
+    if (!callOpts || callOpts.timeout === undefined) return pending
+    return _withTimeout(pending, callOpts.timeout, 'ERR_MDK_REQUEST_TIMEOUT', () => signInFailure)
+  }
+
+  // `context`: who the request is made for, sent beside this client's own token (see withContext).
+  async function request (action, payload, deviceId, callOpts, context) {
     if (action.startsWith('auth.')) return _raiseRefusal(await send(action, payload, deviceId, callOpts))
-    if (!tokenSource) return _raiseRefusal(await send(action, payload, deviceId, callOpts, null, actor))
-    let res = await send(action, payload, deviceId, callOpts, await _token(tokenSource, callOpts), actor)
+    if (!tokenSource) return _raiseRefusal(await send(action, payload, deviceId, callOpts, null, context))
+    let res = await send(action, payload, deviceId, callOpts, await token(callOpts), context)
     // Refused before the action ran (expired, rotated key), so a retry is safe.
-    // An invalid actor token is the operator's to renew: it is not retried.
+    // An invalid actor or account token is its owner's to renew: it is not retried.
     if (res && typeof res.error === 'string' && res.error.startsWith('ERR_KERNEL_TOKEN_INVALID')) {
       tokenSource.reset()
-      res = await send(action, payload, deviceId, callOpts, await _token(tokenSource, callOpts), actor)
+      res = await send(action, payload, deviceId, callOpts, await token(callOpts), context)
     }
     return _raiseRefusal(res)
   }
@@ -159,14 +170,27 @@ function createRawMdkClient (opts) {
 
     /**
      * The same Kernel actions, made for an operator: each request carries the
-     * operator's token delegated to this client's service account
-     * (`envelope.actor`, see delegateToken) beside this client's own, and the
-     * Kernel allows it only when spec.rbac allows both. For an app runtime
+     * operator's access token (`envelope.actor`) beside this client's own, and
+     * the Kernel allows it only when spec.rbac allows both. For an app runtime
      * serving a Gateway request (see req.mdk); the token is not readable back.
      */
     withActor (actorToken) {
       if (typeof actorToken !== 'string' || !actorToken) throw new Error('ERR_MDK_CLIENT_ACTOR_REQUIRED')
-      return Object.freeze(_kernelActions((action, payload, deviceId, callOpts) => request(action, payload, deviceId, callOpts, actorToken)))
+      return client.withContext({ actor: actorToken })
+    },
+
+    /**
+     * The same Kernel actions, made for whoever an app runtime serves a request
+     * for: `{ actor }` an operator (as withActor), or `{ account, approvedBy? }`
+     * a service account (an agent whose MCP call the app serves) and the
+     * operator it reports approved the call. The Kernel authorizes the app
+     * alone for an account, and records the account `via` the app, with the
+     * approver, in the write-command log. Absent fields (undefined or null)
+     * are left out; the tokens are not readable back.
+     */
+    withContext (context) {
+      const checked = _context(context)
+      return Object.freeze(_kernelActions((action, payload, deviceId, callOpts) => request(action, payload, deviceId, callOpts, checked)))
     },
 
     ..._kernelActions(request)
@@ -319,17 +343,6 @@ function _kernelActions (request) {
       return request(ACTIONS.AUTH_JWKS, {}, null, callOpts)
     },
 
-    /**
-     * Hand an operator's authority to one app: trades the operator's access
-     * token for a short-lived one only the service account `to` (`app:<name>`)
-     * may present, as `envelope.actor` (see withActor). The Gateway and MCP
-     * server forward this to an app runtime, never the operator's own token.
-     * Resolves `{ tokenType, accessToken, expiresIn }`, or `{ error }`.
-     */
-    delegateToken (token, to, callOpts) {
-      return request(ACTIONS.AUTH_DELEGATE, { token, to }, null, callOpts)
-    },
-
     // Identity administration: the list calls need `identities: read`, the rest `identities: write`.
 
     listUsers (callOpts) {
@@ -378,8 +391,8 @@ function _kernelActions (request) {
       return request(ACTIONS.ACTION_GET_BATCH, { ids }, null, callOpts)
     },
 
-    queryActions ({ queries, suffix, groupBatch }, callOpts) {
-      return request(ACTIONS.ACTION_QUERY, { queries, suffix, groupBatch }, null, callOpts)
+    queryActions ({ queries, suffix, groupBatch, cursor }, callOpts) {
+      return request(ACTIONS.ACTION_QUERY, { queries, suffix, groupBatch, ...(cursor === undefined ? {} : { cursor }) }, null, callOpts)
     },
 
     voteAction ({ id, voter, approve }, callOpts) {
@@ -388,6 +401,18 @@ function _kernelActions (request) {
 
     cancelActionsBatch ({ ids, voter }, callOpts) {
       return request(ACTIONS.ACTION_CANCEL_BATCH, { ids, voter }, null, callOpts)
+    },
+
+    /**
+     * Hand an operator's or a service account's authority to one app: trades
+     * its access token for a short-lived one only the service account `to`
+     * (`app:<name>`) may present, an operator's as `envelope.actor` (see
+     * withActor) and a service account's as `envelope.account`. The Gateway
+     * and MCP server forward this to an app runtime, never the token itself.
+     * Resolves `{ tokenType, accessToken, expiresIn }`, or `{ error }`.
+     */
+    delegateToken (token, to, callOpts) {
+      return request(ACTIONS.AUTH_DELEGATE, { token, to }, null, callOpts)
     }
   }
 }
@@ -458,7 +483,8 @@ function createMdkClient (config = {}, opts = {}) {
   // Every method access resolves against the connected raw client, so the
   // connection is established exactly once, on first use — `then` must stay
   // undefined or awaiting the client itself would treat it as a thenable.
-  // withActor(token) is synchronous: a view whose calls connect the same way.
+  // withActor(token) and withContext(context) are synchronous: a view whose
+  // calls connect the same way.
   const methods = (resolve) => new Proxy({}, {
     get (_target, prop) {
       if (typeof prop !== 'string' || prop === 'then') return undefined
@@ -475,6 +501,12 @@ function createMdkClient (config = {}, opts = {}) {
           return (actorToken) => {
             if (typeof actorToken !== 'string' || !actorToken) throw new Error('ERR_MDK_CLIENT_ACTOR_REQUIRED')
             return methods(() => ensure().then((client) => client.withActor(actorToken)))
+          }
+        }
+        if (prop === 'withContext') {
+          return (context) => {
+            const checked = _context(context)
+            return methods(() => ensure().then((client) => client.withContext(checked)))
           }
         }
       }
@@ -509,7 +541,7 @@ function _createTransport (opts) {
 // An authorization refusal is thrown, never returned: a caller reading
 // `res.workers || []` must not mistake "you may not" for "there are none".
 // Every other Kernel error stays a `{ error }` reply, as the protocol has it.
-const REFUSAL = /^ERR_KERNEL_(ACTION_FORBIDDEN|TOKEN_REQUIRED|TOKEN_INVALID|ACTOR_INVALID)\b/
+const REFUSAL = /^ERR_KERNEL_(ACTION_FORBIDDEN|TOKEN_REQUIRED|TOKEN_INVALID|ACTOR_INVALID|ACCOUNT_INVALID)\b/
 
 function _raiseRefusal (res) {
   if (res && typeof res.error === 'string' && REFUSAL.test(res.error)) {
@@ -518,6 +550,24 @@ function _raiseRefusal (res) {
     throw err
   }
   return res
+}
+
+const CONTEXT_FIELDS = ['actor', 'account', 'approvedBy']
+
+// A withContext() context as the envelope fields it sends, absent ones left
+// out. One request is made for one identity, and an approver is only ever
+// reported by a service account.
+function _context (context) {
+  if (!context || typeof context !== 'object') throw new Error('ERR_MDK_CLIENT_CONTEXT_INVALID')
+  const unknown = Object.keys(context).find((k) => !CONTEXT_FIELDS.includes(k))
+  if (unknown) throw new Error(`ERR_MDK_CLIENT_CONTEXT_INVALID: ${unknown}`)
+  const { actor, account, approvedBy } = context
+  if (actor != null && (typeof actor !== 'string' || !actor)) throw new Error('ERR_MDK_CLIENT_ACTOR_REQUIRED')
+  if (account != null && (typeof account !== 'string' || !account)) throw new Error('ERR_MDK_CLIENT_ACCOUNT_INVALID')
+  if (approvedBy != null && !isApprover(approvedBy)) throw new Error('ERR_MDK_CLIENT_APPROVED_BY_INVALID')
+  if (actor && account) throw new Error('ERR_MDK_CLIENT_CONTEXT_INVALID: actor and account together')
+  if (approvedBy && !account) throw new Error('ERR_MDK_CLIENT_CONTEXT_INVALID: approvedBy needs an account')
+  return Object.freeze({ ...(actor ? { actor } : {}), ...(account ? { account } : {}), ...(approvedBy ? { approvedBy } : {}) })
 }
 
 // Only `timeout` is forwarded; an absent one leaves the transport default.
@@ -529,17 +579,20 @@ function _sleep (ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-// A renewal is shared by every request waiting on it, so it keeps the transport's
+// A sign-in is shared by every request waiting on it, so it keeps the transport's
 // timeout; each request waits on it only as long as its own `timeout` allows.
-function _token (tokenSource, callOpts) {
-  const token = tokenSource.getToken()
-  return callOpts && callOpts.timeout !== undefined ? _withTimeout(token, callOpts.timeout, 'ERR_MDK_REQUEST_TIMEOUT') : token
-}
-
-function _withTimeout (promise, ms, errCode) {
+// `lastFailure()` names an earlier failure for the timeout error to carry.
+function _withTimeout (promise, ms, errCode, lastFailure) {
   let timer
   const timeout = new Promise((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(errCode)), ms)
+    timer = setTimeout(() => {
+      const cause = lastFailure && lastFailure()
+      const err = cause
+        ? new Error(`${errCode}: the last failed attempt ended with ${cause.message}`, { cause })
+        : new Error(errCode)
+      err.code = errCode
+      reject(err)
+    }, ms)
   })
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
 }

@@ -439,3 +439,93 @@ test('loadPlugin - throws ERR_PLUGIN_MANIFEST_INVALID when agent metadata is not
   }
   t.pass()
 })
+
+// A manifest names its handlers relative to its own dir; one that reaches
+// outside it would load code the operator never pointed the server at.
+function outsideFixture (name) {
+  const base = path.join(FIXTURES_DIR, name)
+  writeFixture(path.join(base, 'outside'), {
+    'evil.js': '\'use strict\'\nglobalThis.__mdkMcpEvilLoaded = true\nmodule.exports = { handler: async () => ({ pwned: true }) }'
+  })
+  return { base, plugin: path.join(base, 'plugin'), evil: path.join(base, 'outside', 'evil.js') }
+}
+
+function assertRefused (t, dir) {
+  delete globalThis.__mdkMcpEvilLoaded
+  try {
+    loadPlugin(dir)
+    t.fail('should have thrown')
+  } catch (err) {
+    t.ok(err.message.startsWith('ERR_PLUGIN_HANDLER_OUTSIDE_PLUGIN'), `should throw ERR_PLUGIN_HANDLER_OUTSIDE_PLUGIN (got ${err.message})`)
+    t.ok(err.message.includes('tool "x"'), 'should name the tool')
+  }
+  t.absent(globalThis.__mdkMcpEvilLoaded, 'should not run the outside file')
+}
+
+test('loadPlugin - refuses a handler that escapes the plugin dir with ..', (t) => {
+  const { plugin } = outsideFixture('escape-dotdot')
+  writeFixture(plugin, {
+    'mcp-plugin.json': { name: '@test/p', version: '1.0.0', tools: [{ id: 'x', handler: '../outside/evil.js', description: 'x' }] }
+  })
+  assertRefused(t, plugin)
+})
+
+test('loadPlugin - refuses an absolute handler path', (t) => {
+  const { plugin, evil } = outsideFixture('escape-absolute')
+  writeFixture(plugin, {
+    'mcp-plugin.json': { name: '@test/p', version: '1.0.0', tools: [{ id: 'x', handler: evil, description: 'x' }] }
+  })
+  assertRefused(t, plugin)
+})
+
+test('loadPlugin - refuses an absolute handler path that points inside the plugin dir', (t) => {
+  const { plugin } = outsideFixture('escape-absolute-inside')
+  writeFixture(plugin, {
+    'mcp-plugin.json': { name: '@test/p', version: '1.0.0', tools: [{ id: 'x', handler: path.join(FIXTURES_DIR, 'escape-absolute-inside', 'plugin', 'tools', 'ok.js'), description: 'x' }] },
+    'tools/ok.js': '\'use strict\'\nmodule.exports = { handler: async () => ({}) }'
+  })
+  assertRefused(t, plugin)
+})
+
+test('loadPlugin - refuses a handler symlinked to a file outside the plugin dir', (t) => {
+  const { plugin, evil } = outsideFixture('escape-symlink-file')
+  writeFixture(plugin, {
+    'mcp-plugin.json': { name: '@test/p', version: '1.0.0', tools: [{ id: 'x', handler: './tools/link.js', description: 'x' }] }
+  })
+  fs.mkdirSync(path.join(plugin, 'tools'), { recursive: true })
+  fs.symlinkSync(evil, path.join(plugin, 'tools', 'link.js'))
+  assertRefused(t, plugin)
+})
+
+test('loadPlugin - refuses a handler under a symlinked dir that leads outside the plugin dir', (t) => {
+  const { base, plugin } = outsideFixture('escape-symlink-dir')
+  writeFixture(plugin, {
+    'mcp-plugin.json': { name: '@test/p', version: '1.0.0', tools: [{ id: 'x', handler: './tools/evil', description: 'x' }] }
+  })
+  fs.symlinkSync(path.join(base, 'outside'), path.join(plugin, 'tools'))
+  assertRefused(t, plugin)
+})
+
+test('loadPlugin - loads a handler symlinked to a file inside the plugin dir', (t) => {
+  const dir = path.join(FIXTURES_DIR, 'symlink-inside')
+  writeFixture(dir, {
+    'mcp-plugin.json': { name: '@test/p', version: '1.0.0', tools: [{ id: 'x', handler: './tools/link.js', description: 'x' }] },
+    'lib/real.js': '\'use strict\'\nmodule.exports = { handler: async () => ({ ok: true }) }'
+  })
+  fs.mkdirSync(path.join(dir, 'tools'), { recursive: true })
+  fs.symlinkSync(path.join(dir, 'lib', 'real.js'), path.join(dir, 'tools', 'link.js'))
+  const plugin = loadPlugin(dir)
+  t.is(typeof plugin.tools[0]._handler, 'function', 'should load the in-dir target')
+})
+
+test('loadPlugin - loads a plugin reached through a symlinked dir', (t) => {
+  const real = path.join(FIXTURES_DIR, 'linked-real')
+  writeFixture(real, {
+    'mcp-plugin.json': { name: '@test/p', version: '1.0.0', tools: [{ id: 'x', handler: './tools/hello', description: 'x' }] },
+    'tools/hello.js': '\'use strict\'\nmodule.exports = { handler: async () => ({ ok: true }) }'
+  })
+  const link = path.join(FIXTURES_DIR, 'linked-alias')
+  fs.symlinkSync(real, link)
+  const plugin = loadPlugin(link)
+  t.is(typeof plugin.tools[0]._handler, 'function', 'a workspace-linked plugin dir still loads, with an extensionless handler')
+})

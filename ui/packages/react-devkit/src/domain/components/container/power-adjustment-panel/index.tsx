@@ -96,25 +96,27 @@ export const PowerAdjustmentPanel = <TMiner extends ContainerMiner = ContainerMi
             wrapperClassName="mdk-power-panel__input"
           />
         </label>
-        <Slider.Root
-          className="mdk-power-panel__slider"
-          min={PCT_MIN}
-          max={adjustment.maxPct}
-          step={1}
-          value={[adjustment.pct]}
-          onValueChange={([next]) => adjustment.onSlide(next ?? adjustment.pct)}
-        >
-          <Slider.Track className="mdk-power-panel__slider-track">
-            <Slider.Range className="mdk-power-panel__slider-range" />
-          </Slider.Track>
-          <Slider.Thumb className="mdk-power-panel__slider-thumb" aria-label="Power percentage" />
-        </Slider.Root>
-        {/* The field and the thumb already say the value; these only scale the
-            bar, so a screen reader is better off skipping them. */}
-        <div className="mdk-power-panel__ticks" aria-hidden="true">
-          {pctTicksOf(adjustment.maxPct).map((tick) => (
-            <span key={tick}>{formatPercent(tick)}</span>
-          ))}
+        <div className="mdk-power-panel__scale">
+          <Slider.Root
+            className="mdk-power-panel__slider"
+            min={PCT_MIN}
+            max={adjustment.maxPct}
+            step={1}
+            value={[adjustment.pct]}
+            onValueChange={([next]) => adjustment.onSlide(next ?? adjustment.pct)}
+          >
+            <Slider.Track className="mdk-power-panel__slider-track">
+              <Slider.Range className="mdk-power-panel__slider-range" />
+            </Slider.Track>
+            <Slider.Thumb className="mdk-power-panel__slider-thumb" aria-label="Power percentage" />
+          </Slider.Root>
+          {/* The field and the thumb already say the value; these only scale the
+              bar, so a screen reader is better off skipping them. */}
+          <div className="mdk-power-panel__ticks" aria-hidden="true">
+            {pctTicksOf(adjustment.maxPct).map((tick) => (
+              <span key={tick}>{formatPercent(tick)}</span>
+            ))}
+          </div>
         </div>
         <Button
           variant="primary"

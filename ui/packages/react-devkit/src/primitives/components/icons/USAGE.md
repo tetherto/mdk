@@ -39,7 +39,7 @@ Weather: `CloudyIcon`, `PartlyCloudyIcon`, `RainThunderIcon`, `RainyIcon`, `Snow
 
 Navigation / UI: `ArrowIcon`, `RightArrowIcon`, `RightNavigateIcon`, `MenuIcon`, `PinIcon`, `UnPinIcon`, `ExpandIcon`, `CollapseIcon`, `ExportIcon`, `ExternalLinkIcon`, `ScaleControlIcon`, `NotificationBellIcon`, `SettingsHeaderIcon`, `SignOutIcon`, `LiveIcon`
 
-Feedback (line icons, as `CoreAlert` draws them): `CheckMarkIcon`, `InfoCircleIcon`, `WarningTriangleIcon`, `ErrorCircleIcon`, `CloseIcon`
+Feedback (line icons, as `CoreAlert` draws them): `CheckMarkIcon`, `InfoCircleIcon`, `WarningTriangleIcon`, `ErrorCircleIcon`, `SuccessCircleIcon` (the check `Toast` shows for success), `CloseIcon`
 
 Misc: `ActionsTickIcon`, `CommentIcon`, `CommentIconCommon`, `CoolingDropIcon`, `DecreaseIcon`, `IncreaseIcon`, `FarmAlertIcon`, `FarmStarIcon`, `GoogleIcon`, `MinerExplorerIcon`, `MinerOverviewIcon`, `SiteOverviewIcon`, `UserAvatarIcon`, `VolumeOffIcon`, `VolumeOnIcon`, `ProfitArrowIcon`, `ProductionDataIcon`, `PoolsIcon`, `PlugIcon`
 

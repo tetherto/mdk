@@ -36,4 +36,5 @@ export {
   beginSessionEpoch,
   currentSessionEpoch,
   endSessionEpoch,
+  subscribeToSessionEpoch,
 } from './session-epoch.js'

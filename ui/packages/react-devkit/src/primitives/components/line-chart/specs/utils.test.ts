@@ -4,8 +4,11 @@ import { CHART_COLORS, COLOR, UNITS } from '@tetherto/mdk-react-devkit/primitive
 import {
   autoscaleProvider,
   buildTooltipContent,
+  formatShowsTimeOfDay,
+  formatTimeTickMark,
   getTooltipPosition,
   getVisibleDataPointsForTimeline,
+  padEdgeTickLabel,
 } from '../line-chart.utils'
 
 describe('getTooltipPosition', () => {
@@ -432,5 +435,57 @@ describe('getVisibleDataPointsForTimeline', () => {
   it('returns default 24 for unknown timeline', () => {
     expect(getVisibleDataPointsForTimeline('1w')).toBe(24)
     expect(getVisibleDataPointsForTimeline('custom')).toBe(24)
+  })
+})
+
+describe('formatShowsTimeOfDay', () => {
+  it.each([
+    ['HH:mm', true],
+    ['h a', true],
+    ['dd/MM HH:mm', true],
+    ['p', true],
+    ['Pp', true],
+    ['PPpp', true],
+    ['P', false],
+    ['PPP', false],
+    ['dd/MM', false],
+    ['MMM dd', false],
+    ["dd 'at' MM", false],
+  ])('%s prints a time of day: %s', (dateFormat, expected) => {
+    expect(formatShowsTimeOfDay(dateFormat)).toBe(expected)
+  })
+})
+
+describe('formatTimeTickMark', () => {
+  // 2023-11-14 22:13:20 UTC
+  const TIMESTAMP = 1_700_000_000
+  const DAY_MARK = 2
+  const TIME_MARK = 3
+  const TIME_WITH_SECONDS_MARK = 4
+
+  it('formats every mark without skipFinerTimeLabels', () => {
+    expect(formatTimeTickMark(TIMESTAMP, TIME_MARK, 'dd/MM')).toMatch(/^\d{2}\/11$/)
+  })
+
+  it('leaves marks inside a day blank under a date-only format', () => {
+    expect(formatTimeTickMark(TIMESTAMP, TIME_MARK, 'dd/MM', true)).toBe('')
+    expect(formatTimeTickMark(TIMESTAMP, TIME_WITH_SECONDS_MARK, 'dd/MM', true)).toBe('')
+    expect(formatTimeTickMark(TIMESTAMP, DAY_MARK, 'dd/MM', true)).toMatch(/^\d{2}\/11$/)
+  })
+
+  it('keeps marks inside a day when the format prints a time', () => {
+    // TIMESTAMP is 22:13:20 UTC; the suite runs with TZ=UTC (vitest.config.base.ts)
+    expect(formatTimeTickMark(TIMESTAMP, TIME_MARK, 'HH:mm', true)).toBe('22:13')
+  })
+
+  it('returns an empty label for an invalid timestamp', () => {
+    expect(formatTimeTickMark(Number.NaN, DAY_MARK, 'dd/MM')).toBe('')
+  })
+})
+
+describe('padEdgeTickLabel', () => {
+  it('pads before the text for the first label and after it for the last', () => {
+    expect(padEdgeTickLabel('15:00', 'start')).toBe('     15:00')
+    expect(padEdgeTickLabel('15:05', 'end')).toBe('15:05     ')
   })
 })

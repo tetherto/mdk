@@ -1,25 +1,15 @@
-import {
-  cn,
-  COLOR,
-  CoreAlert,
-  formatNumber,
-  hexToRgba,
-  Indicator,
-  SimpleTooltip,
-  Spinner,
-} from '@primitives'
+import { cn, CoreAlert, formatNumber, Indicator, SimpleTooltip, Spinner } from '@primitives'
 import type { JSX } from 'react'
 import {
   MINERS_ACTIVITY_ITEMS,
   MINERS_ACTIVITY_LABELS,
   MINERS_ACTIVITY_TOOLTIPS,
   MinersActivityIndicatorColors,
-  MinersActivityTileColors,
 } from './miners-activity-chart.const'
 import './miners-activity-chart.scss'
 
 type MinersActivityData = {
-  /** Total miner count; not rendered, since each tile reads its own status key (`offline`, `error`, `sleep`, `low`, `normal`, `high`, `disconnected`) and shows 0 when absent */
+  /** Total miner count; not rendered, since each tile reads its own status key (`offline`, `error`, `sleep`, `low`, `normal`, `high`, then `disconnected`, or `maintenance` with `withMaintenance`) and shows 0 when absent */
   total?: number
   [key: string]: number | undefined
 }
@@ -35,7 +25,7 @@ export type MinersActivityVariant = 'indicators' | 'tiles'
 
 type MinersActivityChartProps = {
   /**
-   * One count per status key (`offline`, `error`, `sleep`, `low`, `normal`, `high`, `disconnected`); a single snapshot, not a time series
+   * One count per status key (`offline`, `error`, `sleep`, `low`, `normal`, `high`, then `disconnected`, or `maintenance` with `withMaintenance`); a single snapshot, not a time series
    * @default {}
    */
   data: MinersActivityData
@@ -70,21 +60,21 @@ type MinersActivityChartProps = {
    */
   isDemoMode: boolean
   /**
-   * `indicators` (default) renders coloured dots; `tiles` renders tinted status tiles.
+   * `indicators` (default) renders colored dots; `tiles` renders tinted status tiles.
    * @default 'indicators'
    */
   variant: MinersActivityVariant
+  /**
+   * Show miners in maintenance in place of empty sockets (`disconnected`), for a view with no
+   * socket data, such as miners grouped by mining unit
+   * @default false
+   */
+  withMaintenance: boolean
 }
-
-const TILE_BACKGROUND_ALPHA = 0.12
-
-/** Status colour for a tile (plain `#RRGGBB`); unknown statuses fall back to grey. */
-const tileColor = (status: string): string =>
-  MinersActivityTileColors[status as keyof typeof MinersActivityTileColors] ?? COLOR.GREY
 
 /**
  * Per-status miner counts (online / offline / faulted / power-mode). Renders as
- * coloured indicator dots (`indicators`) or tinted status tiles (`tiles`).
+ * colored indicator dots (`indicators`) or tinted status tiles (`tiles`).
  *
  * @category widgets
  * @domain device-management
@@ -100,9 +90,10 @@ export const MinersActivityChart = ({
   showLabel = true,
   isDemoMode = false,
   variant = 'indicators',
+  withMaintenance = false,
 }: Partial<MinersActivityChartProps>) => {
   const itemsRoot = MINERS_ACTIVITY_ITEMS.EXTENDED
-  const items = itemsRoot.WOUT_MAINTENANCE
+  const items = withMaintenance ? itemsRoot.WITH_MAINTENANCE : itemsRoot.WOUT_MAINTENANCE
 
   const displayData = isError && isDemoMode ? {} : data
 
@@ -153,16 +144,16 @@ export const MinersActivityChart = ({
     >
       {items.map((value) => {
         if (variant === 'tiles') {
-          const color = tileColor(value)
+          // The status modifier carries the tile's colour and tint (miners-activity-chart.scss);
+          // a status with no rule of its own stays grey.
           const tile = (
             <div
               key={value}
               className={cn(
                 'mdk-miners-activity-chart__tile',
+                `mdk-miners-activity-chart__tile--${value}`,
                 large && 'mdk-miners-activity-chart__tile--large',
               )}
-              // oxlint-disable-next-line react/forbid-dom-props -- tile colour from the activity data
-              style={{ color, backgroundColor: hexToRgba(color, TILE_BACKGROUND_ALPHA) }}
             >
               {showLabel && (
                 <span className="mdk-miners-activity-chart__tile-label">{label(value)}</span>

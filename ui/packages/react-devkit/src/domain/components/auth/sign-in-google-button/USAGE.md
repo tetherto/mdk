@@ -18,7 +18,7 @@ session store.
 | `iconPosition` | Optional | `"left" \| "right"` | `"left"` | Icon placement relative to children |
 | `label` | Optional | `string` | `"Sign in with Google"` | Override the visible button label |
 | `loading` | Optional | `boolean` | `false` | Show a spinner instead of the content and disable the button |
-| `onClick` | Optional | `() => void` | `redirect` | Override the click behaviour entirely. When set, `oauthBaseUrl` is ignored. Your handler is then responsible for starting the flow the way the provider expects — call `beginGatewayRedirect` rather than assigning `window.location.href`, or the `state` nonce is never minted and `gatewayRedirectAuth` will refuse the token the redirect comes back with |
+| `onClick` | Optional | `() => void` | `redirect` | Override the click behavior entirely. When set, `oauthBaseUrl` is ignored. Your handler is then responsible for starting the flow the way the provider expects — call `beginGatewayRedirect` rather than assigning `window.location.href`, or the `state` nonce is never minted and `gatewayRedirectAuth` will refuse the token the redirect comes back with |
 | `size` | Optional | `"sm" \| "md" \| "lg"` | - | Size token (`sm`, `md`, `lg`) |
 | `type` | Optional | `"button" \| "submit" \| "reset"` | `"button"` | Native button type |
 | `variant` | Optional | `"icon" \| "link" \| "primary" \| "danger" \| "secondary" \| "tertiary" \| "nav-link" \| "outline" \| "ghost"` | `"secondary"` | Visual variant (e.g. `primary`, `secondary`, `ghost`) |

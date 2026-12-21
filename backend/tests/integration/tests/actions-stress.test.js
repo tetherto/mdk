@@ -14,8 +14,7 @@ const WorkerRuntime = require('@tetherto/mdk-worker').WorkerRuntime
 const actionsPlugin = require('./fixtures/actions-plugin')
 const { ACTIONS, MESSAGE_TYPES } = require('@tetherto/mdk-protocol/actions')
 const { build: buildEnvelope, serialize, deserialize } = require('@tetherto/mdk-protocol/envelope')
-
-const LOOPBACK = '127.0.0.1'
+const { LOOPBACK } = require('./fixtures/dht')
 
 // reqVotes returned by getWriteCalls per action name
 const ACTION_REQ_VOTES = {

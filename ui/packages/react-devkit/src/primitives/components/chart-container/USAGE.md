@@ -26,6 +26,7 @@ A layout wrapper for charts that provides a title/header row, interactive legend
 | `timeRange` | Optional | `string` | - | Time range label shown in the footer |
 | `title` | Optional | `string` | - | Chart heading (renders as `<h3>` unless `header` is provided) |
 | `titleExtra` | Optional | `React.ReactNode` | - | Optional node rendered immediately after the title text (e.g. an info tooltip). Only shown when `title` is set and `header` is not. Additive - omit it and the title renders exactly as before |
+| `titleSize` | Optional | `"sm" \| "md" \| "lg"` | `"sm"` | The title's size: `sm` for a chart among others (the default), `md` for a card's own title, `lg` for a chart that heads its section of the page |
 
 ### `LegendItem`
 
@@ -40,6 +41,7 @@ A layout wrapper for charts that provides a title/header row, interactive legend
 | Field | Status | Type / Options | Default | Description |
 |------|--------|----------------|---------|-------------|
 | `value` | Required | `string \| number` | - | The primary value to display |
+| `align` | Optional | `"start" \| "end"` | `"start"` | Where the value sits on its row: `start` beside the legend, or on the left with none; `end` on the right, legend or not (a chart that highlights its period's average, top right) |
 | `className` | Optional | `string` | - | Additional class |
 | `label` | Optional | `string` | - | Names the value, shown small above it, e.g. "Average" |
 | `style` | Optional | `React.CSSProperties` | - | Inline style |
@@ -81,4 +83,8 @@ import { ChartContainer, BarChart } from "@tetherto/mdk-react-devkit"
 - `error` replaces the chart with why it could not load: pass the `message` of an error `QueryView`. Loading wins over
   it, and it wins over `empty`.
 - `highlightedValue.label` names the value above it, e.g. "Average".
+- `highlightedValue.align: 'end'` keeps the value on the right with no legend beside it (by default a lone value sits on
+  the left), e.g. a period's average, unlabeled, top right of the chart.
+- `titleSize` sets how large the title is drawn. Keep the default `sm` for a chart among others, use `md` when the
+  chart's title is its card's own title, and use `lg` when the chart heads its section of the page.
 - When the title and the header controls don't fit on one line, the controls drop under the title.

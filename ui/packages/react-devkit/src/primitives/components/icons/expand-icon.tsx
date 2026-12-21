@@ -3,7 +3,7 @@ import { createIcon } from './create-icon'
 /**
  * Expand glyph: four corners pointing out. Pairs with `CollapseIcon` on a button that toggles a panel's size.
  *
- * @category misc
+ * @category media
  * @domain generic
  * @tier advanced
  */

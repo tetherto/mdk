@@ -97,7 +97,7 @@ double load:
 - `description` is both the human-readable UI label and the rule an AI agent reasons about, so it states edge cases rather than just naming the
 field — *"Outlet temperature > 85C requires intervention"*, not *"Outlet temperature"*
 - `constraints` governs orchestration limits, publishing the bounds a caller is expected to respect
-- `troubleshooting` pairs if/then recovery behaviours with the payload they evaluate
+- `troubleshooting` pairs if/then recovery behaviors with the payload they evaluate
 
 Kernel fetches this contract once via `capability.request` and caches it, and validates commands against it. A plugin can query the same
 capabilities to derive available operations dynamically. (Agent MCP tools are not derived from the contract — they come from a plugin's
@@ -117,7 +117,7 @@ spec:
         mock: true
         devices:
           - id: AV-001
-            opts: { address: 127.0.0.1, port: 14030, password: admin }
+            opts: { address: 127.0.0.1, port: 14030, password: root }
 ```
 
 In your own Node.js process, point `WorkerRuntimeV2` at the package directory, here with one real device.
@@ -148,7 +148,7 @@ The device list is fixed at construction: adding or removing a device is a confi
 own `README.md` (and `USAGE.md`, e.g. [`miners/avalon/USAGE.md`][avalon-usage]) documents its device options.
 
 > [!CAUTION]
-> `registerThing` and `ctx.services` are the deprecated [store services surface][worker-runtime-store]
+> `registerThing` and `ctx.services` are the superseded [store services surface][worker-runtime-store]
 > of `WorkerRuntime` v1. No first-party Worker uses them, and a Worker on [`WorkerRuntimeV2`][worker-runtime-v2] can't.
 
 The `registerWorker()` call above is the same-process shape. Separate processes on one machine, or Workers on other
@@ -198,25 +198,25 @@ also run just its own mock on its default port, e.g. `cd miners/avalon && npm ru
 ## Links
 
 [miners-readme]: ./miners/README.md
-<!-- docs@tether.io: miners-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/miners/README.md -->
+<!-- docs@tether.io: miners-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/miners/README.md -->
 
 [containers-readme]: ./containers/README.md
-<!-- docs@tether.io: containers-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/containers/README.md -->
+<!-- docs@tether.io: containers-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/containers/README.md -->
 
 [minerpools-readme]: ./minerpools/README.md
-<!-- docs@tether.io: minerpools-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/minerpools/README.md -->
+<!-- docs@tether.io: minerpools-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/minerpools/README.md -->
 
 [power-meter-readme]: ./power-meter/README.md
-<!-- docs@tether.io: power-meter-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/power-meter/README.md -->
+<!-- docs@tether.io: power-meter-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/power-meter/README.md -->
 
 [temperature-readme]: ./temperature/README.md
-<!-- docs@tether.io: temperature-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/temperature/README.md -->
+<!-- docs@tether.io: temperature-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/temperature/README.md -->
 
 [minimal-dashboard]: ../../docs/tutorials/build-a-dashboard.md
 <!-- docs@tether.io: minimal-dashboard → tutorials/build-a-dashboard -->
 
 [install-pattern]: docs/install-pattern.md
-<!-- docs@tether.io: install-pattern → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/install-pattern.md -->
+<!-- docs@tether.io: install-pattern → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/docs/install-pattern.md -->
 
 [build-a-worker]: ../../docs/guides/workers/build-a-worker.md
 <!-- docs@tether.io: build-a-worker → guides/workers/build-a-worker -->
@@ -225,26 +225,26 @@ also run just its own mock on its default port, e.g. `cd miners/avalon && npm ru
 <!-- docs@tether.io: test-a-worker → guides/workers/test-a-worker -->
 
 [avalon-contract]: ./miners/avalon/mdk-contract.json
-<!-- docs@tether.io: avalon-contract → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/miners/avalon/mdk-contract.json -->
+<!-- docs@tether.io: avalon-contract → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/miners/avalon/mdk-contract.json -->
 
 [mdk-e2e-server]: ./miners/avalon/mock/server.js
-<!-- docs@tether.io: mdk-e2e-server → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/miners/avalon/mock/server.js -->
+<!-- docs@tether.io: mdk-e2e-server → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/miners/avalon/mock/server.js -->
 
 [worker-runtime-v2]: ../core/mdk-worker/lib/worker-runtime-v2.js
-<!-- docs@tether.io: worker-runtime-v2 → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/lib/worker-runtime-v2.js -->
+<!-- docs@tether.io: worker-runtime-v2 → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/lib/worker-runtime-v2.js -->
 
 
 [worker-runtime-store]: ../core/mdk-worker/README.md#store-services
-<!-- docs@tether.io: worker-runtime-store → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#store-services -->
+<!-- docs@tether.io: worker-runtime-store → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md#store-services -->
 
 [contract-schema]: ../core/mdk-worker/mdk-contract.schema.json
-<!-- docs@tether.io: contract-schema → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/mdk-contract.schema.json -->
+<!-- docs@tether.io: contract-schema → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/mdk-contract.schema.json -->
 
 [discovery-model]: docs/architecture.md#discovery-model
-<!-- docs@tether.io: discovery-model → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/architecture.md#discovery-model -->
+<!-- docs@tether.io: discovery-model → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/docs/architecture.md#discovery-model -->
 
 [avalon-usage]: ./miners/avalon/USAGE.md
-<!-- docs@tether.io: avalon-usage → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/miners/avalon/USAGE.md -->
+<!-- docs@tether.io: avalon-usage → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/miners/avalon/USAGE.md -->
 
 [npm-version]: ../../docs/reference/setup/environment.md#why-npm-stays-below-12
 <!-- docs@tether.io: npm-version → reference/setup/environment -->

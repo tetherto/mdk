@@ -2,7 +2,10 @@
   "mcpServers": {
     "mdk-site-agent-tools": {
       "type": "http",
-      "url": "http://127.0.0.1:3101/mcp"
+      "url": "http://127.0.0.1:3101/mcp",
+      "headers": {
+        "Authorization": "Bearer ${MDK_SITE_MCP_TOKEN}"
+      }
     }
   }
 }

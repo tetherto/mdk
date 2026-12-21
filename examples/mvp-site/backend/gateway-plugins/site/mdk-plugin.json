@@ -2,7 +2,7 @@
   "routeTableVersion": "1",
   "name": "@tetherto/mdk-plugin-mvp-site",
   "version": "0.1.0",
-  "description": "MVP-site example plugin: aggregates the site (miners, a powermeter, a mining pool) via the MDK protocol client over the RPC listener.",
+  "description": "MVP site example plugin: aggregates the site (miners, a powermeter, a mining pool) via the MDK protocol client over the RPC listener.",
   "routes": [
     {
       "id": "site.overview",

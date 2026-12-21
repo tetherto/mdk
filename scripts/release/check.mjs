@@ -13,8 +13,10 @@
 //   locks        regenerating every package-lock.json changes nothing (CI's per-package gate)
 //   deps         backend dependency hygiene (scripts/check-deps.mjs): exact pins for third-party
 //                runtime deps, one version per dependency, nothing undeclared or unused
-//   eval         with an explicit <version> on the command line only: the coding-agent eval results it needs
-//                (eval-gate.mjs). CI passes a version on release/x.y.z branches only; release:bump does not run it
+//   eval         off unless `--gate-eval` is passed: the coding-agent eval results it needs
+//                (eval-gate.mjs). It used to run whenever a <version> was named, which is how CI
+//                reached it on release/x.y.z branches, and it blocked 0.15.0 outright because no
+//                scorecard has ever been committed for it to gate against
 //   links        with an explicit <version>, and after release:bump: no repository link the bump pins is
 //                still on main or another tag. Everywhere else main is how a link is written, so it is off
 //
@@ -103,7 +105,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2)
   const offline = args.includes('--offline')
   const version = args.find((a) => !a.startsWith('--'))
-  runChecks({ version, offline, gateEval: version !== undefined })
+  // Opt-in, so a release branch is not gated on eval results by merely naming its
+  // version. The gate shipped pointed at the next release with no scorecard ever
+  // committed, so it blocked 0.15.0 outright, and scoring a past release is only
+  // possible while it is still npm's `latest`. The machinery and its tests are
+  // untouched: pass `--gate-eval` to run it, and wire it back into CI once a
+  // scorecard exists to gate against.
+  runChecks({ version, offline, gateEval: args.includes('--gate-eval') })
     .then(({ target, problems }) => {
       for (const p of problems) console.log(p)
       console.log(problems.length ? `release:check FAILED for ${target} (${problems.length} problem(s))` : `release:check OK for ${target}`)

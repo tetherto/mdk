@@ -15,9 +15,12 @@ rate per rack.
 
 ## Notes
 
-- **Sized to sit inside a `ContainerCard`.** `DataTable` adds each column's
-  `size` to the table's `min-width`. These columns use `size: 1`, so the table
-  fits the card without scrolling sideways and the columns share its width.
+- **Sized to sit inside a `ContainerCard`.** A 28px header band and 32px rows
+  ruled faintly between, on the card's own background. No column sets a
+  `size` (DataTable would write it inline on every cell); the table uses a fixed
+  layout with columns of 120px, 140px, 140px and the rest. To change them, set
+  `--mdk-rack-table-name-width` (first column) or `--mdk-rack-table-metric-width`
+  (second and third) on `.mdk-rack-table__content`, the table's scroll section.
 
 - **The rows are not interactive on purpose.** Inside a card, the whole card is
   the click target, so rows carry no hover state, no pointer and no sorting —

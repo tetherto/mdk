@@ -41,7 +41,7 @@ export const hexToRgba = (hex: string, opacity: number = 1): string => {
 export type RgbColor = { r: number; g: number; b: number }
 
 /**
- * Whether {@link hexToRgb} can read a colour's channels: `#RGB` or `#RRGGBB`,
+ * Whether {@link hexToRgb} can read a color's channels: `#RGB` or `#RRGGBB`,
  * with or without the `#`, and nothing else.
  *
  * It lives here, beside the parser, because it only has value while the two
@@ -92,25 +92,25 @@ export const rgbToHex = ({ r, g, b }: RgbColor): string => {
 export const HEATMAP_GRADIENT = ['#002ea3', '#00a35e', '#e6e939', '#c0392b'] as const
 
 /**
- * Colour returned when a value or the range is not finite.
+ * Color returned when a value or the range is not finite.
  *
  * @tier internal
  */
 export const HEATMAP_FALLBACK_COLOR = '#000000'
 
 /**
- * Map a numeric value to a colour on an evenly-spaced multi-stop gradient,
- * clamped to `[min, max]`. Generalises the operator app's temperature-colour
+ * Map a numeric value to a color on an evenly-spaced multi-stop gradient,
+ * clamped to `[min, max]`. Generalises the operator app's temperature-color
  * helper: values ≤ min take the first stop, values ≥ max the last, and values
  * in between are linearly interpolated between the two surrounding stops.
  *
- * @param value   the sample to colour
+ * @param value   the sample to color
  * @param min     range floor (maps to `stops[0]`)
  * @param max     range ceiling (maps to the last stop)
- * @param stops   gradient colours low→high as plain `#RRGGBB` (defaults to
+ * @param stops   gradient colors low→high as plain `#RRGGBB` (defaults to
  *                {@link HEATMAP_GRADIENT}). Stops are parsed for their channels,
  *                so anything else — `rgb(var(--token))`, `hsl(…)`, a named
- *                colour — yields {@link HEATMAP_FALLBACK_COLOR} for every value
+ *                color — yields {@link HEATMAP_FALLBACK_COLOR} for every value
  *                between the ends. Resolve a themed palette to hex first.
  */
 export const getHeatmapColor = (

@@ -8,7 +8,11 @@ import { parse as parseYaml } from 'yaml';
 vi.mock('../../src/lib/catalog.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/lib/catalog.js')>()),
   findCatalogWorker: (pkg: string) =>
-    pkg === '@test/mdk-worker-seeded' ? { value: pkg, label: 'seeded', hint: 'h', mock: true } : undefined,
+    pkg === '@test/mdk-worker-seeded'
+      ? { value: pkg, label: 'seeded', hint: 'h', mock: true }
+      : pkg === '@test/mdk-worker-named-mock'
+        ? { value: pkg, label: 'named', hint: 'h', mock: 'mock/cgi-server.js', deviceOpts: { address: '127.0.0.1' } }
+        : undefined,
 }));
 
 import {
@@ -132,6 +136,23 @@ describe('buildStackSpec', () => {
     expect(config.mock).toBe(true);
     expect(config.devices[0].id).toBe(deviceId('seeded-a'));
     expect(config.devices[0].opts.port).toBe(MOCK_PORT_BASE);
+  });
+
+  // Vendor-built workers ship their mock under another name (Antminer's
+  // mock/cgi-server.js): the spec must name it, or `mdk run` looks for
+  // mock/server.js and refuses to boot.
+  it('keeps the mock module a catalog entry names', () => {
+    const spec = buildStackSpec({
+      stackName: 'my-stack',
+      gatewayPort: 3847,
+      kernelPort: 3848,
+      workerBasePort: 3850,
+      workerPackages: ['@test/mdk-worker-named-mock'],
+      appPackages: [],
+    });
+    const config = spec.spec.workers[0].config as { mock: unknown; devices: Array<{ opts: Record<string, unknown> }> };
+    expect(config.mock).toBe('mock/cgi-server.js');
+    expect(config.devices[0].opts).toMatchObject({ address: '127.0.0.1', port: MOCK_PORT_BASE });
   });
 
   it('gives an unknown worker package an editable starter config', () => {

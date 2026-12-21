@@ -228,7 +228,7 @@ test('startServices dht profile refuses public bootstrap nodes and bad hosts', a
   await t.exception(startServices({ runtime: 'pm2', repoRoot, services, dht: { host: '127.0.0.1', bootstrap: ['10.0.0.5:49737'] } }), /ERR_MDK_DHT_HOST_UNREACHABLE/)
 })
 
-const { resolveWorkerBoot, parseWorkerDevices, parseWorkerEnv } = require('../../utils/service-bootstrap')
+const { resolveWorkerBoot, parseWorkerDevices, parseWorkerEnv, parseWorkerWriteActions } = require('../../utils/service-bootstrap')
 
 // Every in-repo Worker package, as a startServices Worker entry with devices.
 // The boot spec comes from each package's own mdk-contract.json, so this does
@@ -274,6 +274,23 @@ test('startServices pm2 points every V2 Worker at a devices file it boots with',
       t.is(fs.statSync(env.MDK_WORKER_ENV_FILE).mode & 0o777, 0o600, `${svc.worker}: env file is owner-only`)
     }
   }
+})
+
+test('startServices passes a Worker its writeActions in MDK_WORKER_WRITE_ACTIONS', async (t) => {
+  const siteDir = useTmpSiteDir(t)
+  await startServices({ runtime: 'pm2', repoRoot, services: [{ ...AVALON_WK, writeActions: { reboot: 2 } }, { ...AVALON_WK, name: 'wk2' }] })
+  const { apps } = require(path.join(siteDir, 'ecosystem.config.js'))
+  const env = (name) => apps.find((a) => a.name === `mdk-${name}`).env
+  t.alike(parseWorkerWriteActions(env(AVALON_WK.name)), { reboot: 2 }, 'the runtime boots with the allowlist')
+  t.absent('MDK_WORKER_WRITE_ACTIONS' in env('wk2'), 'a Worker without writeActions gets no variable')
+})
+
+test('startServices refuses a malformed writeActions before writing anything', async (t) => {
+  const siteDir = useTmpSiteDir(t)
+  for (const writeActions of [['reboot', 2], null, 'reboot']) {
+    await t.exception(startServices({ runtime: 'pm2', repoRoot, services: [{ ...AVALON_WK, writeActions }] }), /ERR_MDK_WORKER_WRITE_ACTIONS_INVALID/)
+  }
+  t.absent(fs.existsSync(path.join(siteDir, 'ecosystem.config.js')), 'no ecosystem written')
 })
 
 test('startServices refuses a V2 Worker without devices before writing anything', async (t) => {

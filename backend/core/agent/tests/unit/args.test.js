@@ -5,8 +5,6 @@ import { CAPABILITY_LIMITS } from '../../src/constants.js'
 import { CAPABILITY } from '../../src/tools.js'
 import { readFileSync } from 'node:fs'
 
-const DAY_MS = 24 * 36e5
-
 const rejection = (fn) => {
   try {
     fn()
@@ -61,9 +59,9 @@ test('an empty or blank value is treated as missing, not as a filter', (t) => {
 })
 
 test('evalOptions normalises what runs and where it goes', (t) => {
-  t.alike(evalOptions({}), { reps: 1, concurrency: 1, only: null, tag: null, out: null, battery: null, reapTtlMs: DAY_MS, reapDir: null })
+  t.alike(evalOptions({}), { reps: 1, concurrency: 1, only: null, tag: null, out: null, battery: null })
   t.alike(evalOptions({ reps: '3', concurrency: '6', tag: 'rank', only: 'decline-', out: 'r.json' }),
-    { reps: 3, concurrency: 6, only: 'decline-', tag: 'rank', out: 'r.json', battery: null, reapTtlMs: DAY_MS, reapDir: null })
+    { reps: 3, concurrency: 6, only: 'decline-', tag: 'rank', out: 'r.json', battery: null })
 })
 
 // The flag was registered, documented and destructured by the runner, and dropped from this
@@ -73,31 +71,6 @@ test('evalOptions carries the question set it was told to run', (t) => {
   t.is(evalOptions({ battery: 'eval/tiered.json' }).battery, 'eval/tiered.json')
   t.is(evalOptions({}).battery, null, 'absent, the frozen battery runs')
   t.is(rejection(() => evalOptions({ battery: '   ' })), '--battery needs a value')
-})
-
-// The reaper shipped a fortnight before anything called it and ~/.qvac/kv-cache reached 587 GB,
-// which is a full disk rather than a slow one. What prevents the repeat is the default, so that
-// is the assertion worth holding: a run nobody configured still sweeps.
-test('evalOptions reaps the kv-cache by default and can be told not to', (t) => {
-  t.is(evalOptions({}).reapTtlMs, DAY_MS, 'an unconfigured run still reaps')
-  t.is(evalOptions({ 'reap-ttl': '6h' }).reapTtlMs, 6 * 36e5)
-  t.is(evalOptions({ 'reap-ttl': '90m' }).reapTtlMs, 90 * 6e4, 'the duration grammar the reaper already speaks')
-  t.is(evalOptions({ 'no-reap': true }).reapTtlMs, null, '--no-reap leaves the cache alone')
-})
-
-// The agent and `qvac serve` need not share a home directory — under WSL against a Windows host
-// they do not — and a sweep of the wrong root reports success having freed nothing.
-test('evalOptions carries an explicit cache root', (t) => {
-  t.is(evalOptions({ 'reap-dir': '/srv/.qvac/kv-cache' }).reapDir, '/srv/.qvac/kv-cache')
-  t.is(evalOptions({}).reapDir, null, 'absent, the reaper chooses the root')
-})
-
-test('evalOptions rejects a reap duration it cannot parse', (t) => {
-  t.is(rejection(() => evalOptions({ 'reap-ttl': 'soon' })),
-    '--reap-ttl: invalid duration "soon" (expected e.g. 30m, 24h, 7d)')
-  t.is(rejection(() => evalOptions({ 'reap-ttl': true })), '--reap-ttl needs a value')
-  t.is(rejection(() => evalOptions({ 'reap-ttl': '   ' })), '--reap-ttl needs a value')
-  t.is(rejection(() => evalOptions({ 'reap-dir': true })), '--reap-dir needs a value')
 })
 
 test('evalOptions rejects counts that would run nothing or make no sense', (t) => {
@@ -119,14 +92,39 @@ test('evalOptions rejects counts that would run nothing or make no sense', (t) =
 
 // ── resolveProviderArgs ──────────────────────────────────────────────────────
 
-test('no --provider keeps the agent on the local model', (t) => {
+// Managed is the local default: the agent starts the model itself, so a fresh install needs no
+// `qvac serve` terminal, config file or port. A base url is the one signal that someone else runs
+// the server, which is the shared-inference-machine shape.
+test('no --provider starts the local model in managed mode', (t) => {
   t.alike(resolveProviderArgs({}, {}), {
     kind: PROVIDER.QVAC,
-    mode: 'external',
-    baseURL: 'http://127.0.0.1:11500/v1',
+    mode: 'managed',
+    baseURL: undefined,
     model: 'qwen3-4b',
     rpm: 0
   }, 'local is what you get by not asking for anything else')
+})
+
+test('a base url means an external qvac server', (t) => {
+  const p = resolveProviderArgs({ 'base-url': 'http://gpu-box:11435/v1' }, {})
+  t.is(p.mode, 'external')
+  t.is(p.baseURL, 'http://gpu-box:11435/v1')
+  t.is(resolveProviderArgs({ mode: 'external' }, {}).baseURL, 'http://127.0.0.1:11500/v1', 'external with no url keeps the old local endpoint')
+  // Managed mode would ignore the url while the banner and the eval manifest named it as the endpoint.
+  t.ok(/needs --mode external/.test(rejection(() => resolveProviderArgs({ mode: 'managed', 'base-url': 'http://gpu-box:11435/v1' }, {})) ?? ''), 'a url with managed mode is refused, not ignored')
+  t.is(resolveProviderArgs({ mode: 'managed' }, {}).baseURL, undefined, 'and managed mode reports no endpoint')
+  t.ok(/unknown --mode "bogus"/.test(rejection(() => resolveProviderArgs({ mode: 'bogus' }, {})) ?? ''), 'an unknown --mode is refused upfront')
+  t.ok(/--base-url must be an http or https url/.test(rejection(() => resolveProviderArgs({ 'base-url': 'gpu-box:11500/v1' }, {})) ?? ''), 'qvac --base-url requires an http/https scheme')
+  t.ok(/--base-url must be an http or https url/.test(rejection(() => resolveProviderArgs({ 'base-url': 'ftp://gpu-box:11500/v1' }, {})) ?? ''), 'qvac --base-url refuses non-http schemes')
+})
+
+// CLI 0.19+ refuses to listen beyond loopback without a key, so a shared machine always has one.
+// The qvac branch never read it, and the agent CLI could not reach such a server at all.
+test('a qvac server can be given a key, from the environment first', (t) => {
+  const url = { 'base-url': 'http://gpu-box:11435/v1' }
+  t.is(resolveProviderArgs({ ...url, 'api-key': 'from-argv' }, {}).apiKey, 'from-argv')
+  t.is(resolveProviderArgs({ ...url, 'api-key': 'from-argv' }, { [DEFAULT_API_KEY_ENV]: 'from-env' }).apiKey, 'from-env')
+  t.absent(Object.hasOwn(resolveProviderArgs(url, {}), 'apiKey'), 'and a local server is not sent one it never asked for')
 })
 
 test('a hosted provider is built from its preset', (t) => {
@@ -340,7 +338,7 @@ test('mcpOptions names the sign-in flag that is missing or in conflict', (t) => 
 // A misspelt flag fell back to its default without a word: `--mcp-ur` started a plain chat
 // with no tools and looked like it had worked.
 test('an unknown flag is rejected, naming it', (t) => {
-  t.execution(() => assertKnownFlags(parseArgs(['--model', 'qwen3-4b', '--mcp-url', 'x', '--eval', '--no-reap'])))
+  t.execution(() => assertKnownFlags(parseArgs(['--model', 'qwen3-4b', '--mcp-url', 'x', '--eval'])))
   t.is(rejection(() => assertKnownFlags(parseArgs(['--mcp-ur', 'x']))), 'unknown flag --mcp-ur (see --help)')
   t.is(rejection(() => assertKnownFlags({ foo: true, bar: '1' })), 'unknown flags --foo, --bar (see --help)')
 })

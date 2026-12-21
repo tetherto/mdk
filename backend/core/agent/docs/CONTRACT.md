@@ -61,6 +61,12 @@ decision: POST /agent/turns/{turnId}/approvals/{approvalId}   { "approved": true
 runs. `approved:false` ⇒ `tool_result` = `(rejected by operator — not executed)`, then an
 acknowledgement token and `done`.
 
+In-process, the value passed to `iter.next()` is `true`, `false`, `null`/`undefined` (no decision),
+or `{ approved, by }`. An object approves only when `approved` is `true`, so `{ approved: false }`
+is a rejection although it is truthy. With `approved: true`, a non-empty string `by` (trimmed, at
+most 256 characters) names the operator: the library sends it with that one tool call as MCP
+request metadata, `_meta: { 'x-mdk-approval': { by } }`, for the Kernel's write-command log.
+
 ## Wire envelope (Gateway ↔ FE only)
 
 The **library emits pure `AgentEvent`s** (above). The **Gateway** adds a transport envelope when

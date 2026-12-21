@@ -87,7 +87,7 @@ export const CONTAINER_TYPE_NAME_MAP = {
 } as const
 
 /**
- * What a container optimises for when curtailing: coin price, electricity price,
+ * What a container optimizes for when curtailing: coin price, electricity price,
  * or disabled.
  *
  * @category general

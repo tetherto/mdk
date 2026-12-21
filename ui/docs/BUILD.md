@@ -194,7 +194,7 @@ All root scripts proxy to Turborepo, which fans out across workspaces.
 | `npm run test:watch`   | Vitest in watch mode                                    |
 | `npm run test:coverage`| Vitest with coverage (writes to `coverage/`)            |
 | `npm run check`        | `turbo check` (lint + format + typecheck)               |
-| `npm run fullcheck`    | `build` + `lint` + `typecheck` + `format` + `check:packaging` + `check:html-sinks` + `check:agent-ready` + `check:api-surface` + coverage (see [`AGENT_FIRST.md`](./AGENT_FIRST.md#gate-1-checkagent-ready)) |
+| `npm run fullcheck`    | `build` + `lint` + `typecheck` + `format` + `check:packaging` + `check:html-sinks` + `check:object-lookups` + `check:agent-ready` + `check:api-surface` + coverage (see [`AGENT_FIRST.md`](./AGENT_FIRST.md#gate-1-checkagent-ready)) |
 | `npm run size`         | Bundle-size report via [`scripts/bundle-size.mjs`](../scripts/bundle-size.mjs)        |
 | `npm run size:consumer`| Tree-shake check — simulates a consumer bundle to catch accidental side-effect imports ([`scripts/treeshake-check.mjs`](../scripts/treeshake-check.mjs)) |
 | `npm run size:check`   | Full size audit: `build` + `size` + `size:consumer`     |

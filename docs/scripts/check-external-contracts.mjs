@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Nightly breakage check for the partner-maintained Worker contracts listed in
+// Nightly breakage check for the vendor-built Worker contracts listed in
 // backend/workers/external-workers.json. A pinned contract can go unreachable from outside this
-// repo (the partner moves/deletes the file, privates the repo, or force-pushes so GitHub
+// repo (the vendor moves/deletes the file, privates the repo, or force-pushes so GitHub
 // garbage-collects the pinned SHA) and nothing else here would notice: the only code that fetches
 // it is backend/workers/scripts/generate-catalog.js, which only runs on a PR that touches a file
-// in this repo. A partner-side change touches no such file.
+// in this repo. A vendor-side change touches no such file.
 //
 //   npm run check:external-contracts
 //
@@ -20,7 +20,7 @@
 //
 // Deliberately scoped to breakage only (unreachable URL, private repo, GC'd SHA, schema
 // violation, repository gone) — these are what generate:catalog's existing fetch already surfaces
-// as a 404/parse error, plus the repository check. Whether a pin is merely *stale* (the partner's
+// as a 404/parse error, plus the repository check. Whether a pin is merely *stale* (the vendor's
 // file changed again after the pin, but the pin itself still resolves fine) is a separate question.
 // Whether the registry is *complete* against the Workers examples/mvp-site pins is checked on every
 // PR by test/external-workers-registry.test.mjs, because that can only break from inside this repo.
@@ -106,7 +106,7 @@ export async function checkRepoUrls (manifest, { fetchImpl = fetch, timeoutMs = 
 
 export function renderReport (findings) {
   if (findings.length === 0) {
-    return '# External contract check\n\nEvery partner-maintained entry is reachable, its repository URL resolves, and its contract is schema-valid.\n'
+    return '# External contract check\n\nEvery vendor-built entry is reachable, its repository URL resolves, and its contract is schema-valid.\n'
   }
   const lines = ['# External contract check', '', 'Findings:', '']
   for (const { label, messages } of findings) {

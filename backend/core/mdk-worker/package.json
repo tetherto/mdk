@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-worker",
-  "version": "0.15.0",
+  "version": "1.0.0",
   "description": "MDK Worker Runtime — hosts a Worker Plugin's devices behind one HRPC channel to the Kernel",
   "main": "index.js",
   "keywords": [
@@ -25,8 +25,8 @@
   "dependencies": {
     "@hyperswarm/rpc": "3.5.1",
     "@tetherto/hp-svc-facs-store": "2.0.2",
-    "@tetherto/mdk-protocol": "^0.15.0",
-    "@tetherto/mdk-stats": "^0.15.0",
+    "@tetherto/mdk-protocol": "^1.0.0",
+    "@tetherto/mdk-stats": "^1.0.0",
     "debug": "4.4.1",
     "hyperdht": "6.34.1",
     "hyperswarm": "4.17.2",
@@ -54,7 +54,8 @@
     "device.js",
     "lib/",
     "mdk-contract.schema.json",
-    "README.md"
+    "README.md",
+    "NOTICE"
   ],
   "exports": {
     ".": "./index.js",

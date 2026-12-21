@@ -2,7 +2,7 @@
 title: Gateway apps
 description: Build, publish, and install MDK apps with the mdk-app.yaml manifest, the mdk-plugin.json route table, and a UI module
 docs@tether_slug: guides/gateway/apps
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
 ## Overview
@@ -87,8 +87,8 @@ parameters, and `POST`s with a `requestBody` and path parameters
 - `mdk-app-demo/mdk-plugin.json`: read-only `GET` routes with query parameters, each annotated with `safety`
 - `mdk-app-agent/mdk-plugin.json`: `auth: true` routes in the flat form, one of them a stream route
 
-The demo and agent apps live in [their own repositories][supported-apps-availability]; the `mvp-site` manifest is the one in this
-repository.
+The demo and agent apps live in [their own repositories][supported-apps-availability]; the manifest of the MVP site example,
+MDK's example mining site in `examples/mvp-site`, is the one in this repository.
 
 Path parameters use `{param}` syntax: the loader normalizes them to Fastify's `:param` format. For named exports use `"handler":
 "./controllers/foo.js#namedExport"`. The loader enforces the fields; [what it refuses, and why][app-runtime-load-errors] is
@@ -106,7 +106,8 @@ Every controller exports an `async function (req)` and returns plain data, or th
 the Kernel through two clients. The app's own [`@tetherto/mdk-client`][mdk-client-readme], which the runtime builds and the scaffold's
 [`lib/client.js`][template-client] re-exports from [the app's context][context-module], acts as `app:<name>` for work no request
 owns. `req.mdk`, the request's client, acts for the signed-in user, so the Kernel checks their `spec.rbac` rules as well as the
-app's and the write-command log records them: send a write a user asks for through it. [Writing the controllers][build-an-app-controllers]
+app's and the write-command log records them: send a write a user asks for through it. For an agent's service account it acts
+as the app alone, and the log records the agent via the app. [Writing the controllers][build-an-app-controllers]
 shows both: a read that answers while the Kernel is down, and a write that raises a `REJECTED` command.
 
 Neither call throws on a Kernel error reply: [`pullTelemetry`][client-pull-telemetry] and [`sendCommand`][client-send-command]
@@ -138,7 +139,8 @@ spec:
 
 The Gateway serves an app's routes under `/apps/<name>` unless `mount` is set, so the scaffold's `GET /api/fleet/summary`
 answers at `/apps/fleet/api/fleet/summary`, or at `/api/fleet/summary` with `mount: /`. Mount an app at the root only when a
-client calls its paths there, as the [agent app][agent-plugin-readme] needs for its UI.
+client calls its paths there, as the [agent app][agent-plugin-readme] needs for its UI. The stack file reference lists
+[the values `mount` accepts and what happens when two apps clash][yaml-app-mount].
 
 </Step>
 
@@ -218,7 +220,7 @@ type check in the controller and in every component that reads it.
 | Field         | Contains                                                                                         |
 | ------------- | ------------------------------------------------------------------------------------------------ |
 | `id`          | The app's reverse-DNS id. Must equal `id` in `mdk-app.yaml`: the shell checks it against the installed app's id, so a package cannot load under another app's identity |
-| `displayName` | Repeats `displayName` from `mdk-app.yaml`, which is what the shell shows; the shell checks only that this one is set. A panel with no `title` falls back to it, as do some unlabelled sidebar entries |
+| `displayName` | Repeats `displayName` from `mdk-app.yaml`, which is what the shell shows; the shell checks only that this one is set. A panel with no `title` falls back to it, as do some unlabeled sidebar entries |
 | `routes`      | Pages the shell mounts under `/app/<name>/`. `path` is relative, `''` being the landing page; `label` sets the sidebar label; `section` groups the page with the others naming it; `hidden` routes a deep link without listing it |
 | `sections`    | Optional. An icon for a route `section`: `label` is the `section` its routes name, `icon` a component the shell renders with no props. A section works with no entry here, which only adds what a label alone cannot |
 | `icon`        | Optional, but worth shipping. The app's own icon, a component rendered with no props, shipped in the app's UI bundle. The MDK shell template draws it on the sidebar row that stands for the app; without one the shell falls back to a generic glyph. A collapsed sidebar draws no label on that row, so the icon is all an operator has to go on. The header brand is unaffected: it stays the MDK lockup with the app's `displayName` |
@@ -226,8 +228,8 @@ type check in the controller and in every component that reads it.
 | `panels`      | Components the shell composes into pages it owns. `slot` picks where: every MDK shell provides `MDK_APP_PANEL_SLOT.HOME`, and a shell ignores slots it does not know |
 
 The sidebar lists only routes that are not `hidden` and have no `:` or `*` in their `path`, because a deep link needs a value
-only another page can give it. With one such route, the app gets a single entry, labelled with the route's `label` or else
-`displayName`, whatever its `path`. With several, the app gets a group named `displayName`, where an unlabelled entry shows
+only another page can give it. With one such route, the app gets a single entry, labeled with the route's `label` or else
+`displayName`, whatever its `path`. With several, the app gets a group named `displayName`, where an unlabeled entry shows
 its raw `path`, or `displayName` for the landing page. When the app is the only one installed and its routes use `section`,
 its sections and other pages are listed at the top level, without the group.
 
@@ -373,20 +375,9 @@ spec:
 The `${METRICS_API_KEY}` placeholder keeps the key out of `mdk.yaml`. Add `METRICS_API_KEY` to the project's `.env`, quoted as
 [writing a value in `.env`][env-file] describes.
 
-The stack's config is deep-merged over the defaults: nested mappings merge key by key, so a site can change one setting and keep the rest.
-Any other value, arrays included, replaces the default whole. With `history: { retentionDays: 10, sampleIntervalMs: 1000 }` in
-`mdk-app.yaml`, this keeps `sampleIntervalMs: 1000`:
-
-```yaml
-config:
-  history:
-    retentionDays: 200
-```
-
-`mdkClient` ([the runtime's Kernel client][app-runtime-client]), `dataDir` (the data directory under
-[`storeDir`][app-runtime-options]), and the Kernel connection fields (`kernelKey`, `kernelKeyPair`, `kernelBootstrap`,
-`kernelDhtHost`, `kernelCredential`, which the runtime builds from [its own options][app-runtime-options]) are the runtime's
-own: it drops them from both layers or sets them itself, so neither can set them.
+The stack's config is deep-merged over the defaults, so a site can change one setting and keep the rest. The stack file reference
+states [how each kind of value merges, and the keys only the runtime sets][yaml-app-config], and
+[when an edit takes effect][yaml-app-apply].
 
 `config.mdkClient` is already built, so `require` the scaffold's [`lib/client.js`][template-client] from every controller that
 needs it. There is no per-request Kernel access to guard, only the client's own connect failures:
@@ -443,12 +434,10 @@ Each Worker names its metrics in its own [contract][build-a-worker], and `hashra
 `metrics`, so count `values`, not `snap.devices` entries; the example's `Number.isFinite` filter drops the missing
 value. `pullAggregate` reports that Worker in `agg.errors` as `ERR_AGGREGATE_SRC_UNKNOWN`.
 
-A Worker that does not poll has no store, so both calls report it under `errors` as `ERR_TELEMETRY_STORE_DISABLED` and
-`snap.devices` holds none of its devices. Return `leftOut` with `totalHashrate`, so the caller can tell a partial total
-from the fleet's, then read such a Worker live with `pullTelemetry` per device, or ask its operator to set
-`telemetryPollIntervalMs`. The miner
-Workers on the [Starter site][starter-site] declare no poll interval, so on that site both calls report every miner under
-`errors`, and the fleet read falls back to `pullTelemetry` per device.
+A Worker that does not poll has no store, so both calls report it under `errors` as `ERR_TELEMETRY_STORE_DISABLED` and `snap.devices` holds none of
+its devices. Return `leftOut` with `totalHashrate`, so the caller can tell a partial total from the fleet's, then read such a Worker live with
+`pullTelemetry` per device, or ask its operator to set `telemetryPollIntervalMs`. The miner Workers on the [MVP site][mvp-site] declare no poll
+interval, so on that site both calls report every miner under `errors`, and the fleet read falls back to `pullTelemetry` per device.
 
 An op groups or filters on a metric, on `deviceId`, or on a label the operator gave the device in `mdk.yaml` under
 `config.devices[].metadata` (`group: 'metadata.container'`), declared in the Worker's `config.metadata`: the labels are
@@ -692,19 +681,19 @@ anything is wrong. [The loader's error codes][app-runtime-load-errors] list ever
 ## Links
 
 [contract-schema]: ../../../backend/core/mdk-worker/mdk-contract.schema.json
-<!-- docs@tether.io: contract-schema → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/mdk-contract.schema.json -->
+<!-- docs@tether.io: contract-schema → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/mdk-contract.schema.json -->
 
 [supported-apps-availability]: ../../reference/apps/supported-apps.md#availability
 <!-- docs@tether.io: supported-apps-availability → reference/apps/supported-apps#availability -->
 
 [worker-store-services]: ../../../backend/core/mdk-worker/README.md#store-services
-<!-- docs@tether.io: worker-store-services → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#store-services -->
+<!-- docs@tether.io: worker-store-services → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md#store-services -->
 
 [worker-kit-errors]: ../../../backend/core/mdk-worker/README.md#kit-errors
-<!-- docs@tether.io: worker-kit-errors → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#kit-errors -->
+<!-- docs@tether.io: worker-kit-errors → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md#kit-errors -->
 
 [kernel-errors]: ../../../backend/core/kernel/README.md#errors
-<!-- docs@tether.io: kernel-errors → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#errors -->
+<!-- docs@tether.io: kernel-errors → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md#errors -->
 
 [agent-plugin-readme]: https://github.com/tetherto/mdk-app-agent
 <!-- docs@tether.io: agent-plugin-readme → https://github.com/tetherto/mdk-app-agent -->
@@ -716,90 +705,95 @@ anything is wrong. [The loader's error codes][app-runtime-load-errors] list ever
 <!-- docs@tether.io: demo-plugin-history → https://github.com/tetherto/mdk-app-demo/blob/main/controllers/history.js -->
 
 [ui-sessions]: ../../../ui/packages/ui-foundation/README.md#sessions
-<!-- docs@tether.io: ui-sessions → https://github.com/tetherto/mdk/blob/v0.15.0/ui/packages/ui-foundation/README.md#sessions -->
+<!-- docs@tether.io: ui-sessions → https://github.com/tetherto/mdk/blob/v1.0.0/ui/packages/ui-foundation/README.md#sessions -->
 
 [gateway-concept-auth]: ../../../backend/core/gateway/README.md
-<!-- docs@tether.io: gateway-concept-auth → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->
+<!-- docs@tether.io: gateway-concept-auth → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md -->
 
 [all-workers-guide]: ../deployment/run-all-workers-site.md
 <!-- docs@tether.io: all-workers-guide → guides/deployment/run-all-workers-site -->
 
-
 [mvp-site-manifest]: ../../../examples/mvp-site/backend/gateway-plugins/site/mdk-plugin.json
-<!-- docs@tether.io: mvp-site-manifest → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/backend/gateway-plugins/site/mdk-plugin.json -->
+<!-- docs@tether.io: mvp-site-manifest → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/backend/gateway-plugins/site/mdk-plugin.json -->
 
 [supported-apps]: ../../reference/apps/supported-apps.md
 <!-- docs@tether.io: supported-apps → reference/apps/supported-apps -->
 
 [error-response]: ../../../backend/core/gateway/workers/lib/plugin-adapter.js
-<!-- docs@tether.io: error-response → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/workers/lib/plugin-adapter.js -->
+<!-- docs@tether.io: error-response → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/workers/lib/plugin-adapter.js -->
 [app-runtime-protocol]: ../../../backend/core/app-runtime/lib/protocol.js
-<!-- docs@tether.io: app-runtime-protocol → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/app-runtime/lib/protocol.js -->
+<!-- docs@tether.io: app-runtime-protocol → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/app-runtime/lib/protocol.js -->
 
 [mdk-client-readme]: ../../../backend/core/client/README.md
-<!-- docs@tether.io: mdk-client-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md -->
+<!-- docs@tether.io: mdk-client-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/client/README.md -->
 
 [client-readme-methods]: ../../../backend/core/client/README.md#client-methods
-<!-- docs@tether.io: client-readme-methods → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md#client-methods -->
+<!-- docs@tether.io: client-readme-methods → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/client/README.md#client-methods -->
 
 [client-auth-refusal]: ../../../backend/core/client/README.md#createmdkclientconfig-opts--auto-connecting-client
-<!-- docs@tether.io: client-auth-refusal → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md#createmdkclientconfig-opts--auto-connecting-client -->
+<!-- docs@tether.io: client-auth-refusal → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/client/README.md#createmdkclientconfig-opts--auto-connecting-client -->
 
 [client-pull-telemetry]: ../../../backend/core/client/README.md#pulltelemetrydeviceid-querytype--promiseobject
-<!-- docs@tether.io: client-pull-telemetry → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md#pulltelemetrydeviceid-querytype--promiseobject -->
+<!-- docs@tether.io: client-pull-telemetry → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/client/README.md#pulltelemetrydeviceid-querytype--promiseobject -->
 
 [client-send-command]: ../../../backend/core/client/README.md#sendcommanddeviceid-command-params--promiseobject
-<!-- docs@tether.io: client-send-command → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md#sendcommanddeviceid-command-params--promiseobject -->
+<!-- docs@tether.io: client-send-command → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/client/README.md#sendcommanddeviceid-command-params--promiseobject -->
 
 [app-route-errors]: ../../../backend/core/gateway/docs/http-api.md#errors-on-every-app-route
-<!-- docs@tether.io: app-route-errors → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/docs/http-api.md#errors-on-every-app-route -->
+<!-- docs@tether.io: app-route-errors → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/docs/http-api.md#errors-on-every-app-route -->
 
-[starter-site]: ../../tutorials/run-a-site.md
-<!-- docs@tether.io: starter-site → tutorials/run-a-site -->
+[mvp-site]: ../../tutorials/run-a-site.md
+<!-- docs@tether.io: mvp-site → tutorials/run-a-site -->
 
 [gateway-readme]: ../../../backend/core/gateway/README.md
-<!-- docs@tether.io: gateway-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->
+<!-- docs@tether.io: gateway-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md -->
 
 [gateway-request-forwarding]: ../../../backend/core/gateway/README.md#request-forwarding
-<!-- docs@tether.io: gateway-request-forwarding → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md#request-forwarding -->
+<!-- docs@tether.io: gateway-request-forwarding → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md#request-forwarding -->
 
 [template-client]: ../../../packages/cli/templates/app/plugin/lib/client.js
-<!-- docs@tether.io: template-client → https://github.com/tetherto/mdk/blob/v0.15.0/packages/cli/templates/app/plugin/lib/client.js -->
+<!-- docs@tether.io: template-client → https://github.com/tetherto/mdk/blob/v1.0.0/packages/cli/templates/app/plugin/lib/client.js -->
 
 [context-module]: #the-apps-context-module
 
 [app-runtime-manifest]: ../../../backend/core/app-runtime/README.md#manifest
-<!-- docs@tether.io: app-runtime-manifest → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/app-runtime/README.md#manifest -->
+<!-- docs@tether.io: app-runtime-manifest → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/app-runtime/README.md#manifest -->
 
 [app-runtime-options]: ../../../backend/core/app-runtime/README.md#options
-<!-- docs@tether.io: app-runtime-options → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/app-runtime/README.md#options -->
+<!-- docs@tether.io: app-runtime-options → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/app-runtime/README.md#options -->
 
-[app-runtime-client]: ../../../backend/core/app-runtime/README.md#overview
-<!-- docs@tether.io: app-runtime-client → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/app-runtime/README.md#overview -->
+[yaml-app-config]: ../../reference/setup/mdk-yaml.md#how-specappsconfig-reaches-the-app
+<!-- docs@tether.io: yaml-app-config → reference/setup/mdk-yaml#how-specappsconfig-reaches-the-app -->
+
+[yaml-app-mount]: ../../reference/setup/mdk-yaml.md#where-specappsmount-serves-the-routes
+<!-- docs@tether.io: yaml-app-mount → reference/setup/mdk-yaml#where-specappsmount-serves-the-routes -->
+
+[yaml-app-apply]: ../../reference/setup/mdk-yaml.md#when-a-change-takes-effect
+<!-- docs@tether.io: yaml-app-apply → reference/setup/mdk-yaml#when-a-change-takes-effect -->
 
 [app-runtime-stream]: ../../../backend/core/app-runtime/README.md#stream-backpressure
-<!-- docs@tether.io: app-runtime-stream → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/app-runtime/README.md#stream-backpressure -->
+<!-- docs@tether.io: app-runtime-stream → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/app-runtime/README.md#stream-backpressure -->
 
 [getkernel-options]: ../../../backend/core/mdk/README.md#getkernelopts--promisekernelmanager
-<!-- docs@tether.io: getkernel-options → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md#getkernelopts--promisekernelmanager -->
+<!-- docs@tether.io: getkernel-options → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk/README.md#getkernelopts--promisekernelmanager -->
 
 [private-dht]: ../deployment/private-dht.md#pass-the-profile-to-each-component
 <!-- docs@tether.io: private-dht → guides/deployment/private-dht#pass-the-profile-to-each-component -->
 
 [fleet-reads]: ../../concepts/control-plane.md#fleet-reads
-<!-- docs@tether.io: fleet-reads → concepts/control-plane#fleet-reads -->
+<!-- docs@tether.io: fleet-reads → https://github.com/tetherto/mdk/blob/v1.0.0/docs/concepts/control-plane.md#fleet-reads -->
 
 [reporting-app]: https://github.com/tetherto/mdk-app-reporting-tool
 <!-- docs@tether.io: reporting-app → https://github.com/tetherto/mdk-app-reporting-tool -->
 
 [app-runtime-load-errors]: ../../../backend/core/app-runtime/README.md#route-table-load-errors
-<!-- docs@tether.io: app-runtime-load-errors → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/app-runtime/README.md#route-table-load-errors -->
+<!-- docs@tether.io: app-runtime-load-errors → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/app-runtime/README.md#route-table-load-errors -->
 
 [gateway-security-model]: ../../../backend/core/gateway/README.md#security-model
-<!-- docs@tether.io: gateway-security-model → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md#security-model -->
+<!-- docs@tether.io: gateway-security-model → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md#security-model -->
 
 [identity-sessions]: ../../../backend/core/identity/README.md#sessions-end-when
-<!-- docs@tether.io: identity-sessions → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/identity/README.md#sessions-end-when -->
+<!-- docs@tether.io: identity-sessions → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/identity/README.md#sessions-end-when -->
 
 [cli-install]: ../cli/install.md
 <!-- docs@tether.io: cli-install → guides/cli/run-with-npm -->
@@ -808,14 +802,13 @@ anything is wrong. [The loader's error codes][app-runtime-load-errors] list ever
 <!-- docs@tether.io: first-operator → guides/security/create-the-first-operator -->
 
 [app-runtime-readme]: ../../../backend/core/app-runtime/README.md
-<!-- docs@tether.io: app-runtime-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/app-runtime/README.md -->
+<!-- docs@tether.io: app-runtime-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/app-runtime/README.md -->
 
 [route-table-fields]: ../../../backend/core/app-runtime/docs/route-table-fields.md
-<!-- docs@tether.io: route-table-fields → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/app-runtime/docs/route-table-fields.md -->
-
+<!-- docs@tether.io: route-table-fields → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/app-runtime/docs/route-table-fields.md -->
 
 [core-apps]: ../../../backend/core/mdk/README.md#apps
-<!-- docs@tether.io: core-apps → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md#apps -->
+<!-- docs@tether.io: core-apps → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk/README.md#apps -->
 
 [see-an-app-serve-data]: ../../tutorials/see-an-app-serve-data.md
 <!-- docs@tether.io: see-an-app-serve-data → tutorials/see-an-app-serve-data -->
@@ -856,7 +849,7 @@ anything is wrong. [The loader's error codes][app-runtime-load-errors] list ever
 <!-- docs@tether.io: build-a-worker → guides/workers/build-a-worker -->
 
 [react-adapter]: ../../../ui/packages/react-adapter/README.md
-<!-- docs@tether.io: react-adapter → https://github.com/tetherto/mdk/blob/v0.15.0/ui/packages/react-adapter/README.md -->
+<!-- docs@tether.io: react-adapter → https://github.com/tetherto/mdk/blob/v1.0.0/ui/packages/react-adapter/README.md -->
 
 [expose-data]: ../agent/expose-data.md#serve-an-apps-routes-as-tools
 <!-- docs@tether.io: expose-data → guides/agent/expose-data#serve-an-apps-routes-as-tools -->
@@ -865,7 +858,7 @@ anything is wrong. [The loader's error codes][app-runtime-load-errors] list ever
 <!-- docs@tether.io: agent-guide → guides/agent/gateway-deployment -->
 
 [control-plane]: ../../concepts/control-plane.md
-<!-- docs@tether.io: control-plane → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/control-plane.md -->
+<!-- docs@tether.io: control-plane → https://github.com/tetherto/mdk/blob/v1.0.0/docs/concepts/control-plane.md -->
 
 [security-blueprint]: ../security/index.md
 <!-- docs@tether.io: security-blueprint → guides/security -->

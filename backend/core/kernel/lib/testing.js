@@ -14,16 +14,23 @@ const { KernelAuthorizer } = require('./transport/authorizer')
 //
 // TESTS ONLY. grantTestAdmin and grantTestToken replace the Kernel's spec.rbac
 // with one that gives a service account every permission, and FAST_SCRYPT is
-// far too weak for real passwords. They refuse to run when NODE_ENV is
-// `production`, so a test helper wired into a deployment fails loudly instead
-// of silently granting full access.
+// far too weak for real passwords. Every helper that grants or mints access
+// runs only when NODE_ENV is `test`, or when the process opts in with
+// MDK_ALLOW_TESTING=1 (a benchmark or a script outside a test runner), and
+// never when NODE_ENV is `production`, opt-in or not. A test helper wired
+// into a deployment fails loudly instead of silently granting full access.
 
 const FAST_SCRYPT = Object.freeze({ N: 1024, r: 8, p: 1 })
 const ADMIN_RULES = Object.freeze([{ resources: ['*'], verbs: ['*'] }])
+const OPT_IN_ENV = 'MDK_ALLOW_TESTING'
 
-function _assertNotProduction (helper) {
-  if (process.env.NODE_ENV === 'production') {
+function _assertTesting (helper) {
+  const env = process.env
+  if (env.NODE_ENV === 'production') {
     throw new Error(`ERR_KERNEL_TESTING_IN_PRODUCTION: ${helper} from @tetherto/mdk-kernel/testing grants full access and is for tests only`)
+  }
+  if (env.NODE_ENV !== 'test' && env[OPT_IN_ENV] !== '1') {
+    throw new Error(`ERR_KERNEL_TESTING_DISABLED: ${helper} from @tetherto/mdk-kernel/testing grants full access and is for tests only; run it with NODE_ENV=test, or set ${OPT_IN_ENV}=1 to opt in outside a test runner`)
   }
 }
 
@@ -40,7 +47,7 @@ function adminPolicy (names = ['test-admin']) {
  * access. Returns the credential for createMdkClient({ kernelCredential }).
  */
 async function grantTestAdmin (kernel, name = 'test-admin') {
-  _assertNotProduction('grantTestAdmin')
+  _assertTesting('grantTestAdmin')
   const cred = generateCredential()
   await kernel.identity.upsertServiceAccount({ name, publicKey: cred.publicKey })
   const current = kernel.rbac.info()
@@ -55,6 +62,7 @@ async function grantTestAdmin (kernel, name = 'test-admin') {
 
 /** An unbound access token for `credential`, straight from the issuer: for tests that send raw envelopes. */
 async function mintToken (identity, credential) {
+  _assertTesting('mintToken')
   const assertion = createAssertion({ name: credential.name, privateKey: credential.privateKey, audience: identity.issuer })
   return (await identity.token({ assertion })).accessToken
 }
@@ -69,7 +77,7 @@ async function grantTestToken (kernel, name) {
  * (with mock modules). `close()` removes the temporary store.
  */
 async function createTestAuth ({ registry = {}, stateMachine, name = 'test-admin', policy } = {}) {
-  _assertNotProduction('createTestAuth')
+  _assertTesting('createTestAuth')
   const Corestore = require('corestore')
   const Hyperbee = require('hyperbee')
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mdk-test-auth-'))
@@ -109,5 +117,6 @@ module.exports = {
   mintToken,
   createTestAuth,
   FAST_SCRYPT,
+  OPT_IN_ENV,
   get HRPCListener () { return require('./transport/hrpc-listener').HRPCListener }
 }

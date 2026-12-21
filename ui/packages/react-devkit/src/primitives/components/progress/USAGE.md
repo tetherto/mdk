@@ -39,5 +39,5 @@ import { Progress } from '@tetherto/mdk-react-devkit'
   motion it is a still, dimmed full-width bar instead, so pair it with a label that says the work is ongoing
 - Style the indeterminate state off Radix's `[data-state='indeterminate']` on `.mdk-progress`
 - The track is `--mdk-color-white-alpha-024` and the fill `--mdk-color-primary`, as the Slider's rail and range. Override
-  `.mdk-progress` / `.mdk-progress__indicator` in `@layer app` to recolour it
+  `.mdk-progress` / `.mdk-progress__indicator` in `@layer app` to recolor it
 - `Progress.Root` and `Progress.Indicator` are the unstyled Radix parts, for a bar laid out by hand

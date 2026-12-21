@@ -1,0 +1,1 @@
+{"name":"DialogClose","path":"src/primitives/components/dialog/index.tsx","description":"Element that closes its `<Dialog>` when activated. Use `asChild` to render your own button","tier":"advanced","public":true,"category":"dialogs","domainContext":"generic","props":[]}

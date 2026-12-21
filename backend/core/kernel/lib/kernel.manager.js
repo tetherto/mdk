@@ -18,6 +18,7 @@ const { DHTListener } = require('./discovery/dht-listener')
 const { HRPCListener } = require('./transport/hrpc-listener')
 const { ROLES_UNSUPPORTED } = require('./transport/caller-auth')
 const { WorkerChannel } = require('./transport/worker-channel')
+const { resolveMaxEnvelopeBytes } = require('./protocol/envelope')
 const { createStores } = require('./storage/stores')
 const { ActionCaller } = require('./modules/action-caller')
 const { ActionManager } = require('./modules/action-manager')
@@ -142,6 +143,9 @@ class KernelManager extends EventEmitter {
     if (this.conf.kernel && this.conf.kernel.hrpc && this.conf.kernel.hrpc.whitelist !== undefined) {
       throw new Error('ERR_KERNEL_WHITELIST_RENAMED: hrpc.whitelist is now hrpc.allowlist')
     }
+
+    // An invalid request-size limit refuses the boot before anything is opened.
+    if (this.conf.kernel && this.conf.kernel.hrpc) resolveMaxEnvelopeBytes(this.conf.kernel.hrpc.maxEnvelopeBytes)
 
     // An invalid policy refuses the boot before anything is opened.
     if (this.ctx.rbac !== undefined) validatePolicy(this.ctx.rbac)
@@ -479,6 +483,7 @@ class KernelManager extends EventEmitter {
         allowlist: (orkConf.hrpc && orkConf.hrpc.allowlist) || [],
         bootstrap: (orkConf.hrpc && orkConf.hrpc.bootstrap) || null,
         dhtHost: (orkConf.hrpc && orkConf.hrpc.dhtHost) || null,
+        maxEnvelopeBytes: orkConf.hrpc ? orkConf.hrpc.maxEnvelopeBytes : undefined,
         store: this.store_s0
       })
     }

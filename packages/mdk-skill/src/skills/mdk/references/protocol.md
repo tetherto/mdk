@@ -21,14 +21,18 @@ reserved auth fields a caller sets:
   timestamp: 1750000000000,// Date.now()
   payload: {},             // ALL action-specific data goes here
   auth: '<access token>',  // a caller's token; see the scope note below
-  actor: '<access token>'  // the operator an app acts for, when there is one
+  actor: '<access token>', // the operator an app acts for, when there is one
+  account: '<access token>', // or the service account an app serves (log only)
+  approvedBy: 'ops@example.com' // the approver that account reported (log only)
 }
 ```
 
-`auth` and `actor` are the reserved transport-level fields, set by the client
-and never forwarded inside a payload; each is a string of at most 8192
-characters, and `actor` must be non-empty (`ERR_ENVELOPE_AUTH_INVALID`,
-`ERR_ENVELOPE_ACTOR_INVALID`). They belong to the caller→Kernel direction:
+`auth`, `actor`, `account` and `approvedBy` are the reserved transport-level
+fields, set by the client and never forwarded inside a payload; each token is a
+string of at most 8192 characters, `actor` and `account` must be non-empty,
+and `approvedBy` is a non-empty string of at most 256 characters
+(`ERR_ENVELOPE_AUTH_INVALID`, `ERR_ENVELOPE_ACTOR_INVALID`,
+`ERR_ENVELOPE_ACCOUNT_INVALID`, `ERR_ENVELOPE_APPROVED_BY_INVALID`). They belong to the caller→Kernel direction:
 every caller action but `auth.*` carries `auth`, while the Kernel's own
 Kernel→Worker messages (`telemetry.pull`, `health.ping` and the rest) carry
 neither.
@@ -62,7 +66,7 @@ Build responses with `buildResponse(requestEnvelope, action, payload, sender)`
 | Client → Kernel | `auth.login`, `auth.refresh`, `auth.token`, `auth.logout`, `auth.jwks` | Sign-in; the only actions that carry no `auth` token |
 | Client → Kernel | `rbac.get`, `rbac.apply` | Read and replace `spec.rbac` (`policy: read` / `policy: write`) |
 | Client → Kernel | `identity.user.*`, `identity.sa.*`, `identity.keys.rotate` | Users, service accounts and issuer keys (`identities: read` / `identities: write`) |
-| Kernel → Worker | `write.calls.request` → `write.calls.response` | Write-call resolution (only when a host injects store services) |
+| Kernel → Worker | `write.calls.request` → `write.calls.response` | Write-call resolution, answered for the commands the Worker's `mdk.yaml` `config.writeActions` allowlists ([write actions](../../../../../../backend/core/mdk-worker/README.md#write-actions)) or by a host-injected `actions` service |
 
 Also defined there: `COMMAND_SCOPES` (`device` | `worker` | `rack`),
 `MESSAGE_TYPES`, and `VALID_COMMAND_RESULT_STATUSES`

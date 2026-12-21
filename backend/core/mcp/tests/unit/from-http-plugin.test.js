@@ -306,6 +306,20 @@ test('generateToolsFromGatewayPlugin - the configured identity is forwarded with
   t.pass()
 })
 
+test('generateToolsFromGatewayPlugin - tokens and an approver go on only with an authority', async (t) => {
+  const forwarded = []
+  const plugin = makePlugin([{ id: 'open', description: 'x', http: {} }])
+  const call = async (routeId, req, id, forward) => { forwarded.push(forward); return {} }
+  const ctx = { identity: { kind: 'serviceaccount', sub: 'operator-agent' }, actor: null, account: 'agent-token', approvedBy: 'ops@example.com' }
+
+  const [legacy] = generateToolsFromGatewayPlugin(plugin, { call })
+  await legacy._handler({}, ctx)
+  const authority = { evaluate: () => ({ allowed: true, reason: 'matched', policyVersion: 'v' }) }
+  const [checked] = generateToolsFromGatewayPlugin(plugin, { call, authority, appName: 'ops' })
+  await checked._handler({}, ctx)
+  t.alike(forwarded, [{}, { actor: null, account: 'agent-token', approvedBy: 'ops@example.com' }], 'the static-identity path sends no token')
+})
+
 test('generateToolsFromGatewayPlugin - an open route is forwarded with an empty identity when none is configured', async (t) => {
   let received = null
   const plugin = makePlugin([{ id: 'open', description: 'x', http: {} }])
@@ -374,4 +388,21 @@ test('generateToolsFromGatewayPlugin - with an authority, each call is checked a
   t.alike(decisions.map((d) => d.decision), ['allow', 'deny'])
   t.is(decisions[1].resourceName, 'rack-9')
   t.exception(() => generateToolsFromGatewayPlugin(plugin, { authority, call: async () => {} }), /ERR_MCP_APP_NAME_REQUIRED/)
+})
+
+test('generateToolsFromGatewayPlugin - refuses a route schema with pattern or patternProperties', (t) => {
+  const route = (http) => makePlugin([{ id: 'r', http, _handler: async () => ({}) }])
+  t.exception(() => generateToolsFromGatewayPlugin(route({ parameters: [{ name: 'id', in: 'path', schema: { type: 'string', pattern: '^(a+)+$' } }] })),
+    /ERR_MCP_ROUTE_SCHEMA_PATTERN: route "r" .*\/parameters\/0\/schema\/pattern/, 'a parameter pattern')
+  t.exception(() => generateToolsFromGatewayPlugin(route({ requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { a: { type: 'object', patternProperties: { '^x': {} } } } } } } } })),
+    /ERR_MCP_ROUTE_SCHEMA_PATTERN: .*patternProperties/, 'a nested body patternProperties')
+  t.exception(() => generateToolsFromGatewayPlugin(route({ parameters: [{ name: 'e', in: 'query', schema: { type: 'string', format: 'email' } }] })),
+    /ERR_MCP_ROUTE_SCHEMA_PATTERN: route "r" schema uses \/parameters\/0\/schema\/format \("email" is not a safe format\)/, 'a format outside the safe list')
+  t.exception(() => generateToolsFromGatewayPlugin(route({ requestBody: { content: { 'application/json': { schema: { properties: { a: { $ref: '#/definitions/a' } }, definitions: { a: { pattern: 'x' } } } } } } })),
+    /\/requestBody\/content\/application~1json\/schema\/definitions\/a\/pattern/, 'a definition a $ref reaches')
+  t.exception(() => generateToolsFromGatewayPlugin(route({ requestBody: { content: { 'application/json': { schema: { properties: { a: { $ref: 'other.json' } } } } } } })),
+    /\$ref \("other.json" does not resolve/, 'a $ref that does not resolve')
+  t.ok(generateToolsFromGatewayPlugin(route({ parameters: [{ name: 'at', in: 'query', schema: { type: 'string', format: 'date-time' } }] }))[0], 'a safe format is fine')
+  const [tool] = generateToolsFromGatewayPlugin(route({ requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { pattern: { type: 'string', enum: ['pattern'] } } } } } } }))
+  t.ok(tool, 'a property merely named "pattern" is fine')
 })

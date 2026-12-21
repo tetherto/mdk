@@ -26,7 +26,7 @@
 #      this file. A missing label falls back to the slug.
 #
 #   2. integration-kinds — a docs-only roll-up over metadata.deviceFamily
-#      for browse pages under docs/maintainers/integrations/. This is the
+#      for browsing the Supported Workers catalog. This is the
 #      one section that is genuinely authored here.
 #
 # Target end state: the slug → label mappings are extracted from contracts
@@ -148,7 +148,7 @@ kernel-capabilities:
 # Catalog browse — docs-only roll-ups
 # ─────────────────────────────────────────────
 
-# Faceted-browse groupings used under docs/maintainers/integrations/. This
+# Faceted-browse groupings for the Supported Workers catalog. This
 # section IS authored here — it's a presentation concept that does not exist
 # in any contract or JSDoc tag.
 integration-kinds:

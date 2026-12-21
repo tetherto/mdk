@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Command } from 'commander';
@@ -58,8 +58,14 @@ vi.mock('../../src/lib/pm2.js', async (importOriginal) => ({
   ...pm2,
 }));
 
+const firstUserHintMock = vi.hoisted(() => vi.fn().mockResolvedValue(''));
+vi.mock('../../src/lib/next-steps.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/lib/next-steps.js')>()),
+  firstUserHint: firstUserHintMock,
+}));
+
 const { registerRestart, registerRun, registerStop } = await import('../../src/commands/run.js');
-const { isAlive, runLockFile } = await import('../../src/lib/run-lock.js');
+const { isAlive, lockFileContent, runLockFile } = await import('../../src/lib/run-lock.js');
 const { useStackFile } = await import('../../src/lib/spec.js');
 
 function buildProgram(): Command {
@@ -76,9 +82,10 @@ function startIdle(): ChildProcess {
   return spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
 }
 
-function hold(file: string, pid: number): void {
+/** Writes a run lock for `pid` as `mdk run` does, start time included; `content` overrides it. */
+function hold(file: string, pid: number, content = lockFileContent(pid)): void {
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, String(pid));
+  writeFileSync(file, content);
 }
 
 function writeSpec(dir: string, content: string): void {
@@ -170,7 +177,7 @@ describe('mdk run', () => {
     writeFileSync(join(dir, 'mock.yaml'), SPEC_BASE, 'utf8');
     await buildProgram().parseAsync(['node', 'mdk', 'run', 'kernel', '--dir', dir, '--file', join(dir, 'mock.yaml')]);
     expect(runKernelMock).toHaveBeenCalledWith(dir, expect.objectContaining({ kind: 'Stack' }));
-    expect(readFileSync(join(dir, '.mdk', 'stacks', 'mock', 'run', 'kernel.pid'), 'utf8')).toBe(String(process.pid));
+    expect(readFileSync(join(dir, '.mdk', 'stacks', 'mock', 'run', 'kernel.pid'), 'utf8').split('\n')[0]).toBe(String(process.pid));
     expect(existsSync(join(dir, '.mdk', 'run'))).toBe(false);
   });
 
@@ -195,7 +202,7 @@ describe('mdk run', () => {
     await buildProgram().parseAsync(['node', 'mdk', 'run', 'gateway', '--dir', dir]);
     await buildProgram().parseAsync(['node', 'mdk', 'run', 'mcp', '--dir', dir]);
     for (const kind of ['gateway', 'mcp'] as const) {
-      expect(readFileSync(runLockFile(dir, { kind }), 'utf8')).toBe(String(process.pid));
+      expect(readFileSync(runLockFile(dir, { kind }), 'utf8').split('\n')[0]).toBe(String(process.pid));
     }
   });
 
@@ -262,13 +269,13 @@ describe('mdk run', () => {
     const app = { stop: vi.fn() };
     runKernelMock.mockResolvedValue(kernel);
     runWorkerMock.mockResolvedValue({ stop: vi.fn() });
-    superviseAppMock.mockResolvedValue(app);
+    superviseAppMock.mockResolvedValue({ ...app, started: true });
     runGatewayMock.mockResolvedValue({ stop: (cb: () => void) => cb() });
     const dir = makeTmpDir();
     writeSpec(dir, SPEC_WITH_APP);
     await program.parseAsync(['node', 'mdk', 'run', '--dir', dir]);
 
-    expect(superviseAppMock).toHaveBeenCalledWith(dir, expect.objectContaining({ name: 'demo' }), kernel, undefined, expect.objectContaining({ kind: 'Stack' }));
+    expect(superviseAppMock).toHaveBeenCalledWith(dir, expect.objectContaining({ name: 'demo' }), kernel, undefined, expect.objectContaining({ kind: 'Stack' }), { tolerateStartFailure: true });
     expect(releaseUnreachableReportsMock).toHaveBeenCalledWith(kernel);
     const order = [runWorkerMock, releaseUnreachableReportsMock, superviseAppMock, runGatewayMock].map((m) => m.mock.invocationCallOrder[0]);
     expect(order).toEqual([...order].sort((a, b) => a - b));
@@ -277,6 +284,97 @@ describe('mdk run', () => {
     for (const c of components) await c.stop();
     expect(app.stop).toHaveBeenCalled();
     expect(kernel.stop).toHaveBeenCalled();
+  });
+
+  // Installing an app whose own config files nobody has written yet is enough
+  // to stop `mdk run` dead; the operator's workers and other apps went with it.
+  it('runs the rest of the stack when an app does not start, and says which one', async () => {
+    const program = buildProgram();
+    const written: string[] = [];
+    vi.spyOn(process.stderr, 'write').mockImplementation((line) => {
+      written.push(String(line));
+      return true;
+    });
+    runKernelMock.mockResolvedValue({ stop: vi.fn() });
+    runWorkerMock.mockResolvedValue({ stop: vi.fn() });
+    superviseAppMock.mockResolvedValue({ stop: vi.fn(), started: false });
+    runGatewayMock.mockResolvedValue({ stop: (cb: () => void) => cb() });
+    const dir = makeTmpDir();
+    writeSpec(dir, SPEC_WITH_APP);
+    await program.parseAsync(['node', 'mdk', 'run', '--dir', dir]);
+
+    expect(runGatewayMock).toHaveBeenCalled();
+    const out = written.join('');
+    expect(out).toContain('Stack running.');
+    expect(out).toContain('app demo did not start');
+    expect(out).toContain('mdk remove app demo');
+    // The app is still supervised, so the stack stops it like any other.
+    const components = installShutdownMock.mock.calls[0][0];
+    expect(components.map((c: { label: string }) => c.label)).toContain('app demo');
+  });
+
+  it('drops a first-user note that arrives after shutdown has begun', async () => {
+    const program = buildProgram();
+    const written: string[] = [];
+    vi.spyOn(process.stderr, 'write').mockImplementation((line) => {
+      written.push(String(line));
+      return true;
+    });
+    runKernelMock.mockResolvedValue({ stop: vi.fn() });
+    runWorkerMock.mockResolvedValue({ stop: vi.fn() });
+    superviseAppMock.mockResolvedValue({ stop: vi.fn(), started: true });
+    runGatewayMock.mockResolvedValue({ stop: (cb: () => void) => cb() });
+    let answer!: (hint: string) => void;
+    firstUserHintMock.mockReturnValueOnce(new Promise<string>((resolve) => (answer = resolve)));
+    const dir = makeTmpDir();
+    writeSpec(dir, SPEC_WITH_APP);
+    await program.parseAsync(['node', 'mdk', 'run', '--dir', dir]);
+
+    const components = installShutdownMock.mock.calls[0][0];
+    for (const c of components) await c.stop();
+    answer('note: no users yet\n');
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(written.join('')).not.toContain('note: no users yet');
+  });
+
+  // The real Gateway chdirs into its state root, so a relative --dir must be
+  // resolved before it starts, or the user check reads the wrong folder.
+  it('asks for the first operator from the project folder, after the Gateway has changed directory', async () => {
+    const program = buildProgram();
+    const written: string[] = [];
+    vi.spyOn(process.stderr, 'write').mockImplementation((line) => {
+      written.push(String(line));
+      return true;
+    });
+    const dir = makeTmpDir();
+    writeSpec(dir, SPEC_WITH_APP);
+    const elsewhere = makeTmpDir();
+    const cwd = process.cwd();
+    runKernelMock.mockResolvedValue({ stop: vi.fn() });
+    runWorkerMock.mockResolvedValue({ stop: vi.fn() });
+    superviseAppMock.mockResolvedValue({ stop: vi.fn(), started: true });
+    runGatewayMock.mockImplementation(async () => {
+      process.chdir(elsewhere);
+      return { stop: (cb: () => void) => cb() };
+    });
+    // Held open: the Kernel has not answered yet.
+    let answer!: (hint: string) => void;
+    firstUserHintMock.mockReturnValueOnce(new Promise<string>((resolve) => (answer = resolve)));
+    try {
+      process.chdir(dirname(dir));
+      await program.parseAsync(['node', 'mdk', 'run', '--dir', basename(dir)]);
+    } finally {
+      process.chdir(cwd);
+    }
+
+    expect(firstUserHintMock).toHaveBeenCalledWith(realpathSync(dir));
+    // The check never delays the signal handlers: they are in place while it is still pending.
+    expect(installShutdownMock).toHaveBeenCalled();
+    expect(written.join('')).not.toContain('note: no users yet');
+    answer('note: no users yet\n');
+    await vi.waitFor(() => expect(written.join('')).toContain('note: no users yet'));
+    const out = written.join('');
+    expect(out.indexOf('note: no users yet')).toBeGreaterThan(out.indexOf('Stack running.'));
   });
 
   it('dies when the gateway stop callback throws, is swallowed by stopGateway', async () => {
@@ -583,7 +681,7 @@ describe('mdk run', () => {
     writeSpec(dir, SPEC_WITH_APP);
     await buildProgram().parseAsync(['node', 'mdk', 'run', '--dir', dir]);
     for (const component of [{ kind: 'kernel' as const }, { kind: 'worker' as const, name: 'a' }, { kind: 'app' as const, name: 'demo' }]) {
-      expect(readFileSync(runLockFile(dir, component), 'utf8')).toBe(String(process.pid));
+      expect(readFileSync(runLockFile(dir, component), 'utf8').split('\n')[0]).toBe(String(process.pid));
     }
   });
 
@@ -989,6 +1087,142 @@ describe('mdk stop', () => {
       expect(process.exitCode).toBe(1);
     } finally {
       detached.kill();
+      process.exitCode = 0;
+    }
+  });
+
+  it('never signals the holder of the mdk.yaml edit lock: it is an mdk command mid-edit, not the stack', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const dir = makeTmpDir();
+    const other = startIdle();
+    try {
+      const file = join(dir, '.mdk', 'run', 'edit.pid');
+      hold(file, other.pid!, lockFileContent(other.pid!));
+      await buildProgram().parseAsync(['node', 'mdk', 'stop', '--dir', dir]);
+      expect(stderr.mock.calls.join('')).toContain('Nothing is running for this project.');
+      await new Promise((r) => setTimeout(r, 100));
+      expect(isAlive(other.pid!), 'the edit finishes').toBe(true);
+      expect(existsSync(file), 'its lock is left alone').toBe(true);
+      expect(process.exitCode ?? 0).toBe(0);
+    } finally {
+      other.kill();
+      stderr.mockRestore();
+      process.exitCode = 0;
+    }
+  });
+
+  it('never signals a pid that now belongs to a later process: the lock is stale and removed', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const dir = makeTmpDir();
+    const other = startIdle();
+    try {
+      const file = runLockFile(dir, { kind: 'kernel' });
+      // The lock's process started at another time than the one now holding its pid.
+      hold(file, other.pid!, `${other.pid}\nstart ps:Thu Jan  1 00:00:00 1970\n`);
+      await buildProgram().parseAsync(['node', 'mdk', 'stop', '--dir', dir]);
+      const out = stderr.mock.calls.join('');
+      expect(out).toContain(`Removed a stale lock: kernel (pid ${other.pid}). The process that took it has exited`);
+      expect(out).not.toContain('Not stopped');
+      expect(out).toContain('Nothing is running for this project.');
+      expect(existsSync(file)).toBe(false);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(isAlive(other.pid!)).toBe(true);
+      expect(process.exitCode ?? 0).toBe(0);
+    } finally {
+      other.kill();
+    }
+  });
+
+  it('leaves alone a pid-only lock (an older mdk wrote it) whose process is not mdk, and says what to do', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const dir = makeTmpDir();
+    const other = startIdle();
+    try {
+      const file = runLockFile(dir, { kind: 'kernel' });
+      hold(file, other.pid!, String(other.pid));
+      await buildProgram().parseAsync(['node', 'mdk', 'stop', '--dir', dir]);
+      const out = stderr.mock.calls.join('');
+      expect(out).toContain(`Not stopped: kernel (pid ${other.pid}). mdk cannot confirm pid ${other.pid} is the process that took the lock`);
+      expect(out).toContain(file);
+      expect(existsSync(file), 'the lock is kept: its process may still be the run').toBe(true);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(isAlive(other.pid!)).toBe(true);
+      expect(process.exitCode).toBe(1);
+    } finally {
+      other.kill();
+      process.exitCode = 0;
+    }
+  });
+
+  /** An idle node process running a script at `script` (an `mdk` bin by default) with `args`, in `cwd`. */
+  const idleScript = (cwd: string, args: string[], script = join(makeTmpDir(), 'bin', 'mdk')): ChildProcess => {
+    mkdirSync(dirname(script), { recursive: true });
+    writeFileSync(script, 'setInterval(() => {}, 1000);\n');
+    return spawn(process.execPath, [script, ...args], { cwd, stdio: 'ignore' });
+  };
+
+  it.skipIf(process.platform === 'win32')('stops a pid-only lock\'s process when it is mdk, running in this project', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const dir = makeTmpDir();
+    const legacy = idleScript(dir, ['run']);
+    try {
+      hold(runLockFile(dir, { kind: 'kernel' }), legacy.pid!, String(legacy.pid));
+      await buildProgram().parseAsync(['node', 'mdk', 'stop', '--dir', dir]);
+      expect(stderr.mock.calls.join('')).toContain(`Stopped kernel (pid ${legacy.pid})`);
+      expect(isAlive(legacy.pid!)).toBe(false);
+    } finally {
+      legacy.kill();
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('stops a pid-only lock\'s foreground `mdk run kernel -d <project>` started elsewhere', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const dir = join(makeTmpDir(), 'my project');
+    mkdirSync(dir);
+    const legacy = idleScript(makeTmpDir(), ['run', 'kernel', '-d', dir]);
+    try {
+      hold(runLockFile(dir, { kind: 'kernel' }), legacy.pid!, String(legacy.pid));
+      await buildProgram().parseAsync(['node', 'mdk', 'stop', '--dir', dir]);
+      expect(stderr.mock.calls.join('')).toContain(`Stopped kernel (pid ${legacy.pid})`);
+      expect(isAlive(legacy.pid!)).toBe(false);
+    } finally {
+      legacy.kill();
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('never signals a process that only has an argument ending in /mdk', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const dir = makeTmpDir();
+    const helper = idleScript(dir, ['/work/mdk'], join(makeTmpDir(), 'helper.js'));
+    try {
+      const file = runLockFile(dir, { kind: 'kernel' });
+      hold(file, helper.pid!, String(helper.pid));
+      await buildProgram().parseAsync(['node', 'mdk', 'stop', '--dir', dir]);
+      expect(stderr.mock.calls.join('')).toContain(`Not stopped: kernel (pid ${helper.pid}). mdk cannot confirm`);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(isAlive(helper.pid!)).toBe(true);
+      expect(process.exitCode).toBe(1);
+    } finally {
+      helper.kill();
+      process.exitCode = 0;
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('never signals another project\'s mdk run that now has a pid-only lock\'s pid', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const dir = makeTmpDir();
+    const otherProject = idleScript(makeTmpDir(), ['run']);
+    try {
+      const file = runLockFile(dir, { kind: 'kernel' });
+      hold(file, otherProject.pid!, String(otherProject.pid));
+      await buildProgram().parseAsync(['node', 'mdk', 'stop', '--dir', dir]);
+      expect(stderr.mock.calls.join('')).toContain(`Not stopped: kernel (pid ${otherProject.pid}). mdk cannot confirm`);
+      expect(existsSync(file), 'the lock is kept').toBe(true);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(isAlive(otherProject.pid!)).toBe(true);
+      expect(process.exitCode).toBe(1);
+    } finally {
+      otherProject.kill();
       process.exitCode = 0;
     }
   });

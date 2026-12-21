@@ -42,6 +42,10 @@ const ToolCallEvent = z.object({ type: z.literal(EVENT.TOOL_CALL), name: z.strin
 // gated call, and only so a consumer can take it back off the wall clock — the ts gap between a
 // tool_call and its tool_result otherwise reports a human reading a card as the tool being slow.
 const ToolResultEvent = z.object({ type: z.literal(EVENT.TOOL_RESULT), name: z.string(), text: z.string(), isError: z.boolean().optional(), contractViolation: z.string().optional(), approvalWaitMs: z.number().optional() })
+// The consumer answers a pending_approval through .next(): `true` approves, `false` rejects,
+// `null`/`undefined` is no decision. `{ approved: true, by }` also approves and names the
+// operator, sent with that one call as MCP request metadata for the Kernel's command log;
+// an object approves only when `approved` is true.
 const PendingApprovalEvent = z.object({ type: z.literal(EVENT.PENDING_APPROVAL), name: z.string(), args: argsObject })
 const ErrorEvent = z.object({ type: z.literal(EVENT.ERROR), error: z.string() })
 const DoneEvent = z.object({ type: z.literal(EVENT.DONE), text: z.string().optional(), usage: z.record(z.string(), z.unknown()).optional() })

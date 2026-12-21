@@ -1,5 +1,9 @@
 @use '../socket-state' as *;
 
+// The strip behind a heat tile's position: near-black at 45%. The design's own
+// #0e0e0e, a step off `--mdk-color-black`, so it is spelled out here.
+$socket-heat-scrim: rgba(14, 14, 14, 0.45);
+
 // The zoom level is set as a CSS `zoom` from socket-grid/index.tsx: it is a
 // per-instance value, and it has to scale the tiles, their text and the gaps
 // together, which no single custom property can do.
@@ -41,13 +45,13 @@
     gap: 6px;
     width: 140px;
     padding: 7px 16px 16px;
-    border: 1px solid var(--mdk-color-white-12);
+    border: 1px solid var(--mdk-color-white-transparent);
     background: var(--mdk-color-surface);
   }
 
   &__rack-name {
     margin: 0;
-    color: var(--mdk-color-text-secondary);
+    color: var(--mdk-color-white-7);
     font-size: 12px;
     font-weight: 700;
     line-height: 16px;
@@ -62,7 +66,8 @@
 }
 
 // A socket: tinted in its miner's status colour, its position on a strip that
-// shows whether the PDU powers it.
+// shows whether the PDU powers it. The value lines start 7px under the tile's
+// top (6px inside its border) and the strip 40px down, 6px in from each side.
 .mdk-socket {
   @include socket-state-colors;
 
@@ -72,7 +77,7 @@
   align-items: center;
   width: 106px;
   height: 58px;
-  padding: 7px 0 0;
+  padding: 6px 0 0;
   border: 1px solid transparent;
   background: rgba(var(--mdk-socket-rgb), 0.1);
   color: rgb(var(--mdk-socket-rgb));
@@ -81,14 +86,30 @@
   text-transform: uppercase;
   cursor: pointer;
 
+  // An offline miner's tile is a faint white rather than its state grey, its
+  // text dimmed; the heatmap colours its own.
+  &[data-state='offline']:not([data-heat]) {
+    background: var(--mdk-color-white-4);
+    color: var(--mdk-color-white-5);
+  }
+
   &[data-state='empty'] {
     border-color: var(--mdk-color-white-12);
     background: var(--mdk-color-surface);
+  }
+
+  // Only a tile that is not a control keeps the arrow: an empty socket is a
+  // button too when the consumer can pick one (`onSelectEmpty`).
+  &[role='img'] {
     cursor: default;
   }
 
   &[aria-pressed='true'] {
     border-color: rgb(var(--mdk-socket-rgb));
+  }
+
+  &[data-state='offline'][aria-pressed='true']:not([data-heat]) {
+    border-color: var(--mdk-color-white-5);
   }
 
   &:focus-visible {
@@ -109,15 +130,18 @@
     padding-top: 7px;
   }
 
+  // Centred by the stylesheet, not left to the element: a filled socket is a
+  // <button>, which the browser centres, but an empty one may be a <div>.
   &__position {
     position: absolute;
-    right: 6px;
-    bottom: 4px;
-    left: 6px;
+    top: 39px;
+    right: 5px;
+    left: 5px;
     height: 14px;
     background: var(--mdk-color-socket-on-green);
-    color: var(--mdk-color-text-primary);
+    color: rgba(var(--mdk-color-white-rgb), 0.8);
     line-height: 14px;
+    text-align: center;
   }
 
   &[data-power='off'] &__position {
@@ -146,24 +170,25 @@
   // The ink pair `heatColorOf` chooses between. Pure white rather than the
   // softer text colour: mid-luminance fills leave neither ink much room, and
   // anything less than white puts the worst point on the ramp under AA.
+  // The light ink is white at 90%, as the design sets it on every heat tile.
   &[data-heat] {
-    background: var(--mdk-socket-heat, rgb(var(--mdk-color-grey-idle)));
-    color: var(--mdk-color-white);
+    background: var(--mdk-socket-heat, #{$socket-heat-none});
+    color: rgba(var(--mdk-color-white-rgb), 0.9);
   }
 
   &[data-heat='dark'] {
     color: rgb(var(--mdk-color-black));
   }
 
-  // No reading: a flat neutral with the same white ink. The fill and the text
-  // have to stay far apart — a muted grey dash on a grey tile is invisible.
+  // No reading: a flat warm grey with dimmed ink, so it reads as "nothing
+  // measured" next to the ramp's colours rather than as one of them.
   &[data-heat='none'] {
-    background: rgb(var(--mdk-color-grey-idle));
-    color: var(--mdk-color-white);
+    background: $socket-heat-none;
+    color: var(--mdk-color-white-5);
   }
 
-  // A heat tile has no power keys to show, so its strip is a plain scrim.
+  // A heat tile has no power keys to show, so its strip is a plain dark scrim.
   &[data-heat] &__position {
-    background: rgba(var(--mdk-color-black-bg), 0.45);
+    background: $socket-heat-scrim;
   }
 }

@@ -164,7 +164,7 @@ Write `PUBLISH_SECURITY_REPORT.md` at the repo root (or where the user asks):
    unavailable.
 2. **Summary table** — one row per package: blockers / high / medium / low,
    verdict (*Ready* / *Fix before publish* / *Blocked*).
-3. **Repo-wide results** — audit, signatures, audit-ci, licences, secrets,
+3. **Repo-wide results** — audit, signatures, audit-ci, licenses, secrets,
    workflow pinning, SAST availability.
    Include the smoke install result, the consumer-view audit, and the registry
    and scope results.

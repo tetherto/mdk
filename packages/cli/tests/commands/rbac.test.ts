@@ -6,10 +6,14 @@ const applyMock = vi.hoisted(() => vi.fn());
 const showMock = vi.hoisted(() => vi.fn());
 vi.mock('../../src/lib/rbac-kernel.js', () => ({ applyStackRbac: applyMock, showStackRbac: showMock }));
 const initMock = vi.hoisted(() => vi.fn());
-vi.mock('../../src/lib/rbac-init.js', () => ({ initPolicy: initMock }));
+vi.mock('../../src/lib/rbac-init.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/lib/rbac-init.js')>()),
+  initPolicy: initMock,
+}));
 
 const { registerRbac } = await import('../../src/commands/rbac.js');
 const { StackSpecError } = await import('../../src/lib/spec.js');
+const { PermissionsNotAccepted } = await import('../../src/lib/rbac-init.js');
 
 function run(...args: string[]): Promise<Command> {
   const program = new Command();
@@ -158,7 +162,7 @@ describe('mdk rbac init', () => {
       applied: { ok: true, local: { version: 'v9' } },
     });
     await run('rbac', 'init', '--dir', 'proj');
-    expect(initMock).toHaveBeenCalledWith('proj');
+    expect(initMock).toHaveBeenCalledWith('proj', expect.objectContaining({ acceptPermissions: undefined, showPermissions: expect.any(Function) }));
     const out = io.out();
     expect(out).toMatch(/added role admin[\s\S]*bound mdk-cli to admin[\s\S]*bound mdk-gateway to gateway \(policy: read\)/);
     expect(out).toMatch(/tuner granted its requested Kernel access/);
@@ -185,6 +189,50 @@ describe('mdk rbac init', () => {
     expect(io.out()).toMatch(/no Kernel key; it applies it when it next starts\.\n/);
     expect(process.exitCode).toBe(1);
   });
+  it('passes --accept-permissions through, shows each role to be written, and asks only in a terminal', async () => {
+    const io = capture();
+    const empty = { cli: { roleCreated: false, bound: false }, gateway: { roleCreated: false, bound: false }, mcp: { roleCreated: false, bound: false }, apps: [], applied: { ok: true, local: { version: 'v' } } };
+    const tty = process.stdin.isTTY;
+    try {
+      Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+      initMock.mockImplementationOnce(async (_dir, opts) => {
+        opts.showPermissions({ appName: 'fleet', reference: './apps/fleet', role: 'app-fleet', serviceAccount: 'app:fleet', rules: [{ resources: ['policy'], verbs: ['write'] }], highRisk: ['policy: write'] });
+        return empty;
+      });
+      await run('rbac', 'init', '--accept-permissions');
+      const opts = initMock.mock.calls[0]![1];
+      expect(opts.acceptPermissions).toBe(true);
+      expect(opts.confirmPermissions, 'no terminal: no prompt').toBeUndefined();
+      expect(io.out()).toMatch(/Kernel access \.\/apps\/fleet requests for app:fleet \(spec\.rbac role app-fleet\)[\s\S]*policy[\s\S]*high-risk: policy: write/);
+
+      Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+      initMock.mockResolvedValueOnce(empty);
+      await run('rbac', 'init');
+      expect(initMock.mock.calls[1]![1].confirmPermissions).toEqual(expect.any(Function));
+    } finally {
+      Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true });
+    }
+  });
+
+  it('keeps stdout for the value with -o json: the review goes to stderr', async () => {
+    const io = capture();
+    initMock.mockImplementationOnce(async (_dir, opts) => {
+      opts.showPermissions({ appName: 'fleet', reference: './apps/fleet', role: 'app-fleet', serviceAccount: 'app:fleet', rules: [{ resources: ['devices'], verbs: ['read'] }], highRisk: [] });
+      return { cli: { roleCreated: false, bound: false }, gateway: { roleCreated: false, bound: false }, mcp: { roleCreated: false, bound: false }, apps: [], applied: { ok: true, local: { version: 'v' } } };
+    });
+    await run('-o', 'json', 'rbac', 'init');
+    expect(JSON.parse(io.out()).apps).toEqual([]);
+    expect(io.err()).toContain('Kernel access ./apps/fleet requests');
+  });
+
+  it('reports a refused high-risk grant and exits 1', async () => {
+    const io = capture();
+    initMock.mockRejectedValueOnce(new PermissionsNotAccepted('fleet requests high-risk Kernel access; mdk.yaml was not changed.', []));
+    await run('rbac', 'init');
+    expect(io.err()).toContain('error: fleet requests high-risk Kernel access; mdk.yaml was not changed.');
+    expect(process.exitCode).toBe(1);
+  });
+
   it('prints a refused sign-in as is, without the restart advice', async () => {
     const io = capture();
     const message = 'spec.rbac was not applied: ERR_CLI_SESSION_EXPIRED: the session ran out. Sign in again with `mdk login`.';

@@ -16,8 +16,7 @@ const { startDhtBootstrap } = require('@tetherto/mdk-core/lib/dht-bootstrap')
 const { keysDir, publishWorkerKey, trustKernel } = require('@tetherto/mdk-core/lib/local-discovery')
 const WorkerRuntime = require('@tetherto/mdk-worker').WorkerRuntime
 const simPlugin = require('./fixtures/sim-plugin')
-
-const LOOPBACK = '127.0.0.1'
+const { LOOPBACK } = require('./fixtures/dht')
 
 function assertPrivateNode (t, dht, label) {
   t.is(dht.io.serverSocket.address().host, LOOPBACK, `${label}: DHT socket bound to loopback`)

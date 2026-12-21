@@ -246,8 +246,8 @@ const bootKernel = async ({ root, topic, mode = DISCOVERY } = {}) => {
   if (!users.length) {
     console.warn('config/site.deploy.json lists no rbac.users: nobody can sign in to the UI. Copy the rbac block from config/site.deploy.json.example')
   }
-  const { created, removed } = await syncUsers(root, kernel.identity, users, { password: rbac.password })
-  debug('users: %d, created %o, removed %o', users.length, created, removed)
+  const { created, reset, removed } = await syncUsers(root, kernel.identity, users, { password: rbac.password })
+  debug('users: %d, created %o, password reset %o, removed %o', users.length, created, reset, removed)
   return kernel
 }
 

@@ -17,6 +17,7 @@ export {
   resolveApiBaseUrl,
 } from './client.js'
 export { describeRequestError, type DescribeRequestErrorOptions } from './describe-request-error.js'
+export { downloadFile, type DownloadFileOptions } from './download-file.js'
 export { mdkFetch, mdkFetchParsed } from './mdk-fetch.js'
 export {
   DEFAULT_API_BASE_URL,

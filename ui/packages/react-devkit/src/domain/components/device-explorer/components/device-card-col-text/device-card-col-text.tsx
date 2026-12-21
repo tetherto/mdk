@@ -4,7 +4,7 @@ import type React from 'react'
 export type DeviceCardColTextProps = {
   /**
    * Extra classes on the cell — use `mdk-device-card-col-text--warning` or
-   * `--danger` for a tone rather than setting a colour inline.
+   * `--danger` for a tone rather than setting a color inline.
    */
   className?: string
   style?: CSSProperties

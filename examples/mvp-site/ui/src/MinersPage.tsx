@@ -40,7 +40,7 @@ const COLUMNS: DataTableColumnDef<MinerRow, unknown>[] = [
   { accessorKey: "powerW", header: "Power (W)", cell: ({ getValue }) => getValue<number>().toFixed(0) },
   {
     accessorKey: "efficiencyWth",
-    header: "Efficiency (W/TH)",
+    header: "Efficiency (W/TH/s)",
     cell: ({ getValue }) => getValue<number | null>()?.toFixed(1) ?? "—",
   },
   { accessorKey: "temperature", header: "Temp (°C)", cell: ({ getValue }) => getValue<number>().toFixed(1) },

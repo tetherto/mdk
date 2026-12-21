@@ -90,6 +90,7 @@ export * from './components/threshold-line-chart'
 export * from './components/toast'
 export * from './components/tooltip'
 export * from './components/typography'
+export * from './components/value-with-unit'
 // Constants (only UI-related)
 export * from './constants'
 // Theme system

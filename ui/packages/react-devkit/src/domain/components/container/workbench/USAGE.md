@@ -14,9 +14,11 @@ grid's tools, the socket grid itself and its key.
 | `onSelect` | Required | `(miner: TMiner) => void` | - | Called with the miner of the socket that was clicked |
 | `actions` | Optional | `React.ReactNode` | - | Controls opposite the container's efficiency — Select all, a metric picker |
 | `className` | Optional | `string` | - | Additional class names |
+| `isEmptySelected` | Optional | `(socket: LayoutSocket<TMiner>) => boolean` | `() => false` | Whether an empty socket is picked. Read only with `onSelectEmpty` |
 | `legend` | Optional | `React.ReactNode` | - | The key under the grid |
 | `onExport` | Optional | `VoidFunction` | - | Called for the Export tool. Omitted hides it: the devkit builds no files and reaches for no `window`, so a consumer that cannot export should not be offered the button |
 | `onPrint` | Optional | `VoidFunction` | - | Called for the Print tool. Omitted hides it, for the same reason |
+| `onSelectEmpty` | Optional | `(socket: LayoutSocket<TMiner>) => void` | - | Called with an empty socket when it is clicked. Given one, an empty socket is a button like a filled one: in the tab order, `aria-pressed`, and drawn with the same selected border. Omitted, an empty socket is a non-interactive `role="img"` tile, which is what a view that only commands miners (power adjustment) wants |
 | `unitNoun` | Optional | `string` | `"Container"` | What the operator calls this unit, for the efficiency label. A site that groups its miners into pods or sheds reads "Pod Efficiency" |
 <!-- END GENERATED: props -->
 
@@ -52,11 +54,20 @@ grid's tools, the socket grid itself and its key.
 
 - **`faceOf` decides what the tiles say,** so one workbench serves the layout,
   power-adjustment and heatmap views. A layout tile carries the miner's power
-  *and* the socket's current; a heatmap tile carries one reading and a colour.
+  *and* the socket's current; a heatmap tile carries one reading and a color.
 
 - **`actions` sits opposite the efficiency,** for the controls a particular view
   adds — Select all on power adjustment, the metric picker on the heatmap.
 
 - **`legend` is a slot, not a fixed `SocketLegend`.** The heatmap's key is a
-  colour ramp, not a list of states, and the workbench should not have to know
+  color ramp, not a list of states, and the workbench should not have to know
   the difference.
+
+- **It is one bordered panel.** The efficiency label sits over its value, the
+  tools 16px under it, then the grid and its legend 24px apart. The grid is a
+  600px viewport the racks scroll inside; set `--mdk-workbench-grid-height` on
+  the workbench for another height. Printed, the viewport and frame drop away
+  so the grid prints in full.
+
+- **Empty sockets are pickable through the grid's own props.** `onSelectEmpty`
+  and `isEmptySelected` pass straight through to `SocketGrid`; see its notes.

@@ -9,7 +9,16 @@ import {
   toSseText,
 } from '../test-utils/fixtures'
 import { EVENT, isTerminal } from './events'
-import { ERR_STREAM_IDLE, ERR_STREAM_TRUNCATED, parseFrame, readAgentStream, readFrames } from './sse'
+import {
+  ERR_STREAM_IDLE,
+  ERR_STREAM_OVERFLOW,
+  ERR_STREAM_TRUNCATED,
+  MAX_FRAME_CHARS,
+  parseFrame,
+  readAgentStream,
+  readFrames,
+  StreamOverflowError,
+} from './sse'
 
 async function collect(stream: ReadableStream<Uint8Array>): Promise<WireEvent[]> {
   const events: WireEvent[] = []
@@ -106,6 +115,98 @@ describe('readFrames', () => {
     for await (const payload of readFrames(stream)) payloads.push(payload)
 
     expect(payloads).toEqual([{ type: 'token', text: '°C' }])
+  })
+})
+
+describe('readFrames — a stream that never closes a frame', () => {
+  /** One complete frame whose payload is `chars` long. */
+  const frameOf = (chars: number) =>
+    `data: ${JSON.stringify({ type: 'token', text: 'x'.repeat(chars) })}\n\n`
+
+  it('gives up once the frame being assembled passes the cap', async () => {
+    // A producer that writes no blank line is never slicing anything off the
+    // buffer, so it grows for as long as the socket is open. Every read resolves
+    // promptly, so the idle deadlines never see it: this is the only thing that
+    // does.
+    const tenth = Math.ceil(MAX_FRAME_CHARS / 10)
+    const stream = streamOf(Array.from({ length: 11 }, () => 'x'.repeat(tenth)))
+
+    await expect(async () => {
+      for await (const _ of readFrames(stream)) void _
+    }).rejects.toThrow(StreamOverflowError)
+  })
+
+  it('does not count frames it has already drained', async () => {
+    // The regression this cap could easily introduce: the check runs after the
+    // complete frames are sliced off, so a turn that streams far more than the
+    // cap in total — which every long answer does — must pass untouched, even
+    // when it arrives as one read.
+    const frames = Array.from({ length: 12 }, () => frameOf(Math.ceil(MAX_FRAME_CHARS / 10)))
+    const payloads: unknown[] = []
+
+    for await (const payload of readFrames(streamOf([frames.join('')]))) payloads.push(payload)
+
+    expect(payloads).toHaveLength(12)
+  })
+
+  it('yields a large final frame that arrived without its trailing blank line', async () => {
+    const text = 'y'.repeat(Math.ceil(MAX_FRAME_CHARS / 2))
+    const unterminated = `data: ${JSON.stringify({ type: 'token', text })}`
+    const payloads: unknown[] = []
+
+    for await (const payload of readFrames(streamOf([unterminated]))) payloads.push(payload)
+
+    expect(payloads).toEqual([{ type: 'token', text }])
+  })
+
+  it('does not apply the cap to the post-EOF flush', async () => {
+    // The exemption is only observable in one place. The read loop throws on
+    // anything over the cap, so a stream that reaches EOF has a buffer of at
+    // most MAX_FRAME_CHARS — and the sole way to exceed it afterwards is to sit
+    // exactly on the cap and have `decoder.decode()` flush a replacement
+    // character for a multibyte sequence that was cut off mid-way.
+    //
+    // Hence the dangling 0xC3 below: the lead byte of a two-byte sequence whose
+    // continuation never arrives. The decoder holds it back while streaming, so
+    // the loop sees exactly MAX_FRAME_CHARS and does not throw; the flush then
+    // turns it into U+FFFD and the buffer is MAX_FRAME_CHARS + 1. A cap check
+    // added after the flush would fire here, and nowhere else.
+    const complete = 'data: {"type":"token","text":"a"}\n\n'
+    const atTheCap = 'x'.repeat(MAX_FRAME_CHARS)
+    const encoded = new TextEncoder().encode(complete + atTheCap)
+
+    const bytes = new Uint8Array(encoded.length + 1)
+    bytes.set(encoded)
+    bytes[encoded.length] = 0xC3
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes)
+        controller.close()
+      },
+    })
+
+    const payloads: unknown[] = []
+    for await (const payload of readFrames(stream)) payloads.push(payload)
+
+    // Reaching here at all is the assertion: the generator ran to completion
+    // rather than throwing StreamOverflowError on the flush.
+    expect(payloads).toEqual([{ type: 'token', text: 'a' }])
+  })
+
+  it('ends the turn with a single overflow error, keeping what already streamed', async () => {
+    const token: WireEvent = { type: EVENT.TOKEN, text: 'partial', turnId: 't1', seq: 1, ts: 0 }
+    const stream = streamOf([
+      toSseText([token]),
+      `data: ${'z'.repeat(MAX_FRAME_CHARS + 1)}`,
+    ])
+
+    const events: WireEvent[] = []
+    for await (const event of readAgentStream(stream)) events.push(event)
+
+    expect(events).toHaveLength(2)
+    expect(events[0]).toMatchObject({ type: EVENT.TOKEN, text: 'partial' })
+    expect(events[1]).toMatchObject({ type: EVENT.ERROR, error: ERR_STREAM_OVERFLOW })
   })
 })
 

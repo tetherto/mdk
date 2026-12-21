@@ -39,11 +39,20 @@ export type PowerModeTimelineEntry = TailLogEntry & {
 export type AlertSeverity = 'critical' | 'high' | 'medium'
 /**
  * Request body for `POST /auth/token`. The token endpoint refreshes the
- * session and (optionally) downgrades the role set.
+ * session, and the role set it reissues with is the one sent here.
  *
  * @category api
  */
 export type AuthTokenRequest = {
+  /**
+   * Roles for the reissued token. May only narrow: every entry must be one the
+   * current token already holds, or the Gateway answers `ERR_ROLES_INVALID`.
+   *
+   * **Omitting it is not "keep what I have" — it is "give me none."** The
+   * Gateway defaults the list to empty and issues against it, so a refresh that
+   * leaves this out comes back with a token that has no roles and therefore no
+   * permissions. Send the current roles to keep the session as it was.
+   */
   roles?: string[]
   ttl?: number
   ips?: string[]

@@ -50,6 +50,12 @@ test('runtime', { timeout: 120000 }, async (suite) => {
     t.alike(await client.invoke('kernel-client', {}, { identity: { kind: 'user', sub: 'alice' } }), { keys, asApp: true, canCommand: true, leaked: false })
     const bad = await failure(client.invoke('kernel-client', {}, { actor: 'x'.repeat(8193) }))
     t.is(bad.code, 'ERR_APP_BAD_REQUEST', 'an actor that cannot be a token is refused')
+
+    const agent = { kind: 'serviceaccount', sub: 'operator-agent' }
+    const forAccount = await client.invoke('kernel-client', {}, { identity: agent, account: 'agent-token', approvedBy: 'ops@example.com' })
+    t.alike(forAccount, { keys, asApp: false, canCommand: true, leaked: false }, 'a service account\'s token reaches req.mdk, never app code')
+    const both = await failure(client.invoke('kernel-client', {}, { actor: 'operator-token', account: 'agent-token' }))
+    t.is(both.code, 'ERR_APP_BAD_REQUEST', 'one identity per request')
   })
 
   await suite.test('a unary call outlives the idle-connection linger', async (t) => {

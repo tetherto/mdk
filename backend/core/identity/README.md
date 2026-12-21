@@ -47,7 +47,8 @@ publicKeyOfPrivate(privateKeyPem) === publicKey   // true
 ```
 
 `ServiceAccountTokenSource` keeps a valid access token for an app runtime or agent: it signs in once, refreshes before expiry,
-falls back to a new assertion when its session is revoked, and shares one renewal between concurrent callers. Its `request`
+falls back to a new assertion when its session is revoked, and shares one renewal between concurrent callers. `privateKey` may
+be a function returning the key, called at every sign-in, so a key rotated on disk takes effect without a restart. Its `request`
 reaches the issuer: over HRPC through `@tetherto/mdk-client`, or over HTTP through a Gateway with `gatewayTokenRequest`, which
 is how an AI agent outside the stack gets the token the MCP server asks for:
 
@@ -105,15 +106,17 @@ expires, then `prune()` drops it.
 ## Delegated tokens
 
 `delegate({ token, to })` hands a signed-in user's authority to one app for one request, which is how an operator's
-request reaches the Kernel through an app without the app ever holding the operator's own token. It takes a current user
-access token (not bound, not itself delegated) and a service account name `to` (`app:<name>`), and returns
-`{ tokenType, accessToken, expiresIn }`: an access token for the same user, with the same claims and token version, plus
-`azp: <to>`. It has no refresh token and lives `delegateTtlSec` at most, never past the user's own token. Revoking the user
-revokes it at once, like any of their tokens.
+request reaches the Kernel through an app without the app ever holding the operator's own token. A service account's token
+(an agent's) is delegated the same way, so it reaches the Kernel as `envelope.account` without the app ever holding the
+agent's own token; the delegated token keeps `kind: 'serviceaccount'` and never stands in for a user. It takes a current user
+or service account access token (not bound, not itself delegated) and a service account name `to` (`app:<name>`), and returns
+`{ tokenType, accessToken, expiresIn }`: an access token for the same subject, with the same claims and token version, plus
+`azp: <to>`. It has no refresh token and lives `delegateTtlSec` at most, never past the token it was traded for. Revoking the
+user or service account revokes it at once, like any of their tokens.
 
 A verifier accepts it only when called with `{ presenter: <to> }`; with no `presenter`, or another one, it is refused with
 `ERR_IDENTITY_TOKEN_BINDING`. The Gateway and the MCP server never pass one, so they refuse it, and the Kernel passes the
-caller's own identity only when it checks `envelope.actor`. The Kernel exposes it as the public `auth.delegate` action.
+caller's own identity only when it checks `envelope.actor` or `envelope.account`. The Kernel exposes it as the public `auth.delegate` action.
 
 ## Sessions end when
 
@@ -170,7 +173,7 @@ The Gateway's sign-in routes answer the login, assertion, and refresh codes over
 | `ERR_IDENTITY_REFRESH_REVOKED`      | The session was revoked (logout, reuse, password or key change, deletion) | Sign in again |
 | `ERR_IDENTITY_REFRESH_EXPIRED`      | The refresh token or its session expired     | Sign in again |
 | `ERR_IDENTITY_REFRESH_BINDING`      | A bound session is refreshed from another transport key  | Refresh from the caller that signed in |
-| `ERR_IDENTITY_DELEGATE_INVALID`     | `delegate()` gets a token that is not a current, unbound, undelegated user access token (expired, revoked, a service account's, bound, delegated, or garbage), or a `to` that is not an app's service account name (`app:<name>`) | Delegate the user's own current access token, to the app's service account name |
+| `ERR_IDENTITY_DELEGATE_INVALID`     | `delegate()` gets a token that is not a current, unbound, undelegated user or service account access token (expired, revoked, bound, delegated, or garbage), or a `to` that is not an app's service account name (`app:<name>`) | Delegate the user's or service account's own current access token, to the app's service account name |
 | `ERR_IDENTITY_NOT_READY`            | The issuer is asked for a token before `ready()` has loaded or created its signing key | Await `ready()` before issuing tokens |
 | `ERR_IDENTITY_PASSWORD_WEAK`        | A password is under 12 or over 1024 characters | Use a longer passphrase |
 | `ERR_IDENTITY_USER_NAME_INVALID`    | A user name is empty, too long, or has characters outside `A-Z a-z 0-9 . _ @ + -`  | Rename the user |
@@ -208,7 +211,7 @@ HTTP caller. An assertion that fails the same checks is reported as `ERR_IDENTIT
 | `ERR_IDENTITY_TOKEN_NOT_YET_VALID`  | An `nbf` that is present is not an integer, or is more than `clockSkewSec` seconds in the future | Check the clocks of the issuer and the verifier       |
 | `ERR_IDENTITY_TOKEN_ISSUER`         | `iss` is not the expected `issuer` (`mdk` by default)  | Use a token from this stack's issuer |
 | `ERR_IDENTITY_TOKEN_AUDIENCE`       | `aud` does not hold the expected `audience` (`mdk` by default) | Use a token issued for this audience |
-| `ERR_IDENTITY_TOKEN_BINDING`        | The token is bound to an HRPC caller (`cnf.hrpc`) and is presented from another key, or with none; or it is a delegated token (`azp`) presented by anyone but the service account it was handed to, or anywhere but as that account's actor | Present the token from the caller that signed in; never use a delegated token as a caller's own |
+| `ERR_IDENTITY_TOKEN_BINDING`        | The token is bound to an HRPC caller (`cnf.hrpc`) and is presented from another key, or with none; or it is a delegated token (`azp`) presented by anyone but the service account it was handed to, or anywhere but as that app's `envelope.actor` or `envelope.account` | Present the token from the caller that signed in; never use a delegated token as a caller's own |
 | `ERR_IDENTITY_TOKEN_REVOKED`        | An access token's subject was deleted, or changed (password, disabled, groups, email, key) after it was issued | Refresh, or sign in again |
 
 ## Next steps
@@ -217,3 +220,7 @@ HTTP caller. An assertion that fails the same checks is reported as `ERR_IDENTIT
 - [Kernel](../kernel/README.md): the `auth.*` and `identity.*` actions that run the issuer
 - [CLI](../../../packages/cli/README.md): `mdk user` and `mdk serviceaccount` (alias `mdk sa`)
 - [Site security blueprint](../../../docs/guides/security/index.md): provisioning identities and writing the policy that binds them
+
+## License
+
+This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details. Attribution notices are in the [NOTICE](NOTICE) file.

@@ -23,11 +23,13 @@ vi.mock('@primitives', () => ({
       ) : (
         <button data-testid="dropdown-trigger">{children}</button>
       ),
-    Content: ({ children, align, size, className }: any) => (
+    Content: ({ children, align, size, alignWidth, sideOffset, className }: any) => (
       <div
         data-testid="dropdown-content"
         data-align={align}
         data-size={size}
+        data-align-width={String(Boolean(alignWidth))}
+        data-side-offset={sideOffset}
         data-class={className}
       >
         {children}
@@ -42,10 +44,8 @@ vi.mock('@primitives', () => ({
 }))
 
 vi.mock('@radix-ui/react-icons', () => ({
-  DownloadIcon: () => <svg data-testid="download-icon" />,
-  ChevronDownIcon: ({ className }: any) => (
-    <svg data-testid="chevron-icon" data-class={className} />
-  ),
+  DownloadIcon: ({ className }: any) => <svg data-testid="download-icon" data-class={className} />,
+  ChevronDownIcon: () => <svg data-testid="chevron-icon" />,
 }))
 
 describe('ExportButton', () => {
@@ -65,21 +65,25 @@ describe('ExportButton', () => {
       expect(screen.getByTestId('chevron-icon')).toBeInTheDocument()
     })
 
-    it('renders the chevron with the expected BEM class', () => {
+    it('puts the icon and label in one segment and the chevron in its own', () => {
       render(<ExportButton onExport={vi.fn()} />)
 
-      expect(screen.getByTestId('chevron-icon')).toHaveAttribute(
-        'data-class',
+      const main = screen.getByTestId('download-icon').parentElement
+      expect(main).toHaveClass('mdk-export-button__main')
+      expect(main).toHaveTextContent('Export')
+      expect(screen.getByTestId('chevron-icon').parentElement).toHaveClass(
         'mdk-export-button__chevron',
       )
     })
 
-    it('passes align=start and size=sm to the dropdown content', () => {
+    it('opens the menu at the start, as wide as the button, at the default size', () => {
       render(<ExportButton onExport={vi.fn()} />)
 
       const content = screen.getByTestId('dropdown-content')
       expect(content).toHaveAttribute('data-align', 'start')
-      expect(content).toHaveAttribute('data-size', 'sm')
+      expect(content).toHaveAttribute('data-align-width', 'true')
+      expect(content).toHaveAttribute('data-side-offset', '6')
+      expect(content).not.toHaveAttribute('data-size')
       expect(content).toHaveAttribute('data-class', 'mdk-export-button__menu')
     })
   })

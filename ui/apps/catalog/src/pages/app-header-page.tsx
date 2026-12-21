@@ -34,12 +34,12 @@ export const AppHeaderPage = (): JSX.Element => {
           logo={
             <span className="demo-app-header-brand">
               <MdkWordmark variant="lockup" size="md" />
-              <span>Operation Center Lite</span>
+              <span className="demo-app-header-brand__name">Operation Center Lite</span>
             </span>
           }
           actions={
             <>
-              <AlarmsBellButton counts={{ critical: 12, high: 23, medium: 4 }} />
+              <AlarmsBellButton counts={{ critical: 12, high: 23, medium: 4, warning: 7 }} />
               <ProfileMenu
                 user={
                   <>

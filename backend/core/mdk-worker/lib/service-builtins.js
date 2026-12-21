@@ -147,7 +147,10 @@ const COMMAND_BUILTINS = {
   forgetThings: {
     service: 'provisioning',
     handle: async (services, deviceId, params) => ({
-      removed: await services.provisioning.forgetThings(deviceId ? { ...params, query: { id: deviceId } } : params)
+      // `all` is overridden, not just the query: forgetThings treats `all: true` as
+      // permission to replace the query with every device, so a caller admitted for
+      // one device could otherwise clear the Worker's whole store by sending it.
+      removed: await services.provisioning.forgetThings(deviceId ? { ...params, all: false, query: { id: deviceId } } : params)
     })
   },
   saveSettings: {

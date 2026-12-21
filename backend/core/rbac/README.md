@@ -92,8 +92,8 @@ no device and no Worker list, and a role with `resources: ["*"]` and all five Ga
 The validator rejects a rule whose verb fits none of its resources. `KERNEL_ACTIONS` maps every HRPC action the Kernel accepts from a
 caller to one of these checks; an action missing from it is refused. The sign-in actions (`auth.*`, listed in
 `PUBLIC_KERNEL_ACTIONS`) are the exception: the caller has no token yet, so the issuer authenticates them itself. That
-includes `auth.delegate`, whose authority is the operator's token it is given: what it returns is narrower (one app, as
-actor only, a minute at most).
+includes `auth.delegate`, whose authority is the user's or service account's token it is given: what it returns is narrower
+(one app, as its actor or account only, a minute at most).
 
 ## Routes
 
@@ -143,3 +143,7 @@ and the MCP server record the reason in their decision log and answer the caller
 
 - [Kernel](../kernel/README.md): how the Kernel admits callers and serves `rbac.get` and `rbac.apply`
 - [CLI](../../../packages/cli/README.md): `mdk add app` grants and `mdk rbac apply`
+
+## License
+
+This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details. Attribution notices are in the [NOTICE](NOTICE) file.

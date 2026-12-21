@@ -19,12 +19,20 @@ test('index - every lazy export resolves to its module function', (t) => {
     resolveStreamBufferBytes: () => require('../../lib/forwarding').resolveStreamBufferBytes,
     runtimeKey: () => require('../../lib/forwarding').runtimeKey,
     actorToken: () => require('../../lib/forwarding').actorToken,
+    accountToken: () => require('../../lib/forwarding').accountToken,
+    confinedHandlerPath: () => require('../../lib/plugin-loader').confinedHandlerPath,
+    resolveConfinedHandler: () => require('../../lib/plugin-loader').resolveConfinedHandler,
     PLUGIN_FILE: () => require('../../lib/manifest').PLUGIN_FILE,
     validateRouteTable: () => require('../../lib/route-table-validator').validateRouteTable,
     routeTableToOpenApi: () => require('../../lib/route-table-openapi').routeTableToOpenApi,
     fastifyRoutesToOpenApi: () => require('../../lib/route-table-openapi').fastifyRoutesToOpenApi,
     renderReference: () => require('../../lib/route-table-openapi').renderReference,
     pathParams: () => require('../../lib/route-table-openapi').pathParams,
+    SAFE_FORMATS: () => require('../../lib/route-schema-safety').SAFE_FORMATS,
+    findUnsafeSchemaKeywords: () => require('../../lib/route-schema-safety').findUnsafeSchemaKeywords,
+    findRouteSchemaHazards: () => require('../../lib/route-schema-safety').findRouteSchemaHazards,
+    findHttpSchemaHazards: () => require('../../lib/route-schema-safety').findHttpSchemaHazards,
+    describeSchemaHazards: () => require('../../lib/route-schema-safety').describeSchemaHazards,
     dhtPortOpts: () => require('@tetherto/mdk-client').dhtPortOpts
   }
 

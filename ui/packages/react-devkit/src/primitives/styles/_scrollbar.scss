@@ -1,0 +1,82 @@
+@use 'mixins' as *;
+
+// The MiningOS scrollbar, for every scroller on the page: a 4px bar, the
+// surface colour as its track and the primary orange as its thumb.
+//
+// In the base layer, so a component's own scrollbar (the data table's, the
+// tag input's, the hidden ones in the sidebar and header stats) and an app's
+// unlayered styles both win over it.
+//
+// The bar is the same 4px at rest, on hover and while dragging: only the
+// thumb's colour changes, so hovering never widens it or moves the content
+// beside it.
+//
+// While the app header or sidebar is mounted (`.mdk-scrollbar-auto-hide` on
+// the root), a thumb shows only while its element scrolls (`.mdk-scrolling`,
+// set by `useScrollbarWhileScrolling`), as in MiningOS: a page at rest, at the
+// top or not, shows no thumb. Hidden, the bar keeps its 4px.
+@layer base {
+  // Chrome, Edge and Safari. Chrome 121+ also reads the standard
+  // `scrollbar-width` / `scrollbar-color`, and an element with either of them
+  // set ignores these pseudo-elements and falls back to the native bar, so
+  // the standard properties are only set below, for browsers without them.
+  @supports selector(::-webkit-scrollbar) {
+    ::-webkit-scrollbar {
+      width: $scrollbar-size;
+      height: $scrollbar-size;
+      background-color: transparent;
+    }
+
+    ::-webkit-scrollbar-track {
+      background-color: var(--mdk-color-surface);
+    }
+
+    ::-webkit-scrollbar-thumb {
+      border-radius: 0;
+      background-color: var(--mdk-color-primary);
+    }
+
+    ::-webkit-scrollbar-thumb:hover,
+    ::-webkit-scrollbar-thumb:active {
+      background-color: var(--mdk-color-primary-hover);
+    }
+
+    ::-webkit-scrollbar-corner {
+      background-color: transparent;
+    }
+
+    // The page's own bar is styled from the root (or the body, in Chrome),
+    // so the root is matched on its own as well as every element below it.
+    :root.mdk-scrollbar-auto-hide:not(.mdk-scrolling)::-webkit-scrollbar-thumb,
+    .mdk-scrollbar-auto-hide :not(.mdk-scrolling)::-webkit-scrollbar-thumb {
+      background-color: transparent;
+    }
+  }
+
+  // Firefox: the standard properties. `thin` is the closest it draws to 4px,
+  // and it keeps the same width on hover. `scrollbar-width` does not inherit,
+  // so it goes on every element; `scrollbar-color` does, so it goes on the root
+  // only, where an app's own `:root` (or any ancestor's) colour replaces it for
+  // every scroller below.
+  @supports not selector(::-webkit-scrollbar) {
+    :root {
+      scrollbar-color: var(--mdk-color-primary) var(--mdk-color-surface);
+    }
+
+    * {
+      scrollbar-width: thin;
+    }
+
+    // `scrollbar-color` inherits, so each element sets its own: transparent at
+    // rest, the bar's colours while it scrolls.
+    .mdk-scrollbar-auto-hide,
+    .mdk-scrollbar-auto-hide * {
+      scrollbar-color: transparent transparent;
+    }
+
+    .mdk-scrollbar-auto-hide.mdk-scrolling,
+    .mdk-scrollbar-auto-hide .mdk-scrolling {
+      scrollbar-color: var(--mdk-color-primary) var(--mdk-color-surface);
+    }
+  }
+}

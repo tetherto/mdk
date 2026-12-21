@@ -164,6 +164,10 @@
         "kind": "const"
       },
       {
+        "name": "ERR_STREAM_OVERFLOW",
+        "kind": "const"
+      },
+      {
         "name": "ERR_STREAM_TRUNCATED",
         "kind": "const"
       },
@@ -256,6 +260,10 @@
         "kind": "const"
       },
       {
+        "name": "MAX_FRAME_CHARS",
+        "kind": "const"
+      },
+      {
         "name": "MAX_MESSAGES_PER_CONVERSATION",
         "kind": "const"
       },
@@ -329,6 +337,10 @@
       },
       {
         "name": "StreamIdleError",
+        "kind": "class"
+      },
+      {
+        "name": "StreamOverflowError",
         "kind": "class"
       },
       {
@@ -558,6 +570,10 @@
         "kind": "const"
       },
       {
+        "name": "ERR_STREAM_OVERFLOW",
+        "kind": "const"
+      },
+      {
         "name": "ERR_STREAM_TRUNCATED",
         "kind": "const"
       },
@@ -650,6 +666,10 @@
         "kind": "const"
       },
       {
+        "name": "MAX_FRAME_CHARS",
+        "kind": "const"
+      },
+      {
         "name": "MAX_MESSAGES_PER_CONVERSATION",
         "kind": "const"
       },
@@ -719,6 +739,10 @@
       },
       {
         "name": "StreamIdleError",
+        "kind": "class"
+      },
+      {
+        "name": "StreamOverflowError",
         "kind": "class"
       },
       {

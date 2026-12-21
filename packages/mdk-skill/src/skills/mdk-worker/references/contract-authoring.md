@@ -93,6 +93,18 @@ device on an interval, stores the results, and answers fleet reads
 - `aggregateCacheTtlMs` is how long an identical `aggregate` query is answered
   from memory while no sweep stores a point. It is floored at one poll
   interval, which is also the default.
+- `telemetryTimeoutMs` (default 8000) limits one live telemetry read of a
+  device, all its handlers together; a handler still pending then answers
+  `ERR_DEVICE_TIMEOUT: <deviceId>`. A sweep gives each device the longer of
+  this and `telemetryPollIntervalMs`, so a slow device is still stored. It
+  applies whether or not the Worker polls. Raise it only when a healthy read takes longer (a pool API
+  client that spaces its calls out); above about 9000 ms a live read of a
+  device that does not answer can fail at the caller with `CHANNEL_DESTROYED`.
+- `telemetryConcurrency` (default 1, at most 64) is how many devices a sweep
+  or a Worker-scoped `metrics` read reads at once; 1 goes device by device
+  in the configured order, so N dead devices cost N times their limit, and
+  the next sweep starts only once the current one has finished. Set it only for independent devices (own address,
+  own connection), never for units behind one Modbus gateway or bus.
 - `telemetryArchive: true` appends each rolled bucket to NDJSON day files
   before its raw points are deleted, and publishes the `restoreTelemetry`
   command. Default `false`.
@@ -120,6 +132,10 @@ device on an interval, stores the results, and answers fleet reads
 - `constraints` is a strict semantic limit in prose — rate limits, approval
   requirements ("Requires two approvals."), ordering rules. Agents obey it;
   reviewers check it.
+- `riskLevel` (optional) — `normal` or `high`. Set `high` for a command that
+  can redirect income or take devices down; `mdk doctor --security` fails a
+  project that lets one vote approve it. Without it, a command named like
+  `setupPools`, `reboot`, or a firmware update counts as `high`.
 - `examples` (optional) — `{ intent, steps[] }` workflows teaching an agent
   the optimal use of a non-obvious command.
 - Params arrive at your handler as a named object (`params.pct`). Positional

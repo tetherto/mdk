@@ -25,8 +25,7 @@ Every guide assumes:
 
 - [Node.js][node] [>=24][node-version]
 - npm 11 [(< 12)][npm-version]
-- Dependencies installed (`npm run setup` from the repo root)
-- Commands are run from the repo root
+- An MDK project made with `mdk onboard`, with commands run from the project directory
 - Outbound UDP access to the HyperDHT bootstrap nodes, or a [private bootstrap][private-dht] on an air-gapped machine
 
 For the mock or development path:
@@ -40,7 +39,8 @@ For the mock or development path:
 
 For the deployment path:
 
-- `mdk run`, or a Node.js service or script in your deployment, that runs the MDK Worker with its device list
+- `mdk run`, or a Node.js service or script in your deployment, that runs the MDK Worker with its device list; a
+  service [gets the Worker's package][worker-package] from a clone of the repository
 - A supported container system reachable from the machine or container running the Worker
 - The Worker's README for its device options
 
@@ -73,6 +73,8 @@ For the deployment path:
 
 [troubleshooting]: ../miners/troubleshooting.md
 <!-- docs@tether.io: troubleshooting → guides/miners/troubleshooting -->
+[worker-package]: ../../concepts/the-integration-model.md#where-a-workers-package-comes-from
+<!-- docs@tether.io: worker-package → https://github.com/tetherto/mdk/blob/v1.0.0/docs/concepts/the-integration-model.md#where-a-workers-package-comes-from -->
 
 [get-started]: ../../tutorials/run-a-site.md
 <!-- docs@tether.io: get-started → tutorials/run-a-site -->

@@ -1,4 +1,13 @@
 @use '../../styles/mixins' as *;
+
+// Sizing hooks, set on the pagination or any ancestor. Each falls back to the
+// default, so a pagination nobody configures looks exactly as before:
+//   --mdk-pagination-item-width   prev / next width and page / ellipsis minimum width (32px)
+//   --mdk-pagination-item-height  prev / next / page / ellipsis height (32px)
+// A page number wider than the minimum still grows its button.
+$_item-width: var(--mdk-pagination-item-width, 32px);
+$_item-height: var(--mdk-pagination-item-height, 32px);
+
 .mdk-pagination {
   @include flex_center_justify_end;
 
@@ -24,8 +33,8 @@
   &__ellipsis {
     @include flex_center;
     position: relative;
-    min-width: 32px;
-    height: 32px;
+    min-width: $_item-width;
+    height: $_item-height;
     background: transparent;
     border: none;
     cursor: pointer;
@@ -119,9 +128,9 @@
   }
 
   &__button {
-    min-width: 32px;
-    min-height: 32px;
-    height: 32px;
+    min-width: $_item-width;
+    min-height: $_item-height;
+    height: $_item-height;
     font-size: 14px;
     // Button sets its label's weight from this variable, so a plain
     // font-weight here would not reach the number.
@@ -135,10 +144,10 @@
 
     &--prev,
     &--next {
-      width: 32px;
-      min-width: 32px;
-      height: 32px;
-      min-height: 32px;
+      width: $_item-width;
+      min-width: $_item-width;
+      height: $_item-height;
+      min-height: $_item-height;
       padding: 0;
       color: var(--mdk-pagination-text);
       background: transparent;
@@ -155,9 +164,9 @@
     }
 
     &--page {
-      height: 32px;
-      min-width: 32px;
-      min-height: 32px;
+      height: $_item-height;
+      min-width: $_item-width;
+      min-height: $_item-height;
       padding: 0 8px;
 
       .mdk-button__content {

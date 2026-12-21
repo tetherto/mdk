@@ -6,14 +6,35 @@
 // gateway's common.json, so both programmatic and file-configured gateways get
 // the same switches. Defaults are the safe side of each.
 
+const { parse: parseDuration } = require('@lukeed/ms')
+
 const DEFAULT_BODY_LIMIT = 1048576 // 1 MiB, Fastify's own default made explicit
+// An ERR_* error, so errorResponse forwards the code instead of masking and
+// logging every 429 as an unexpected failure.
+const _rateLimitedError = (request, context) => Object.assign(new Error('ERR_RATE_LIMITED'), { statusCode: context.statusCode })
 const DEFAULT_RATE_LIMIT = {
   max: 300,
   timeWindow: '1 minute',
-  // An ERR_* error, so errorResponse forwards the code instead of masking and
-  // logging every 429 as an unexpected failure.
-  errorResponseBuilder: (request, context) => Object.assign(new Error('ERR_RATE_LIMITED'), { statusCode: context.statusCode })
+  errorResponseBuilder: _rateLimitedError
 }
+// The sign-in routes that check a secret (/auth/login, /auth/token) get their
+// own, much lower limit, so the global one is no budget for password spraying.
+// It counts per client IP and account (the username, or the service account an
+// assertion names), so ten bad attempts by one client behind a NAT or an
+// unconfigured proxy do not lock out every other user on that address; and
+// each address has a ceiling over all accounts, `maxPerAddress` (ten times
+// `max` by default), so rotating names buys no unlimited attempts; and each
+// account has a ceiling over all addresses, `maxPerAccount` (five times `max`
+// by default), so many addresses buy no unlimited guesses at one account
+// either. That ceiling is also how far a caller spread over many addresses can
+// keep one account from signing in for a window, which is why it sits above
+// `max`. Each route counts in its own buckets, in place of the global one
+// (auth-routes.js).
+// /auth/refresh takes a 256-bit refresh token nobody can guess, and every open
+// tab of every operator behind one NAT calls it, so it stays on the global limit.
+const DEFAULT_AUTH_RATE_LIMIT = Object.freeze({ max: 10, timeWindow: '1 minute' })
+const AUTH_RATE_LIMIT_ADDRESS_FACTOR = 10
+const AUTH_RATE_LIMIT_ACCOUNT_FACTOR = 5
 // Helmet's defaults, minus upgrade-insecure-requests: a UI served from
 // staticRootPath over plain http on a LAN address would otherwise have every
 // asset rewritten to an https URL nothing answers.
@@ -52,11 +73,61 @@ function _trustProxy (value) {
   return value
 }
 
+// The per-route limit of the sign-in routes: false (they fall under the global
+// rateLimit only), or `{ max, timeWindow, maxPerAddress?, maxPerAccount? }` merged over the
+// default. Only these keys: everything else (the address keyGenerator,
+// allowList, the 429 body) comes from the global rateLimit, as
+// @fastify/rate-limit merges a route's config over it.
+function _authRateLimit (value) {
+  if (value === false || value === 'false') return false
+  if (value === undefined || value === null) return { ...DEFAULT_AUTH_RATE_LIMIT }
+  const invalid = (why) => new Error(`ERR_GATEWAY_AUTH_RATE_LIMIT_INVALID: ${why}`)
+  if (typeof value !== 'object' || Array.isArray(value)) throw invalid('authRateLimit must be false or { max, timeWindow, maxPerAddress, maxPerAccount }')
+  const unknown = Object.keys(value).filter(k => !['max', 'timeWindow', 'maxPerAddress', 'maxPerAccount'].includes(k))
+  if (unknown.length) throw invalid(`authRateLimit takes only max, timeWindow, maxPerAddress and maxPerAccount (got ${unknown.join(', ')})`)
+  const out = { ...DEFAULT_AUTH_RATE_LIMIT, ...value }
+  if (!Number.isInteger(out.max) || out.max <= 0) throw invalid('authRateLimit.max must be a positive integer')
+  if (out.maxPerAddress !== undefined && (!Number.isInteger(out.maxPerAddress) || out.maxPerAddress < out.max)) {
+    throw invalid('authRateLimit.maxPerAddress must be an integer no lower than max')
+  }
+  if (out.maxPerAccount !== undefined && (!Number.isInteger(out.maxPerAccount) || out.maxPerAccount < out.max)) {
+    throw invalid('authRateLimit.maxPerAccount must be an integer no lower than max')
+  }
+  // A string goes through the parser @fastify/rate-limit itself uses, so what
+  // passes here is what it will apply: 'garbage', '-1 minute' or '0 ms' would
+  // otherwise reach it and leave the sign-in routes with no usable window.
+  const tw = out.timeWindow
+  const ms = typeof tw === 'string' ? parseDuration(tw) : tw
+  if (!(Number.isFinite(ms) && ms >= 1)) {
+    throw invalid(`authRateLimit.timeWindow must be a positive number of milliseconds or a duration string such as "1 minute" (got ${JSON.stringify(tw)})`)
+  }
+  return out
+}
+
+// What the gateway registers @fastify/rate-limit with: the global limit, or,
+// with that switched off, the plugin alone (global: false) so the sign-in
+// routes' own limit still applies. null when neither is on.
+function rateLimitPluginOptions (security) {
+  if (security.rateLimit) return security.rateLimit
+  if (security.authRateLimit) return { global: false, errorResponseBuilder: _rateLimitedError }
+  return null
+}
+
 // The boot warning for a trustProxy that lets a client choose its own IP, or
 // null. Logged beside the warnings for a disabled rate limit, helmet or Host check.
 function trustProxyWarning (trustProxy) {
   if (trustProxy !== true) return null
   return 'trustProxy is true: a client can set its own IP (and so its rate-limit bucket) with X-Forwarded-For; set it to the proxy\'s address or CIDR instead'
+}
+
+// The boot warning for a sign-in limit that counts per address while the
+// Gateway trusts no proxy, or null. Behind a proxy, every client then has the
+// proxy's address: the per-account limit still separates users, but the
+// per-address ceiling (maxPerAddress) is one budget for everyone behind it.
+function authRateLimitProxyWarning (security) {
+  if (!security.authRateLimit || security.trustProxy) return null
+  const perAddress = security.authRateLimit.maxPerAddress ?? security.authRateLimit.max * AUTH_RATE_LIMIT_ADDRESS_FACTOR
+  return `authRateLimit is on and trustProxy is off: behind a reverse proxy every client has the proxy's address, so all sign-ins through it share one budget of ${perAddress} attempts per window on /auth/login and /auth/token; set trustProxy to the proxy's address or CIDR (no proxy: ignore this)`
 }
 
 // There is no built-in verifier: the loopback one that made every local caller
@@ -93,6 +164,7 @@ function resolveSecurityOptions (conf = {}, ctx = {}) {
   }
 
   const rateLimit = _pick('rateLimit', conf, ctx)
+  const authRateLimit = _authRateLimit(_pick('authRateLimit', conf, ctx))
   const helmet = _pick('helmet', conf, ctx)
 
   // A Gateway that mounts apps with neither an authority nor an authVerifier
@@ -109,6 +181,7 @@ function resolveSecurityOptions (conf = {}, ctx = {}) {
     bodyLimit,
     // false switches a layer off; an object is merged over the defaults.
     rateLimit: rateLimit === false ? false : { ...DEFAULT_RATE_LIMIT, ...(rateLimit || {}) },
+    authRateLimit,
     helmet: helmet === false ? false : { ...DEFAULT_HELMET, ...(helmet || {}) }
   }
 }
@@ -201,10 +274,15 @@ function canOverwriteCache (request) {
 module.exports = {
   DEFAULT_BODY_LIMIT,
   DEFAULT_RATE_LIMIT,
+  DEFAULT_AUTH_RATE_LIMIT,
+  AUTH_RATE_LIMIT_ADDRESS_FACTOR,
+  AUTH_RATE_LIMIT_ACCOUNT_FACTOR,
   DEFAULT_HELMET,
   OVERWRITE_CACHE_PERM,
   resolveSecurityOptions,
+  rateLimitPluginOptions,
   trustProxyWarning,
+  authRateLimitProxyWarning,
   buildHostAllowlist,
   isHostAllowed,
   createHostCheck,

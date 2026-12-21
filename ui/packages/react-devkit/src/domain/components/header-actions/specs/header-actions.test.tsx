@@ -10,18 +10,48 @@ describe('AlarmsBellButton', () => {
     expect(container.querySelector('.mdk-alarms-bell-button__badge')).toBeNull()
   })
 
-  it('renders all three severity rows when counts are provided', () => {
-    render(<AlarmsBellButton counts={{ critical: 2, high: 5, medium: 11 }} />)
-    expect(screen.getByText('2')).toBeInTheDocument()
-    expect(screen.getByText('5')).toBeInTheDocument()
-    expect(screen.getByText('11')).toBeInTheDocument()
+  it('renders the four severity cells in grid order when counts are provided', () => {
+    const { container } = render(
+      <AlarmsBellButton counts={{ critical: 2, high: 5, medium: 11, warning: 1234 }} />,
+    )
+    const cells = Array.from(container.querySelectorAll('.mdk-alarms-bell-button__badge-row'))
+    expect(cells.map((cell) => cell.textContent)).toEqual(['2', '5', '11', '1,234'])
+    expect(cells.map((cell) => cell.className.match(/badge-row--(\w+)/)?.[1])).toEqual([
+      'critical',
+      'high',
+      'medium',
+      'warning',
+    ])
   })
 
-  it('renders only the severities that are defined', () => {
+  it('names the severity in a tooltip on a cell', async () => {
+    const { container } = render(<AlarmsBellButton counts={{ critical: 2, high: 5 }} />)
+    const high = container.querySelector('.mdk-alarms-bell-button__badge-row--high')!
+    fireEvent.focus(high)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('high')
+  })
+
+  // A blank cell reads as "no data"; a missing severity is an explicit 0.
+  it('shows a severity missing from the counts as 0', () => {
     const { container } = render(<AlarmsBellButton counts={{ high: 3 }} />)
-    expect(container.querySelector('.mdk-alarms-bell-button__badge-row--critical')).toBeNull()
-    expect(container.querySelector('.mdk-alarms-bell-button__badge-row--high')).toBeInTheDocument()
-    expect(container.querySelector('.mdk-alarms-bell-button__badge-row--medium')).toBeNull()
+    const cells = Array.from(container.querySelectorAll('.mdk-alarms-bell-button__badge-row'))
+    expect(cells.map((cell) => cell.textContent)).toEqual(['0', '3', '0', '0'])
+  })
+
+  it('shows a dash in every cell while loading', () => {
+    const { container } = render(<AlarmsBellButton counts={{ critical: 4 }} loading />)
+    const cells = Array.from(container.querySelectorAll('.mdk-alarms-bell-button__badge-row'))
+    expect(cells.map((cell) => cell.textContent)).toEqual(['-', '-', '-', '-'])
+  })
+
+  it('blinks the critical count only while it is above 0', () => {
+    const blinking = (counts: Record<string, number>, loading = false): number =>
+      render(<AlarmsBellButton counts={counts} loading={loading} />).container.querySelectorAll(
+        '.mdk-alarms-bell-button__badge-row--blink',
+      ).length
+    expect(blinking({ critical: 2, high: 5 })).toBe(1)
+    expect(blinking({ critical: 0, high: 5 })).toBe(0)
+    expect(blinking({ critical: 2 }, true)).toBe(0)
   })
 
   it('invokes onClick when the bell is clicked', () => {
@@ -37,7 +67,7 @@ describe('AlarmsBellButton', () => {
   })
 
   it('renders counts as plain text (single button) when onSeverityClick is omitted', () => {
-    render(<AlarmsBellButton counts={{ critical: 2, high: 5, medium: 11 }} />)
+    render(<AlarmsBellButton counts={{ critical: 2, high: 5, medium: 11, warning: 1 }} />)
     // Only the bell itself is a button.
     expect(screen.getAllByRole('button')).toHaveLength(1)
   })
@@ -45,10 +75,13 @@ describe('AlarmsBellButton', () => {
   it('makes each severity count its own button when onSeverityClick is provided', () => {
     const onSeverityClick = vi.fn()
     render(
-      <AlarmsBellButton counts={{ critical: 2, high: 5, medium: 11 }} onSeverityClick={onSeverityClick} />,
+      <AlarmsBellButton
+        counts={{ critical: 2, high: 5, medium: 11, warning: 1 }}
+        onSeverityClick={onSeverityClick}
+      />,
     )
-    // Bell + three severity buttons.
-    expect(screen.getAllByRole('button')).toHaveLength(4)
+    // Bell + four severity buttons.
+    expect(screen.getAllByRole('button')).toHaveLength(5)
     fireEvent.click(screen.getByRole('button', { name: 'critical alarms' }))
     expect(onSeverityClick).toHaveBeenCalledWith('critical', expect.anything())
   })
@@ -57,11 +90,7 @@ describe('AlarmsBellButton', () => {
     const onClick = vi.fn()
     const onSeverityClick = vi.fn()
     render(
-      <AlarmsBellButton
-        counts={{ high: 3 }}
-        onClick={onClick}
-        onSeverityClick={onSeverityClick}
-      />,
+      <AlarmsBellButton counts={{ high: 3 }} onClick={onClick} onSeverityClick={onSeverityClick} />,
     )
     fireEvent.click(screen.getByRole('button', { name: 'high alarms' }))
     expect(onSeverityClick).toHaveBeenCalledTimes(1)

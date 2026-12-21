@@ -8,7 +8,7 @@ import { cn } from '../../utils'
 
 const TAG_VARIANTS = ['dark', 'red', 'green', 'amber', 'blue'] as const
 
-/** One of the tag's own colour variants */
+/** One of the tag's own color variants */
 export type TagVariant = (typeof TAG_VARIANTS)[number]
 
 const isVariant = (color: string): color is TagVariant =>
@@ -16,8 +16,8 @@ const isVariant = (color: string): color is TagVariant =>
 
 export type TagProps = {
   /**
-   * A colour variant, filled with white text; or any CSS colour (`#72f59e`,
-   * `var(--mdk-color-primary)`), which tints the tag: text in that colour on a faint fill of it,
+   * A color variant, filled with white text; or any CSS color (`#72f59e`,
+   * `var(--mdk-color-primary)`), which tints the tag: text in that color on a faint fill of it,
    * inside a light border of it
    * @default 'dark'
    */

@@ -1,9 +1,18 @@
+// One panel: the efficiency, the tools 16px under it, then the grid and its
+// legend 24px apart.
 .mdk-workbench {
+  // The grid's viewport height: the racks scroll inside it, so a full
+  // container does not stretch the page.
+  --mdk-workbench-grid-height: 600px;
+
   display: flex;
   flex: 1;
   flex-direction: column;
   gap: 16px;
   min-width: 0;
+  padding: 16px 24px 24px;
+  border: 1px solid var(--mdk-color-white-transparent);
+  background: var(--mdk-color-surface);
 
   &__head {
     display: flex;
@@ -12,34 +21,44 @@
     gap: 16px;
   }
 
+  // The label stacked over its value: a 52px block.
   &__efficiency {
     display: flex;
-    align-items: baseline;
+    flex-direction: column;
+    align-items: flex-start;
     gap: 8px;
+    padding: 1px 0;
   }
 
   &__label {
-    color: var(--mdk-color-text-secondary);
-    font-size: 12px;
-    text-transform: uppercase;
+    color: var(--mdk-color-white-5);
+    font-size: 14px;
+    line-height: 18px;
   }
 
   &__value {
-    color: var(--mdk-color-text-primary);
-    font-size: 16px;
-    font-weight: 600;
+    color: var(--mdk-color-white);
+    font-size: 18px;
+    font-weight: 400;
+    line-height: 24px;
   }
 
   &__actions {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 12px;
   }
 
   &__tools {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 12px;
+  }
+
+  // The tools and the head's actions read as regular-weight labels. Through
+  // the Button's own custom property, so the Button's look stays its own.
+  .mdk-button--variant-secondary {
+    --button-font-weight: 400;
   }
 
   // A pressed tool is a state, not a hover: it stays lit while ordered view is on.
@@ -48,15 +67,41 @@
     color: var(--mdk-color-primary);
   }
 
-  // The grid is wider than the viewport on a full container, so it scrolls
-  // inside the workbench rather than stretching the page.
+  // The grid's viewport, on the control background: the first rack 17px in
+  // from its left edge and 40px down from its top. A full container is cut
+  // off at the bottom and scrolls; a short grid keeps its own height.
   &__grid {
-    overflow-x: auto;
+    box-sizing: border-box;
+    max-height: var(--mdk-workbench-grid-height);
+    margin-top: 8px;
+    padding: 39px 16px 0;
+    overflow: auto;
+    border: 1px solid var(--mdk-color-white-transparent);
+    background: var(--mdk-control-bg);
   }
 
   &__legend {
+    margin-top: 8px;
     padding: 16px;
-    border: 1px solid var(--mdk-color-white-12);
-    background: var(--mdk-color-surface);
+    border: 1px solid var(--mdk-color-white-transparent);
+    background: var(--mdk-control-bg);
+  }
+}
+
+// Printed, the grid is shown in full: no viewport, frame or scroll.
+@media print {
+  .mdk-workbench {
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+
+  .mdk-workbench__grid {
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+    border: 0;
+    background: none;
   }
 }

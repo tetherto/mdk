@@ -10,7 +10,7 @@ import { outputPaths } from '../docs/scripts/generate-api-reference.mjs'
 // Two kinds of assertion live here. verdict() is pure and imported directly, which covers the
 // exit-code precedence without a generator or a devkit build. The argument guard is spawned,
 // because it belongs to main(); it runs before any generator, so those assertions cost nothing.
-// Everything else past the guard fetches partner contracts over the network and runs a turbo
+// Everything else past the guard fetches vendor contracts over the network and runs a turbo
 // build, so it stays out of this file.
 const SCRIPT = fileURLToPath(new URL('../docs/scripts/regenerate-docs.mjs', import.meta.url))
 // docs/scripts -> docs -> repo root. The script resolves its own root from import.meta.url, so this

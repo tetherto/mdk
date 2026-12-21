@@ -561,7 +561,8 @@ describe('runGateway', () => {
     try {
       await runtime.runGateway(dir, baseSpec({ gateway: { port: 21503 } }));
       const opts = mockCore.startGateway.mock.calls.at(-1)?.[0];
-      expect(opts.gatewayCredential).toEqual({ name: 'mdk-gateway', privateKey: expect.stringContaining('PRIVATE KEY') });
+      expect(opts.gatewayCredential).toEqual({ name: 'mdk-gateway', privateKey: expect.any(Function) });
+      expect(opts.gatewayCredential.privateKey()).toContain('PRIVATE KEY');
       expect(opts.keyFile).toBe(runtime.kernelKeyFile(dir));
     } finally {
       process.chdir(cwdBefore);
@@ -577,13 +578,19 @@ describe('runGateway', () => {
     const cwdBefore = process.cwd();
     try {
       // What the Kernel registered at its start (`mdk run kernel`).
-      const { ensureAgentCredential, signingCredential } = await import('../../src/lib/credentials.js');
+      const { ensureAgentCredential, rotateCredential, signingCredential } = await import('../../src/lib/credentials.js');
       const registered = signingCredential(ensureAgentCredential(dir, 'mdk-gateway'));
       process.chdir(dir);
       const projectRoot = process.cwd(); // realpath of dir; runGateway chdirs away from it
       await runtime.runGateway('.', baseSpec({ gateway: { port: 21504 } }));
       const opts = mockCore.startGateway.mock.calls.at(-1)?.[0];
-      expect(opts.gatewayCredential, 'not a new key under the Gateway state root').toEqual(registered);
+      expect(opts.gatewayCredential.name).toBe('mdk-gateway');
+      const before = opts.gatewayCredential.privateKey();
+      expect(before, 'not a new key under the Gateway state root').toBe(registered.privateKey());
+      // Re-read at each sign-in, from the project after runGateway's chdir: a rotation reaches the running Gateway.
+      rotateCredential(projectRoot, 'mdk-gateway');
+      expect(opts.gatewayCredential.privateKey()).not.toBe(before);
+      expect(opts.gatewayCredential.privateKey()).toBe(registered.privateKey());
       expect(existsSync(join(runtime.mdkDir(dir), 'gateway', '.mdk'))).toBe(false);
       // Where `mdk status` reads the probe token, not under the Gateway state root.
       expect(opts.statusProbeTokenFile).toBe(join(projectRoot, '.mdk', 'gateway', 'status-probe.token'));
@@ -705,8 +712,9 @@ describe('runMcp', () => {
       { kernelKey: 'deadbeef', kernelKeyPair: TEST_CALLER_KEYPAIR },
       [],
       [],
-      { allowWrite: false, handleSignals: false, keyFile: runtime.mcpKeyFile(dir), credential: { name: 'mdk-mcp', privateKey: expect.stringContaining('PRIVATE KEY') } },
+      { allowWrite: false, handleSignals: false, keyFile: runtime.mcpKeyFile(dir), credential: { name: 'mdk-mcp', privateKey: expect.any(Function) } },
     );
+    expect(mockMcp.createMcpServer.mock.calls.at(-1)?.[5].credential.privateKey()).toContain('PRIVATE KEY');
   });
 
   it('uses an in-process kernel\'s public key when a kernel handle is passed', async () => {
@@ -1101,7 +1109,7 @@ describe('runWorker', () => {
     mockLocalDiscovery.readTrustedKeys.mockReturnValueOnce([{ name: 'kernel', key: TEST_KERNEL_CLIENT_KEY }]);
 
     const dir = makeTmpDir();
-    // The partner-maintained Antminer/Whatsminer shape: another file name, close() not exit().
+    // The vendor-built Antminer/Whatsminer shape: another file name, close() not exit().
     writeContractWorkerFixture(dir, 'a', { mockFile: join('mock', 'cgi-server.js'), stopMethod: 'close' });
     const worker: WorkerInstance = {
       name: 'a',
@@ -1429,6 +1437,7 @@ describe('app runtimes', () => {
     "if (mode === 'silent') {}",
     "else if (mode === 'error-bare') process.send({ type: 'error' })",
     "else if (mode === 'restart-fails' && n === 2) setTimeout(() => process.exit(4), 300)",
+    "else if (mode === 'late-config' && n === 1) process.send({ type: 'error', message: 'ERR_CONFIG_MISSING: site config' })",
     'else {',
     "  if (mode === 'ignore-term') process.on('SIGTERM', () => {})",
     "  process.send({ type: 'ready' })",
@@ -1461,6 +1470,42 @@ describe('app runtimes', () => {
 
   it('superviseApp reports an unnamed child error as "unknown error"', async () => {
     await expect(superviseMode(makeAppProject(), 'error-bare')).rejects.toThrow('unknown error');
+  });
+
+  // `mdk run` boots every app before the Gateway. One that cannot start used to
+  // reject here and take the Kernel, the workers and the other apps down with
+  // it — enough to make installing an app that wants a config file of its own
+  // break a working stack.
+  it('superviseApp reports a start failure instead of rejecting when told to tolerate it', async () => {
+    const dir = makeAppProject();
+    // A key an earlier run left: the Gateway would dial a runtime that is gone.
+    const keyFile = join(dir, '.mdk', 'apps', 'demo', 'runtime.key');
+    mkdirSync(dirname(keyFile), { recursive: true });
+    writeFileSync(keyFile, 'a'.repeat(64));
+    writeFileSync(join(dir, 'modes.cjs'), CHILD_MODES);
+
+    const app = await runtime.superviseApp(
+      dir,
+      { ...demoApp, config: { mode: 'late-config' } },
+      undefined,
+      join(dir, 'modes.cjs'),
+      undefined,
+      { tolerateStartFailure: true },
+    );
+
+    expect(app.started).toBe(false);
+    expect(logged()).toContain('app demo did not start: ERR_CONFIG_MISSING: site config');
+    expect(logged()).toContain('the rest of the stack runs');
+    expect(existsSync(keyFile)).toBe(false);
+
+    // The backoff keeps trying, so the app joins the running stack by itself
+    // once whatever it was waiting for is there — no stack restart.
+    await vi.waitFor(() => expect(logged()).toContain('demo restarted'), { timeout: 5000 });
+    await app.stop();
+  });
+
+  it('superviseApp still rejects a start failure when nobody tolerates it', async () => {
+    await expect(superviseMode(makeAppProject(), 'late-config')).rejects.toThrow('ERR_CONFIG_MISSING');
   });
 
   it('superviseApp gives up waiting for a child that never reports ready', async () => {
@@ -1531,5 +1576,20 @@ describe('app runtimes', () => {
     }
     expect(new Set(options.map((o) => o.keyFile)).size).toBe(options.length);
     expect(new Set(options.map((o) => o.storeDir)).size).toBe(options.length);
+  });
+});
+
+describe('refusedApps', () => {
+  it('reads the apps a Gateway refused from its status, ignoring anything malformed', () => {
+    const stop = () => {};
+    expect(runtime.refusedApps({ stop })).toEqual([]);
+    expect(runtime.refusedApps({ stop, status: {} })).toEqual([]);
+    expect(runtime.refusedApps({ stop, status: { refusedApps: 'x' } })).toEqual([]);
+    expect(
+      runtime.refusedApps({
+        stop,
+        status: { refusedApps: [{ name: 'vendor', error: 'ERR_GATEWAY_ROUTE_SCHEMA_PATTERN: …' }, null, { name: 1 }] },
+      }),
+    ).toEqual([{ name: 'vendor', error: 'ERR_GATEWAY_ROUTE_SCHEMA_PATTERN: …' }]);
   });
 });

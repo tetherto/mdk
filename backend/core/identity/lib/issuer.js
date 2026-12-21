@@ -656,16 +656,21 @@ class TokenIssuer extends EventEmitter {
   }
 
   /**
-   * Hand an operator's authority to one app, for one request: a short-lived
-   * access token for the same user, with the same claims and token version (so
-   * revoking the user's sessions or changing the user revokes it too), that
-   * only the service account `to` may present, and only as the operator it acts
-   * for (`envelope.actor`; see `azp` in createVerifier). Every other verifier,
-   * the Gateway's and the MCP server's included, refuses it, so an app that
-   * captures it cannot replay it as the operator. No refresh token.
+   * Hand a caller's authority to one app, for one request: a short-lived
+   * access token for the same subject, with the same claims and token version
+   * (so revoking the subject's sessions or changing it revokes it too), that
+   * only the service account `to` may present (see `azp` in createVerifier).
+   * Every other verifier, the Gateway's and the MCP server's included, refuses
+   * it, so an app that captures it cannot replay it at a front door. No
+   * refresh token.
    *
-   * @param {{ token: string, to: string }} opts - a current user access token
-   *   (not bound to a transport key, not itself delegated) and the service
+   * An operator's token (kind `user`) is presented as the operator the app acts
+   * for (`envelope.actor`). A service account's (an agent whose MCP call or
+   * Gateway request an app serves) is presented as the account the app serves
+   * the request for (`envelope.account`): its raw token never reaches app code.
+   *
+   * @param {{ token: string, to: string }} opts - a current user or service
+   *   account access token (not bound to a transport key, not itself delegated) and the service
    *   account name it is handed to, which must be an app's (`app:<name>`;
    *   anything else is refused with ERR_IDENTITY_DELEGATE_INVALID). The account need not exist
    *   yet: only it could ever present the token, so naming one that does not
@@ -685,8 +690,8 @@ class TokenIssuer extends EventEmitter {
     } catch (err) {
       throw _fail('ERR_IDENTITY_DELEGATE_INVALID', err.code || 'bad token')
     }
-    if (claims.kind !== 'user' || claims.cnf || claims.azp !== undefined) {
-      throw _fail('ERR_IDENTITY_DELEGATE_INVALID', 'only an unbound user access token can be delegated')
+    if ((claims.kind !== 'user' && claims.kind !== 'serviceaccount') || claims.cnf || claims.azp !== undefined) {
+      throw _fail('ERR_IDENTITY_DELEGATE_INVALID', 'only an unbound user or service account access token can be delegated')
     }
     const active = this._keys.get(this._activeKid)
     if (!active) throw _fail('ERR_IDENTITY_NOT_READY', 'call ready() first')
@@ -699,7 +704,7 @@ class TokenIssuer extends EventEmitter {
       iss: this.issuer,
       aud: this.audience,
       sub: claims.sub,
-      kind: 'user',
+      kind: claims.kind,
       iat,
       exp,
       jti: randomId(12),

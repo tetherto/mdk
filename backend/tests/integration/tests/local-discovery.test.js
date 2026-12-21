@@ -15,8 +15,7 @@ const { startDhtBootstrap } = require('@tetherto/mdk-core/lib/dht-bootstrap')
 const { keysDir, publishWorkerKey, trustKeysFromDir, readTrustedKeys } = require('@tetherto/mdk-core/lib/local-discovery')
 const WorkerRuntime = require('@tetherto/mdk-worker').WorkerRuntime
 const simPlugin = require('./fixtures/sim-plugin')
-
-const LOOPBACK = '127.0.0.1'
+const { LOOPBACK } = require('./fixtures/dht')
 
 // Connect-by-key rides hyperdht, which without a `bootstrap` falls back to its
 // public nodes, so this test would dial node{1,2,3}.hyperdht.org. Run it on a

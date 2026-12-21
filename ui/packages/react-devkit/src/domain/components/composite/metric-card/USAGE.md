@@ -1,6 +1,6 @@
 # `MetricCard`
 
-Compact card displaying a labelled metric value with an optional unit suffix.
+Compact card displaying a labeled metric value with an optional unit suffix.
 Supports highlighted (orange accent) and transparent-color display states,
 making it suitable for pool-performance dashboards, financial summary rows, and
 inline KPI strips where visual weight needs to be controlled.

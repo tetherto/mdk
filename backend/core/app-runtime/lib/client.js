@@ -141,7 +141,7 @@ function createRuntimeClient (opts = {}) {
   // `signal` aborts a call whose caller has gone: while the connection is still
   // opening and carries only this call, it is dropped, so the request never
   // reaches the runtime.
-  async function invoke (runtimeKey, routeId, req, { identity, actor, timeoutMs, signal } = {}) {
+  async function invoke (runtimeKey, routeId, req, { identity, actor, account, approvedBy, timeoutMs, signal } = {}) {
     assertConnected()
     if (signal && signal.aborted) throw _aborted(routeId)
     let resBuf
@@ -152,7 +152,7 @@ function createRuntimeClient (opts = {}) {
     if (signal) signal.addEventListener('abort', onAbort, { once: true })
     try {
       const options = timeoutMs > 0 ? { timeout: timeoutMs } : undefined
-      resBuf = await ref.conn.request(METHODS.INVOKE, protocol.encode(protocol.buildRequest(routeId, req, identity, actor)), options)
+      resBuf = await ref.conn.request(METHODS.INVOKE, protocol.encode(protocol.buildRequest(routeId, req, identity, actor, { account, approvedBy })), options)
     } catch (cause) {
       debug('transport failure for %s: %s', routeId, cause && cause.message)
       if (signal && signal.aborted) throw _aborted(routeId)
@@ -179,7 +179,7 @@ function createRuntimeClient (opts = {}) {
   // the body is bounded only by the stream's own lifetime. `signal` closes the
   // channel while the head is still pending; after it, the caller destroys the
   // returned stream. Unread body bytes are capped at maxStreamBufferBytes.
-  async function stream (runtimeKey, routeId, req, { identity, actor, timeoutMs, signal } = {}) {
+  async function stream (runtimeKey, routeId, req, { identity, actor, account, approvedBy, timeoutMs, signal } = {}) {
     assertConnected()
     if (signal && signal.aborted) throw _aborted(routeId)
 
@@ -290,7 +290,7 @@ function createRuntimeClient (opts = {}) {
       if (!channel) return fail(_unavailable(routeId))
 
       channel.open()
-      channel.messages[MSG.REQUEST].send(protocol.encode(protocol.buildRequest(routeId, req, identity, actor)))
+      channel.messages[MSG.REQUEST].send(protocol.encode(protocol.buildRequest(routeId, req, identity, actor, { account, approvedBy })))
     })
   }
 

@@ -1,0 +1,86 @@
+$_line: rgba(var(--mdk-color-white-rgb), 0.1);
+$_dim: rgba(var(--mdk-color-white-rgb), 0.5);
+
+// As the design spaces it: a 62px header band, a 74px headline band and 16px
+// metric rows 6px apart, 214px in all with three metrics.
+.mdk-meter-card {
+  --mdk-meter-card-color: var(--mdk-color-primary);
+
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid $_line;
+  background-color: var(--mdk-color-surface);
+  color: rgba(var(--mdk-color-white-rgb), 0.92);
+
+  &__header {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 14px 15px 8px;
+    border-bottom: 1px solid $_line;
+  }
+
+  &__name {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 18px;
+    color: var(--mdk-color-white);
+  }
+
+  &__swatch {
+    flex-shrink: 0;
+    width: 8px;
+    height: 8px;
+    background-color: var(--mdk-meter-card-color);
+  }
+
+  &__caption,
+  &__headline-label {
+    font-size: 12px;
+    line-height: 16px;
+    color: $_dim;
+  }
+
+  &__headline {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 13px 15px 10px;
+
+    // The figure on a 32px line. Nested so it wins over ValueWithUnit's own rule.
+    .mdk-value-with-unit__value {
+      line-height: 32px;
+    }
+  }
+
+  &__metrics {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 11px 15px 5px;
+    border-top: 1px solid $_line;
+  }
+
+  &__metric {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 12px;
+    line-height: 16px;
+    white-space: nowrap;
+  }
+
+  &__metric-label {
+    color: $_dim;
+  }
+
+  &__metric-value {
+    margin: 0;
+    color: rgba(var(--mdk-color-white-rgb), 0.9);
+  }
+}

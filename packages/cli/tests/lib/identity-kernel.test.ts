@@ -188,7 +188,13 @@ describe('service accounts', () => {
     await expect(ik.removeAgent(dir, 'app:ops-center')).rejects.toThrow(/belongs to an app/);
     expect(await ik.removeAgent(project(false), 'ghost')).toMatchObject({ removed: false, registered: false });
     mockClient.deleteServiceAccount.mockResolvedValue({ deleted: false });
-    expect(await ik.removeAgent(dir, 'nobody'), 'neither local nor registered').toMatchObject({ removed: false, registered: true });
+    expect(await ik.removeAgent(dir, 'nobody'), 'neither local nor registered').toMatchObject({ removed: false, registered: false });
+    createAgentCredential(dir, 'local-agent');
+    expect(await ik.removeAgent(dir, 'local-agent'), 'local credential, never registered').toMatchObject({
+      removed: true,
+      registered: false,
+      message: 'the Kernel had no such account',
+    });
     mockClient.deleteServiceAccount.mockResolvedValue({ deleted: true });
     expect(await ik.removeAgent(dir, 'remote-agent'), 'registered, no local credential').toMatchObject({ removed: true, registered: true });
     mockClient.deleteServiceAccount.mockResolvedValue({ error: 'ERR_X' });

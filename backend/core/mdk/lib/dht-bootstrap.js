@@ -27,7 +27,25 @@ const DEFAULT_PORT = 31737
 // Where the process that runs the Kernel (`mdk run` or `mdk run kernel`)
 // publishes the stack's resolved DHT settings, relative to the
 // project directory holding mdk.yaml.
-const PROJECT_NETWORK_FILE = path.join('.mdk', 'network.json')
+const NETWORK_FILE = 'network.json'
+const PROJECT_NETWORK_FILE = path.join('.mdk', NETWORK_FILE)
+
+// A stack `mdk run --file <spec>` started keeps its state under
+// .mdk/stacks/<name>, <name> being the spec's file name without .yaml/.yml:
+// any file name, so only what would leave .mdk/stacks is refused.
+function _isStackName (stack) {
+  return typeof stack === 'string' && stack !== '' && stack !== '.' && stack !== '..' &&
+    stack === path.basename(stack) && !stack.includes('\0')
+}
+
+// The runtime-state dir of the project's default stack, or of stack `stack`.
+function projectStateDir (projectDir, stack) {
+  if (stack === undefined) return path.join(projectDir, '.mdk')
+  if (!_isStackName(stack)) {
+    throw new Error(`ERR_MDK_STACK_NAME_INVALID: "${stack}"; pass the --file spec's file name without .yaml, for example "lab" for lab.yaml`)
+  }
+  return path.join(projectDir, '.mdk', 'stacks', stack)
+}
 
 // hyperdht's public bootstrap set (hyperdht/lib/constants.js BOOTSTRAP_NODES).
 const PUBLIC_BOOTSTRAP_HOSTS = new Set([
@@ -154,14 +172,19 @@ function dhtFromEnv (env = process.env) {
  * than silently falling back to the public DHT.
  *
  * @param {string} projectDir - the directory holding the stack's mdk.yaml
+ * @param {object} [opts]
+ * @param {string} [opts.stack] - a stack started with `mdk run --file <stack>.yaml`, whose
+ *   file is `.mdk/stacks/<stack>/network.json`
  * @returns {{ bootstrap?: string[], dhtHost?: string }} ready to spread into a
- *   Worker boot, `startGateway()` or a client's config
+ *   Worker boot or `startGateway()`. createMdkClient() names them
+ *   `kernelBootstrap` and `kernelDhtHost`: use clientConfigFromProject() there.
  */
-function dhtFromProject (projectDir) {
+function dhtFromProject (projectDir, opts) {
+  const stack = opts ? opts.stack : undefined
   if (typeof projectDir !== 'string' || !projectDir.trim()) {
     throw new Error('ERR_MDK_PROJECT_DIR_REQUIRED: dhtFromProject needs the directory holding the stack mdk.yaml')
   }
-  const file = path.join(projectDir, PROJECT_NETWORK_FILE)
+  const file = path.join(projectStateDir(projectDir, stack), NETWORK_FILE)
   let raw
   try {
     raw = fs.readFileSync(file, 'utf8')
@@ -239,6 +262,7 @@ async function startDhtBootstrap (opts = {}) {
 module.exports = {
   DEFAULT_PORT,
   PROJECT_NETWORK_FILE,
+  projectStateDir,
   parseBootstrap,
   parseDhtHost,
   resolveDhtHost,

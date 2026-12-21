@@ -466,6 +466,25 @@ test('dispatcher - an operator acting through an app is logged and queued via th
   t.is(enqueuedCommands[0].via, 'app:ops')
 })
 
+test('dispatcher - a service account served by an app is logged via the app, with the approver it reported', async (t) => {
+  const entries = []
+  const { dispatcher, enqueuedCommands } = createDispatcher({
+    devices: { wm001: { workerId: 'w1', channel: {} } },
+    commandLog: { append: async (entry) => { entries.push(entry) } }
+  })
+  const opts = { requesterId: 'operator-agent', roles: ['agent'], via: { requesterId: 'app:site', roles: ['app-site'] }, approvedBy: 'ops@example.com' }
+  await dispatcher.dispatch(makeEnvelope('wm001', 'reboot'), opts)
+  await dispatcher.dispatch(makeEnvelope('wm001', 'destroyAll'), opts)
+  for (const entry of entries) {
+    t.alike(entry.caller, { key: 'operator-agent', roles: ['agent'] })
+    t.alike(entry.via, { key: 'app:site', roles: ['app-site'] })
+    t.alike(entry.approvedBy, { key: 'ops@example.com', reportedBy: 'operator-agent' })
+  }
+  t.alike(entries.map((e) => e.outcome), ['QUEUED', 'REJECTED'])
+  t.alike(enqueuedCommands[0], { ...enqueuedCommands[0], requesterId: 'operator-agent', via: 'app:site' })
+  t.absent('approvedBy' in enqueuedCommands[0], 'the approver is the log entry\'s, not the command\'s')
+})
+
 test('dispatcher - a failed log write does not fail the command', async (t) => {
   const { dispatcher, enqueuedCommands } = createDispatcher({
     devices: { wm001: { workerId: 'w1', channel: {} } },

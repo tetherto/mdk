@@ -8,6 +8,7 @@ A Chart.js bar chart with gradient fills, optional stacking, horizontal layout, 
 | Prop | Status | Type / Options | Default | Description |
 |------|--------|----------------|---------|-------------|
 | `data` | Required | `any` | - | Chart data - required, provided by parent. Use `as any` for mixed bar+line datasets |
+| `ariaLabel` | Optional | `string` | - | What the chart shows, in words: the canvas is otherwise silent to a screen reader. Given, the canvas is `role="img"` with this as its name, e.g. "Hashrate over 30 days, in PH/s" |
 | `className` | Optional | `string` | - | Additional class for the wrapper `div` |
 | `formatDataLabel` | Optional | `(value: number) => string` | - | Format data label values (default: round to nearest integer) |
 | `formatYLabel` | Optional | `(value: number) => string` | - | Format Y-axis tick labels |
@@ -64,9 +65,13 @@ const data = {
   Only shown bars count: a series that starts `hidden`, or one the legend switches off, does not.
 - `buildBarChartOptions({ yUnit, yRightUnit, yUnitPlacement: 'top' })` writes the units once, level above the plot, the
   left axis's at the top left and the right axis's at the top right, instead of as titles run up the axes.
+- `buildBarChartOptions({ yTicksPrecision: 0 })` ticks the value axis only on whole numbers, for a count (miners,
+  devices): an all-zero count reads 0 and 1, not 0, 0.1 … 1 (or 0 0 0 1 1 1 once a whole-number formatter rounds them).
+  It applies to the value axis only; a count on the right axis takes `yRightTicksPrecision: 0` alongside
+  `yRightTicksFormatter`.
 - `buildBarChartOptions({ tooltipUnits: { y: 'PH/s', y1: '%' } })` writes each tooltip value as its axis's ticks write
   it, followed by its axis's unit. It applies to the default tooltip and to a `tooltip` config without its own
   `valueFormatter`; pass the tooltip through `buildBarChartOptions` rather than `BarChart`'s `tooltip` prop to use it
-- `buildBarChartData` takes `null` values as gaps, `fill: 'solid'` for a bar in its colour as given (pass one with
+- `buildBarChartData` takes `null` values as gaps, `fill: 'solid'` for a bar in its color as given (pass one with
   alpha for a lighter bar), `yAxisID: 'y1'` for bars on the right axis, and `dashed: true` for a line. A line joins
   across a `null` by default; pass `spanGaps: false` on it to break the line there.

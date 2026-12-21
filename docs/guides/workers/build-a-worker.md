@@ -2,7 +2,7 @@
 title: Build a third-party Worker
 description: Integrate your own hardware, firmware, or data feed with MDK by shipping a Worker package from your own repo — no monorepo fork required
 docs@tether_slug: guides/workers/build-a-worker
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
 ## TL;DR
@@ -14,7 +14,7 @@ A Worker plugin package is:
 
 ## Overview
 
-This guide is for partners who want to integrate their own hardware, firmware, or data feed with MDK by shipping a
+This guide is for anyone integrating their own hardware, firmware, or data feed with MDK by shipping a
 Worker plugin package from their own public or private repository — no fork of this monorepo and no PR into
 `tetherto/mdk` required. MDK never forks or vendors your source either: the host loads the package from its own directory
 and reads its [`mdk-contract.json`][contract-schema], so your repository stays the only copy of the code.
@@ -35,16 +35,17 @@ It walks through building a Worker from scratch, end to end:
 A Worker plugin package is **loaded from its own directory**: [`mdk-contract.json`][contract-schema] declares each handler by path, `src/`
 holds the handler modules, and the host points `WorkerRuntimeV2` at the directory. The package ships only its contract
 and handler files; `WorkerRuntimeV2` loads them directly rather than requiring an exported module. Handlers are plain
-`(params)` functions that read their device from the ambient `@tetherto/mdk-worker/device` module. See
+`(params)` functions, with `{ signal }` too for a telemetry handler, that read their device from the ambient `@tetherto/mdk-worker/device` module. See
 [`worker-runtime-v2.js`][worker-runtime-v2] for the full shape of that module.
 
-The same shape ships as the template `mdk create worker` scaffolds ([`packages/cli/templates/worker/`][worker-template]).
+The same shape ships as the template `mdk create worker` scaffolds ([`packages/cli/templates/worker/`][worker-template]),
+apart from `signal`: the template's telemetry handlers take no arguments, and its `client.js` sets no request timeout.
 It needs **zero** of the optional [`@tetherto/mdk-worker/kit`][mdk-worker-kit] building blocks (device classes, store-backed
 services, alert and stats templates), just [`WorkerRuntimeV2`][worker-runtime-v2] and the directory-loaded Worker plugin shape.
 This guide adds production-oriented validation, recovery, audit, and tests that the deliberately small template does not include.
 
 > [!NOTE]
-> This guide uses **partner integration** for the complete integration, **Worker plugin package** for the static
+> This guide uses **vendor integration** for the complete integration, **Worker plugin package** for the static
 > contract and handlers, **host process** for the Node.js process that owns [`WorkerRuntimeV2`][worker-runtime-v2], and **device ID** for a
 > runtime device identity.
 
@@ -132,8 +133,8 @@ npm install @tetherto/mdk-worker
 ```
 
 > [!TIP]
-> This installs the newest published release. To [pin an exact version][versioning-before-1], pass it with `--save-exact`,
-> for example `npm install --save-exact @tetherto/mdk-worker@0.15.0`. Without `--save-exact`, npm saves a `^` range.
+> This installs the newest published release. To [pin an exact version][pin-exact], pass it with `--save-exact`, for example
+> `npm install --save-exact @tetherto/mdk-worker@1.0.0`. Without `--save-exact`, npm saves a `^` range.
 
 The host process that constructs `WorkerRuntimeV2` and brings its transport dependencies (`@hyperswarm/rpc`,
 `hyperswarm`, `hyperdht`) is a separate package, not this one.
@@ -165,7 +166,7 @@ the runtime.
 > instance alone. `WorkerRuntimeV2`, the Gateway, and the MCP server each build one per plugin. `WorkerRuntime` v1 has
 > no notion of per-device isolation and does not use it, which is why a v1 plugin needs an explicit `connect()`.
 
-`src/client.js`, adapted from the template's own `client.js` with a request timeout added:
+`src/client.js`, adapted from the template's own `client.js` with a request timeout and the read's `signal` added:
 
 ```js
 'use strict'
@@ -185,7 +186,10 @@ const call = async (path, callOpts = {}) => {
     const res = await fetch(base + path, {
       ...callOpts,
       headers: { ...auth, ...callOpts.headers },
-      signal: callOpts.signal || AbortSignal.timeout(TIMEOUT_MS)
+      // The read's own signal, when a telemetry handler passes one, and this call's timeout
+      signal: callOpts.signal
+        ? AbortSignal.any([callOpts.signal, AbortSignal.timeout(TIMEOUT_MS)])
+        : AbortSignal.timeout(TIMEOUT_MS)
     })
     const body = await res.json()
     if (!res.ok || body.ok === false) {
@@ -193,7 +197,7 @@ const call = async (path, callOpts = {}) => {
     }
     return body
   } catch (err) {
-    if (err.name === 'TimeoutError') { throw new Error(`ERR_DEVICE_TIMEOUT: ${path}`) }
+    if (err.name === 'TimeoutError') { throw new Error(`ERR_DEVICE_CALL_TIMEOUT: ${path}`) }
     if (err.message.startsWith('ERR_')) { throw err }
     // An unreachable device or a non-JSON reply: surface it as this plugin's
     // own error code, not fetch's bare "fetch failed"
@@ -202,7 +206,7 @@ const call = async (path, callOpts = {}) => {
 }
 
 module.exports = {
-  getSummary: () => call('/api/v1/summary'),
+  getSummary: ({ signal } = {}) => call('/api/v1/summary', { signal }),
   reboot: () => call('/api/v1/reboot', { method: 'POST' }),
   setPowerMode: (mode) =>
     call('/api/v1/power-mode', {
@@ -309,7 +313,7 @@ registration; they are deliberately not embedded in the plugin contract.
       "ERR_BAD_POWER_MODE": "The supplied power mode is not allowed or the firmware rejected it.",
       "ERR_COMMAND_COOLDOWN": "The command was issued before its declared cooldown elapsed.",
       "ERR_COMMAND_IN_PROGRESS": "A command of this type is already running for the device.",
-      "ERR_DEVICE_TIMEOUT": "The device operation exceeded its configured timeout.",
+      "ERR_DEVICE_CALL_TIMEOUT": "The device's HTTP API call exceeded its configured timeout.",
       "ERR_DEVICE_CALL_FAILED": "The v1 HTTP API call failed or returned an error."
     }
   }
@@ -335,12 +339,19 @@ A few fields worth calling out because they aren't just documentation:
   reports `verification` `VERIFIED` or `UNVERIFIED` in `command.status`. Declare it only when a telemetry entry reports the exact value the
   param sets; without it, callers only ever learn that the handler returned. The readback runs your telemetry handler, so keep any device
   read cache shorter than the Kernel's verify interval (`commandVerifyIntervalMs`, default 5 s) or a stale reading can confirm the command
+- `riskLevel` (optional, per command) is `normal` or `high`: set `high` for a command that can redirect income or take devices
+  down. [`mdk doctor --security`][cli-security-checks] fails a project that lets one vote approve a `high` command. Without a
+  `riskLevel`, a command named like `setupPools`, `reboot`, or a firmware update counts as `high`
 - `telemetryPollIntervalMs` (optional, root level) turns on the runtime's telemetry collector: every device is swept on
   that interval and the results are stored, so fleet reads (`mdkClient.pullSnapshot()`, `mdkClient.pullAggregate()`)
   cost no device call. Set the interval your device tolerates; an operator overrides it per instance in `mdk.yaml`
   under `spec.workers[].config` (`null` turns it off). `aggregateCacheTtlMs`, `telemetryRetention`, and
-  `telemetryArchive` tune the [collector][worker-collector] the same way. An operator labels a device
-  with [`config.devices[].metadata`][kernel-device-metadata], declared in `config.metadata`; aggregate reads group by it,
+  `telemetryArchive` tune the [collector][worker-collector] the same way. `telemetryTimeoutMs` (default 8000) is the
+  [time a live read of one device may take][worker-read-limit] before its channels answer `ERR_DEVICE_TIMEOUT`; a sweep gives
+  each device the longer of that and the poll interval. Raise it only when a healthy live read of your device takes longer.
+  `telemetryConcurrency` (default 1, at most 64) reads that many devices at once in a sweep or an all-devices read; set it only when
+  your devices are independent, never for units behind one gateway or bus that serves one request at a time. An operator
+  labels a device with [`config.devices[].metadata`][kernel-device-metadata], declared in `config.metadata`; aggregate reads group by it,
   and the plugin never receives it
 - `path` (optional, per telemetry entry) lets one handler serve several metrics: the handler returns the device's
   whole response and each entry names the dotted key path (`minerData.hashrate`, `boards.0.temp`) that holds its
@@ -355,7 +366,7 @@ A few fields worth calling out because they aren't just documentation:
 - `health.alerts` is optional because a plugin without an alerting layer must not invent alerts. `metadata`,
   `capabilities.telemetry`, `capabilities.commands`, `capabilities.health.supportedStates`, and
   `capabilities.errors` are publication/catalog requirements. At runtime, the current loader's minimum is looser:
-  it requires `metadata` and `capabilities` objects plus valid handler entries. Treat the schema as the partner
+  it requires `metadata` and `capabilities` objects plus valid handler entries. Treat the schema as the
   publication contract and the loader checks as fail-fast runtime validation, not two alternative formats.
 
 </Step>
@@ -373,11 +384,14 @@ writing those handlers fails.
 
 #### 4.1 Telemetry handler
 
-A telemetry handler is `async (params) => value`. The handler reads its own device straight from the ambient
-`@tetherto/mdk-worker/device` module, the same way `src/client.js` does in Step 2. Devices
-are isolated by construction: `WorkerRuntimeV2` loads your package's files into a private module registry per
-device, so `require("../client")` inside one device's handlers always resolves to that device's own client instance,
-never a sibling's. One file per telemetry field from Step 3, delegating to `src/client.js`:
+A telemetry handler is `async (params, { signal } = {}) => value`. The default matters: `mdk validate worker --smoke`
+calls a handler with `params` alone. `signal` is an `AbortSignal` that aborts when the read runs past
+`telemetryTimeoutMs` or the Worker stops: pass it to the handler's own I/O, and advance a cursor only while it is not
+aborted, so rows of a dropped read are read again. The handler reads its own device straight from the ambient
+`@tetherto/mdk-worker/device` module, the same way `src/client.js` does in Step 2. Devices are isolated by construction:
+`WorkerRuntimeV2` loads your package's files into a private module registry per device, so `require("../client")` inside
+one device's handlers always resolves to that device's own client instance, never a sibling's. One file per telemetry
+field from Step 3, delegating to `src/client.js`:
 
 `src/telemetry/hashrate-rt.js`:
 
@@ -386,7 +400,7 @@ never a sibling's. One file per telemetry field from Step 3, delegating to `src/
 
 const client = require('../client')
 
-module.exports = async () => (await client.getSummary()).hashrate_ths
+module.exports = async (params, { signal } = {}) => (await client.getSummary({ signal })).hashrate_ths
 ```
 
 `src/telemetry/power.js`:
@@ -396,7 +410,7 @@ module.exports = async () => (await client.getSummary()).hashrate_ths
 
 const client = require('../client')
 
-module.exports = async () => (await client.getSummary()).power_w
+module.exports = async (params, { signal } = {}) => (await client.getSummary({ signal })).power_w
 ```
 
 `src/telemetry/temperature.js`:
@@ -406,7 +420,7 @@ module.exports = async () => (await client.getSummary()).power_w
 
 const client = require('../client')
 
-module.exports = async () => (await client.getSummary()).board_temp_c
+module.exports = async (params, { signal } = {}) => (await client.getSummary({ signal })).board_temp_c
 ```
 
 #### 4.2 Command handler
@@ -848,7 +862,7 @@ Before calling your Worker done:
 - [ ] Production command paths authenticate, authorize, rate-limit, optionally approve, and audit physical writes
 - [ ] Unreachable-device behavior (an error from the handler call, not a boot-time failure) and the host's
       recovery policy are documented
-- [ ] The mock lets a new partner developer run the Worker with zero real hardware
+- [ ] The mock lets a new developer run the Worker with zero real hardware
 - [ ] Tests cover: a telemetry pull, a command that targets one device without touching its siblings, and a
       validation/device error surfacing as `status: 'FAILED'`
 - [ ] A [Kernel-mediated test][test-a-worker] asserts the Worker reaches `READY`, exposes its device IDs, and serves
@@ -917,47 +931,53 @@ For errors from a live Kernel registration or requests once your Worker is actua
 <!-- docs@tether.io: architecture → concepts/architecture -->
 
 [install-pattern]: ../../../backend/workers/docs/install-pattern.md
-<!-- docs@tether.io: install-pattern → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/install-pattern.md -->
+<!-- docs@tether.io: install-pattern → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/docs/install-pattern.md -->
 
 [workers-concept]: ../../../backend/workers/README.md
-<!-- docs@tether.io: workers-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/README.md -->
+<!-- docs@tether.io: workers-concept → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/README.md -->
 
 
 
 [worker-template]: ../../../packages/cli/templates/worker/README.md
-<!-- docs@tether.io: worker-template → https://github.com/tetherto/mdk/blob/v0.15.0/packages/cli/templates/worker/README.md -->
+<!-- docs@tether.io: worker-template → https://github.com/tetherto/mdk/blob/v1.0.0/packages/cli/templates/worker/README.md -->
 
 [worker-template-manifest]: ../../../packages/cli/templates/worker/package.json
-<!-- docs@tether.io: worker-template-manifest → https://github.com/tetherto/mdk/blob/v0.15.0/packages/cli/templates/worker/package.json -->
+<!-- docs@tether.io: worker-template-manifest → https://github.com/tetherto/mdk/blob/v1.0.0/packages/cli/templates/worker/package.json -->
 
 [contract-schema]: ../../../backend/core/mdk-worker/mdk-contract.schema.json
-<!-- docs@tether.io: contract-schema → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/mdk-contract.schema.json -->
+<!-- docs@tether.io: contract-schema → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/mdk-contract.schema.json -->
 
 
 
 [mdk-worker-index]: ../../../backend/core/mdk-worker/index.js
-<!-- docs@tether.io: mdk-worker-index → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/index.js -->
+<!-- docs@tether.io: mdk-worker-index → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/index.js -->
 
 [worker-runtime-v2]: ../../../backend/core/mdk-worker/lib/worker-runtime-v2.js
-<!-- docs@tether.io: worker-runtime-v2 → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/lib/worker-runtime-v2.js -->
+<!-- docs@tether.io: worker-runtime-v2 → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/lib/worker-runtime-v2.js -->
 
 [mdk-worker-kit]: ../../../backend/core/mdk-worker/README.md#device-kit-tethertomdk-workerkit
-<!-- docs@tether.io: mdk-worker-kit → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#device-kit-tethertomdk-workerkit -->
+<!-- docs@tether.io: mdk-worker-kit → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md#device-kit-tethertomdk-workerkit -->
 
 [create-module-context]: ../../../backend/core/mdk-worker/lib/module-context.js
-<!-- docs@tether.io: create-module-context → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/lib/module-context.js -->
+<!-- docs@tether.io: create-module-context → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/lib/module-context.js -->
 
 [worker-exports]: ../../../backend/core/mdk-worker/README.md#what-this-package-exports
-<!-- docs@tether.io: worker-exports → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#what-this-package-exports -->
+<!-- docs@tether.io: worker-exports → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md#what-this-package-exports -->
 
 [worker-collector]: ../../../backend/core/mdk-worker/README.md#telemetry-collector
-<!-- docs@tether.io: worker-collector → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#telemetry-collector -->
+<!-- docs@tether.io: worker-collector → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md#telemetry-collector -->
 
 [kernel-device-metadata]: ../../../backend/core/kernel/README.md#device-metadata
-<!-- docs@tether.io: kernel-device-metadata → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#device-metadata -->
+<!-- docs@tether.io: kernel-device-metadata → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md#device-metadata -->
+
+[cli-security-checks]: ../../reference/command-line/cli.md#security-checks
+<!-- docs@tether.io: cli-security-checks → reference/command-line/cli#security-checks -->
+
+[worker-read-limit]: ../../../backend/core/mdk-worker/README.md#device-read-time-limit
+<!-- docs@tether.io: worker-read-limit → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md#device-read-time-limit -->
 
 [agent-ready-sdk]: ../../reference/maintainers/agent-ready-sdk.md
-<!-- docs@tether.io: agent-ready-sdk → https://github.com/tetherto/mdk/blob/v0.15.0/docs/reference/maintainers/agent-ready-sdk.md#what-this-monorepo-adds-on-top -->
+<!-- docs@tether.io: agent-ready-sdk → https://github.com/tetherto/mdk/blob/v1.0.0/docs/reference/maintainers/agent-ready-sdk.md#what-this-monorepo-adds-on-top -->
 
 [security-boundaries]: ../../concepts/security-boundaries.md
 <!-- docs@tether.io: security-boundaries → concepts/security-boundaries -->
@@ -968,8 +988,8 @@ For errors from a live Kernel registration or requests once your Worker is actua
 [test-a-worker-smoke]: test-a-worker.md#check-the-package
 <!-- docs@tether.io: test-a-worker-smoke → guides/workers/test-a-worker#check-the-package -->
 
-[versioning-before-1]: ../../reference/versioning.md#before-10
-<!-- docs@tether.io: versioning-before-1 → reference/versioning#before-10 -->
+[pin-exact]: ../../reference/releases.md#where-fixes-ship
+<!-- docs@tether.io: pin-exact → reference/releases#where-fixes-ship -->
 
 [test-a-worker-install]: test-a-worker.md#install-mdk
 <!-- docs@tether.io: test-a-worker-install → guides/workers/test-a-worker -->
@@ -981,4 +1001,4 @@ For errors from a live Kernel registration or requests once your Worker is actua
 <!-- docs@tether.io: listing-criteria → support/community/contributing#listing-criteria -->
 
 [external-workers]: ../../../backend/workers/external-workers.json
-<!-- docs@tether.io: external-workers → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/external-workers.json -->
+<!-- docs@tether.io: external-workers → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/external-workers.json -->

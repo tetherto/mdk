@@ -1,13 +1,50 @@
+// The design's strip: 43px with its 1px rule, 41px tabs on top of it, so a
+// pixel of dark shows between the active tab's 2px orange underline and the
+// rule. Every value here is scoped to this wrapper; the `Tabs` primitive's own
+// look is left as it is for every other consumer.
 .mdk-container-detail-tabs {
   display: flex;
   flex-direction: column;
-  gap: 16px;
 
-  // More tabs than fit scroll sideways rather than spilling off the page —
+  // The tab's content brings its own spacing under the strip.
+  .mdk_tabs__content {
+    margin-top: 0;
+  }
+
+  // More tabs than fit scroll sideways rather than spilling off the page,
   // which is also what gives `useActiveTabInView` something to scroll. The
   // scrollbar is left to the browser: it appears only where the strip really
   // does overflow, and hiding it would leave a mouse with no way to know.
   .mdk_tabs__list {
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+    box-sizing: border-box;
+    height: 43px;
+    padding: 0;
     overflow-x: auto;
+    border-bottom: 1px solid var(--mdk-control-border);
+    background: transparent;
+    // The rule is the strip's own border, not the primitive's inset shadow too.
+    box-shadow: none;
+  }
+
+  // Two classes, so these win over the primitive's underline variant whatever
+  // order the stylesheets load in.
+  .mdk_tabs__trigger.mdk_tabs__trigger--underline {
+    flex: none;
+    margin: 0;
+    padding: 10px 16px 8px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--mdk-color-white-5);
+    font-size: 16px;
+    line-height: 21px;
+
+    &[data-state='active'] {
+      border-bottom-color: var(--mdk-color-primary);
+      color: var(--mdk-color-primary);
+    }
   }
 }

@@ -8,8 +8,21 @@
   gap: 20px;
   padding: 16px;
 
+  /* The note, and the suggestions under it, centred as one block. The vertical
+     centring lives here rather than on `&__empty` so adding the suggestions
+     does not push the note off-centre; `&__empty` keeps its own colour and
+     alignment, so a host already styling it sees no change. */
+  &__empty-state {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    margin: auto 0;
+  }
+
   &__empty {
     @include empty_note;
+
+    margin: 0;
   }
 }
 

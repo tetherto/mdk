@@ -150,4 +150,75 @@ describe('consumeLastVisitedPath', () => {
   it('returns null when nothing is stored', () => {
     expect(consumeLastVisitedPath()).toBeNull()
   })
+
+  it('keeps a legitimate path with a query and a fragment', () => {
+    window.sessionStorage.setItem(STORAGE_KEY, '/site/miners?tab=1#row-3')
+    expect(consumeLastVisitedPath()).toBe('/site/miners?tab=1#row-3')
+  })
+
+  // The caller feeds this straight to a router, and the value is reachable: a
+  // browser normalises `https://app//evil.com/x` to a `pathname` of
+  // `//evil.com/x`, which `RequireAuth` stores on its way to /signin.
+  //
+  // What that costs depends on the router, which is why this component — which
+  // reads no router at all — checks rather than delegating. React Router v8
+  // rejects an external target itself and throws `External navigation is not
+  // allowed`, stranding the visitor on a sign-in page that threw after they
+  // signed in successfully. A consumer assigning `window.location.href`, or on
+  // a router without that check, is carried off-site instead.
+  it.each([
+    ['//evil.com/x', 'protocol-relative'],
+    ['/\\evil.com/x', 'backslash form of the same'],
+    ['https://evil.com', 'absolute'],
+    ['javascript:alert(1)', 'a scheme that is not a location at all'],
+    ['evil.com', 'relative to the current directory, not where the visitor was'],
+    ['/\tevil.com', 'a tab the browser strips before resolving'],
+    ['/\n/evil.com', 'a newline the browser strips before resolving'],
+  ])('refuses %s (%s)', (stored) => {
+    window.sessionStorage.setItem(STORAGE_KEY, stored)
+    expect(consumeLastVisitedPath()).toBeNull()
+  })
+
+  it('still clears a refused entry, so it cannot be read on the next attempt', () => {
+    window.sessionStorage.setItem(STORAGE_KEY, '//evil.com/x')
+
+    expect(consumeLastVisitedPath()).toBeNull()
+    expect(window.sessionStorage.getItem(STORAGE_KEY)).toBeNull()
+  })
+})
+
+describe('RequireAuth does not store an off-site path to begin with', () => {
+  beforeEach(() => {
+    authStore.getState().reset()
+    window.sessionStorage.clear()
+  })
+
+  afterEach(() => {
+    authStore.getState().reset()
+    window.sessionStorage.clear()
+  })
+
+  it('refuses a protocol-relative pathname the browser handed it', () => {
+    setLocation('//evil.com/x')
+
+    render(
+      <RequireAuth fallback={<span>fb</span>}>
+        <span>c</span>
+      </RequireAuth>,
+    )
+
+    expect(window.sessionStorage.getItem(STORAGE_KEY)).toBeNull()
+  })
+
+  it('refuses an off-site currentPath from a hash-routed shell', () => {
+    setLocation('/')
+
+    render(
+      <RequireAuth fallback={<span>fb</span>} currentPath="//evil.com/x">
+        <span>c</span>
+      </RequireAuth>,
+    )
+
+    expect(window.sessionStorage.getItem(STORAGE_KEY)).toBeNull()
+  })
 })

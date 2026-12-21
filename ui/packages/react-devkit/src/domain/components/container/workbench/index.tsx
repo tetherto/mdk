@@ -13,7 +13,7 @@ const DEFAULT_UNIT_LABEL = 'Container'
 
 export type WorkbenchProps<TMiner extends ContainerMiner = ContainerMiner> = Pick<
   SocketGridProps<TMiner>,
-  'isSelected' | 'onSelect'
+  'isSelected' | 'onSelect' | 'onSelectEmpty' | 'isEmptySelected'
 > & {
   /** The container the grid draws. */
   layout: LayoutView<TMiner>

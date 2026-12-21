@@ -1,0 +1,1 @@
+{"name":"RadioCardProps","path":"src/primitives/components/radio/index.tsx","kind":"type","description":"","public":true,"definition":"Omit<RadioProps, 'size' | 'color' | 'radius'> & { /** * Size variant of the card * @default 'sm' */ size?: ComponentSize /** * Color variant of the card * @default 'default' */ color?: ComponentColor /** * Border radius variant of the card…"}

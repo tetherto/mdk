@@ -8,23 +8,13 @@ Mining-domain feedback components for rendering alarm timelines and alert detail
 
 Body region of an alarm card. Renders a scrollable list of `AlarmRow` entries from a `TimelineItemData` array, or an `EmptyState` when no data is present.
 
-#### Props detail
-
-| Prop         | Status   | Type / Options | Default | Description                  |
-| ------------ | -------- | ------------------------------- | ------- | ---------------------------- |
-| `alarmsData` | Required | `TimelineItemData[] \| unknown` | —       | Alert entries to render. Falls back to `EmptyState` when empty or falsy. |
-| `onNavigate` | Required | `(path: string) => void`        | —       | Navigation callback forwarded to each `AlarmRow` |
+Its props are [generated from its types](alarm-contents/USAGE.md#props).
 
 ### `AlarmRow`
 
 Single alarm-feed row with a severity dot, timestamp, source device label, and the alert message.
 
-#### Props detail
-
-| Prop         | Status   | Type / Options | Default | Description                                                      |
-| ------------ | -------- | ------------------------ | ------- | ---------------------------------------------------------------- |
-| `data`       | Required | `TimelineItemData`       | —       | The alarm entry to render                                        |
-| `onNavigate` | Required | `(path: string) => void` | —       | Called when the row is clicked (routes to the alarm detail page) |
+Its props are [generated from its types](alarm-row/USAGE.md#props).
 
 ## Types
 

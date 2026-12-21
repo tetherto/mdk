@@ -3,9 +3,12 @@ import type { JSX } from 'react'
 
 import { LineChartCard } from '@tetherto/mdk-react-devkit/domain'
 
+import { DemoBlock } from '../components/demo-block'
+
 import {
   BASIC_DATA,
   DETAIL_LEGENDS_DATA,
+  FILLED_DATA,
   FOOTER_STATS_DATA,
   MULTI_SERIES_DATA,
   RAW_DATA_EXAMPLE,
@@ -93,6 +96,45 @@ export const LineChartCardPage = (): JSX.Element => {
             defaultTimeline="1D"
           />
         </section>
+
+        <DemoBlock
+          title="Filled area"
+          description="`fill` on a dataset fills the area under its line in the line's own colour."
+        >
+          <div className="demo-section__chart-card">
+            <LineChartCard
+              title="Power Consumption"
+              data={FILLED_DATA}
+              timelineOptions={TIMELINE_OPTIONS}
+              defaultTimeline="5m"
+            />
+          </div>
+        </DemoBlock>
+
+        <DemoBlock
+          title="Stale state"
+          description="`isStale` keeps the last data on screen, dimmed under a loader, while the next loads."
+        >
+          <div className="demo-section__chart-card">
+            <LineChartCard
+              title="Hashrate"
+              data={BASIC_DATA}
+              isStale
+              timelineOptions={TIMELINE_OPTIONS}
+              defaultTimeline="5m"
+            />
+          </div>
+        </DemoBlock>
+
+        <DemoBlock title="Error state" description="`error` shows in place of the chart.">
+          <div className="demo-section__chart-card">
+            <LineChartCard
+              title="Hashrate"
+              error="Nothing serves /api/history (HTTP 404). The Gateway is up, but no app runtime serves this route."
+              timelineOptions={TIMELINE_OPTIONS}
+            />
+          </div>
+        </DemoBlock>
 
         <section>
           <h3>Loading state</h3>

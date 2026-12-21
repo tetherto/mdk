@@ -1,518 +1,433 @@
-# Changelog: mdk-0.15.0
+# Changelog: mdk-1.0.0
 
-## v0.15.0
+## v1.0.0
 
-- Splits the protocol out of the Kernel as **`@tetherto/mdk-protocol`**, so the Client and the Worker Runtime speak the
-  envelope without depending on the Kernel. The Kernel's own `protocol/*` paths still resolve, now as re-exports
-- Gives a device **metadata**: a Worker declares the fields its devices may carry, the Kernel keeps them by `deviceId`, and
-  `queryDevices` reads them back with a mingo filter, scoped to the devices the caller may read
-- Sends **one command to many devices** in a single request, each admitted and logged, then verified on its own
-- Runs a stack **in the background**: `mdk run --detach` under PM2, with `mdk stop`, `mdk restart` and `mdk status --wait`
-- Adds **`mdk remove app`**, the reverse of `mdk add app`, down to the policy it applied
-- Makes the published UI packages installable **outside the monorepo**: `@tetherto/mdk-react-adapter` declares the
-  `date-fns-tz` it imports (and no longer needs `lodash` at all), and every package's `dist/` now carries the file
-  extensions native ESM requires, so it loads in plain Node, under SSR and in Jest — not only through a bundler. Two CI
-  gates keep it that way: `check:deps` fails on an import no package declares, and each build imports its own `exports`
-  entries in bare Node
+- The first stable line: the public API and its compatibility promise follow the release and deprecation policy in `docs/reference/releases.md`. The caret pins between
+  MDK's own packages now read `^1.0.0`, which admits every `1.x`, where `^0.15.0` admitted only `0.15.x`.
+- Gives an agent an identity of its own in the Kernel's write-command log: a service account rides beside the app's token as `account`, with the operator the agent
+  reports as the approver, and the app alone is authorized
+- Bounds a telemetry read: `telemetryTimeoutMs` limits one device's read and `telemetryConcurrency` lets a sweep read up to 64 devices at once, so one unreachable
+  device no longer stalls a Worker's sweep or outlives the caller's deadline
+- Adds **`mdk doctor`**, which checks a project's environment and the versions of its MDK dependencies, and `mdk doctor --security`, which fails on unsafe write and
+  host settings
+- Lets a Worker serve approval-gated writes itself: `config.writeActions` in `mdk.yaml` names the commands and the votes each needs
+- Runs the agent's model itself by default: managed QVAC mode needs no separate `qvac serve`
 
 ## Breaking changes
 
-### `MdkProvider` defaults to `bearerTokenAuth()`, not `gatewayRedirectAuth()`
+> The [`1.0.0` migration guide](./docs/guides/upgrade/v1.md) gives the steps for the changes to code and configuration.
 
-A `<MdkProvider>` with no `auth` prop used to get the Gateway's OAuth-redirect provider, whose `bootstrap` adopts any
-`?authToken=` on the address bar — so an app on a backend with no Gateway still signed itself in from whatever link it was
-opened with, and persisted that token to `localStorage`. The default is now a plain bearer-token session: no `bootstrap`,
-no `signIn`, no refresh cadence, nothing read from the URL.
-
-An app that wants the redirect flow asks for it: `auth={gatewayRedirectAuth({ oauthBaseUrl })}`. Nothing else changes.
-
-### `gatewayRedirectAuth` requires the OAuth `state` nonce
-
-`signIn()` now leaves for `${oauthBaseUrl}/oauth/google?state=<nonce>` and keeps the nonce in `sessionStorage`;
-`bootstrap()` adopts `?authToken=` only when the same nonce comes back beside it, spends it, and refuses anything else with
-a console warning. Without the check, a link of an attacker's choosing —
-`https://your-app/?authToken=<their token>` — silently puts an operator inside the attacker's session (login CSRF /
-session fixation).
-
-**Your identity app must echo `state` back unchanged.** MDK ships no OAuth implementation, so this half is yours. Until it
-does, `gatewayRedirectAuth({ requireState: false })` restores the old behaviour — and the vulnerability with it.
-
-Start the flow through `<SignInGoogleButton>` or the provider's `signIn()`. The button no longer assigns
-`window.location.href` itself; a hand-rolled navigation skips the nonce and the token it returns with is rejected. Use the
-exported `beginGatewayRedirect()` for a custom trigger.
-
-### `passwordAuth()` keeps the access token in memory
-
-`passwordAuth()` with no `store` used to default to the persisted `authStore` singleton, so the access token was written to
-`localStorage['mdk:auth']` in plain text — readable by any injected script, and outliving the tab. Every description of the
-provider said the opposite, including its own JSDoc and the security guide, and no test covered the default. It now defaults
-to a `createAuthStore()` of its own and writes no token to storage.
-
-Constructing it also clears an `mdk:auth` entry an earlier version left behind, so upgrading removes the token already on
-disk rather than merely stopping new ones. Only when you pass no `store` — a `bearerTokenAuth` or `gatewayRedirectAuth` app
-keeps its persisted session untouched. The `mdk:auth:session` flag 0.15 kept is removed from storage as well — nothing reads
-it any more (see below).
-
-**Call `restore()` before the first render.** The refresh cookie, not storage, is what carries a session across a reload;
-an app that relied on the persisted token to stay signed in will otherwise land on its sign-in page. Pass `store: authStore`
-to keep the old behaviour, accepting the readable token on disk.
-
-### Same-origin Google sign-in works again
-
-`<SignInGoogleButton oauthBaseUrl="" />` threw on click. The button now routes through
-`beginGatewayRedirect` so the `state` nonce gets minted, and that helper demanded an absolute URL —
-but `''` is not a missing config, it is the same-origin deployment: the Gateway behind the UI's own
-host, which is what `apiBaseUrl: ''` already describes and what the `SameSite=Strict` refresh cookie
-requires. The base is now resolved against the current document, so `''` navigates to
-`/oauth/google` and an absolute URL still wins. `signIn()` rejects only an **omitted** `oauthBaseUrl`.
-
-### `passwordAuth().restore()` always asks the Gateway
-
-`restore()` used a `mdk:auth:session` flag in `localStorage` to skip a refresh call it believed would be refused, so a
-first visit logged no `401`. The flag recorded what *this page* had seen — and a session can begin where the page cannot
-see it: the Gateway's OAuth callback sets the refresh cookie and redirects back, so no sign-in runs and nothing is
-written. Every Google sign-in was then skipped, and once a refused first load had recorded the negative, so was every
-sign-in after it.
-
-The flag is gone and `restore()` presents the cookie every time. The cookie is the source of truth and it is the
-Gateway's to read; nothing cached in the page can be anything but stale. A first visit costs one refresh call, answered
-`401`. `passwordAuth()` removes the old flag from storage on construction.
-
-### `mdkFetch` follows the active provider's session
-
-`mdkFetch` is built once at import, so unlike `createMdkQueryClient` it cannot be handed a provider — it read the
-`authStore` singleton unconditionally. Once a provider could keep its session elsewhere that became a split brain: the
-React hooks followed `AuthProvider.store` while `mdkFetch` went on reading the singleton, so an app whose installed
-bundles import `mdkFetch` had to pin its session to `authStore` or send unauthenticated requests.
-
-Each bundled provider now registers the store it resolved, and `mdkFetch` reads that. An app that builds no provider
-gets the singleton, as before. Last provider constructed wins — the same one-session-per-page assumption the singleton
-already encoded; an app needing two concurrent sessions wants `createMdkQueryClient({ auth })`, which never consults it.
-
-### Auth hooks follow the provider's store
-
-`useAuth()` and `useAuthToken()` — and so `useCheckPerm`, `useHasPerms`, `useIsFeatureEditingEnabled` and `RequireAuth` —
-read the store the active `AuthProvider` publishes as `AuthProvider.store`, instead of always reading the `authStore`
-singleton. This is what `bearerTokenAuth({ store: createAuthStore() })` and `passwordAuth({ store })` already claimed to
-do: the session was written to the supplied store and read back from the singleton, so an in-memory session was invisible
-to every hook.
-
-A provider with no `store` (`noAuth()`, a hand-rolled one) still resolves to the singleton, so code that passed no `store`
-is unaffected. `AuthTokenStore` now also requires `subscribe`, which both the singleton and `createAuthStore()` already
-have — only a hand-written stub store needs updating.
-
-### The Kernel's HRPC caller allowlist is `allowlist`, not `whitelist`
-
-`createKernel({ auth: { allowlist } })`, `getKernel({ hrpc: { allowlist } })` and `hrpc.allowlist` in `kernel.json`. The value
-is unchanged. The old key is refused at start with `ERR_KERNEL_WHITELIST_RENAMED` rather than ignored, because an ignored key
-would leave the fail-closed allowlist empty and reject every caller.
-
-| Was | Now |
-| --- | --- |
-| `auth.whitelist`, `hrpc.whitelist` | `auth.allowlist`, `hrpc.allowlist` |
-| `ERR_KERNEL_WHITELIST_INVALID` | `ERR_KERNEL_ALLOWLIST_INVALID` |
-| `examples/mvp-site/backend/auth-whitelist.example.js` | [`auth-allowlist.example.js`](./examples/mvp-site/backend/auth-allowlist.example.js) |
-
-`ERR_KERNEL_WHITELIST_RENAMED` is kept deliberately, so an unmigrated deployment fails loudly instead of admitting nobody.
-
-### `ActionsService.whitelistActions()` is `allowlistActions()`
-
-Exported by [`@tetherto/mdk-worker/kit`](./backend/core/mdk-worker/lib/kit/index.js). The arguments and behavior are unchanged.
-A host still calling `whitelistActions()` gets a `TypeError`, so rename the call before upgrading.
-
-### The Worker kit moved from `@tetherto/mdk-core` to `@tetherto/mdk-worker/kit`
-
-`@tetherto/mdk-core` now covers the stack's lifecycle only: it starts the Kernel, the Gateway, and the services, and runs
-local discovery and the private DHT. The device layer and services it used to export moved to
-[`@tetherto/mdk-worker/kit`](./backend/core/mdk-worker/lib/kit/index.js) under the same names: `LogsService`,
-`LogHistoryService`, `SettingsService`, `CommentsService`, `AlertsService`, `StatsService`, `SnapsService`, `ActionsService`,
-`PoolService`, `Thing`, `Miner`, `Container`, `PowerMeter`, `Sensor`, `constants`, `templates`, `libStats`, and `utils`.
-
-| Was, in `@tetherto/mdk-core` | Now |
-| --- | --- |
-| `@tetherto/mdk-core/lib/services/pool-utils/time` | `poolUtils.time` on `@tetherto/mdk-worker/kit` |
-| `@tetherto/mdk-core/lib/services/pool-utils/constants` | `poolUtils.constants` on `@tetherto/mdk-worker/kit` |
-| `@tetherto/mdk-core/lib/worker-infra` (`createWorkerInfra`, `THING_CONF_DEFAULTS`) | `createWorkerInfra`, `THING_CONF_DEFAULTS` on `@tetherto/mdk-worker/kit` |
-| `DeviceProvisioningService` | `DeviceProvisioningService` on `@tetherto/mdk-worker/kit` |
-
-Change the imports before upgrading. A name read from `@tetherto/mdk-core` is now `undefined`, and requiring a removed
-subpath throws `ERR_PACKAGE_PATH_NOT_EXPORTED`.
-
-Note that `createWorkerInfra` calls `allowlistActions` for its `writeActions`, so a host passing that option picks up the
-rename above for free.
-
-### The in-repo container and temperature Workers load by directory
-
-`@tetherto/mdk-worker-antspace`, `@tetherto/mdk-worker-bitdeer`, and `@tetherto/mdk-worker-seneca` are now `WorkerRuntimeV2`
-packages, `mdk-contract.json` plus `src/`, and `mdk run` hosts them. Their `plugin` export and `startAntspaceWorker`,
-`startBitdeerWorker`, and `startSenecaWorker` are removed, along with the `storeDir`, the store services, and the
-`createWorkerInfra` setup those functions ran. With them go the `registerThing`, `updateThing`, and `forgetThings` write
-actions and `seedDevices`, so these Workers no longer register devices at runtime: declare the devices in `mdk.yaml`. Load
-the package directory with `WorkerRuntimeV2` instead. The device classes (`Antspace`, `AntspaceHydro`,
-`AntspaceImmersion`, `Bitdeer`, and `SenecaSensor`) are still exported, for a host that drives a device without the runtime.
-
-### The Kernel's `allowKey()` refuses roles
-
-`kernel.allowKey(key, roles)` and the HRPC listener's `allowKey` throw `ERR_KERNEL_CALLER_ROLES_UNSUPPORTED` when passed any
-second argument, an empty array or `null` included, as an `allowlist` entry with `roles` already does at start. They used to
-drop the roles silently, so a call written for the pre-0.13 API looked as if it granted access it never did. Admitting a key
-only lets it connect; what it may do is set by `spec.rbac`. `allowKey(key)` is unchanged.
-
-### An unset `${NAME}` in `mdk.yaml` stops the load
-
-`mdk.yaml` used to keep an unset `${NAME}` as its literal text, so a Gateway or app could start with `${API_TOKEN}` as its
-token. Every command that loads the file now stops with a message naming the variable; `mdk status` reports it instead.
-Set the variable in the environment or in the project's `.env`, or write `$${NAME}` for the literal text.
-
-### The private DHT bootstrap defaults to UDP `31737`, not `49737`
-
-`49737` is HyperDHT's own default, so a QVAC node started first took the port and `mdk run` failed. Move a firewall rule
-or a remote bootstrap address that names `49737` to `31737`.
-
-### `Progress` is a styled component, not the Radix namespace
-
-`@tetherto/mdk-react-devkit` exported `Progress` as `export * as Progress` from `@radix-ui/react-progress`. It is now a
-drawn bar, `<Progress value={60} />`. `Progress.Root` and `Progress.Indicator` are still the unstyled Radix parts;
-`Progress.Progress`, `Progress.ProgressIndicator`, `Progress.createProgressScope` and the namespaced
-`Progress.ProgressProps` type are gone, and `ProgressProps` is now the new component's props. Build a hand-laid bar from
-`Progress.Root` and `Progress.Indicator`, or import the rest from `@radix-ui/react-progress`.
-
-### `setPowerMode` checks `mode` against the contract
-
-Avalon's contract and the `mdk create worker` template make `setPowerMode`'s `mode` required and list the names it
-accepts in `enum`. The Kernel and the Worker Runtime reject a missing or unlisted mode with `ERR_PARAM_REQUIRED: mode` or
-`ERR_PARAM_ENUM: mode` before the command is queued, where Avalon used to answer `ERR_INVALID_MODE` and the template's
-device `ERR_BAD_POWER_MODE`. Read a device's accepted names from `mdkClient.getCapabilities(deviceId)` rather than
-hardcoding them.
-
-### `startServices` runs PM2 only
-
-`startServices` no longer generates a Docker Compose stack. Any `runtime` other than `'pm2'` throws, and `image`, `host`,
-`dht.subnet`, `dht.internal`, or a service `host` in its config stops it with `ERR_MDK_SERVICES_OPTION_UNSUPPORTED`.
-Remove those options; to run services in containers, run `mdk/worker.js` under your own supervisor. A
-`docker-compose.generated.yml` that MDK wrote is deleted on the next start.
-
-### `resources: ["*"]` with Gateway verbs no longer reaches `workers`
-
-`workers` takes `list` and `delete`, which are also Gateway verbs, so a rule written for app routes, `resources: ["*"]` with
-`verbs: [get, list, create, update, delete]`, used to grant `worker.list` and `worker.terminate` too. A Gateway verb now
-reaches a Kernel resource only through a rule that names that resource exactly, or grants `verbs: ["*"]`. A glob such as
-`work*` no longer reaches `workers` either. No other Kernel resource is affected: the rest use `read`, `write`, `vote` and
-`delegate`.
-
-A role that relied on the wildcard gets `ERR_RBAC_NO_MATCHING_RULE`, with no hint that the rule used to match. Add a rule
-naming the resource, as the `viewer` role in the [security guide](./docs/guides/security/index.md) now does:
-
-```yaml
-- resources: [workers]
-  verbs: [list]        # and delete, for a role that terminates Workers
-```
-
-### A Gateway or MCP authority must be able to `delegate`
-
-A front end now forwards a signed-in user to an app as the user's token delegated to the app's service account
-(`auth.delegate`), never as the user's own token. A Gateway or MCP server given a custom `authority` object with no
-`delegate(token, to)` keeps working for service accounts, but answers every signed-in user's app-route request `503`
-`ERR_GATEWAY_ACTOR_UNAVAILABLE`. There is no fallback to forwarding the app alone. Add `delegate` to the authority, or use
-the one [`@tetherto/mdk-app-runtime`](./backend/core/app-runtime/README.md) builds from a Kernel or a credential.
-
-Two codes an app's HTTP client, or an agent over `/mcp`, can now see:
-
-| Code | Status | Meaning |
-| --- | --- | --- |
-| `ERR_GATEWAY_ACTOR_REFUSED` | `401` | The issuer would not delegate the user's token: revoked or expired since it was verified. Sign in again |
-| `ERR_GATEWAY_ACTOR_UNAVAILABLE` | `503` | The token could not be delegated: the Kernel is unreachable, or the authority has no `delegate` |
-
-`auth.delegate` itself only delegates to an app's service account (`app:<name>`); any other name is refused with
-`ERR_IDENTITY_DELEGATE_INVALID`.
-
-### `telemetry.pull` refuses a repeated Worker in `query.workers`
-
-A `query.workers` list with the same Worker id twice used to be answered; it is now refused with
-`ERR_PAYLOAD_WORKER_ID_DUPLICATE`. De-duplicate the list before sending it.
-
-### A new device id must be a valid RBAC name segment
-
-`registerThing` refuses an id that is not a letter or digit followed by letters, digits, `.`, `_`, `:` and `-`, so no `/`,
-`*`, whitespace or leading `-`, with `ERR_THING_ID_INVALID`. A device id is the last segment of its RBAC name, so such an id
-used to register and then fail every Kernel request naming it with `ERR_RBAC_NAME_INVALID`. Devices already stored with
-such an id still boot.
+- The `mdk-agent` CLI starts the model itself (managed mode) unless given `--base-url` or `--mode external`, and managed mode needs `@qvac/cli` 0.20.0 installed next to
+  the agent. `--mode managed` with `--base-url` exits 2, since managed mode would ignore the URL. With the QVAC provider, the default, `--mode` takes only `managed` or
+  `external`; any other value exits 2, where it was accepted.
+- `@tetherto/mdk-agent` no longer ships the `qvac-cache-reaper` binary, and `mdk-agent --eval` no longer takes `--reap-ttl`, `--reap-dir`, or `--no-reap`: `qvac serve`
+  caps its KV cache at 4 GiB and evicts entries idle for 24 hours
+- `mdk validate worker --smoke` fails with the new `ERR_SMOKE_NO_TEARDOWN` when `setup()` in the smoke config returns no `teardown()`, where it passed with a warning.
+  Return `teardown` from `setup()`; a config that starts no mock passes plain device opts with `--smoke-config` and keeps the warning. The `mdk-worker` skill's
+  `worker-smoke.mjs` applies the same rule.
+- The `mdk-app-security` Skill's `scan-app.mjs` needs the sibling `mdk-app-rbac` Skill: without its `scripts/derive-permissions.mjs` the scan exits 2 with `ERR_ENV`,
+  where it ran and noted the check it skipped. Install the whole `@tetherto/mdk-skill` suite. The scan now takes its write and admin methods from
+  `derive-permissions.mjs`, so its findings can change: a call to `sendCommandBatch`, for example, now counts as a write.
+- The Gateway and the MCP server forward a service account's token (an agent's) to an app only delegated to it (`auth.delegate`, new `accountToken()` in
+  `@tetherto/mdk-app-runtime`), as they already did an operator's, and the Kernel accepts `envelope.account` only as a service account token delegated to the calling
+  app. App code no longer holds a token it could replay at `/mcp` or the Gateway with the agent's roles. `auth.delegate` now accepts unbound service account tokens; a
+  custom forwarder that sent the raw token as `account` gets `ERR_KERNEL_ACCOUNT_INVALID`. A 0.x Kernel's `auth.delegate` takes only user tokens, so in front of one a
+  1.0 Gateway answers an agent's app calls with 401 `ERR_GATEWAY_ACCOUNT_REFUSED`, and a 1.0 MCP server fails the tool call with it: upgrade the Kernel, Gateway, MCP
+  server, and app runtimes together.
+- `action.query` reads at most `opts.limit` records per query (1000 by default and at most), where it read every record; keeps only `reverse` from `opts` and integer
+  `gt`/`gte`/`lt`/`lte` from `filter`; and expands at most 200 distinct batches per request with `groupBatch` (`ERR_QUERY_GROUP_BATCH_TOO_MANY`, refused before any
+  batch is read). Each expansion reads its whole batch, and one request reads at most 25,000 records across its queries and expansions (`ERR_QUERY_READ_BUDGET`). A
+  query without `cursor` that stops at the default 1000 logs a Kernel warning, once per `type`. A query's `query` filters only the records read, so a page can come back
+  empty while later ones match: send `cursor: true` (new, optional) to get `{ actions, next }`, where `next[type]` is the id to resume from with `filter.gt` (`lt` with
+  `reverse`) even when nothing matched, or `null` at the end of the range. A request that names one `type` twice is refused (`ERR_QUERIES_TYPE_DUPLICATE`), where the
+  last entry's answer silently replaced the others. `groupBatch` must be a boolean or the string `'true'` or `'false'` (`ERR_PAYLOAD_GROUP_BATCH_INVALID`), where any
+  truthy value, `'false'` included, grouped.
+- `mdk add app` prints the Kernel permissions an app requests before granting them, and refuses `policy: write`, `identities: write`, `actions: delegate`, `actions: vote`,
+  `devices: write` across brands, or `workers: delete` on a wildcard of Workers (no `resourceNames`, or a name with `*`) unless confirmed in a terminal or given
+  `--accept-permissions`
+- `mdk rbac init` applies the same rule to each app in `spec.apps` it writes a role for: it prints the requested rules, and grants high-risk access only with the new
+  `--accept-permissions` or a yes in a terminal. Without either it names each app and its high-risk rules and writes nothing to `mdk.yaml`, where it granted whatever
+  `mdk-app.yaml` asked. `mdk onboard` asks before granting a catalog app such access. If `mdk.yaml` changes under a role while the prompt is open, `mdk add app` and
+  `mdk rbac init` write nothing and ask you to re-run, rather than replace the edit with the role you reviewed.
+- `createMcpServer()` with no authority and no `token` refuses to start (`ERR_MCP_AUTH_REQUIRED`) when it would expose a native `mcp-plugin.json` tool, read-only ones
+  included, since the tool calls the Kernel with the server's own credential, which loopback does not protect from other accounts on the host. Pass a `token` (the
+  `mvp-site` example now makes one in `.site-data/mcp/token`, and `.mcp.json.example` sends it from `MDK_SITE_MCP_TOKEN`), or `allowUnauthenticated: true` for a local
+  test, which now logs the tools it leaves open. `mdk run mcp` is unchanged: it always has an authority.
+- The Gateway checks `startGateway({ additionalRoutes })` when it has an authority: each route needs a bearer token, and a `spec.rbac` rule for its URL and the verb its
+  method maps to, as an app route does, where it was mounted with no check. `/custom/report` is resource `route:custom/report`, so a rule for the Kernel's `devices` or
+  `policy` never matches a route at `/devices` or `/policy`. Set `config.rbac: { resource?, verb?, resourceName? }` to name them, or `config.public: true` for a route
+  that must answer without a token. Both checks run in a `preParsing` hook after the Host check and the rate limit and before the route's own; a checked route may not
+  have its own `onRequest` hook, which would run before them. A route whose instance name comes from the body (`resourceName: { body }`) is checked at `preValidation`
+  and may not have its own `preParsing` hook either. A malformed one, such a hook, or a `config.rbac.resource` that is a Kernel resource fails boot with
+  `ERR_GATEWAY_ROUTE_INVALID`.
+- The Gateway no longer serves an app whose route schema uses `pattern` or `patternProperties`, a `format` outside a safe list (`date-time`, `uuid`, `ipv4`, `hostname`, and other
+  bounded checks; `email`, `uri`, and `regex` are out), or a `$ref` it cannot follow, since one slow vendor regular expression on the Gateway's event loop stalled every app. In a
+  `response` schema, `pattern` and `format` count only inside `anyOf`, `oneOf`, or `if`/`then`/`else`; `patternProperties` counts everywhere. Only that app is left out: its
+  routes answer `404`, the log names each route and place with `ERR_GATEWAY_ROUTE_SCHEMA_PATTERN`, the Gateway handle lists it in `status.refusedApps` (`{ name, error }`), and
+  `mdk run` warns. The MCP server withholds its tools (`ERR_MCP_ROUTE_SCHEMA_PATTERN`), and `mdk validate app` and `mdk add app` fail it, naming each route and JSON path, all
+  with the route-schema-safety helpers `@tetherto/mdk-app-runtime` now exports: `findRouteSchemaHazards()`, `findHttpSchemaHazards()`, `findUnsafeSchemaKeywords()`,
+  `describeSchemaHazards()`, and `SAFE_FORMATS`. Check the format in the controller instead.
+- The helpers in `@tetherto/mdk-kernel/testing` (`grantTestAdmin`, `grantTestToken`, `createTestAuth`, `mintToken`) run only under `NODE_ENV=test`, or with
+  `MDK_ALLOW_TESTING=1` for a script outside a test runner, and throw `ERR_KERNEL_TESTING_DISABLED` otherwise, where they refused only `NODE_ENV=production` (still
+  refused, opt-in or not, with `ERR_KERNEL_TESTING_IN_PRODUCTION`)
+- The UI packages declare the libraries they share as `peerDependencies`, where they were `dependencies`: react-adapter, react-devkit, and ui-agent take the MDK UI packages below
+  them as peers, react-adapter and ui-agent take `zustand`, and react-adapter takes `@tanstack/react-query`. **Install every MDK UI package your app imports, and `zustand` and
+  `@tanstack/react-query` alongside them**: `npm install @tetherto/mdk-ui-foundation @tetherto/mdk-react-adapter @tetherto/mdk-react-devkit zustand @tanstack/react-query`. An app
+  that already lists them needs no change. The dashboard `mdk create dashboard` scaffolds and the starter UI `mdk create app` writes list all but `zustand`, and npm installs a
+  missing peer by itself; pnpm and Yarn PnP report it instead. These packages hold state at module scope (`authStore`, `MdkContext`, the query client), and a second copy splits
+  it with nothing raised, so requests go out unauthenticated; as peers, the package manager reports the conflict instead.
+- `AlarmSeverity` adds `'warning'`, for the bell's new warning cell. An `onSeverityClick` handler with an exhaustive `switch` over it stops compiling until it handles
+  `'warning'`.
+- `HeaderMinersBox` reads its counts differently, so the same props show different figures: `total` is what the site can hold, such as its container capacity, where it
+  was every miner on site, `online` includes miners with only minor errors, `error` counts major errors, in orange, and `offline` counts asleep miners too. Check the
+  numbers you pass against the new meaning of each prop.
+- A `Sidebar` given no `overlay`, on a page with an `AppHeader`, leaves the page on a screen 1024px wide or narrower and becomes the menu the header's new menu button
+  opens, where it stayed in the page as a rail. Pass `overlay={false}` to keep it in the page on every screen, or pass `overlay` yourself to run your own menu.
+- The f2pool Worker refuses a device that sets `port` without `apiUrl` on a host that is not loopback, with `ERR_API_URL_INSECURE` naming the host, where it built a
+  plain `http://<host>:<port>` URL and sent the API secret over it. Set `apiUrl` for a mock reached by a container service name or LAN address. Projects from
+  `mdk onboard` use `127.0.0.1` and are not affected.
 
 ## Added
 
-### `@tetherto/mdk-protocol`, the protocol without the Kernel
-
-A new publishable package holding the message envelope, the action set, the payload and parameter validators, the command
-states and the device-metadata rules. [`backend/core/protocol`](./backend/core/protocol/README.md) exports `./actions`,
-`./envelope`, `./schemas`, `./params`, `./command-states`, `./device-metadata` and `./dht`.
-
-`@tetherto/mdk-client` and `@tetherto/mdk-worker` now depend on it rather than on `@tetherto/mdk-kernel`, so neither takes a
-runtime dependency on the Kernel to speak to one. Nothing moves for a consumer: `@tetherto/mdk-kernel/protocol/actions`,
-`/envelope`, `/params`, and `/schemas` still resolve, and so does `@tetherto/mdk-kernel/dht`, as re-exports of the new
-package.
-
-### Device metadata, and a query over it
-
-A Worker declares what its devices may carry with `metadataSchema` (the CLI passes the Worker's `config.metadata` from
-`mdk.yaml`), and each device spec's `metadata` holds the values. The Kernel validates both at registration, keeps them by
-`deviceId`, and answers the new `device.query` action over them.
-
-```js
-const { devices } = await client.queryDevices({
-  query: { 'metadata.container': 'container-1' },
-  fields: { 'metadata.socket': 1 }
-})
-```
-
-`query` is a mingo filter and `fields` a mingo projection over `{ deviceId, workerId, metadata }`; `deviceId` is always kept.
-Devices come back in `deviceId` order and only the ones the caller may `devices: read`; a caller with no `devices: read`
-rule at all is refused the call. An unsafe operator or a `limit` outside 1 to 10000 is
-refused with `ERR_QUERY_INVALID`, and a device whose metadata does not match its Worker's schema is named in
-`ERR_DEVICE_METADATA_INVALID`. Metadata is labels only: it never reaches the plugin, and a Worker that fails to store it is
-logged rather than failing the registration that carried it.
-
-### One command to many devices
-
-`sendCommandBatch(deviceIds, command, params?)` on [`@tetherto/mdk-client`](./backend/core/client/README.md) sends one command
-to up to 1000 distinct devices in a single request, carried by the new `command.request-batch` action. The Kernel admits each
-device as its own `sendCommand`: validated, written to the command log, queued and verified separately, so one device's
-rejection does not stop the others. Authorization covers the whole list, so the request is refused unless the caller may write
-every device named.
-
-`getCommandStatusBatch(commandIds)` reads up to 1000 of those results in one call, over `command.status-batch`.
-
-### Running a stack in the background
-
-| Command | What it does |
-| --- | --- |
-| `mdk run --detach` | Runs the stack under PM2 as one process per project, `mdk-<stack>-<hash>`, logging to `.mdk/logs/`, and returns once the stack logs `Stack running.` It outlives the terminal |
-| `mdk stop` | Removes a detached stack from PM2, or sends `SIGTERM` to a foreground one, then waits until the Gateway port is free |
-| `mdk restart` | Restarts a detached stack and returns once it is running again |
-| `mdk status --wait [seconds]` | Waits for the stack to come up rather than reporting what it finds at that instant |
-| `mdk run --file <path>` | Runs a stack from a named file instead of `mdk.yaml` |
-
-`mdk status` reports how the stack runs: the PM2 process name, PID, uptime and restart count, or `foreground, PID <n>`. On
-Windows PM2 is stopped over IPC (`shutdown_with_message`), so a detached stack shuts down gracefully there too.
-
-### `mdk remove app <name>`
-
-Undoes `mdk add app`: it removes the app's `spec.apps` entry, its `app-<name>` role and binding in `spec.rbac`, its credential
-and, unless another app or worker still uses it, its npm package, then applies the policy to a running Kernel. It refuses a
-running app or an unknown name and changes nothing. It holds the app's run lock while it works, and can be re-run to finish an
-interrupted removal.
-
-### Container UI in the devkit
-
-`@tetherto/mdk-react-devkit` draws a container site: `ContainerCard` and `RackTable` for the overview, `SocketGrid`,
-`SocketLegend`, `SocketZoomControls`, `HeatScaleLegend`, `SidePanel`, and `Workbench` for the socket views,
-`PowerCommandControls`, `ConfirmPowerDialog`, and `PowerAdjustmentPanel` for power commands, and `ContainerDetailTabs`.
-The `usePowerSelection`, `usePowerAdjustment`, and `useSocketSelection` hooks hold the selection and the pending
-adjustment, `useHeatmap` the heatmap's metric and a color scale recomputed from the layout on every render, and
-`useActiveTabInView` scrolls the active tab of a narrow strip into view. `usePowerAdjustment` takes a `maxPct` for a site
-that allows overclocking (`PCT_MAX`, 100, when omitted). `HeatmapLegend` takes a `variant`, `steps`, and a `midLabel`.
-A unit with no power controls, such as a mining group, passes `controlsSupported={false}` to `PowerCommandControls` and
-`controlsSupported: false` to `usePowerAdjustment`: the controls give way to a message naming the `unitNoun`, and no
-command is sent. `ContainerCard` passes a `rackHeader` to its rack table. The heatmap anchors its colors on the
-container's median reading.
-
-### Smaller additions
-
-- An app can put its own content in the middle of the dashboard header, such as a stats bar: a React component set as
-  `header` on its UI module through `defineMdkApp`, not in `mdk-app.yaml`. The shell template shows it, with the app's
-  `displayName` beside the MDK lockup, on that app's pages, behind an error boundary, so a header that throws while
-  rendering leaves the slot empty rather than taking the header down. An `icon` on the UI module is drawn on the app's
-  sidebar row, with a generic glyph when the app ships none. `mdk validate app` and the shell reject a `header` that is not
-  a React component
-- `ProfileMenu` takes an `identity` (`name`, `primary` such as the email, `role`, and an optional `icon`) as the menu's
-  first row; a `ProfileMenuItem` takes an `overline` above its label; and `MdkWordmark` takes `variant="lockup"`
-- `@tetherto/mdk-react-adapter` adds `useQueryView`, one route's parsed body as a loading, error, or ready view,
-  `useMappedView`, a view's data reshaped once per response, and `useNow`, the clock rounded to a step.
-  `@tetherto/mdk-ui-foundation` adds `mdkFetchParsed`, which fails with `MdkParseError` when a body drifts from the
-  contract, and `periodSearchParams`
-- In the devkit, `ControlGroup` labels a set of toolbar controls, `SegmentedControl` is a row of buttons for one choice
-  among a few, with `BitcoinUnitToggle` its BTC / Sats preset, `EmptyState` takes an `action` and a `layout`,
-  `ChartContainer` an `error` and a `highlightedValue.label`, and bar charts a `yUnitPlacement` and
-  `showDataLabels="auto"`; `Button`'s `ghost` variant gets its own styles; and `ExpandIcon` and `CollapseIcon` join the
-  icons. `SingleStatCard` takes `variant="flat"`, `Tag` any CSS color as its `color`, and `PeriodControl` `children` for
-  the page's own controls. In `buildBarChartData`, a series takes `fill: 'solid'`, a line takes `dashed` and `spanGaps`,
-  and a `null` value leaves a gap in a bar series, or in a line with `spanGaps: false`. `scaleSeriesToUnit`, `hasContent`, `BITCOIN_UNIT_LIST`, `BITCOIN_UNIT_LABELS`, and
-  `isBitcoinUnit` are new, and `UNITS` gains price units such as `$/BTC`, `$/MWh`, and `sats/vB`
-- The shell template shows the build version in the user menu
-- A custom shell can mount installed apps the way the shell template does, without copying its code. The
-  `@tetherto/mdk-ui-foundation/app-page-paths` subpath (also in the package root) exports `APP_PAGES_BASE`,
-  `APP_PAGES_ROUTE`, `buildAppPagePath`, `appNameAt`, `toRouterPath`, and `isAppIndexPath` for the `/app/<name>/…` routes,
-  and the devkit exports `appPageSidebarItems`, an app's pages as sidebar entries, and `sidebarActiveId`, the entry the
-  current URL selects
-- `mdk create dashboard` run outside an MDK checkout copies the template from `MDK_DASHBOARD_TEMPLATE_DIR` when it is set,
-  for working against a local template rather than the published one; inside a checkout it uses the checkout's template
-- A scaffolded app ships `test` and `lint` scripts, and takes its `mdk-app.yaml` id from `--id`, which overrides the id
-  `--org` derives
-- A Worker's `config` in `mdk.yaml` resolves `${NAME}`, as `spec.gateway.config` and `spec.apps[].config` already did, so
-  a device password can live in the project's `.env` rather than in `mdk.yaml`
-- `formatChartDate` in the devkit takes an optional last argument, `timeZone`, an IANA name such as the site's, so chart
-  labels and tooltips fall on the site's day rather than the browser's. Omitted, the date is written in the runtime's own
-  timezone, as before; an unknown name throws a `RangeError`
-- `RequireAuth` takes a `currentPath` to remember in place of the browser's own location, for a hash-routed shell whose
-  route is in the hash. `SiteStatsBar` takes a `containerLabel` and `Workbench` a `unitNoun`, for a site that does not
-  call its units containers
-- `@tetherto/mdk-ui-foundation` adds `toCsvColumns`, CSV through a typed column spec, with `CsvColumn` and `csvNumber`
-  for rounding a numeric field
+- A release and deprecation policy, in `docs/reference/releases.md`: what a version number promises and which interfaces are public; the release cadence and release
+  candidates; which versions get fixes and for how long; the security-fix targets; and how an interface is deprecated and removed, with an `MDK-DEP-NNNN` ID on every
+  marker and a deprecations register
+- `npm run generate:catalog` also writes `backend/workers/docs/listed-workers.json`, the Workers the MDK site lists: only those whose contract was read, conforms to the
+  schema, and passes the semantic checks of `mdk validate worker`, with absolute repository and contract links and the provider's display name. `catalog.json` and the
+  Supported Workers page still list every Worker with its conformance; `catalog.json` also records each Worker's `semanticConformant` flag and a `semanticGaps` array.
+- `mdk doctor` checks a project on disk without contacting the stack: the environment checks of `mdk status`, and that every `@tetherto/mdk-*` dependency is installed from the
+  registry at a version in the MAJOR the CLI runs, and on `0.x` in its MINOR. It names each one that is not, exits 4 when an environment check fails and 1 when a dependency does,
+  and with `--registry` also asks npm whether each installed version is published. A link into the MDK checkout the CLI runs from, into the clone under `~/.mdk/src` that
+  `mdk onboard` installs catalog Workers from, or into the tree `MDK_WORKERS_SOURCE_DIR` names is a warning, and so is a link between workspaces inside one of those trees; any
+  other path, link, or git source is an error. A catalog app that installs from its own repository, such as `@tetherto/mdk-app-agent`, versions independently, so its own version
+  is not checked; the MDK packages it depends on still are.
+- `mdk doctor --security` fails on a high command allowlisted at one vote, in an `allowlistActions` call or in a Worker's `config.writeActions` in `mdk.yaml`; an
+  `ActionsService` without `validateWriteAction`; an agent tool that writes but is marked read-only; and a `host` of `0.0.0.0` or `::`. A Worker that serves writes from
+  `config.writeActions` has no `validateWriteAction` to wire, so the validator check names it in a note rather than failing. `--security` runs in place of the other
+  checks, needs no `mdk.yaml`, and exits 1 on a finding. A contract command with no `riskLevel` counts as high when its name contains `setupPools`, `reboot`, or
+  `firmware`.
+- A Worker serves approval-gated writes without a host-built `actions` service: `config.writeActions` in `mdk.yaml` `spec.workers[].config` names the commands it
+  publishes that a write may stage, each with the approve votes it needs (1 to 10), such as `{ reboot: 2 }`. The runtime answers the Kernel's `write.calls.request`
+  itself with the declared devices the push's query matches, by `id` or `metadata.<field>` and never by device config, and each approved call runs as an ordinary
+  command; no `validateWriteAction` runs on them. A command the Worker does not publish, or votes outside that range, stops it starting with
+  `ERR_WRITE_ACTIONS_INVALID`, and a host that also injects `opts.services` gets `ERR_WRITE_ACTIONS_WITH_SERVICES` and allowlists on its own `actions` service instead.
+  `startServices` takes the same map as `services[].writeActions` and passes it to the process as `MDK_WORKER_WRITE_ACTIONS` (`ERR_MDK_WORKER_WRITE_ACTIONS_INVALID`
+  when that is not a JSON object).
+- A Worker contract command takes an optional `riskLevel`, `normal` or `high`, which `mdk doctor --security` reads
+- `clientConfigFromProject(projectDir, { account })` in `@tetherto/mdk-core/lib/project-client` resolves to the `createMdkClient` config of a script that reads a stack
+  started with `mdk run`: the Kernel key, the private-DHT settings under the client's names, a persistent caller key pair it publishes to the stack's trusted keys
+  (resolving once the Kernel has had time to admit it), and the service account's credential. `{ stack }` reads a stack started with `mdk run --file`, and
+  `dhtFromProject(projectDir, { stack })` takes the same option. A `stack` that is not a bare file name throws `ERR_MDK_STACK_NAME_INVALID`, a missing `projectDir`
+  throws `ERR_MDK_PROJECT_DIR_REQUIRED`, and a caller key the Kernel ignores throws `ERR_MDK_CALLER_KEY_NOT_PUBLISHED`. The `@tetherto/mdk-core` root exports
+  `clientConfigFromProject` too.
+- The Kernel's write-command log names the agent behind a write and the operator who approved it. An agent's service-account token travels from `mdk run mcp` (or the
+  Gateway, which forwards no approver) to the app runtime as `account`, and `req.mdk` sends it to the Kernel in the new envelope field `account`; the attempt entry then
+  has the agent as `caller`, the app as `via`, and `approvedBy: { key, reportedBy }` with the approver the agent reported. On a command request the Kernel verifies the
+  account (a current service account token delegated to the calling app and bound to no transport key, else `ERR_KERNEL_ACCOUNT_INVALID`) but authorizes the app alone:
+  an agent needs no Kernel rule, never becomes a voter, and is never the `by` of `rbac.apply`. Entries for requests without an account are unchanged, and a component
+  that predates the fields ignores them.
+- `@tetherto/mdk-agent` takes `{ approved: true, by: '<operator>' }` as an approval answer and sends `by` with that one tool call as MCP request metadata,
+  `_meta: { 'x-mdk-approval': { by } }`, which `mdk run mcp` forwards as `approvedBy` for a verified service account. An object answer approves only with `approved: true`. The
+  agent app answers with the signed-in operator as `by` ([`approvals.js`](https://github.com/tetherto/mdk-app-agent/blob/main/lib/approvals.js)), so once it runs on
+  `@tetherto/mdk-agent` 1.0.0 or later, a write approved in the agent panel names that operator. One approved with no sign-in, or at the `mdk-agent` CLI prompt, names none.
+- `@tetherto/mdk-client` has `withContext({ actor } | { account, approvedBy? })`, of which `withActor(token)` is the `actor` form, and throws
+  `ERR_KERNEL_ACCOUNT_INVALID` as a refusal. `withContext` throws `ERR_MDK_CLIENT_CONTEXT_INVALID` for a context that is not an object, an unknown field, `actor` with
+  `account`, or `approvedBy` without `account`. A bad value throws `ERR_MDK_CLIENT_ACTOR_REQUIRED`, `ERR_MDK_CLIENT_ACCOUNT_INVALID`, or
+  `ERR_MDK_CLIENT_APPROVED_BY_INVALID`. An approver is one line of at most 256 characters with no control characters (`APPROVER_MAX_LENGTH` and `isApprover` in
+  `@tetherto/mdk-protocol/envelope`). `@tetherto/mdk-protocol` validates the envelope fields `account` and `approvedBy` (`ERR_ENVELOPE_ACCOUNT_INVALID`,
+  `ERR_ENVELOPE_APPROVED_BY_INVALID`), and the app-runtime request takes optional `account` and `approvedBy` beside `actor`; a request with both `actor` and `account`
+  answers 400.
+- `telemetryTimeoutMs`, a Worker contract key that an operator overrides per instance in `mdk.yaml` `spec.workers[].config`, limits one live telemetry read of a device:
+  its handlers in a `metrics` read together, or one channel. The default is 8000 ms; a collector sweep gives each device the longer of it and `telemetryPollIntervalMs`.
+  A handler still pending then answers `ERR_DEVICE_TIMEOUT: <deviceId>` in each channel the read did not fill, and when no handler answered, the device's `health`
+  channel reports `reachable: false`; a read where any handler answered keeps `reachable: true`. The F2Pool contract sets it to 120000, since its client spaces API
+  calls 1 s apart.
+- A telemetry handler is called with `{ signal }` after `params`, an `AbortSignal` that aborts when the runtime stops waiting for the call: at the time limit or on
+  `stop()`. The F2Pool `transactions` channel reads it, so a sweep whose rows were dropped does not move the channel's cursor past them. On `WorkerRuntimeV2` give it a
+  default, `(params, { signal } = {})`: `mdk validate worker --smoke` calls a handler with `params` alone.
+- `telemetryConcurrency` is a Worker contract key that an operator overrides the same way. It lets a collector sweep and a Worker-scoped `metrics` read (no `deviceId`)
+  read that many devices at once, at most 64. The default, 1, reads them one after another in the configured order. The Avalon contract sets 16, since each miner has
+  its own address and connection. A Worker whose `telemetryConcurrency` or `telemetryTimeoutMs` is not an integer from 1 to 64 or from 1 to 2147483647 ms respectively
+  does not start: it throws `ERR_TELEMETRY_CONCURRENCY_INVALID` or `ERR_TELEMETRY_TIMEOUT_INVALID`.
+- The shell-template dashboard opens its sidebar as a menu on a phone or tablet. A menu button in the header opens it, the page behind it is `inert` while it is open,
+  focus moves into the menu and returns to the button on close, and the closed menu is out of the tab order. It uses the new `AppHeader` `menu` prop.
+- `@tetherto/mdk-react-adapter` adds the hooks `useDebouncedValue`, `usePageFor`, and `useSearchParamOption`
+- `@tetherto/mdk-ui-foundation` adds `downloadFile`, `downloadBlob`, `downloadCsvColumns`, `fileNameFromContentDisposition`, `fetchAllPages`, and the time-bucket
+  helpers `bucketCount`, `bucketStarts`, and `recentBucketStarts`
+- `useQueryView` takes `keepDataOnError`, which keeps the last good body ready when a later read fails, and `staleTime`, `retry`, and `refetchInterval: false`.
+  `toQueryView` takes the same `keepDataOnError` through the exported `ToQueryViewOptions`. A ready `QueryView` has a new `stale` field, `true` when its data is
+  placeholder data or kept through a failed read.
+- `HeaderStatsBar` takes a `label` prop, `"Site statistics"` by default, and renders as a `role="group"` with that label. When its stats overflow, it fades the clipped
+  edge and becomes a tab stop, so a keyboard user can scroll it.
+- `Button` takes `asChild`, which renders its one child element, a router `Link` or an `<a>`, as the button. Disabled or loading, the link gets `aria-disabled` and
+  `tabindex="-1"` and its clicks are blocked; `ref` and handlers are typed for `HTMLAnchorElement`. `SignInGoogleButtonProps` leaves `asChild` out.
+- `ChartContainer` takes `titleSize` (`sm` by default, `md`, or `lg`), typed `ChartContainerTitleSize`. `BarChart` and `DoughnutChart` take `ariaLabel`, which gives the
+  canvas `role="img"` and the label as its `aria-label`.
+- `buildBarChartOptions` takes `yTicksPrecision`, the most decimals a value-axis tick may have; `0` keeps a count on whole numbers
+- `@tetherto/mdk-react-devkit` adds `SuccessCircleIcon` and `UNITS.USD_K_PER_BTC` (`$k/BTC`)
+- `AlarmsBellButton` takes a `warning` count and a `loading` flag. Each cell shows its severity and count on hover, and the critical count blinks while it is above 0,
+  except under `prefers-reduced-motion`.
+- `HeaderConsumptionBox` takes `level`, which colors the reading by its power band and flashes it in `critical`, and `alert`, which swaps in a flashing warning icon
+  that shows the alert on hover or keyboard focus. `HeaderHashrateBox` takes `poolUnit`. The helpers `scaleHashrate`, `consumptionLevelOf`, and `poolInactiveOf` shape
+  raw site figures for the header boxes.
+- `HeaderMinersBox` and `HeaderHashrateBox` explain their counts and the pool's scope in tooltips that open on hover or keyboard focus
+- `AppHeader` takes `menu` (`AppHeaderMenu`, `{ open, onToggle }`): on a screen 1024px wide or narrower the header leads with a menu button, a cross while the menu is
+  open. With a `Sidebar` on the page it shows the button by itself and opens the sidebar as a full-width menu under the header, which a pick, Escape, or the cross
+  closes. `usePhoneMenu()` (`PhoneMenu`) returns that menu's state, for an app that drives it itself.
+- `LineChartCard` takes `fill` on a dataset, which draws it as a filled area, `isStale`, which keeps the last chart mounted and dims it under a loader, and `error`,
+  which replaces the chart: a string shows as an `ErrorCard` titled "Could not load". `isLoading` wins over `error`, and both win over `isStale`.
+- `DataTable` takes `manualSorting`, which keeps the rows in the order of `data` for a caller that sorts, such as a server-sorted page, `showRowChevron`, which ends
+  each row with a chevron when `onRowClick` is set, and `autoResetPageIndex`, which set to `false` keeps the reader on their page when `data` is replaced on a timer.
+  `manualSorting` and `showRowChevron` are off by default, and `autoResetPageIndex` is `true`.
+- `LineChart` takes `chartStyle` (`LineChartStyle`), which sets the axis label font and color, the gridline and axis line colors, the scale margins, and an edge-to-edge
+  plot, and `skipFinerTimeLabels`, which leaves the marks inside a day blank when `customDateFormat` has no time of day, so a range formatted by day no longer prints a
+  date twice. `LineChartCard` passes both through `chartProps`, and its datasets take `borderWidth` and `fillOpacity`. Unset, every option keeps its default.
+- `DataTable` takes `rowChevronColumnWidth` (50 by default), and its stylesheet reads `--mdk-table-*` custom properties for its margin and row chevron and for the
+  padding and type of its header and cells. `Pagination` reads `--mdk-pagination-item-width` and `--mdk-pagination-item-height`, and `Tabs` reads
+  `--mdk-tabs-content-margin-top`. Each falls back to its old value.
+- `SelectClearItem` is a `Select` option that clears the selection, for an "All" entry: it takes no `value`, and picking it reports `''` through `onValueChange`
+- `highlightedValue` on `ChartContainer` takes `align: 'start' | 'end'`, `'start'` by default. `DoughnutChart` takes `resetKey`, which shows every slice again when it
+  changes. `MinersActivityChart` takes `withMaintenance`, which shows miners in maintenance in place of empty sockets.
+- `MeterCard` shows one power meter as a panel, and `ConsumptionBreakdown` shows how a site's consumption splits between its meters, as a bar of shares over a table of
+  each source's kW and share. `MeterCard` takes formatted values and `ConsumptionBreakdown` takes numbers, `powerKw` and `sharePct`, which it rounds to two decimals;
+  neither does other arithmetic. Their parts are exported too: `ShareBar`, the bar on its own, and `ValueWithUnit`, a figure with its unit small beside it.
+- `SocketGrid` and `Workbench` take `onSelectEmpty` and `isEmptySelected`: given `onSelectEmpty`, an empty socket is a button like a filled one, in the tab order and
+  marked `aria-pressed`; without it, it stays a non-interactive tile. `SocketLegend` takes `stateLabels` to reword some or all of its states. `RackTable` reads
+  `--mdk-rack-table-name-width` and `--mdk-rack-table-metric-width`, `Workbench` reads `--mdk-workbench-grid-height`, and `PowerAdjustmentPanel` reads
+  `--mdk-power-panel-thumb-bg`, which `transparent` turns into a slider with no drawn handle. Each `MinersActivityChart` tile carries a
+  `mdk-miners-activity-chart__tile--<status>` modifier that sets its color and tint.
+- `@tetherto/mdk-core/lib/dht-bootstrap` exports `projectStateDir`, and `@tetherto/mdk-core/lib/local-discovery` exports `trustedKeyFileProblem` and
+  `TRUSTED_KEYS_RESCAN_MS`
+- `mdk add app` and `mdk onboard` say what a catalog app still needs that installing it cannot write, such as the reporting tool's `config/site.json` and
+  `config/hardware-catalogue.json`. The note is keyed to the source the operator gave, never to the name the installed package claims, so a look-alike repository gets
+  none.
+- `npm run check:object-lookups`, run in `ui/`, fails CI's `lint-ui` job on a new `obj[key]` in UI package source whose key type is a bare `string` or `any`, since a
+  key such as `constructor` or `__proto__` resolves on a plain object and `??` never reaches the default. Guard the read with `Object.hasOwn`, build the object with
+  `Object.create(null)`, or type the key as a union of string literals. The lookups that predate the check are listed in `ui/scripts/object-lookup-baseline.json`, which
+  only shrinks.
+- `mdk onboard` offers the vendor-built Workers for Whatsminer, Antminer, SealMiner, and Ocean, and installs each from GitHub at the commit MDK tests against, as
+  `mdk add worker github:<owner>/<repo>#<sha>` does. The ones that ship a mock get it switched on; Ocean has none, and onboard says to set its payout `accounts`
+  ([`catalog.ts`](packages/cli/src/lib/catalog.ts)).
+- `createMcpServer()` takes `logger` (`{ warn, error }`, by default `console.warn` and `console.error`) for its startup warnings and errors: withheld tools and apps,
+  `allowUnauthenticated`, a missing `keyFile`. Any other value throws `ERR_MCP_LOGGER_INVALID`.
+- Gives every scroller the MiningOS scrollbar, in the base layer under the components' own: 4px, a surface track and a
+  primary orange thumb that only changes colour on hover, where it fell back to the browser's default bar
+- `CoPilot`, `ChatUIEntry` and `CoPilotPanel` in `@tetherto/mdk-ui-agent` take an optional `suggestions` list: questions shown as buttons under the
+  note in an empty transcript, each sent as the operator's own message when picked. They go once the transcript has a message, are disabled while
+  the composer cannot send, and nothing renders for an empty list. The note is now centred by a new `.mdk-agent-messages__empty-state` wrapper;
+  `.mdk-agent-messages__empty` keeps its colour and alignment ([`suggestions.tsx`](ui/packages/ui-agent/src/components/suggestions.tsx))
 
 ## Changed
 
-- An app's `config` in `mdk.yaml` is **deep-merged** over the defaults in its `mdk-app.yaml` rather than replacing them.
-  Nested mappings merge key by key, so a site can change one setting and keep its siblings; anything else, arrays included,
-  replaces the default whole. The Kernel client and the data directory stay the runtime's own and neither layer can replace
-  them
-- Every third-party runtime dependency in a backend package is pinned to an exact version, and the same version everywhere it
-  appears. `npm run check:deps` enforces that, along with nothing undeclared and nothing unused, so a package installed from
-  npm resolves what the monorepo's hoisting used to hide
-- `@tetherto/mdk-cli` declares `"npm": ">=11 <12"` in `engines`, and `mdk status` checks the npm that runs in the project
-  directory against it: an npm outside the range is flagged with the install command that fixes it and exits `4`, as an old
-  Node does
-- `mdk run`'s refusal of a `spec.rbac` that binds nobody says what `mdk rbac init` does, rather than only that the boot was
-  refused
-- The agent no longer offers its own app's routes as MCP tools
-- A shutdown run by `onShutdown` exits with code `1`, rather than `0`, when a cleanup throws, and prints each failure to
-  stderr, as it now does for a forced exit at `forceMs`. Under `getKernel({ handleSignals: true })` that includes a
-  `kernel._cleanup` step that throws or a `stop()` that rejects, such as a chained Worker's
-- A second `SIGINT` or `SIGTERM` during a shutdown no longer kills the process mid-cleanup: it is reported on stderr and the
-  cleanups carry on, still bounded by `forceMs`
-- `DataTable` sizes a column without `size` by its content and shares out spare width; `size` pins a column, and
-  `minSize` is a floor. The table's `min-width` is the sum of those, so it scrolls sideways only when it must, and its
-  scrollbar shows on hover in grey. Header and body cells use smaller, lighter type, and `Pagination`'s `showTotal`
-  reads "Showing 1-20 of 247"
-- MDK's own Worker contracts carry `contractVersion: "1"` and the schema's unit names, so the `unit` that
-  `getCapabilities` returns changes: Avalon, Antspace, Bitdeer, and Seneca temperatures read `°C` (was `C`), Avalon
-  `fan_speed` `rpm` (was `RPM`) and `efficiency` `J/TH` (was `W/TH`), ABB `reactive_power` `var` (was `VAR`), SATEC and
-  Schneider `power_factor` `ratio`, and F2Pool `workers_online` `count` (both were empty). A dashboard that matches on unit
-  strings needs the new ones. The unit vocabulary also accepts `H/s`, `BTC`, `var`, and `ratio`. Antspace's
-  `setLiquidSupplyTemperature` rejects a value outside 0 to 100 °C with `ERR_PARAM_RANGE`
-- The high-power-mode purple is lighter: `COLOR.PURPLE_HIGH` is `#A78BFA` (was `#8B5CF6`) and
-  `--mdk-color-purple-high` is `167, 139, 250` (was `139, 92, 246`), so a
-  purple `Indicator` and other text drawn on a tint of it meet WCAG AA contrast. A chart series that only wants a purple,
-  with no power-mode meaning, takes `CHART_COLORS.VIOLET` instead
+- The `mvp-site` example's Gateway binds `127.0.0.1` instead of `0.0.0.0`. To reach it from another machine, set `gateway.host` in `config/site.deploy.json` to the
+  host's address. An existing `config/site.deploy.json` is not changed.
+- `@tetherto/mdk-agent` runs on `@qvac/ai-sdk-provider` 0.12.1 and, for managed mode, the `@qvac/cli` 0.20.0 its `peerDependencies` name. The optional peer is pinned to
+  exactly `0.20.0`, where it was `^0.12.0`, so any other `@qvac/cli` version is a peer conflict. Managed mode serves `qwen3-4b` as QVAC's `QWEN3_4B_INST_Q4_K_M`, sets
+  `tools: true`, and sets `threads` to the logical processors the process may use when that is fewer than the machine has. Each session sends its id as the
+  `x-qvac-kv-cache-key` header, so `qvac serve` keeps one KV cache per conversation.
+- `agent.waitReady({ onWarning })` reports what makes a QVAC model slow. In managed mode it warns when no GPU is visible to Vulkan or the Vulkan is older than 1.4 (read
+  from `vulkaninfo --summary`). In either QVAC mode it warns when a generation is slower than `provider.minTokensPerSecond` (default `10`). The `mdk-agent` CLI prints
+  them. Without a listener neither check runs.
+- The `mdk-agent` CLI sends a QVAC server the key from `MDK_AGENT_API_KEY` or `--api-key`, which a shared inference machine requires
+- `@tetherto/mdk-client` names the possible causes of a `CHANNEL_CLOSED`:
+  `CHANNEL_CLOSED: channel closed: the Kernel is not running, is on another DHT, or does not admit the caller's key`
+- A request that times out after an earlier request or sign-in of the same client failed reports that failure:
+  `ERR_MDK_REQUEST_TIMEOUT: the last failed attempt ended with CHANNEL_CLOSED: ...`, with it as `cause`. `getStatus()` against a Kernel that refuses the caller's key now ends
+  that way instead of with a bare `ERR_MDK_REQUEST_TIMEOUT`, and every `ERR_MDK_REQUEST_TIMEOUT` and `ERR_MDK_STATUS_TIMEOUT` carries its code as `err.code`.
+- The Avalon Worker no longer depends on `@tetherto/svc-facs-tcp`; its CGMiner client is `lib/cgminer-rpc.js`
+- The Supported Workers page names each provider the way the provider writes its name
+- The `mdk-deployment` Skill is rewritten for the CLI lifecycle this line ships, and is vendor-neutral. Its new `scripts/preflight.mjs` checks a machine before the CLI
+  is installed, read-only: it takes `--dir` and `--offline`, prints JSON, and exits 1 when a required check fails.
+- `mdk add app @tetherto/mdk-app-agent` downloads the managed QVAC model (~2.5 GB) after installing the app, from the npm registry or `tetherto/mdk-app-agent` on
+  GitHub, when the app's default provider is managed QVAC. `--no-model` skips it, and `mdk run` then fetches the model on start.
+- `mdk validate worker --smoke` fails with `ERR_SMOKE_CONFIG_INVALID` when `setup()` in the smoke config returns no object, where it failed with a bare `TypeError`
+- `mdk validate worker` enforces a contract schema's `maximum` and reports a value above it as `ERR_CONTRACT_MAXIMUM`
+- Efficiency reads `W/TH/s`, not `W/TH`: `formatEfficiency` defaults to it, so `ContainerCard` and `RackTable` show it, and so does the `mvp-site` example's Miners
+  column
+- The Op Center components draw the Ops Center Lite design themselves, so an app no longer restyles them: `ContainerCard`, `RackTable`, the `tiles` variant of
+  `MinersActivityChart`, `SocketGrid`, `Workbench`, `SocketLegend`, `PowerAdjustmentPanel`, `SidePanel`, and `ContainerDetailTabs` change their spacing, type, and
+  rules. `RackTable` has fixed columns of 120px, 140px, 140px, and the rest, with 32px rows; `MinersActivityChart` tiles are 38px; the `high` and `mining-error` socket
+  colors are the design's purple and orange. Shared primitives keep their look.
+- `Sidebar` starts collapsed on a screen 1024px wide or narrower, whatever `defaultExpanded` says. A choice the operator saved still wins.
+- `describeRequestError` answers an HTTP 501 with `This site does not offer <url> (HTTP 501).`, where it reported the route as not reachable
+- `LineSeriesApi` is `ISeriesApi<'Line', Time> | ISeriesApi<'Area', Time>`, where it was the line type alone, since a dataset with `fill` is drawn as an area
+- Deprecation warnings name their ID in the deprecations register: a device `info` block on a Worker prints ``[mdk] MDK-DEP-0006: the `info` block on a device of worker
+  <id> is deprecated. …``, where it printed `[mdk-worker] DEPRECATED: …`, and `API_BASE_URL` prints `[mdk] MDK-DEP-0002: API_BASE_URL is deprecated. Use MDK_API_URL.`
+- `Pagination` with `showTotal` groups thousands: `Showing 1,001-1,010 of 12,345`
+- The documentation and shipped `.d.ts` of `checkPermission`, `useCheckPerm`, `useHasPerms`, and `useIsFeatureEditingEnabled` say they hide UI rather than authorize it:
+  the `AuthConfig` they read is assembled in the browser, so anything running in the page can change the answer, and what a request may do is decided server-side.
+  `PermissionCheck.write` tests **presence, not value**: `{ write: false }` answers `true` for a user who has write, and a check carrying `write` never reaches `cap` or
+  `perm` ([`auth-utils.ts`](ui/packages/ui-foundation/src/utils/auth-utils.ts)).
+- `ExportButton` has two full-height segments, the download icon with its label and the chevron, with 16px icons. Either opens the menu, which is as wide as the button,
+  with `md` items, 6px below it.
+- `Toast` draws a line icon in the variant's color, `SuccessCircleIcon`, `ErrorCircleIcon`, `WarningTriangleIcon`, or `InfoCircleIcon`, where it showed an emoji. The
+  root carries `mdk_toast--<variant>`, and the close button draws `CloseIcon`.
+- `Button`'s `link` and `tertiary` variants set `margin-block: auto`, so they center vertically in a flex row of taller controls
+- `AlarmsBellButton` shows a 2×2 severity grid in place of the three-line badge: critical and high on top, and medium and warning below. Given any count, every cell
+  shows, a missing one as `0`.
+- `HeaderMinersBox` and `HeaderHashrateBox` lay their figures out in aligned grids
+- On phones and tablets (1024px or less), `AppHeader` keeps its logo, leads with `start`, and moves the stats strip to a full-width row of its own, where the boxes
+  scroll as cards. `ProfileMenu` opens under the trigger's row there, not under the stats.
+- The next steps `mdk create` and `mdk add` print fit what is running: with a Kernel up, `mdk run worker <name>` beside it; with a Gateway up, a note that it answers
+  404 for the new app until `mdk stop` and `mdk run`; and `mdk create dashboard` first only when the project has no dashboard.
+- `mdk run app <name>` warns when `mdk.yaml` changed after the running Gateway started, since that Gateway answers 404 for an app it did not read at start
+- `mdk run` prints `mdk user add <name> --admin` when the Kernel holds no users yet
+- `mdk onboard` without a terminal, and `mdk onboard --help`, print how to set a project up with commands that take flags, for CI, a script, or a coding agent
 
-## Deprecated
+## Security
 
-- A device spec's `info` block (`config.devices[].info` in `mdk.yaml`). It is unchecked, the Kernel never sees it, and only
-  aggregates read it, as an untyped `info.<key>`. The runtime logs a deprecation warning when any device carries one.
-  Declare the same labels as device metadata (see "Device metadata, and a query over it" under Added) and read them as
-  `metadata.<field>`. It still works, and may be removed in a later release under the versioning and deprecation policy
+- The agent panel's SSE reader caps an unterminated frame at `MAX_FRAME_CHARS` (1,000,000) and ends the turn with **`ERR_AGENT_STREAM_OVERFLOW`**, where a reply that
+  never ended a frame grew the buffer until the tab ran out of memory. The cap counts only the unfinished tail after complete frames are drained, so a long answer never
+  trips it ([`sse.ts`](ui/packages/ui-agent/src/core/sse.ts)).
+- A device-addressed `forgetThings` overrides a caller-supplied `all`, which let a caller admitted for one device clear a Worker's whole persisted store
+  ([`service-builtins.js`](backend/core/mdk-worker/lib/service-builtins.js))
+- The agent panel stores saved chats under a key per login (`mdk-ui-agent:conversations:v1:<id>`), where one shared entry let a tab on an old session merge, overwrite,
+  or blank another operator's transcripts; signing in removes every other conversations key. Chats saved before this release are dropped on the next sign-in, since
+  their owner cannot be told ([`conversation-store.ts`](ui/packages/ui-agent/src/core/conversation-store.ts)).
+- `@tetherto/mdk-ui-foundation` adds **`subscribeToSessionEpoch(listener)`**, which reports a login beginning or ending *in this tab* and returns an unsubscribe. Key
+  per-session state on it: the login id in `localStorage` names the browser's latest login, not this tab's, and can attribute one operator's data to another
+  ([`session-epoch.ts`](ui/packages/ui-foundation/src/auth/session-epoch.ts)).
+- `RequireAuth` stores, and `consumeLastVisitedPath()` returns, only a same-origin path: `//host/x`, `/\host`, an absolute URL, or a path with control characters reads
+  back as `null`, where any stored value went to the router, an open redirect for an app that assigns it to `location.href`
+  ([`require-auth.tsx`](ui/packages/react-devkit/src/domain/components/auth/require-auth/require-auth.tsx))
+- The dashboard `mdk create dashboard` scaffolds signs in with `passwordAuth()` in its `oauth` mode too, where it used `gatewayRedirectAuth()`: the access token stays
+  in memory, never in `localStorage` or on the address bar, renewal uses the Gateway's refresh cookie, and sign-out posts `/auth/logout`. Your identity app must sign
+  the user in to the Gateway on the way back and let it set the refresh cookie, rather than append `?authToken=` to the redirect. `gatewayRedirectAuth()` renewal logs
+  once when the Gateway answers 400, naming `passwordAuth()` ([`auth.ts`](examples/mdk-ui-shell-template/src/auth.ts)).
+- The MCP server refuses a native tool whose `handler` leaves its plugin dir: an absolute path, a `..` that climbs out, or a symlink to a file outside
+  (`ERR_PLUGIN_HANDLER_OUTSIDE_PLUGIN`), where it loaded any file on disk the manifest named. It uses the checks app route tables get, `confinedHandlerPath()` for the
+  path as written and `resolveConfinedHandler()` for where its symlinks lead, both from `@tetherto/mdk-app-runtime`.
+- The app runtime (and so every app the Gateway serves) now follows symlinks before it checks a route `handler` or the app's `main`, and loads the file it checked: a
+  handler that resolves outside the app package's real directory is refused with `ERR_PLUGIN_HANDLER_OUTSIDE_PLUGIN`, where only the path as written was checked. An app
+  that reaches a handler through a symlink or a monorepo/workspace link pointing outside its package stops loading; move the file into the package, or link the whole
+  package instead (`resolveConfinedHandler()` in `@tetherto/mdk-app-runtime`).
+- `POST /auth/login` and `POST /auth/token` have their own rate limit, `authRateLimit`, in place of the Gateway's 300-a-minute `rateLimit`, which let one address try
+  300 passwords a minute. It counts `max` (10 a minute by default) failed sign-ins per client address and account (the username, or the service account an assertion
+  names); `maxPerAddress` (ten times `max`) requests of any outcome per address; and, on `/auth/login` only, `maxPerAccount` (five times `max`) failed sign-ins per
+  username over all addresses. `/auth/token` has no account-wide count, and a successful sign-in never counts toward the per-account limits. `/auth/login` takes its
+  failure slot before the issuer checks the password, so guesses sent at the same moment cannot pass the check together; `/auth/token` takes none, so agents sharing a
+  service account can sign in at once. Failures from enough addresses keep a username out, except from an address that signed in with it in the last 24 hours. Those
+  account-wide counts are never evicted while live; when they are full, a new username gets none until counts expire. The counts live in each Gateway process (at most
+  100,000 keys; the per-client and per-address counts drop their oldest first), so several Gateways behind a load balancer multiply each per-account limit by their
+  number. `authRateLimit: false` turns it off; it holds with `rateLimit: false`; a bad value fails boot with `ERR_GATEWAY_AUTH_RATE_LIMIT_INVALID`. With `trustProxy`
+  off, the Gateway warns at boot that clients behind a proxy share the per-address budget.
+- `mdk stop` no longer signals a process that only reuses the pid in a run lock. `mdk run` records its start time with the pid in `.mdk/run/<component>.pid`, and `mdk stop` sends
+  `SIGTERM` only when the live process's start time matches; otherwise it removes and reports the stale lock, and `mdk run` takes it over. A lock an older CLI wrote holds the pid
+  alone: its process is stopped only when it runs the `mdk` bin or a script inside `@tetherto/mdk-cli` and its working directory is this project (or under its `.mdk`, or its
+  `--dir` or `-d` names it); otherwise it is named and left alone, exiting `1`. On Windows, where neither can be read, that is always the case: stop a running stack before
+  upgrading the CLI there. The `<lock>.takeover` guard and the `mdk.yaml` edit lock are judged by start time too, so a reused pid no longer blocks `mdk run`, or `mdk remove app`
+  for the 10-minute wait. All lock start times are read with one `ps` or PowerShell call per command, not one per lock, and a command waiting for the edit lock checks its holder
+  again only when the lock file changes, its pid exits, or every 5 seconds, not on each 100 ms poll, so a long wait no longer launches thousands of `ps`, `lsof`, or PowerShell
+  processes. `mdk add` and `mdk rbac init` now take the `mdk.yaml` edit lock as `mdk remove app` does (not while a permission prompt is open), and `mdk stop`, `mdk status`, and
+  `mdk restart` no longer take its holder for a running stack.
+- The Kernel's HRPC listener and the Worker runtime refuse a request over 4 MiB with `ERR_ENVELOPE_TOO_LARGE` before they parse it, where any size reached `JSON.parse`.
+  The limit is `MAX_ENVELOPE_BYTES` in `@tetherto/mdk-protocol/envelope`; raise it with the Kernel's `hrpc.maxEnvelopeBytes` or the Worker's `maxEnvelopeBytes` (an
+  integer from 1 KiB to 64 MiB, else `ERR_ENVELOPE_MAX_BYTES_INVALID`). The transport already caps a message at 16 MiB less one byte, so a limit above that changes
+  nothing.
+- Removing `rbac.password` from the `mvp-site` example's `config/site.deploy.json` gives every user still on the published `mdk-site-demo` a random password on the
+  Kernel's next start, readable in `.site-data/credentials/users.json`. Only users created after the change got one, so the others kept signing in with `mdk-site-demo`
+  ([`access.js`](examples/mvp-site/backend/access.js)).
 
 ## Removed
 
-- The root `overrides` block no longer pins `body-parser`, `brace-expansion`, `fast-uri`, `fastify`, `@fastify/static`,
-  `@fastify/oauth2`, `glob`, `hono`, `@hono/node-server`, `hyperdht`, `ip-address`, `js-yaml`, `proxy-addr`, `qs`,
-  `smol-toml`, `source-map-js`, `tar`, `@tootallnate/once` or `undici`. A package that uses one of them directly now
-  declares the version it needs, which `check:deps` keeps honest. `fast-uri` resolves within its dependents' own
-  ranges. `js-yaml` and `smol-toml` come from `markdownlint-cli` 0.50.1. `undici` is no longer installed, because
-  `mdk-agent` now uses `ai` 7.0.186 and `@ai-sdk/openai-compatible` 3.0.97. Of the overrides that remain, `crypto-js` and
-  `serialport` stand in for a package, and `katex` sets the version of a transitive dependency. A new one holds
-  `run-con`'s `ini` at `^6.0.0`, whose code matches 7.0.0 but whose engines accept any Node 24, so a root install on
-  Node below 24.15 no longer warns. Drop it once the root `engines.node` floor reaches `>=24.15`
+- `@tetherto/mdk-agent` no longer ships the `qvac-cache-reaper` binary, and `mdk-agent --eval` no longer takes `--reap-ttl`, `--reap-dir`, or `--no-reap` (see Breaking
+  changes)
 
 ## Fixed
 
-- The power chart on the MVP site's Power & Sensors page shows data again: `/site/history?metric=power` reads each
-  contract meter's `active_power` from its Worker's telemetry store, per meter, so a caller allowed only some meters still
-  gets theirs
-- `mdk status` no longer prints a 404 into the `mdk run` terminal on every probe. `mdk run` has the Gateway write a token
-  to `.mdk/gateway/status-probe.token`, and a loopback probe that carries it stays out of the request log
-- The MVP site's `npm start` stops with `ERR_DHT_PORT_IN_USE`, naming the port and the fix, when another process holds the
-  private DHT bootstrap port, rather than leaving `dht-bootstrap` restarting in a loop
-- `LineChart` builds its tooltip out of DOM nodes instead of an HTML string, closing a stored cross-site scripting hole.
-  A dataset's `label`, the chart's `unit`, a `yTicksFormatter` result, `extraTooltipData` and `borderColor` were all
-  interpolated into markup that was then assigned to `innerHTML` — and in a real deployment a label is a device,
-  container or pool name read back from the fleet. Renaming a miner to `<img src=x onerror=…>` therefore ran script in
-  the session of every operator who hovered the chart, which is a fleet-control session. Each value is now written with
-  `textContent`, and `borderColor` is set through CSSOM so a value that is not a colour is discarded rather than closing
-  the `style` attribute. `extraTooltipData` is shown as text: it is typed `string` and was never documented as markup, so
-  a caller passing HTML now sees it escaped. `npm run check:html-sinks` keeps the sink from coming back
-- `toCsv` and `downloadCsv` in `@tetherto/mdk-ui-foundation` no longer write a cell a spreadsheet runs as a formula
-  (CSV injection, present in 0.14.0). An export carries device-reported text such as a serial or a name, so a device
-  reporting `=cmd|…` put an executable cell in front of whoever opened the file. A string starting with `=`, `+`, `-`,
-  `@`, a tab, or a carriage return is now written with a leading `'`, which a spreadsheet shows as plain text; numbers
-  are written as they are, so they still sum
-- `@tetherto/mdk-ui-agent` no longer fetches an image an answer asks for. `![](https://somewhere/x)` in markdown is an
-  `<img src>`, and an `<img src>` is a GET the browser issues on its own before the operator has read a word. Everything in
-  the model's context is attacker-reachable — a renamed miner, a pool response, a log line — so text injected into any of
-  them can end an answer with an image whose URL carries whatever the model was just looking at, out of the operator's
-  authenticated session to a server of someone else's choosing. No approval, no click, nothing in the transcript to see.
-  The panel renders a placeholder naming the destination host instead, so the attempt is visible and following it is a
-  deliberate click in a new tab with no referrer. Raw-HTML `<img>` was already ignored; the markdown form was not, and the
-  test that read as covering it only ever exercised the first
-- `@tetherto/mdk-ui-agent` stops a chat transcript outliving the session that produced it. History is persisted to
-  `localStorage` because the Gateway keeps none, and it holds fleet data — device and container names, pool identifiers,
-  the head of every tool result — but nothing cleared it: signing out left the whole transcript for whoever used the
-  browser next. It is now dropped whenever the `authStore` token appears or disappears, which covers both a sign-out and
-  the sign-in of a different operator on a workstation where no one signed out; the entry is removed rather than emptied,
-  and other tabs follow — including when one of them wrote the key back in between, and without the union that stops two
-  tabs overwriting each other handing the history straight back. A live turn goes with it: the half-written answer is
-  dropped and its stream aborted, so an approval card proposing a device reboot cannot be left on screen for whoever signs
-  in next. A token merely rotating, which a silent refresh does every few minutes, is not a change of operator and keeps
-  the history, as does a gateway running without auth. `createConversationStore({ session })` points it at a host's own
-  session model, `createConversationStore(…).destroy()` releases a store built per page, and
-  `conversationStore.getState().reset()` clears it by hand
-- `passwordAuth().signInWithPassword()` and `beginGatewayRedirect()` end the current session before starting a new one,
-  rather than writing the new token over the old. Reaching the sign-in route while a token is still held is ordinary — it
-  is not behind the auth guard — and overwriting made one operator replacing another indistinguishable from a token
-  refresh to anything watching the store. Nothing that was correct before changes: the store passes through `null` on the
-  way in instead of going straight from one token to the next
-- A route's `summary` is escaped and flattened in the generated HTTP reference, so one carrying a pipe or a newline cannot
-  shift or split its table row. Every path parameter is emitted `required: true`, which OpenAPI requires and the route table
-  does not, so a declaration that passed the route-table check can no longer generate a document validators reject
-- `routeTableToOpenApi` reads a route's `http.summary`, `http.description`, `http.tags` and `http.deprecated`, which the
-  route-table schema accepts and the generator ignored: a route described only under `http` was reported as a declaration gap,
-  and a deprecated route was generated as current. An explicit `schema` now wins over the `http` forms, matching the loader,
-  so the reference no longer describes a request the Gateway does not enforce
-- The MVP site example's overview keeps the devices a partly-permitted caller may read. The Kernel authorizes a
-  Worker-scoped read against every device the Worker owns, so the overview's one read per Worker was refused and the
-  Worker dropped; on that refusal the overview now reads the permitted devices one by one
-- `mdk create dashboard --force` from a local template (the MDK checkout's, or `MDK_DASHBOARD_TEMPLATE_DIR`) restores the
-  existing dashboard when the replacement fails, and refuses a template directory that has no `package.json` or does not
-  exist, rather than removing the target first. The default GitHub fetch still writes over the target in place
-- `mdk add worker` seeds `config.telemetryPollIntervalMs: 60000` on the `mdk.yaml` entry it writes when the package's
-  contract declares no sweep interval. Without one from either place the Worker runtime opens no telemetry store, so the
-  Worker was added in a state where `snapshot` and `aggregate` reads answered `ERR_TELEMETRY_STORE_DISABLED` and
-  `pullSnapshot()` / `pullAggregate()` came back empty. A contract that sets its own interval is left to govern, not
-  overridden, and the command reports what it seeded
-- `mdk run` and `mdk validate worker <name>` warn about a Worker that will store no telemetry, rather than leaving it to
-  be discovered by a `snapshot` or `aggregate` read that answers `ERR_TELEMETRY_STORE_DISABLED`. Such a Worker registers
-  and reports healthy, so nothing used to point at the missing `telemetryPollIntervalMs`; this covers the entries
-  `mdk add worker`'s seed cannot reach, written by hand or carried over from an older project.
-  `telemetryPollIntervalMs: null` is a deliberate choice and is not warned about
-- `mdk add worker` seeds `config.devices[].opts` from the package's own `smoke.config.js` instead of writing a generic
-  `host`/`port`/`serial` placeholder. A plugin that needs more than an address — the Whatsminer Worker needs a
-  `password`, the Modbus power meters a `unitId` — was added in a state where it threw `ERR_DEVICE_CONFIG_INVALID` on
-  every telemetry channel, on every sweep, while the Worker still reported `READY` and `HEALTHY` with its full device
-  count, and nothing in `mdk.yaml` said which keys were missing. A package with a bundled mock gets the example's values
-  with the project's own mock port, so the entry runs as written; one without gets the same keys with `null` values,
-  since the example's point at its mock. The example owns the key set, so a package that reads `address` is not handed a
-  `host`. Reading it runs that one file of the package in a separate process with a deadline — install scripts still do
-  not run — and `--no-seed-opts` skips it
-- `mdk add worker --path <dir>` declares a Worker package already on disk, with the same validation, seeding and
-  `mdk.yaml` entry as an installed one and without involving npm. Wiring in a local checkout previously meant writing
-  the `spec.workers` entry by hand, which is where the device options were most often missed
-- `mdk run` warns when a Worker's declared `config.devices[].opts` is missing options its package's `smoke.config.js`
-  sets, covering the entries the seed above cannot reach. `mdk validate worker` does not carry this warning on purpose:
-  reading the example config runs the package's own `setup()`, and checking a package must not be a way to execute it
-- `mdk stop` no longer cuts a running `mdk remove app` short
-- `passwordAuth().restore()` in `@tetherto/mdk-ui-foundation` no longer asks the Gateway for a refresh when the browser
-  holds no token and has no session to renew: never signed in, signed out, or last refused with a 401. A first visit makes
-  no request and logs no 401. A `localStorage` flag, `mdk:auth:session`, holds no secret, only whether a session may exist;
-  where site data is blocked, `restore()` asks the Gateway as it did before
-- `downloadText`, and so `downloadCsv` and `downloadJson`, revokes the file's object URL after the click has been
-  handled rather than in the same task, which cancelled the download in Safari
-- A `Button` with a `size` keeps its label inside its height: the block padding is dropped and the label no longer wraps,
-  so a long one widens the button rather than spilling over its top and bottom edges
-- The MCP server reports `@tetherto/mdk-mcp`'s own version to a connecting client rather than a fixed `1.0.0`
-- `mdk whoami` fails with `ERR_CLI_SESSION_EXPIRED` and exits `1` once the session's refresh token has run out, as a
-  command that calls the Kernel does, rather than still naming the signed-out user. An expired access token alone is not
-  an error, since the next Kernel call renews it
-- `DateRangePicker` fits a phone: under 640px its months stack and its modal takes the window's width, rather than the
-  second month being cut off. A `Dialog`'s height cap is measured from `100svh` rather than `100vh`, so its bottom no
-  longer sits under a phone browser's bars. `CurrencyToggler` wraps options that do not fit onto more lines, rather than
-  running off a narrow card, as `SegmentedControl` does; `wrap={false}` keeps one fixed-height line
+- A heat tile's position strip in `SocketGrid` gets its dark scrim, which never applied (`rgba()` of a hex color token), and `RackTable` drops the row hover fill it
+  always meant to remove
+- A running app, Gateway, or MCP server follows `mdk sa rotate`: each re-reads its credential file at every sign-in, where it read its key once at boot and failed until
+  restarted. It keeps the last key, with a warning, when the file cannot be read, holds no valid key, or names another account. A `privateKey` in a Kernel client's
+  `kernelCredential`, the Gateway's `gatewayCredential`, or the MCP server's `credential` may be a function returning the key.
+- `getRolesFromAuthToken` reads the roles the legacy mining Gateway appends as `-roles:<role>:<role>`, where every real token parsed as no roles. As
+  `gatewayRedirectAuth.refresh()` reissues the token from that list every 250 s, an operator lost every permission, and the shell template's `permissionsFromToken`
+  offered nothing, four minutes after sign-in. A marker is now `roles` or `<id>-roles`; a segment that merely ends in the word (`user_roles`) still yields nothing
+  ([`token-utils.ts`](ui/packages/ui-foundation/src/utils/token-utils.ts)).
+- An app that cannot start no longer stops `mdk run`, where it took down the Kernel, every Worker, and every other app until `mdk remove app`. `mdk run` prints the app's error,
+  boots the rest, and names it again under `Stack running.`; the Gateway answers `503` on its routes, and the supervisor retries until the app starts. `mdk run app <name>` still
+  exits `1`.
+- A key file left by an earlier run is removed when an app fails to start, so the Gateway answers `503` at once instead of dialing a runtime that is gone and waiting
+  out `appTimeoutMs` for a `502`
+- A live telemetry read of a device that does not answer (a powered-off miner, an address that drops every packet) now answers inside the caller's deadline with
+  `ERR_DEVICE_TIMEOUT` or the Worker's own error in the payload, instead of failing at the client with `ERR_MDK_CLIENT_UNAVAILABLE: CHANNEL_DESTROYED: channel destroyed` after 10
+  s. With `telemetryTimeoutMs` above about 9 s, the client can still give up first with `CHANNEL_DESTROYED`.
+- One device that does not answer no longer stalls a Worker's telemetry sweep: the other devices' stored points stay current, and the device's own point says why it
+  failed instead of `pullSnapshot` and `pullAggregate` serving its last good reading as current
+- Every sweep stores a point for every configured device, `ERR_DEVICE_UNAVAILABLE` markers for one the runtime holds offline, so a store that kept a reading from an
+  earlier run no longer serves it
+- `WorkerRuntime.stop()` no longer waits for a device that does not answer: it abandons the telemetry calls in flight, which answer `ERR_WORKER_STOPPING`
+- The Avalon Worker bounds the CGMiner TCP connect by the new device option `connectTimeout`, 2000 ms by default, and the whole request by `timeout`, where the connect
+  waited for the operating system's timeout (75 s on macOS, about 2 min on Linux), and fails at once the requests queued behind one that got no connection or no answer.
+  A command that waits for the miner's answer (`setLED`, `setupPools` with `pools`) to a miner that does not answer settles `FAILED` with `ERR_MINER_UNREACHABLE`
+  instead of staying `EXECUTING` until the Kernel marks it `TIMEOUT`. A miner that closes the connection without a reply fails the request with `ERR_MINER_READ_FAILED`.
+  `reboot` and `setPowerMode` do not wait for an answer and still settle `SUCCESS`.
+- `mdk validate worker --smoke` and `mdk validate app --smoke` exit with their verdict once they have reported. A run no longer stays up when the package leaves
+  something open: a mock whose `teardown()` is missing or ends in `ERR_SMOKE_TIMEOUT`, a socket, or a timer.
+- Every device change runs inside the provisioning write queue, where `forgetThings` could interleave with a register and bring a device back, and two comment edits on
+  one device could lose the first. `mutateThing(req, change)`, a public method of `DeviceProvisioningService` in `@tetherto/mdk-worker/kit`, keeps the read, the change,
+  and the write in one turn; `CommentsService` takes it as the `mutateThing` option, and a host that builds a `CommentsService` without it keeps the race
+  ([`provisioning.service.js`](backend/core/mdk-worker/lib/kit/services/provisioning.service.js)).
+- A seed with no `id` is tracked by a key derived from its canonical content, so it resumes like any other, where a seed that never ran was written off with the batch
+  for good; moving a property in `mdk.yaml` does not change the key. A store whose ledger recorded only that an anonymous seed ran, or a store with devices and no
+  ledger, applies no seed without an `id`, since re-applying them would duplicate their devices ([`worker-infra.js`](backend/core/mdk-worker/lib/kit/worker-infra.js)).
+- `resolveApiBaseUrl`, and so `MdkProvider`, reads the Gateway URL only from `MDK_API_URL` (or the deprecated `API_BASE_URL`) on `process.env`. Its `import.meta.env`
+  reader, which never worked, is gone, so `VITE_MDK_API_URL` and `VITE_API_BASE_URL` are not read: a browser app passes its bundler variable as `apiBaseUrl`, as the
+  shell template does ([`client.ts`](ui/packages/ui-foundation/src/query/client.ts)).
+- An uncontrolled `Select` goes back to its placeholder when cleared through `allowClear`, where it showed the last value it held
+- A miner or power mode, an MCP tool, or a model argument named like a built-in object key (`constructor`, `toString`) no longer crashes the power-mode timeline chart
+  or the agent's approval card
+- The Kernel deletes the authorization records (store `kernel-action-authz`) of a write action once it is canceled or voted down, where only an executed action's were
+  deleted and the rest stayed for good. At start it deletes those of every action that has already ended, such as records a crash left.
+- `callerKeyPair(dir)` gives two processes that create one caller identity at once the same key. The second process could fail with `EEXIST`, or with
+  `ERR_CALLER_SEED_MALFORMED` if it read a half-written seed ([`local-discovery.js`](backend/core/mdk/lib/local-discovery.js)).
+- `createAgent` closes the model process it started in managed mode when the MCP connection fails, where it left it running
+  ([`agent.js`](backend/core/agent/src/agent.js))
+- After an operator rejects a write, `@tetherto/mdk-agent` says it was not carried out and names the device, where it discarded that answer as naming an
+  invented device and, after two more model calls, gave a vaguer one. A device ID is grounded when the operator named it or the agent sent it to a tool earlier in the
+  same turn; model output and earlier turns still ground nothing ([`loop.js`](backend/core/agent/src/loop.js)).
+- Re-running `mdk onboard` in a project no longer replaces its `mdk.yaml` on Enter: the overwrite prompt defaults to No. Answering Yes keeps the old file as
+  `mdk.yaml.<UTC time>.bak`, so the Workers and bindings added since the first run (by `mdk create worker` or `mdk user add --admin`) can be copied back. The generated
+  `.gitignore` ignores the backups ([`onboard.ts`](packages/cli/src/commands/onboard.ts), [`project.ts`](packages/cli/src/lib/project.ts)).
+- `mdk onboard` installs the MDK repository's own Workers, such as Avalon, Antspace, and the power meters, from an installed CLI, where the install failed outside an
+  MDK checkout. It clones the public `tetherto/mdk` at the CLI's release tag into `~/.mdk/src/mdk-v<version>`, which needs `git`, installs only the chosen Workers'
+  dependencies there, and links each into the project with a relative `file:` dependency. The project `README.md` says how to restore the links if the project moves
+  ([`worker-clone.ts`](packages/cli/src/lib/worker-clone.ts), [`onboard.ts`](packages/cli/src/commands/onboard.ts)).
+- `mdk sa remove <agent>` prints `kernel removed` once the Kernel has deleted the account, where it printed `kernel registered`, and a note when the running Kernel had
+  no such account ([`sa.ts`](packages/cli/src/commands/sa.ts), [`identity-kernel.ts`](packages/cli/src/lib/identity-kernel.ts))
+- The READMEs that `@tetherto/mdk-cli`, `@tetherto/mdk-react-adapter`, `@tetherto/mdk-ui-agent`, and `@tetherto/mdk-ui-foundation` ship to npm link to the docs and
+  sources at the release tag on GitHub, where their monorepo links were dead once installed, and the CLI's linked its own `./package.json` and `./README.md` where it
+  meant the generated project's. Their packs now run `pack-links.mjs`, as react-devkit's does ([`package.json`](packages/cli/package.json)).
+- `DropdownMenu` content and every card root set `font-family: var(--font-mono)`, so their text no longer falls back to a host's `body` font, serif included
+- The `Toast` close button is announced as "Close"
+- The header's stat divider and the sidebar's corner cut join as one 45° line, and the cut is drawn at the same weight as the lines it joins
+- A Worker's mock (`npm run mock`) starts in a Worker installed on its own, such as one `mdk onboard` links from its clone, where it failed to load `yargs`. It reads
+  its flags with `parseArgs` from `node:util` and takes `--help`.
+- `mdk status`, and `-o json`, no longer count an app that never answered ready, such as one stopped by `ERR_CONFIG_MISSING`, as running: it shows `running: false`,
+  and the stack's health is `degraded`.
+- Resizing the window across the phone breakpoint snaps the `Sidebar` and the `AppHeader` line into the new layout,
+  where the sidebar slid off screen, its width animated out to the phone menu's and the header line slid across
+- The `mdk-validation-suite` Skill's dependency review accepts `OFL-1.1` on `@fontsource/*` and `@fontsource-variable/*`
+  webfonts and lists them under a scoped exception, where it flagged them as outside the licence allowlist; `OFL-1.1` on
+  any other package is still flagged. It also skips the empty entry npm writes for a `file:` override's link target,
+  where it counted that entry as a package with an `UNKNOWN` licence
+  ([`lib.mjs`](packages/mdk-skill/src/skills/mdk-validation-suite/scripts/lib.mjs))
+- When a catalog Worker's `file:` link points into a clone under `~/.mdk/src` that does not exist on this machine, as on a fresh CI runner,
+  `mdk doctor` says the clone is missing and gives the `git clone` and `npm install` commands that restore it, where it advised
+  `npm install`, which could not help ([`doctor.ts`](packages/cli/src/lib/doctor.ts))
+
+## Deprecated
+
+| ID             | Interface                                                | Replacement                                                                                                       | Earliest removal |
+| -------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `MDK-DEP-0001` | Kernel store key `ork-capabilities`                      | `kernel-capabilities`, migrated automatically                                                                     | `2.0.0`          |
+| `MDK-DEP-0007` | `gatewayRedirectAuth()` in `@tetherto/mdk-ui-foundation` | `passwordAuth()` with `restore()` on an MDK Gateway; none for the legacy mining Gateway, whose sign-in is retired | `2.0.0`          |
+
+The deprecations register in `docs/reference/releases.md` tracks each one through to removal.
+
+- This release migrates stored data, with nothing to do by hand. A Kernel that starts with `kernel-capabilities` empty copies every `ork-capabilities` entry into it and
+  logs `[mdk] MDK-DEP-0001`: on the first start, and on any start that finds it empty, such as after every Worker was terminated. The copy never writes
+  `ork-capabilities`, so reinstalling the previous release starts on the contracts from before the upgrade; a contract a Worker sent after the upgrade is missing until
+  that Worker registers again.
 
 > For previous releases, see the [changelog archive](./docs/reference/changelog-archive/2026-archive.md)

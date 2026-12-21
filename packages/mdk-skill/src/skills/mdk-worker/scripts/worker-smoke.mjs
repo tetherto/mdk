@@ -5,10 +5,11 @@
 //
 // Device opts come from --config (inline JSON or a .json file) or from
 // <worker-dir>/smoke.config.js exporting { setup } -> { config, commands?,
-// env?, pluginConfig?, teardown? }. Asserts: the contract loads, every
+// env?, pluginConfig?, teardown }. Asserts: the contract loads, every
 // declared telemetry handler returns the contract-declared type, bounded
-// number params reject out-of-range values, and each smoke.config command
-// executes. Uses WorkerRuntimeV2's loadContract + createInstance path
+// number params reject out-of-range values, each smoke.config command
+// executes, and a setup() returns the teardown() that stops its mock, as
+// `mdk validate worker --smoke` requires. Uses WorkerRuntimeV2's loadContract + createInstance path
 // (directory-loaded plugin, plain (params) handlers, ambient device context).
 
 import fs from 'node:fs'
@@ -147,20 +148,33 @@ function check (ok, label, detail) {
   }
 }
 
+// The spec a config module's setup() resolves to, refused by name when it is
+// not one: a bare `return` otherwise surfaces as a TypeError.
+async function specFromSetup (mod) {
+  const spec = await mod.setup()
+  if (typeof spec !== 'object' || spec === null || Array.isArray(spec)) {
+    throw new Error(`ERR_SMOKE_CONFIG_INVALID: setup() must return an object such as { config, commands, teardown }, got ${JSON.stringify(spec) ?? typeof spec}`)
+  }
+  return { spec, fromSetup: true }
+}
+
+// The device spec, and whether a setup() produced it. A setup() starts the
+// mock, so its spec owes a teardown(); plain device opts (inline JSON, a .json
+// file, a module without setup) start nothing and have none to give.
 async function resolveSpec () {
   if (configArg) {
-    if (configArg.trim().startsWith('{')) return { config: JSON.parse(configArg) }
+    if (configArg.trim().startsWith('{')) return { spec: { config: JSON.parse(configArg) }, fromSetup: false }
     const p = path.resolve(process.cwd(), configArg)
-    if (p.endsWith('.json')) return { config: JSON.parse(fs.readFileSync(p, 'utf8')) }
+    if (p.endsWith('.json')) return { spec: { config: JSON.parse(fs.readFileSync(p, 'utf8')) }, fromSetup: false }
     const mod = requireFromWorker(p)
-    return mod.setup ? mod.setup() : { config: mod }
+    return mod.setup ? specFromSetup(mod) : { spec: { config: mod }, fromSetup: false }
   }
   const smokeConfig = path.join(workerDir, 'smoke.config.js')
   if (!fs.existsSync(smokeConfig)) {
     console.error(`ERR_SMOKE_NO_CONFIG: no --config given and no ${smokeConfig}`)
     process.exit(1)
   }
-  return requireFromWorker(smokeConfig).setup()
+  return specFromSetup(requireFromWorker(smokeConfig))
 }
 
 async function main () {
@@ -170,7 +184,7 @@ async function main () {
   console.log(`smoke: ${contract.metadata.brand} (${contract.metadata.deviceFamily}) — ${declaredTel} telemetry, ${declaredCmd} commands`)
   check(true, 'contract loads (loadContract: mdk-contract.json + every handler path)')
 
-  const spec = await resolveSpec()
+  const { spec, fromSetup } = await resolveSpec()
   const deviceId = 'smoke-0'
 
   let instance = null
@@ -241,6 +255,7 @@ async function main () {
   }
 
   if (spec.teardown) await spec.teardown()
+  else if (fromSetup) check(false, 'setup() returns a teardown() that stops the mock', 'ERR_SMOKE_NO_TEARDOWN: return teardown from setup(), or if nothing is started pass plain device opts with --config')
 
   if (failures.length) {
     console.error(`\nSMOKE FAIL: ${failures.length}/${checks} check(s) failed`)
@@ -251,6 +266,6 @@ async function main () {
 }
 
 main().catch((err) => {
-  console.error(`ERR_SMOKE: ${err.message}`)
+  console.error(/^ERR_SMOKE_/.test(err.message) ? err.message : `ERR_SMOKE: ${err.message}`)
   process.exit(1)
 })

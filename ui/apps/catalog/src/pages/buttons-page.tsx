@@ -1,5 +1,8 @@
 import { Button, ExpandIcon } from '@tetherto/mdk-react-devkit/primitives'
-import { PlusIcon } from '@radix-ui/react-icons'
+import { DownloadIcon, PlusIcon } from '@radix-ui/react-icons'
+import { Link } from 'react-router'
+
+import { DemoBlock } from '../components/demo-block'
 
 import type { JSX } from 'react'
 
@@ -59,6 +62,31 @@ export const ButtonsPage = (): JSX.Element => {
             <Button variant="ghost" aria-label="Expand" disabled icon={<ExpandIcon />} />
           </div>
         </div>
+        <DemoBlock
+          title="Buttons as links (asChild)"
+          description="Each one is a real router link, so middle-click and “open in new tab” work. The disabled ones are aria-disabled, and their clicks, Enter included, are blocked."
+        >
+          <div className="demo-section__buttons">
+            <Button asChild variant="primary">
+              <Link to="../action-button">Action Button</Link>
+            </Button>
+            <Button asChild variant="secondary" icon={<DownloadIcon />}>
+              <Link to="../export-button">Export Button</Link>
+            </Button>
+            <Button asChild variant="tertiary">
+              <Link to="../action-button">Tertiary</Link>
+            </Button>
+            <Button asChild variant="link">
+              <Link to="../export-button">Open the Export Button</Link>
+            </Button>
+            <Button asChild variant="secondary" disabled>
+              <Link to="../action-button">Disabled</Link>
+            </Button>
+            <Button asChild variant="link" disabled>
+              <Link to="../export-button">Disabled link</Link>
+            </Button>
+          </div>
+        </DemoBlock>
         <div>
           <p className="demo-section__label">Buttons - Sizes</p>
           {/* A sized button is a fixed height, so its label has to fit in one:

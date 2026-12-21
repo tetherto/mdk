@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { DoughnutChart } from '../index'
 
 type CanvasProps = {
+  ariaLabel?: string
   data: { datasets: Array<{ data: number[] }> }
   options: {
     plugins: {
@@ -17,13 +18,17 @@ type CanvasProps = {
 }
 
 // The real canvas needs Chart.js and a 2D context; record what it was given instead.
-const canvas = vi.hoisted(() => ({ props: undefined as CanvasProps | undefined }))
+const canvas = vi.hoisted(() => ({
+  props: undefined as CanvasProps | undefined,
+  hidden: undefined as Set<number> | undefined,
+}))
 // It stands in for the chart's slice visibility too, which the legend toggles through the ref.
 vi.mock('../doughnut-canvas', () => ({
   default: forwardRef((props: CanvasProps, ref) => {
     canvas.props = props
     useImperativeHandle(ref, () => {
       const hidden = new Set<number>()
+      canvas.hidden = hidden
       return {
         toggleDataVisibility: (i: number) => (hidden.has(i) ? hidden.delete(i) : hidden.add(i)),
         getDataVisibility: (i: number) => !hidden.has(i),
@@ -108,8 +113,60 @@ describe('DoughnutChart with every slice hidden', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
+  it('shows every slice again when resetKey changes, in the legend and the chart', async () => {
+    const { rerender } = render(<DoughnutChart data={data} resetKey="all" />)
+    await waitFor(() => expect(canvas.props).toBeDefined())
+    toggle('Subsidy')
+    toggle('Fees')
+    expect(screen.getByText('All slices hidden')).toBeInTheDocument()
+
+    rerender(<DoughnutChart data={data} resetKey="offline" />)
+    await waitFor(() => expect(screen.queryByText('All slices hidden')).not.toBeInTheDocument())
+    expect(canvas.hidden?.size).toBe(0)
+    expect(canvas.props!.data.datasets[0]!.data).toEqual([199, 1])
+  })
+
+  it('treats a resetKey of another type as a new key', async () => {
+    const { rerender } = render(<DoughnutChart data={data} resetKey={1} />)
+    await waitFor(() => expect(canvas.props).toBeDefined())
+    toggle('Fees')
+    expect(canvas.hidden?.has(1)).toBe(true)
+
+    rerender(<DoughnutChart data={data} resetKey="1" />)
+    await waitFor(() => expect(canvas.hidden?.size).toBe(0))
+  })
+
+  it('keeps hidden slices while resetKey and the labels stay the same', async () => {
+    const { rerender } = render(<DoughnutChart data={data} resetKey="all" />)
+    await waitFor(() => expect(canvas.props).toBeDefined())
+    toggle('Fees')
+
+    rerender(
+      <DoughnutChart
+        data={[
+          { label: 'Subsidy', value: 150 },
+          { label: 'Fees', value: 3 },
+        ]}
+        resetKey="all"
+      />,
+    )
+    expect(canvas.hidden?.has(1)).toBe(true)
+    expect(screen.getByRole('button', { name: /Fees/ })).toHaveClass(
+      'mdk-doughnut-chart__legend-item--hidden',
+    )
+  })
+
   it('shows nothing for a chart with no data', async () => {
     render(<DoughnutChart data={[]} />)
     expect(screen.queryByText('All slices hidden')).not.toBeInTheDocument()
+  })
+})
+
+describe('DoughnutChart ariaLabel', () => {
+  it('passes the label to the canvas', async () => {
+    render(<DoughnutChart data={data} ariaLabel="Subsidy 199, Fees 1" />)
+
+    await waitFor(() => expect(canvas.props).toBeDefined())
+    expect(canvas.props!.ariaLabel).toBe('Subsidy 199, Fees 1')
   })
 })

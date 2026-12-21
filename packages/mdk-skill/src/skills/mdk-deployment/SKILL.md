@@ -1,190 +1,202 @@
 ---
 name: mdk-deployment
 description: >
-  Deploy and run a working MDK stack from mdk.yaml. Use when the task mentions
-  "deploy", "run the stack", "start the Kernel + Workers + Gateway",
-  "register a plugin", "register an app", "mdk.yaml", or MDK environment configuration.
+  Set up, run, and maintain an MDK stack on this machine with the mdk CLI: install the CLI, create the stack,
+  add published Workers in mock mode and Apps by git ref, run it in the background, stop, restart, upgrade,
+  remove an App, check status, and troubleshoot. Use when the task says "set up MDK on this machine", "deploy",
+  "run the stack", "start", "stop" or "restart MDK", "upgrade MDK", "install an app", "mdk status", "mdk.yaml",
+  or the stack is not healthy.
 metadata:
   suite: mdk-developer-skill
   mdk_version: "{{MDK_VERSION}}"
+  mdk_cli_range: ">=1.0.0"
 license: Apache-2.0
 ---
 
 # Deploy and run an MDK stack
 
-In CLI-managed projects (this folder), the stack is declared in `mdk.yaml` and
-started with `mdk run`. Boot order matters: **Kernel → Workers → apps → Gateway/UI**.
+The `mdk` CLI does the work. This Skill decides the order, asks before anything risky, and proves the result with
+`mdk status`. Read flags from `mdk <command> --help`, which always matches the installed CLI. Every other fact lives in
+the page the [docs map](references/cli-docs-map.md) links, so read the page instead of guessing.
 
-## Project shape
+## Scope
 
-```text
-<project>/
-├── mdk.yaml                 # Stack spec (source of truth)
-├── package.json             # private root manifest; links workers/<name> and apps/<name> by file: deps
-├── workers/<name>/          # Worker Plugin packages (mdk create worker)
-├── apps/<name>/             # apps: mdk-app.yaml + plugin/ route table (mdk create app)
-├── apps/dashboard/          # UI shell (mdk create dashboard)
-└── .mdk/                    # runtime state written by `mdk run` — gitignored, disposable
-```
+| Request                                                                      | Action                                   |
+| ---------------------------------------------------------------------------- | ---------------------------------------- |
+| Install the CLI, create a stack, add published Workers and Apps, run it      | This Skill, [workflow A](#a-zero-to-running) |
+| Start, stop, restart, status, logs                                           | This Skill, [workflow B](#b-run-stop-and-restart) |
+| Upgrade or remove an App, upgrade a Worker                                   | This Skill, [workflow C](#c-apps-and-workers) |
+| Upgrade MDK itself                                                           | This Skill, [workflow D](#d-upgrade-mdk) |
+| Restart and check a stack after changing its code                            | This Skill, [workflow E](#e-after-a-code-change) |
+| Write a Worker or an App, or change its routes                               | Hand off, see [hand-offs](#hand-offs)    |
+| Curtail miners, change power or pools, or any other command to real devices  | Decline: out of scope                    |
+| Several hosts, or keeping the stack up across a reboot                       | Decline, and link the [docs map](references/cli-docs-map.md) entry |
 
-Workers and apps are linked from the root manifest by relative `file:`
-dependencies: one root `npm install` links every component into the project's
-`node_modules`, which is how `mdk run` resolves them. The dashboard is
-deliberately **not** linked — it links the MDK UI packages by `file:` path and
-installs on its own, so its React is never hoisted alongside those links.
+## Rules for every step
 
-## `mdk.yaml` essentials
+1. Act only through `mdk` commands, the npm installs the docs give, and App configuration files that an installed
+   App's README asks for. Aside from that App setup (asking first for `.env` per [ask first](#ask-first), and
+   keeping rule 5 for secrets), `mdk.yaml` is the only file you write by hand, and only for a field no `mdk` command
+   writes. Never edit `.mdk/`, `node_modules/`, `package.json`, or `package-lock.json`.
+2. Check a flag in `mdk <command> --help` before passing it.
+3. Stop and restart only with `mdk stop` and `mdk restart`. Never `kill` a process, signal whatever holds a port, or run
+   `pm2` yourself: PM2 restarts a process it did not stop.
+4. Workers run on their bundled mock. Real devices only when the operator names them and then says yes to the exact
+   change: show it, and write nothing (`mdk.yaml` included) before that yes. A device address in the request is not a yes.
+5. Never put a password on a command line, in a file, or in your reply, and never print `.env`, `.mdk/credentials/`,
+   `.mdk/session.json`, or a token. When the CLI needs a password, the operator types it at the prompt.
+6. Ask before every action in [ask first](#ask-first), even when it looks routine.
+7. End every deploy, start, restart, and upgrade with the [status check](#status-check).
 
-The [stack file reference](../../../../../docs/reference/setup/mdk-yaml.md) shows the `mdk.yaml` the CLI generates for a
-Worker and an app, with a note on each block under `spec` and the page that teaches it. A deployment merges
-these keys into that file's existing `spec`; pasting the block below the file adds a second top-level `spec`, which the
-CLI's YAML parser rejects (`Map keys must be unique`):
+## Check the machine and the CLI first
 
-```yaml
-spec:
-  apps:
-    - name: <app-name>                 # ^[a-z][a-z0-9-]*$; routes served under /apps/<app-name>
-      package: <app-package-name>      # e.g. fleet-summary, or @org/name
-      config: {}                       # overrides the mdk-app.yaml config defaults
-      # mount: /                       # serve at the Gateway root (required for @tetherto/mdk-app-agent)
-  mcp:
-    port: 3947   # optional — defaults to gateway.port + 100
-  workers:
-    - name: <worker-name>
-      package: ./workers/<worker-name>   # local path, or an installed npm name
-      config:
-        mock: true                         # or a mock module path inside the package, e.g. mock/cgi-server.js
-        devices:
-          - id: dev-0
-            opts: { host: 127.0.0.1, port: 18080, serial: DEV-0 }
-```
-
-Both `mdk create worker <name>` and `mdk create app <name>` scaffold the
-package **and** register it here automatically (Workers under
-`spec.workers`, apps under `spec.apps`) — no manual
-`package.json` linking step. `mdk create worker` also seeds a stack-unique mock port/device id
-per Worker, so scaffolding several in one project never collides. A published
-package goes through `mdk add app <npm-or-github-source>` / `mdk add worker <source>`,
-which installs it, validates it, and only then adds the entry. If you add a
-package by hand instead, mirror that: `npm install` at the project root, append the
-entry yourself, then check it with `mdk validate app <name>` / `mdk validate worker <name>`.
-
-`spec.gateway.plugins` is rejected by the CLI; move each entry to `spec.apps` with a `name`.
-
-`mdk onboard` writes `spec.network.dht`, so its stack runs its own DHT bootstrap; do not add the block again. A
-hand-written `mdk.yaml` without it joins the public HyperDHT. For an air-gapped site, or where outbound UDP is blocked
-and no Worker registers (`ERR_WORKER_IDENTITY_UNAVAILABLE` or `ERR_CHANNEL_NOT_CONNECTED`), add `spec.network.dht`;
-the [private DHT guide](../../../../../docs/guides/deployment/private-dht.md#b-mdk-run) gives the keys.
-
-## Run commands
+Run this Skill's read-only preflight from the project directory, or from where the project will live:
 
 ```bash
-mdk run                     # whole stack from mdk.yaml: kernel + workers + one process per app + gateway
-mdk run kernel
-mdk run gateway
-mdk run worker <name>       # e.g. mdk run worker demo-miner
-mdk run app <name>          # one app runtime, in the foreground
-mdk run dashboard [name]    # the scaffolded UI shell's dev server
-mdk run mcp                 # standalone MCP server for AI agents (needs Kernel running first)
-mdk run --detach            # the same, in the background under PM2 (npm install -g pm2); returns once it is up
-mdk restart                 # pm2 restart a detached stack, same Workers and apps
-mdk stop                    # stop the stack, detached or foreground, from any terminal
+node <this-skill>/scripts/preflight.mjs --dir .
 ```
 
-`mdk run` with no target boots everything together; that's not a spec setting,
-just which command you type. Use the per-component targets and separate
-terminals when debugging one tier. Gateway port is `spec.gateway.port`
-(example: `3847`); curl an app at `http://127.0.0.1:<gateway-port>/apps/<app-name>/api/...`
-(or at `/api/...` when its entry sets `mount: /`), carrying an access token. Each app runs in its own runtime process
-and accepts calls only from the Gateway's key; the Gateway forwards each request to it.
+It prints JSON: one entry per check with `ok`, what it found, and the fix. The [preflight reference](references/preflight.md)
+explains each check. Report every failed **required** check (`required: true`) with its fix and stop; never work around
+one. An optional check (`required: false`: `mdk`, `pm2`, `port`) is handled by the workflow below (`A` installs `mdk`
+and `pm2`; `mdk status` checks whether this stack owns the port).
 
-Like the dashboard, `mcp` is never part of the default `all` target — always
-start it explicitly, in its own terminal or with `mdk run mcp --detach`, after `mdk run kernel` (a standalone
-`mdk run mcp` has no in-process Kernel handle to reuse). It reads `spec.apps` and exposes each
-declared app's routes as agent-callable tools, over `spec.mcp.port` if set,
-else `spec.gateway.port + 100`. Routes not marked `"safety": "read-only"` are withheld
-unless it is started with `--allow-write`.
+Then compare the installed CLI with this Skill, which ships with CLI `{{MDK_VERSION}}` and supports `>=1.0.0`:
 
-Every caller signs in to the Kernel as its own service account (the CLI as `mdk-cli`, the Gateway as
-`mdk-gateway`, each app as `app:<name>`) and may do only what a `spec.rbac` binding grants it. An app's
-`permissions` in `mdk-app.yaml` become its role (`mdk create app`, `mdk add app` and `mdk rbac init` write it;
-the [`mdk-app-rbac`](../mdk-app-rbac/SKILL.md) skill derives it from the code). A `spec.rbac` under which nobody
-may write the policy makes `mdk run` refuse to boot the Kernel: run `mdk rbac init` first.
+| `mdk --version`                              | Action                                                          |
+| -------------------------------------------- | --------------------------------------------------------------- |
+| Not installed                                | Workflow A installs it                                          |
+| `0.x`                                        | Offer [workflow D](#d-upgrade-mdk). A request only to stop the stack runs `mdk stop` first on `0.15.0` or later; older CLIs lack it. |
+| This Skill's MAJOR, up to this Skill's MINOR | Continue                                                        |
+| A newer MINOR or MAJOR than this Skill       | Refresh the Skills first with `mdk skill add`, then reload them |
 
-Ctrl+C / SIGTERM stops components in reverse boot order (Gateway → apps → Workers →
-Kernel) and always exits, even if a component's own shutdown hangs.
+In a project that already has an `mdk.yaml`, run `mdk doctor` next, unless the request is only to stop the stack: `mdk stop`
+reads no dependencies, so a broken install never blocks it. `mdk doctor` never contacts the stack and writes nothing. It
+checks the environment and that every `@tetherto/mdk-*` package the project installs is in the CLI's MAJOR, apart from the
+catalog apps that install from their own repository. Report each failed check with its fix and halt: exit `4` is the
+environment, exit `1` a dependency.
 
-To keep the stack running without holding a terminal (an agent session, CI, a site), use `mdk run --detach`. It runs the
-stack under PM2 as one process per project (`mdk-<stack>-<hash>`), exits `0` once the stack logs `Stack running.`, and
-exits `1` with the end of the log when the boot fails, so there is nothing to poll. The log is `.mdk/logs/<process>.log`.
-Stop it with `mdk stop` and restart it with `mdk restart`; never kill whatever process holds the Gateway port. `mdk stop`
-stops a foreground `mdk run` from another terminal too (`SIGTERM` to the process holding its run lock), and returns once
-the Gateway port is free. On Windows only a detached stack stops gracefully, so use `--detach` there. Without PM2,
-`--detach` fails with `npm install -g pm2`.
+## A. Zero to running
 
-### Verify
+1. Install the CLI if it is missing: `npm install -g @tetherto/mdk-cli`, then `mdk --version`.
+2. Create the project. With an operator at the terminal, run `mdk onboard`, which asks its own questions and writes
+   `spec.network.dht` so the stack runs its own DHT bootstrap. Otherwise create the directory and write the
+   [minimal `mdk.yaml`](../../../../../docs/tutorials/see-an-app-serve-data.md#create-a-project) with the stack name and
+   Gateway port the operator gave, and nothing else (without `spec.network.dht`, it joins the public HyperDHT; for an
+   air-gapped site or blocked outbound UDP, add `spec.network.dht` from the
+   [private DHT guide](../../../../../docs/guides/deployment/private-dht.md#b-mdk-run)).
+3. Choose the Worker. Unless the request already says, ask: "a published Worker on its mock, or a new Worker?"
+   - Published: take its GitHub repo and the commit the [supported Workers catalog](../../../../../backend/workers/docs/supported-workers.md)
+     links, then run `mdk add worker github:<owner>/<repo>#<commit>`. If the request names no Worker, show the catalog
+     and ask; never choose one yourself. If the output says the Worker has no mock, stop: it needs real device addresses,
+     so ask.
+   - New: hand off to `mdk-worker`, then come back to step 4.
+4. Add the App. Read `permissions` in its `mdk-app.yaml` at the ref you will install, show the operator that access, and
+   ask. Then run `mdk add app <source>`. Read the App's README for any configuration files or environment variables it
+   needs before starting; write those App config files in the project (never `.mdk/`, `node_modules/`,
+   `package.json`, or `package-lock.json`), ask first before editing `.env`, follow rule 5 for secrets, and ask for any
+   value you do not have.
+5. Ask, then run `mdk rbac init`. It sets up Gateway auth, and `mdk run` refuses to boot a stack nobody may administer.
+6. If preflight found no PM2, say why the stack needs it (it keeps running after this session ends), ask, then run
+   `npm install -g pm2`.
+7. Run `mdk run --detach`. It returns `0` once the stack logs `Stack running.`, or `1` with the end of the log.
+8. Run the [status check](#status-check).
+
+Leave signing in a user to the operator: `mdk user add` prompts for a password, and the
+[first operator guide](../../../../../docs/guides/security/create-the-first-operator.md) walks through it.
+
+## B. Run, stop, and restart
+
+| Task                    | Command                   | Then                                                                    |
+| ----------------------- | ------------------------- | ----------------------------------------------------------------------- |
+| Start in the background | `mdk run --detach`        | Status check                                                            |
+| Stop                    | `mdk stop`                | `mdk status` exits `5`. Works from any terminal, detached or foreground |
+| Restart                 | `mdk restart`             | Status check. A foreground stack: `mdk stop`, then `mdk run --detach`   |
+| See what is running     | `mdk status -o json`      | Read `stack.run`                                                        |
+| Read the logs           | `.mdk/logs/<process>.log` | Read only; `mdk status` names the process                               |
+
+The [lifecycle reference](references/lifecycle.md) covers a stack someone else started, a stack started component by
+component, and Windows.
+
+## C. Apps and Workers
+
+| Task                         | Steps                                                                                                    |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Install an App               | Show the access it requests, ask, `mdk add app <source>`, set up any config files or env vars its README asks for (keeping protected files untouched and asking before `.env`), then `mdk restart` if the stack runs |
+| Upgrade an App or a Worker   | Apps match by package without `--name`; Workers match by both name and package, so pass `--name <existing-name>` if the Worker was installed with a custom name (otherwise `mdk add worker` adds a second Worker under the package default). Run `mdk add app` or `mdk add worker` with the newer ref, then `mdk restart` and the status check |
+| An App's access changed      | The CLI refuses the upgrade. Show the old and new rules, ask, then repeat it with `--accept-permissions` or `--keep-permissions` |
+| Remove an App                | Ask, `mdk stop`, `mdk remove app <name>`, `mdk run --detach`, status check. The CLI refuses a running App |
+| Remove a Worker              | No command does this. Say so and change nothing                                                          |
+
+After an upgrade, check the version: an App's is `stack.apps.items[].version` in `mdk status -o json`. `mdk status` does not
+report Worker versions, so read the Worker's pinned ref in the project's `package.json`: `mdk.yaml` names only the package.
+
+## D. Upgrade MDK
+
+1. Report the installed version (`mdk --version`), the target (`npm view @tetherto/mdk-cli version`), and link the
+   [changelog](../../../../../CHANGELOG.md). If the major version changes, say so and get an explicit yes.
+2. Ask, then `mdk stop` if the stack runs.
+3. Upgrade the global CLI: `npm install -g @tetherto/mdk-cli@<target>`. If the project's `package.json` lists
+   `@tetherto/mdk-cli`, upgrade it there too with `npm install --save-dev @tetherto/mdk-cli@<target>`.
+4. Run `mdk --version`, then `mdk doctor`. Exit `4` means the new version needs something the machine lacks; exit `1` names
+   each project package still on the old line (`wrong-major`) and its fix. Report it.
+5. Refresh the Skills: `mdk skill add`.
+6. `mdk run --detach`, then the status check, and confirm the same Workers and Apps are back.
+
+## E. After a code change
+
+When another Skill changed a Worker or an App in this project, `mdk restart` (or `mdk stop`, then `mdk run --detach`), then
+the status check. To call an App route, smoke-check it the way [`mdk-app-routes`](../mdk-app-routes/SKILL.md) describes: no
+route is open, so the call needs a signed-in user's token. `mdk run dashboard` serves a scaffolded UI, and `mdk run mcp`
+is never part of the default stack: start it after the stack is up, because it reuses no Kernel of its own.
+
+## Ask first
+
+| Action                                                                    | Why                                 |
+| ------------------------------------------------------------------------- | ----------------------------------- |
+| Any Worker change that names a real device address                        | Touches hardware                    |
+| Editing an `mdk.yaml` this session did not create, or anything in `.env`  | Production config                   |
+| `mdk rbac init`, `mdk rbac apply`, `mdk user add`                         | Gateway auth                        |
+| `mdk add app`, and `--accept-permissions` or `--keep-permissions`         | Grants Kernel access                |
+| `mdk remove app`                                                          | Removes an App and its access       |
+| `npm install -g pm2` or `npm install -g @tetherto/mdk-cli`                | Installs software on the machine    |
+| Upgrading MDK                                                             | Restarts the stack on a new version |
+
+A request that already grants an action, such as "set up a mock stack and install this App", counts as the answer for that
+action only. It never covers a real device: naming one is not a yes.
+
+## Status check
 
 ```bash
-mdk status                              # environment + how it runs + Kernel/Gateway/worker health, exit code encodes it
-mdk status --wait                       # check every second until healthy (default 120 s)
-mdk status -o json | jq .health
+mdk status --wait 60 -o json
 ```
 
-No app route is open, so reaching one needs an access token (`401 ERR_AUTH_UNAUTHORIZED` without it) and a
-`spec.rbac` rule (`403 ERR_AUTH_FORBIDDEN` without one); the Gateway reference lists
-[every error an app route can answer](../../../../../backend/core/gateway/docs/http-api.md#errors-on-every-app-route).
-`mdk user add <name> --admin` gives a first operator a rule to
-sign in with, [smoke-checking a route](../mdk-app-routes/SKILL.md#6-smoke-check-the-route) has the calls, and
-the [rule a route needs](../mdk-app-rbac/SKILL.md) is that skill's subject.
+| Exit | Meaning                                                                                | Next                                                       |
+| ---- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `0`  | Healthy                                                                                | Report                                                     |
+| `4`  | A precondition is not met: Node, npm, an invalid `mdk.yaml`, or packages not installed | Report the failed environment check and its fix            |
+| `5`  | The stack is not fully up                                                              | [Troubleshoot](references/troubleshooting.md), then report |
 
-`mdk status` never starts, stops or repairs anything — it probes the Kernel
-over HRPC and the Gateway over HTTP, reports declared-vs-registered Workers, and
-counts an app as running while a live process holds its run lock. Its `Running` line (`stack.run` in `-o json`) says how
-the stack runs: the PM2 process name, PID, uptime and restart count, or `foreground, PID <n>`; PM2 appears among the
-environment checks, with its install command when missing.
-Exit codes: `0` healthy, `4` precondition not met (bad Node, invalid
-`mdk.yaml`, packages not installed), `5` stack not fully up.
+Report from the JSON, never from memory:
 
-UI: `mdk run dashboard` (or `cd apps/dashboard && npm run dev` directly) and
-open the page route added by `mdk-ui-component`.
+- `health`, and how the stack runs (`stack.run.mode` and its process)
+- Workers: `stack.workers.registered` of `declared`, and `totalDevices`
+- Apps: `stack.apps.running` of `declared` with each name and version
 
-## Scaffolding helpers
+On a failure, quote the CLI's own error and link the doc section the [troubleshooting reference](references/troubleshooting.md)
+maps it to. Say what you changed, if anything. Never report success without exit `0`.
 
-| Need               | Command                                                |
-| ------------------ | ------------------------------------------------------ |
-| Guided `mdk.yaml`  | `mdk onboard`                                          |
-| New Worker package | `mdk create worker <name>` → then `mdk-worker`         |
-| New app            | `mdk create app <name>` (`mdk-create-app`) → then `mdk-app-routes` for its routes |
-| Published app      | `mdk add app <npm-or-github-source>`                   |
-| Remove an app      | `mdk stop`, then `mdk remove app <name>`               |
-| New dashboard app  | `mdk create dashboard`                                 |
+## Hand-offs
 
-The `create` commands run `npm install` by default (`--no-install` to skip) and, for
-Workers/apps, install at the project root so the new package links into the
-project rather than getting its own nested `node_modules`.
-
-## Boot-order invariant
-
-1. Kernel listening.
-2. Workers announce on the DHT topic, or attach directly when run in the same process.
-3. One runtime process per app (each builds its own Kernel client).
-4. Gateway reads each app's route table and forwards requests to its runtime; an app not up yet answers `503`.
-5. UI last — it only talks to the Gateway.
-
-Starting the UI or an app before the Worker is online yields empty arrays,
-not necessarily HTTP errors — treat an empty `devices: []` in an app
-response as a deployment signal, not a bug.
-
-`mdk run` reports a Worker that does not register rather than printing its ready line, as
-`! worker <name> not registered with the Kernel (<error>)`. A conflict names the binding to release
-with `worker.terminate`; an unreachable Worker gets a DHT hint instead, printed once per run.
-
-## Hand-off
-
-| Next need                          | Skill                |
-| ---------------------------------- | -------------------- |
-| How many Workers / which host tier | `mdk-site-sizing`    |
-| New device Worker                  | `mdk-worker`         |
-| New app package                    | `mdk-create-app`     |
-| New aggregation API                | `mdk-app-routes`     |
-| New dashboard page                 | `mdk-ui-component`   |
+| Need                                                            | Skill                  |
+| --------------------------------------------------------------- | ---------------------- |
+| How many Workers, which host tier                               | `mdk-site-sizing`      |
+| A new Worker, its contract, or its handlers                     | `mdk-worker`           |
+| A Worker's security review                                      | `mdk-worker-security`  |
+| A new App package                                               | `mdk-create-app`       |
+| An App's routes or controllers                                  | `mdk-app-routes`       |
+| An App's security review                                        | `mdk-app-security`     |
+| An App's permissions, a `403`, or `ERR_KERNEL_ACTION_FORBIDDEN` | `mdk-app-rbac`         |
+| Dashboard pages, panels, widgets                                | `mdk-ui-component`     |
+| Auditing packages before publishing                             | `mdk-publish-security` |
+| Concepts, architecture, terminology                             | `mdk`                  |

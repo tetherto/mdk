@@ -33,26 +33,3 @@
     background-color: var(--mdk-color-surface-elevated);
   }
 }
-
-/* App-wide scrollbars. In `base`, not `app`, so a devkit component that styles
- * its own scrollbar (e.g. the data table, in the `mdk` layer) still wins. */
-@layer base {
-  ::-webkit-scrollbar {
-    background-color: transparent;
-    width: 4px;
-    height: 4px;
-  }
-
-  ::-webkit-scrollbar-track {
-    background-color: var(--mdk-color-background-dark);
-  }
-
-  ::-webkit-scrollbar-thumb {
-    background-color: var(--mdk-color-primary);
-    border-radius: 0;
-
-    &:hover {
-      background-color: var(--mdk-color-primary-hover);
-    }
-  }
-}

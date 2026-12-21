@@ -10,7 +10,7 @@ finding needs a concrete attacker, a reachable path and an impact.
 | Boundary | Packages | Who can send data | Notes |
 | --- | --- | --- | --- |
 | Gateway HTTP (Fastify routes, plugin routes, cached routes, static files, OAuth callback) | `mdk-gateway`, `mdk-core` (`startGateway`) | Any network peer that reaches the bind address; authenticated operators | Every route needs auth + schema validation + body/rate limits |
-| MCP tools (stdio / HTTP via `hono`) | `mdk-mcp` | The LLM driving the tools — and therefore anything that reaches its context (device names, logs, pool data) | Treat tool arguments as untrusted; write/command tools need explicit authorisation and must honour manifest `safety` flags |
+| MCP tools (stdio / HTTP via `hono`) | `mdk-mcp` | The LLM driving the tools — and therefore anything that reaches its context (device names, logs, pool data) | Treat tool arguments as untrusted; write/command tools need explicit authorization and must honor manifest `safety` flags |
 | HRPC / `@hyperswarm/rpc` over the DHT (Kernel ↔ Worker, client ↔ Kernel) | `mdk-kernel`, `mdk-client`, `mdk-worker`, `mdk-core`, all workers | Any DHT peer that knows/derives the public key, unless the allowlist rejects it | Check: public-key allowlist enforced *before* the handler runs, envelope validated, unknown actions rejected, payload size bounded |
 | Device / vendor responses (miner CGMiner API, Modbus/TCP registers, container HTTP APIs, pool REST APIs) | all `mdk-worker-*` (private today; review if one becomes publishable) | A compromised or spoofed device, a MITM on plain-http LAN traffic, the pool/vendor | Responses flow into telemetry, alerts, UI and MCP tool output — validate types and sizes, never `eval`/interpolate them |
 | Config files and env (`config/*.json`, `mdk.yaml`, env vars) | all | Local operator (trusted) but often copied from examples | Insecure *defaults* matter here: what happens when a field is missing |
@@ -124,7 +124,7 @@ code; these cover what replaces them. Record pass / issue / n/a in the same way.
   persisted across logout or shared between users of one browser.
 - **U10. Runtime supply chain.** Unexpected or heavy runtime dependencies, required
   `peerDependencies` that are dev tools (npm 7+ installs them for every consumer),
-  scripts, styles or fonts loaded from a CDN, licences of shipped assets (fonts).
+  scripts, styles or fonts loaded from a CDN, licenses of shipped assets (fonts).
 - **U11. SSR and Node safety.** `window`/`document`/`localStorage` touched at import
   time; `dist/` ESM with extensionless or directory imports (works only in bundlers,
   fails under Node, SSR and Jest); JSON exports that need `with { type: 'json' }`.
@@ -148,4 +148,4 @@ Also check per UI package:
 | **Critical** | Remote, unauthenticated code execution, auth bypass, or device control | Block |
 | **High** | Authenticated privilege escalation, SSRF/path traversal with real reach, secret leak, a tarball that fails at runtime or ships secrets | Block |
 | **Medium** | Insecure default with a safe override, DoS by an authenticated peer, missing hardening that the checklist requires | Fix before publish unless explicitly accepted |
-| **Low / Info** | Defence in depth, hygiene, docs | Track |
+| **Low / Info** | Defense in depth, hygiene, docs | Track |

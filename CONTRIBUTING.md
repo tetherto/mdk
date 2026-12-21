@@ -30,7 +30,6 @@ submitting pull requests, and participating in releases.
 - [PR review](#pr-review)
 - [Code standards](#code-standards)
 - [Versioning and tagging](#versioning-and-tagging)
-- [Links](#links)
 
 ## Security
 
@@ -45,10 +44,10 @@ Publishing makes an integration available to install; catalog listings are maint
 
 ### Release your package
 
-| Integration | Prepare and verify                        | Distribution                            |
-| ----------- | ----------------------------------------- | --------------------------------------- |
-| Worker | Follow [Worker development][integration-build-worker] and [integration testing][integration-test-worker] | Share your package or repository and its device configuration requirements |
-| App | Follow [app packaging and publishing][integration-publish-app] | Ship the manifests, controllers, and built UI described by the app guide |
+| Integration | Prepare and verify                                                                                       | Distribution                                                               |
+| ----------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Worker      | Follow [Worker development][integration-build-worker] and [integration testing][integration-test-worker] | Share your package or repository and its device configuration requirements |
+| App         | Follow [app packaging and publishing][integration-publish-app]                                           | Ship the manifests, controllers, and built UI described by the app guide   |
 
 Include setup requirements, supported capabilities, configuration, permissions, and release information in your package's README.
 The [CLI installation reference][integration-add-package] explains how operators add packages from npm or GitHub to their stack.
@@ -57,10 +56,10 @@ The [CLI installation reference][integration-add-package] explains how operators
 
 Maintainers review a listing request against checks you can run yourself, in your own CI.
 
-| Integration    | Criterion                            | What it covers                            |
-| -------------- | ------------------------------------ | ----------------------------------------- |
-| Worker         | `mdk validate worker --path <dir> --smoke` exits `0` | [Contract and mock-device checks][integration-worker-checks]       |
-| App            | `mdk validate app --path <dir> --smoke --strict` exits `0` | [Manifest, permission, and route checks][integration-add-package]  |
+| Integration | Criterion                                                  | What it covers                                                    |
+| ----------- | ---------------------------------------------------------- | ----------------------------------------------------------------- |
+| Worker      | `mdk validate worker --path <dir> --smoke` exits `0`       | [Contract and mock-device checks][integration-worker-checks]      |
+| App         | `mdk validate app --path <dir> --smoke --strict` exits `0` | [Manifest, permission, and route checks][integration-add-package] |
 
 The criteria cover conformance only. A listing is not a security review of the package: an operator reviews a third-party Worker or
 app before installing it, and the [`mdk-worker-security` and `mdk-app-security` skills][integration-skill-suite] support that review.
@@ -150,8 +149,8 @@ npm run setup       # install root and UI workspaces
 npm run build       # build all domains
 ```
 
-The root workspace contains backend packages, tools, and the demo site; the UI has its own workspace.
-The root commands include both.
+The root workspace contains backend packages, tools, and the MVP site example (`examples/mvp-site`), MDK's example mining site; the UI has its own
+workspace. The root commands include both.
 
 ### Check your changes
 
@@ -290,12 +289,11 @@ installs a published MDK package.
 | Check                | Fails when                                                                 |
 | -------------------- | -------------------------------------------------------------------------- |
 | Lockfile consistency | A lockfile is out of sync with its `package.json`, or no lockfile covers a package |
-| Dependency review    | The pull request introduces a dependency with a known vulnerability of moderate severity or higher  |
 | Security audit       | An installed package has a known vulnerability of high or critical severity that is not allowlisted |
 | Dependency pins      | A `backend/` package's third-party runtime dependency is not an exact version or differs from another package's, or a backend package requires a module it does not declare or declares one it never requires. Run `npm run check:deps` locally; CI runs it as part of the release consistency check |
 
-The [CI workflow][ci-workflow] defines these checks. Dependency review and the release consistency check run on every pull
-request. The security audit runs only on a pull request, and only for some changed paths:
+The [CI workflow][ci-workflow] defines these checks. The release consistency check runs on every pull request. The
+security audit runs only on a pull request, and only for some changed paths:
 
 | A pull request that changes                                    | Security audit     |
 | -------------------------------------------------------------- | ------------------ |
@@ -387,7 +385,7 @@ box in the PR template to request input from the docs maintainer
 - [ ] Generated pages affected by the change are regenerated, using the command named in that file's `DO NOT EDIT` header (a Worker contract, a plugin manifest, or devkit component source each rewrite a different file)
 
 > [!NOTE]
-> The `docs-freshness` workflow enforces this on every PR as a required check: a stale
+> The [`docs-freshness`][docs-freshness] workflow enforces this on every PR as a required check: a stale
 > generated page, a skipped generator, or a broken generator all fail the run. CI only detects the drift, it never regenerates
 > for you. Run `npm run regenerate-docs` and commit the result in the same PR.
 
@@ -399,14 +397,29 @@ Use the following convention:
 {type}({scope}): {description}
 ```
 
-Where `{type}` is one of the [conventional types](#conventional-types) and `{scope}` is the affected area,
-for example `miner` or `ui`.
+Where `{type}` is one of the [conventional types](#conventional-types) and `{scope}` is the publishable package the change is
+in, for example `kernel` or `client`, so every changelog entry names its package. A change outside a publishable package uses the
+affected area, for example `api` or `ci`.
 
 Examples:
 
-- `feat(miner): add Antminer S21 support`
-- `fix(timeout): resolve action timeout handling`
+- `feat(kernel): add a device registry filter`
+- `fix(client): resolve action timeout handling`
 - `docs(api): update stats documentation`
+
+### Breaking and deprecating changes
+
+A change that adds to, breaks, or deprecates a [public interface][releases-public] marks itself so the changelog and the reviewers
+can find it:
+
+| Change                        | Commit                                     | Pull request                   |
+| ----------------------------- | ------------------------------------------ | ------------------------------ |
+| Adds to or changes a public interface without breaking it | No `!` | Tick "changes a public interface" in the PR template |
+| Breaks a public interface     | `!` after the type, such as `feat(client)!:`, and a `BREAKING CHANGE:` footer | Tick "changes a public interface" in the PR template |
+| Deprecates a public interface | A `DEPRECATED: MDK-DEP-NNNN` footer | Tick "deprecates a public interface", and follow the [deprecation checklist][releasing-deprecate] |
+
+Ticking either box requires an entry in the matching section of [`CHANGELOG.md`][changelog]'s `## Unreleased`, in the layout
+the [`changelog` skill][changelog-skill] defines. The [release roles](RELEASING.md#roles) set who approves it.
 
 ## PR review
 
@@ -466,14 +479,10 @@ Key rules:
 
 ## Versioning and tagging
 
-MDK follows **Semantic Versioning**:
-
-- **MAJOR** (`1.x.x`): breaking changes
-- **MINOR** (`x.1.x`): new backward-compatible features
-- **PATCH** (`x.x.1`): backward-compatible bug fixes
-
-The [versioning and deprecation policy](docs/reference/versioning.md) defines which interfaces this covers and how a deprecation
-is announced and removed. A change that deprecates an interface follows it.
+The [release and deprecation policy][releases] defines what each part of a version promises,
+which interfaces the promise covers, and how a deprecation is announced and removed. A change that breaks or deprecates a public
+interface follows it, and marks its commits and pull request as [Breaking and deprecating changes](#breaking-and-deprecating-changes)
+describes.
 
 When the MDK team provides a release, they are cut from a `release/<version>` branch, verified in CI,
 promoted to the public repo, then tagged. For the full release process and checklist, see [RELEASING.md][releasing].
@@ -486,10 +495,10 @@ Happy contributing, and thanks for helping improve MDK! 🚀
 <!-- docs@tether.io: external link — preserve URL -->
 
 [security]: SECURITY.md
-<!-- docs@tether.io: security → https://github.com/tetherto/mdk/blob/v0.15.0/SECURITY.md -->
+<!-- docs@tether.io: security → https://github.com/tetherto/mdk/blob/v1.0.0/SECURITY.md -->
 
 [license]: LICENSE
-<!-- docs@tether.io: license → https://github.com/tetherto/mdk/blob/v0.15.0/LICENSE -->
+<!-- docs@tether.io: license → https://github.com/tetherto/mdk/blob/v1.0.0/LICENSE -->
 
 [node]: https://nodejs.org/
 <!-- docs@tether.io: external link — preserve URL -->
@@ -504,10 +513,25 @@ Happy contributing, and thanks for helping improve MDK! 🚀
 <!-- docs@tether.io: external link — preserve URL -->
 
 [releasing]: RELEASING.md
-<!-- docs@tether.io: releasing → https://github.com/tetherto/mdk/blob/v0.15.0/RELEASING.md -->
+<!-- docs@tether.io: releasing → https://github.com/tetherto/mdk/blob/v1.0.0/RELEASING.md -->
+
+[releasing-deprecate]: RELEASING.md#deprecating-an-interface
+<!-- docs@tether.io: releasing-deprecate → https://github.com/tetherto/mdk/blob/v1.0.0/RELEASING.md#deprecating-an-interface -->
+
+[releases]: docs/reference/releases.md
+<!-- docs@tether.io: releases → reference/releases -->
+
+[changelog]: CHANGELOG.md
+<!-- docs@tether.io: changelog → https://github.com/tetherto/mdk/blob/v1.0.0/CHANGELOG.md -->
+
+[changelog-skill]: skills/changelog/SKILL.md
+<!-- docs@tether.io: changelog-skill → https://github.com/tetherto/mdk/blob/v1.0.0/skills/changelog/SKILL.md -->
+
+[releases-public]: docs/reference/releases.md#public-interfaces
+<!-- docs@tether.io: releases-public → reference/releases#public-interfaces -->
 
 [gitmessage]: .gitmessage
-<!-- docs@tether.io: gitmessage → https://github.com/tetherto/mdk/blob/v0.15.0/.gitmessage -->
+<!-- docs@tether.io: gitmessage → https://github.com/tetherto/mdk/blob/v1.0.0/.gitmessage -->
 
 [integration-build-worker]: docs/guides/workers/build-a-worker.md
 <!-- docs@tether.io: integration-build-worker → guides/workers/build-a-worker -->
@@ -519,55 +543,59 @@ Happy contributing, and thanks for helping improve MDK! 🚀
 <!-- docs@tether.io: integration-publish-app → guides/apps/build-an-app#publish-the-package -->
 
 [integration-add-package]: packages/cli/README.md#adding-and-validating-apps-and-workers
-<!-- docs@tether.io: integration-add-package → https://github.com/tetherto/mdk/blob/v0.15.0/packages/cli/README.md#adding-and-validating-apps-and-workers -->
+<!-- docs@tether.io: integration-add-package → https://github.com/tetherto/mdk/blob/v1.0.0/packages/cli/README.md#adding-and-validating-apps-and-workers -->
 
 [integration-worker-checks]: docs/guides/workers/test-a-worker.md#check-the-package
 <!-- docs@tether.io: integration-worker-checks → guides/workers/test-a-worker#check-the-package -->
 
 [integration-skill-suite]: packages/mdk-skill/README.md
-<!-- docs@tether.io: integration-skill-suite → https://github.com/tetherto/mdk/blob/v0.15.0/packages/mdk-skill/README.md -->
+<!-- docs@tether.io: integration-skill-suite → https://github.com/tetherto/mdk/blob/v1.0.0/packages/mdk-skill/README.md -->
 
 [integration-workers]: backend/workers/docs/supported-workers.md
-<!-- docs@tether.io: integration-workers → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/supported-workers.md -->
+<!-- docs@tether.io: integration-workers → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/docs/supported-workers.md -->
 
 [integration-issues]: https://github.com/tetherto/mdk/issues
 <!-- docs@tether.io: integration-issues → https://github.com/tetherto/mdk/issues -->
 
 [integration-worker-registry]: backend/workers/external-workers.json
-<!-- docs@tether.io: integration-worker-registry → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/external-workers.json -->
+<!-- docs@tether.io: integration-worker-registry → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/external-workers.json -->
 
 [integration-catalog-process]: docs/reference/maintainers/single-source-of-truth.md#supported-workers-catalog
-<!-- docs@tether.io: integration-catalog-process → https://github.com/tetherto/mdk/blob/v0.15.0/docs/reference/maintainers/single-source-of-truth.md#supported-workers-catalog -->
+<!-- docs@tether.io: integration-catalog-process → https://github.com/tetherto/mdk/blob/v1.0.0/docs/reference/maintainers/single-source-of-truth.md#supported-workers-catalog -->
 
 [integration-apps]: docs/reference/apps/supported-apps.md
 <!-- docs@tether.io: integration-apps → reference/apps/supported-apps -->
 
 [docs-checks]: docs/reference/maintainers/linters.md
-<!-- docs@tether.io: docs-checks → https://github.com/tetherto/mdk/blob/v0.15.0/docs/reference/maintainers/linters.md -->
+<!-- docs@tether.io: docs-checks → https://github.com/tetherto/mdk/blob/v1.0.0/docs/reference/maintainers/linters.md -->
 
 [ui-contributing]: ui/docs/CONTRIBUTING.md
-<!-- docs@tether.io: ui-contributing → https://github.com/tetherto/mdk/blob/v0.15.0/ui/docs/CONTRIBUTING.md -->
+<!-- docs@tether.io: ui-contributing → https://github.com/tetherto/mdk/blob/v1.0.0/ui/docs/CONTRIBUTING.md -->
 
 [docs-readme]: docs/README.md
-<!-- docs@tether.io: docs-readme → https://github.com/tetherto/mdk/blob/v0.15.0/docs/README.md -->
+<!-- docs@tether.io: docs-readme → https://github.com/tetherto/mdk/blob/v1.0.0/docs/README.md -->
 
 [ui-readme]: ui/README.md
-<!-- docs@tether.io: ui-readme → https://github.com/tetherto/mdk/blob/v0.15.0/ui/README.md -->
+<!-- docs@tether.io: ui-readme → https://github.com/tetherto/mdk/blob/v1.0.0/ui/README.md -->
 
 [ui-foundation-store]: ui/packages/ui-foundation/src/store/index.ts
-<!-- docs@tether.io: ui-foundation-store → https://github.com/tetherto/mdk/blob/v0.15.0/ui/packages/ui-foundation/src/store/index.ts -->
+<!-- docs@tether.io: ui-foundation-store → https://github.com/tetherto/mdk/blob/v1.0.0/ui/packages/ui-foundation/src/store/index.ts -->
 
 [ui-gitignore]: ui/.gitignore
-<!-- docs@tether.io: ui-gitignore → https://github.com/tetherto/mdk/blob/v0.15.0/ui/.gitignore -->
+<!-- docs@tether.io: ui-gitignore → https://github.com/tetherto/mdk/blob/v1.0.0/ui/.gitignore -->
 
 [ui-oxlint]: ui/.oxlintrc.json
-<!-- docs@tether.io: ui-oxlint → https://github.com/tetherto/mdk/blob/v0.15.0/ui/.oxlintrc.json -->
+<!-- docs@tether.io: ui-oxlint → https://github.com/tetherto/mdk/blob/v1.0.0/ui/.oxlintrc.json -->
 
 [ui-tsconfig]: ui/tsconfig.base.json
-<!-- docs@tether.io: ui-tsconfig → https://github.com/tetherto/mdk/blob/v0.15.0/ui/tsconfig.base.json -->
+<!-- docs@tether.io: ui-tsconfig → https://github.com/tetherto/mdk/blob/v1.0.0/ui/tsconfig.base.json -->
 
 [ci-workflow]: .github/workflows/ci.yml
-<!-- docs@tether.io: ci-workflow → https://github.com/tetherto/mdk/blob/v0.15.0/.github/workflows/ci.yml -->
+<!-- docs@tether.io: ci-workflow → https://github.com/tetherto/mdk/blob/v1.0.0/.github/workflows/ci.yml -->
 
 [renovate-release-age]: https://docs.renovatebot.com/presets-security/#securityminimumreleaseagenpm
 <!-- docs@tether.io: external link — preserve URL -->
+
+[docs-freshness]: .github/workflows/docs-freshness.yml
+<!-- docs@tether.io: docs-freshness → https://github.com/tetherto/mdk/blob/v1.0.0/.github/workflows/docs-freshness.yml -->
+<!-- mdk-monorepo: the release promotion copies this workflow to the public mirror; see RELEASING.md -->

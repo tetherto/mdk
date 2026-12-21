@@ -8,10 +8,19 @@
 //
 // Unary routes -- `app.invoke`
 //   A regular @hyperswarm/rpc request/response.
-//   request : { v:1, routeId, req:{ params, query, body, headers }, identity, actor }
-//             `actor` is the signed-in operator's access token (or null): the
-//             runtime sends it to the Kernel with the app's calls for that
-//             request, and never hands it to app code.
+//   request : { v:1, routeId, req:{ params, query, body, headers }, identity, actor,
+//               account?, approvedBy? }
+//             `actor` is the signed-in operator's access token delegated to
+//             this app (auth.delegate), or null: the runtime sends it to the
+//             Kernel with the app's calls for that request. `account` is instead
+//             a service account's token (an agent calling through the MCP
+//             server or the Gateway), likewise delegated to this app and sent
+//             the same way, for the Kernel's write-command log only. Neither is
+//             ever the caller's own access token: app code runs in this
+//             process, and a delegated token is refused at every front door.
+//             `approvedBy` is the operator that account reports approved the
+//             call. Both are absent unless set, so a runtime that predates
+//             them reads the request it always did, and ignores them.
 //   response: { v:1, ok:true, result }
 //          or { v:1, ok:false, status, code, message }
 //   The responder never throws: every failure is an `ok:false` response, so a
@@ -61,6 +70,7 @@
 // 500 for anything else.
 
 const http = require('http')
+const { isApprover, APPROVER_MAX_LENGTH } = require('@tetherto/mdk-protocol/envelope')
 
 const PROTOCOL_VERSION = 1
 
@@ -99,14 +109,17 @@ function decode (buf) {
   return JSON.parse(Buffer.from(buf).toString('utf8'))
 }
 
-function buildRequest (routeId, req, identity, actor) {
+function buildRequest (routeId, req, identity, actor, { account, approvedBy } = {}) {
   const r = req || {}
+  const hasAccount = typeof account === 'string' && account
   return {
     v: PROTOCOL_VERSION,
     routeId,
     req: { params: r.params, query: r.query, body: r.body, headers: r.headers },
     identity: identity === undefined ? null : identity,
-    actor: typeof actor === 'string' && actor ? actor : null
+    actor: typeof actor === 'string' && actor ? actor : null,
+    ...(hasAccount ? { account } : {}),
+    ...(hasAccount && typeof approvedBy === 'string' && approvedBy ? { approvedBy } : {})
   }
 }
 
@@ -172,6 +185,15 @@ function checkRequest (msg) {
   }
   if (msg.actor !== undefined && msg.actor !== null && (typeof msg.actor !== 'string' || !msg.actor || msg.actor.length > 8192)) {
     return protocolError(400, ERR.BAD_REQUEST, 'actor must be an access token')
+  }
+  if (msg.account !== undefined && msg.account !== null && (typeof msg.account !== 'string' || !msg.account || msg.account.length > 8192)) {
+    return protocolError(400, ERR.BAD_REQUEST, 'account must be an access token')
+  }
+  if (msg.actor && msg.account) {
+    return protocolError(400, ERR.BAD_REQUEST, 'actor and account together')
+  }
+  if (msg.approvedBy !== undefined && msg.approvedBy !== null && !isApprover(msg.approvedBy)) {
+    return protocolError(400, ERR.BAD_REQUEST, `approvedBy must be one line of at most ${APPROVER_MAX_LENGTH} characters`)
   }
   return null
 }

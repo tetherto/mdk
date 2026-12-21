@@ -187,12 +187,15 @@ describe('mdk sa', () => {
     expect(io.out()).toMatch(/Rotated app:ops-center/);
     lib.removeAgent.mockResolvedValueOnce({ removed: true, credential: null, registered: true });
     await run('sa', 'remove', 'operator-agent');
-    expect(io.out()).toMatch(/Removed operator-agent/);
+    expect(io.out()).toMatch(/Removed operator-agent\n {2}kernel removed\n/);
+    lib.removeAgent.mockResolvedValueOnce({ removed: true, credential: null, registered: false, message: 'Kernel down; it is removed when the Kernel next starts' });
+    await run('sa', 'remove', 'offline-agent');
+    expect(io.out()).toMatch(/Removed offline-agent\n {2}note: Kernel down; it is removed when the Kernel next starts\n/);
     lib.removeAgent.mockResolvedValueOnce({ removed: false, credential: null, registered: false, message: 'down' });
     await run('sa', 'remove', 'ghost');
     expect(io.err()).toMatch(/No service account named "ghost"/);
     process.exitCode = undefined;
-    lib.removeAgent.mockResolvedValueOnce({ removed: false, credential: null, registered: true });
+    lib.removeAgent.mockResolvedValueOnce({ removed: false, credential: null, registered: false, message: 'the Kernel had no such account' });
     await run('sa', 'remove', 'nobody');
     expect(io.err(), 'the Kernel is up and has no such account').toMatch(/No service account named "nobody"/);
     expect(io.out()).not.toMatch(/Removed nobody/);

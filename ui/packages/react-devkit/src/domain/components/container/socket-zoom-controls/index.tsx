@@ -7,7 +7,7 @@ import './styles.scss'
  * levels rather than free zoom: a socket carries text that stops being legible
  * below the first and wraps badly above the last.
  *
- * @category misc
+ * @category actions
  * @domain mining-operations
  * @tier advanced
  */

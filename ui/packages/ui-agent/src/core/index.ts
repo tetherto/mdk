@@ -76,13 +76,16 @@ export type { ReadAgentStreamOptions, ReadFramesOptions } from './sse'
 export {
   APPROVAL_IDLE_TIMEOUT_MS,
   ERR_STREAM_IDLE,
+  ERR_STREAM_OVERFLOW,
   ERR_STREAM_TRUNCATED,
   FIRST_EVENT_IDLE_TIMEOUT_MS,
+  MAX_FRAME_CHARS,
   parseFrame,
   readAgentStream,
   readFrames,
   STREAM_IDLE_TIMEOUT_MS,
   StreamIdleError,
+  StreamOverflowError,
 } from './sse'
 
 export type { ToolLabels } from './tool-label'

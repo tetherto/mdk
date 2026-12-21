@@ -65,6 +65,10 @@ jobs:
       - name: Build UI packages
         run: npm --prefix ui run build
 
+      # The manifest generator tests need ui/'s dependencies, so the root test-scripts job skips them.
+      - name: Test UI manifest generators
+        run: node --test test/ui-manifest-generators.test.mjs
+
       # Capture the exit code rather than using continue-on-error, which flattens every non-zero
       # into one "failure" outcome. The tool distinguishes staleness (3) from breakage (1), and
       # this job treats those very differently.

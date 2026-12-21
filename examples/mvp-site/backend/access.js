@@ -110,6 +110,11 @@ function siteAccess (root, { pluginDirs, mcpPluginDirs = [], rbac = {} }) {
 
 const usersFile = (root) => path.join(credentialsDir(root), 'users.json')
 
+// Every shared password the example has published: in config/site.deploy.json.example, the docs and the UI's sign-in page.
+const PUBLISHED_PASSWORDS = Object.freeze(['mdk-site-demo'])
+
+const randomPassword = () => crypto.randomBytes(12).toString('base64url')
+
 /** `{ <name>: <password> }` for the users this site created. */
 function readUserPasswords (root) {
   const file = usersFile(root)
@@ -122,9 +127,10 @@ function readUserPasswords (root) {
  * user is created; it is kept in <root>/credentials/users.json (0600). An
  * existing user gets the configured email and groups, and the configured
  * password only when it differs from the one last set, so a restart does not
- * end their sessions. A user this site created that the config no longer lists
- * is deleted; users added another way (`mdk user`) and not listed are left
- * alone. Only the Kernel process calls this.
+ * end their sessions. With none configured, a user still on the published
+ * password gets a generated one. A user this site created that the config no
+ * longer lists is deleted; users added another way (`mdk user`) and not listed
+ * are left alone. Only the Kernel process calls this.
  * @param {string} root - the site's state root
  * @param {import('@tetherto/mdk-identity').TokenIssuer} identity - the Kernel's token issuer
  * @param {Array<{ name: string, email?: string, groups?: string[], password?: string }>} users
@@ -139,18 +145,21 @@ async function syncUsers (root, identity, users, defaults = {}) {
     fs.writeFileSync(usersFile(root), `${JSON.stringify(passwords, null, 2)}\n`, { mode: 0o600 })
   }
   const created = []
+  const reset = []
   for (const { name, email, groups = [], password: own } of users) {
     const configured = own ?? defaults.password
     if (await identity.getUser(name)) {
-      const reset = configured !== undefined && passwords[name] !== configured
-      await identity.upsertUser({ name, email: email ?? null, groups, ...(reset ? { password: configured } : {}) })
-      if (reset) {
-        passwords[name] = configured
+      const password = configured ?? (PUBLISHED_PASSWORDS.includes(passwords[name]) ? randomPassword() : undefined)
+      const changed = password !== undefined && passwords[name] !== password
+      await identity.upsertUser({ name, email: email ?? null, groups, ...(changed ? { password } : {}) })
+      if (changed) {
+        passwords[name] = password
         save()
+        reset.push(name)
       }
       continue
     }
-    const password = configured ?? crypto.randomBytes(12).toString('base64url')
+    const password = configured ?? randomPassword()
     await identity.upsertUser({ name, email, groups, password })
     passwords[name] = password
     save()
@@ -164,7 +173,7 @@ async function syncUsers (root, identity, users, defaults = {}) {
     save()
   }
   save()
-  return { created, removed }
+  return { created, reset, removed }
 }
 
 module.exports = {

@@ -29,11 +29,11 @@ The compiled `dist/styles.css` declares the following layer order at the top:
 @layer base, mdk, app;
 ```
 
-| Layer  | Contents                                                              |
-| ------ | --------------------------------------------------------------------- |
-| `base` | Resets, design tokens (`:root { --mdk-* … }`), font-face declarations |
-| `mdk`  | All component rules (`.mdk-button`, `.mdk-card`, …)                   |
-| `app`  | _Yours._ Anything you write that is **not** inside an `@layer`        |
+| Layer  | Contents                                                                               |
+| ------ | -------------------------------------------------------------------------------------- |
+| `base` | Resets, design tokens (`:root { --mdk-* … }`), font-face declarations, page scrollbars |
+| `mdk`  | All component rules (`.mdk-button`, `.mdk-card`, …)                                    |
+| `app`  | _Yours._ Anything you write that is **not** inside an `@layer`                         |
 
 Because of the declared order, **any** style outside the `base` / `mdk` layers
 wins against MDK component styles, regardless of selector specificity. This
@@ -65,6 +65,22 @@ If you also want to opt your own component styles into the cascade ordering
 > `mdk` and every devkit rule beats it. Declare the order before any other CSS: a stylesheet holding only
 > `@layer base, mdk, app;`, imported first in your entry file, as the shell template's
 > [`src/layers.css`](../../examples/mdk-ui-shell-template/src/layers.css) is.
+
+### Scrollbars
+
+Importing `styles.css` styles every scrollbar on the page, not only the devkit's: a 4px bar with a
+`--mdk-color-surface` track and a `--mdk-color-primary` thumb, as MiningOS draws it. It is in `base`, so a
+component that draws its own (the data table, the sidebar) keeps it, and so does your app: an unlayered (or
+`@layer app`) rule takes any scroller back, the `::-webkit-scrollbar` pseudo-elements in Chrome, Edge and Safari
+and `scrollbar-color` / `scrollbar-width` in Firefox. Firefox reads the colour from `:root`, so an app sets its own
+there. In Chrome, setting `scrollbar-color` or `scrollbar-width` on an element also turns its `::-webkit-scrollbar`
+styles off.
+
+While an `AppHeader` or `Sidebar` is mounted, a thumb shows only while its element scrolls, and for a second after,
+as in MiningOS: a page at rest shows no thumb, and the bar keeps its 4px so nothing moves. The shell puts
+`mdk-scrollbar-auto-hide` on `<html>` and `mdk-scrolling` on the element being scrolled. A page without the shell
+keeps the thumb visible. Under the shell, Firefox gets its colours per element, so an app's own Firefox colour goes on
+`.mdk-scrolling` rather than `:root`.
 
 ## Design tokens
 
@@ -376,6 +392,15 @@ Turborepo caches outputs; warm rebuilds are sub-second.
 
 4. **Let Turborepo handle dependency order** — don't build CSS packages
    one at a time unless you're debugging.
+
+5. **Set the font on a card's root**. Every card sets `font-family: var(--font-mono)` on its root block, so the host page's
+   `body` font never reaches its text. Its inner elements inherit the font and don't declare it again. Do the same for a new card.
+
+   ```scss
+   .mdk-my-card {
+     font-family: var(--font-mono);
+   }
+   ```
 
 ### Troubleshooting
 

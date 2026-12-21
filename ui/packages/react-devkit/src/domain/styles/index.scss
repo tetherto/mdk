@@ -51,9 +51,13 @@
 @forward '../components/device-explorer/components/status-label/styles';
 
 // Stat cards and miners activity chart
+@forward '../components/stat-cards/meter-card/meter-card';
 @forward '../components/stat-cards/miner-metric-card/miner-metric-card';
 @forward '../components/miners-activity-chart/miners-activity-chart';
 @forward '../components/stat-cards/single-stat-card/single-stat-card';
+
+// Consumption breakdown and its share bar
+@forward '../components/consumption-breakdown/styles';
 
 // Misc layout helpers
 @forward '../components/info-container/info-container';

@@ -22,7 +22,8 @@ Build mining apps and operate your site with the `mdk` CLI. Start with a working
 | ---- | ------------------------- |
 | Scaffold, validate, run, and inspect a stack | [CLI reference](reference/command-line/cli.md) |
 | Declare a stack and find the page for each block | [Stack file reference](reference/setup/mdk-yaml.md) |
-| How versions are numbered and how long deprecated interfaces stay supported | [Versioning and deprecation policy](reference/versioning.md) |
+| What a version promises, how long each MAJOR is supported, and how long a deprecated interface keeps working | [Release and deprecation policy](reference/releases.md) |
+| Upgrade a project from `0.x` to `1.0.0` | [Upgrade to MDK 1.0](guides/upgrade/v1.md) |
 | Create the first operator and sign in | [First operator](guides/security/create-the-first-operator.md) |
 | Package an app and declare its HTTP routes | [App development](guides/gateway/apps.md) |
 | Configure and operate the HTTP entry point | [Gateway guides](guides/gateway/index.md) |

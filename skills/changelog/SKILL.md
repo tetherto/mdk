@@ -73,7 +73,7 @@ Step 1). **Never** guess the version silently.
   tag) are fine. (Old archived entries may still contain such refs — leave them verbatim
   per the archive rule, but never add new ones.)
 - **Keep confidential material out.** No real customer/site/device names or telemetry,
-  no third-party/partner names, no unreleased or internal-only features or flag names,
+  no third-party/vendor names, no unreleased or internal-only features or flag names,
   and no internal identifiers. Run whatever pre-publish leak check your project provides
   before handing off.
 - **Draft only — do not commit, tag, or push.** Leave the files staged-but-uncommitted
@@ -83,7 +83,7 @@ Step 1). **Never** guess the version silently.
 
 | File | Role |
 |---|---|
-| [`CHANGELOG.md`](../../CHANGELOG.md) (repo root) | Detailed changelog for the **current** release. Header `# Changelog: mdk-X.Y.Z` → `## vX.Y.Z` → sections. |
+| [`CHANGELOG.md`](../../CHANGELOG.md) (repo root) | `## Unreleased`, which collects entries for the next release as PRs land, then the detailed changelog for the **current** release. The [entry template](#step-4--write-the-new-changelogmd) is the one definition of the layout. |
 | `docs/reference/changelog-archive/<year>-archive.md` | Past releases, appended in **ascending** order (newest at the bottom). Each entry is nested one level below the live changelog — top header `## vX.Y.Z`, sections `### …`, subsections `#### …` (see Step 3). |
 
 ## Step 1 — Establish the range and versions
@@ -146,6 +146,13 @@ to collapse. When a commit subject describes something you can't find in the net
 out**. When several commits touch the same surface ("add Foo", "rename Foo", "fix Foo
 types"), write **one** entry for the Foo that ships.
 
+**Start from `## Unreleased`.** Read it on TARGET (`git show TARGET:CHANGELOG.md`): those are the entries PRs added for
+this release, including every change marked as breaking or deprecating
+([`CONTRIBUTING.md`](../../CONTRIBUTING.md#breaking-and-deprecating-changes)). Each one is a claim to check against the tree
+diff like any other: drop an entry whose change was reverted, rewrite one whose change was reworked, and add the changes the
+diff shows that no PR entered. Cross-check with `git log --format='%B' "$BASE".."$TARGET" | grep -E 'BREAKING CHANGE:|DEPRECATED:'`
+so no marked change is missing.
+
 Then dig into each meaningful area with focused `git diff`/`git show` and, where the
 diff is ambiguous, open the current file with Read to confirm present-day behavior.
 Pay special attention to:
@@ -157,8 +164,7 @@ Pay special attention to:
 - **Dependency changes** — added/removed/bumped deps and *why* (feature vs. security).
 - **Security** — pinned/overridden deps clearing advisories (cite the GHSA id).
 
-Categorize every real change into: **Breaking changes / Added / Changed / Removed /
-Security / Fixed**. Drop noise (formatting-only, internal churn with no consumer impact)
+Categorize every real change into the sections of the [entry template](#step-4--write-the-new-changelogmd). Drop noise (formatting-only, internal churn with no consumer impact)
 unless it changes a documented contract.
 
 ## Step 3 — Rotate the current changelog into the archive
@@ -173,6 +179,7 @@ The live [`CHANGELOG.md`](../../CHANGELOG.md) looks like:
 
 ```markdown
 # Changelog: mdk-X.Y.Z
+## Unreleased
 ## vX.Y.Z
 - summary bullets…
 ## Breaking changes
@@ -201,7 +208,8 @@ The exact transform (apply in order):
    `### Sub` → `#### Sub`, `#### …` → `##### …`. (Guard against `#` lines inside fenced
    code blocks — track fence state and never demote those. Verify first with
    `grep -c '```' CHANGELOG.md`.)
-5. **Drop** the trailing `> For previous releases…` archive blockquote.
+5. **Drop** the trailing `> For previous releases…` archive blockquote, and the `## Unreleased` section with everything under
+   it: Step 4 promotes those entries into the new release.
 6. Leave all prose, bullets, tables, links, and `#PR` refs byte-identical otherwise.
 
 **Verify heading levels before appending:**
@@ -223,37 +231,86 @@ respecting fences) is more reliable than hand-editing a long changelog.
 
 ## Step 4 — Write the new [`CHANGELOG.md`](../../CHANGELOG.md)
 
-Overwrite [`CHANGELOG.md`](../../CHANGELOG.md) for `NEW_VERSION`, following the existing shape exactly:
+Overwrite [`CHANGELOG.md`](../../CHANGELOG.md) for `NEW_VERSION` in this template, the one definition of the changelog layout.
+Sections appear in this order, and an empty section is omitted, except `## Unreleased`, which starts every new file empty.
 
 ```markdown
 # Changelog: mdk-<NEW_VERSION>
 
+## Unreleased
+
+<!-- Entries for the next release, added by PRs, under the section headings below demoted to ###. -->
+
 ## v<NEW_VERSION>
 
-- 3–5 bullets summarizing the release's theme
+<!-- One line per highlight, the part a reader scans for in bold. -->
+- <Highlight>
 
 ## Breaking changes
-...
+
+<!-- MAJOR and the [exceptions in the release policy](./docs/reference/releases.md#exceptions) only. -->
+
+### <Interface> <what changed>
+
+<Why, and who is affected.>
+
+| Removed | Replacement | Deprecation ID |
+| --- | --- | --- |
+| `<old>` | `<new>` | `MDK-DEP-NNNN` |
+
+<Migration steps. Say whether `mdk upgrade` handles it. In a MAJOR, link the section of the migration guide instead, which owns the steps.>
+
+## Breaking changes (experimental)
+
+<!-- Changes to Experimental interfaces, any MINOR. -->
+
 ## Added
-...
+
 ## Changed
-...
+
+## Deprecated
+
+| ID | Interface | Replacement |
+| --- | --- | --- |
+| `MDK-DEP-NNNN` | `<interface>` | `<replacement>` |
+
+The [deprecations register](./docs/reference/releases.md#deprecations-register) gives each one's earliest removal.
+
 ## Removed
-...
+
+<!-- Each removed interface, with its ID. A Stable one also goes under Breaking changes. -->
+
 ## Security
-...
+
+| Advisory | Severity | Package | Affected | Fixed in | Resolution |
+| --- | --- | --- | --- | --- | --- |
+| `GHSA-xxxx-xxxx-xxxx` | High | `<package>` | `<range>` | `<versions>` | <one sentence> |
+
+## Dependencies
+
+| Change | Reason |
+| --- | --- |
+
 ## Fixed
-...
+
+## Upgrade steps for generated projects
+
+<!-- Only if projects created by `mdk create` must change. -->
+
+## Documentation debt
+
+<!-- Each change that ships without its docs, from the docs queue. -->
 
 > For previous releases, see the [changelog archive](./docs/reference/changelog-archive/<year>-archive.md)
 ```
 
-- Omit any section that has no entries (the existing files do).
-- Use concrete paths, tables, and dependency lists as the existing entries do.
-- Keep the trailing archive blockquote.
-- Mark changes that ship without their docs. Run `npm run release:docs-queue -- <NEW_VERSION> --ref <TARGET>`: for each item labelled
-  `docs-deferred`, end the bullet describing that change with "Docs follow in the next release." Describe the change as usual;
-  never cite the PR, per the rules above.
+- Promote every checked `## Unreleased` entry into its section of `## v<NEW_VERSION>`, one heading level up, then add the
+  changes the tree diff found that no PR entered
+- Use concrete paths, tables, and dependency lists as the existing entries do
+- Keep the trailing archive blockquote
+- List the changes that ship without their docs under `## Documentation debt`. Run
+  `npm run release:docs-queue -- <NEW_VERSION> --ref <TARGET>`, and give each item labeled `docs-deferred` one bullet that names the
+  change; never cite the PR, per the rules above.
 
 ## Step 5 — Verify and hand off
 
@@ -267,7 +324,7 @@ Overwrite [`CHANGELOG.md`](../../CHANGELOG.md) for `NEW_VERSION`, following the 
   Step 3) — this is a separate check from the numstat check above, since a wrong
   heading level is still a pure-addition diff and won't show up there.
 - Run a quick content check for confidential material before handing off (real
-  customer/site/device names, partner names, internal-only features or flag names),
+  customer/site/device names, vendor names, internal-only features or flag names),
   using whatever pre-publish leak check your project provides.
 - Summarize to the user: version range diffed, what was archived, section counts in the
   new changelog, and the files written. **Do not commit** — leave everything for review.

@@ -13,11 +13,11 @@ import {
   isCancel,
   cancel,
 } from '@clack/prompts';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { relative, resolve } from 'node:path';
+import { constants, copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 import { stringify as toYaml } from 'yaml';
 import { detectEnvironment, NODE_MIN_MAJOR } from '../lib/detect.js';
-import { buildStackSpec, isLocalPackagePath } from '../lib/spec.js';
+import { buildStackSpec, DEFAULT_DHT_HOST, DEFAULT_DHT_PORT, isLocalPackagePath } from '../lib/spec.js';
 import {
   findCatalogApp,
   findCatalogWorker,
@@ -28,6 +28,7 @@ import {
 } from '../lib/catalog.js';
 import { installSkill as installSkillSuite, type SkillClient } from '../lib/skill.js';
 import { installDeps, installPackages } from '../lib/npm.js';
+import { cloneCommand, ensureMdkClone, installCloneWorkers, MDK_REPO_URL, type CloneResult } from '../lib/worker-clone.js';
 import { ADD_INSTALL_ARGS, pinGitCommit } from '../lib/add-package.js';
 import {
   applySetupAnswers,
@@ -38,7 +39,7 @@ import {
 } from '../lib/plugin-setup.js';
 import { writeProjectEnv } from '../lib/env-file.js';
 import { validateApp } from '../lib/app-package.js';
-import { grantApp } from '../lib/rbac.js';
+import { grantApp, highRiskGrants, planAppGrant, showRules } from '../lib/rbac.js';
 import { resolveProjectPackageDir } from '../lib/runtime.js';
 import { createDashboard, dashboardNameFromStack, LEGACY_PEER_DEPS_RETRY_NOTICE } from '../lib/dashboard.js';
 import {
@@ -49,6 +50,7 @@ import {
 } from '../lib/project.js';
 import { theme, badge, banner, kvBlock, cmdBlock, tick } from '../lib/theme.js';
 import { pkg } from '../lib/pkg.js';
+import { mdkReleaseRef } from '../lib/mdk-repo.js';
 import { NAME_RE } from '../lib/names.js';
 import { failureText } from '../lib/flags.js';
 
@@ -74,6 +76,11 @@ function shortLabel(pkgName: string): string {
   return pkgName.split('/').pop() ?? pkgName;
 }
 
+/** `mdk.yaml` → `mdk.yaml.2026-01-02T03-04-05.678.bak`: UTC time, colons as dashes. */
+function backupPathFor(specPath: string): string {
+  return `${specPath}.${new Date().toISOString().slice(0, 23).replace(/:/g, '-')}.bak`;
+}
+
 // Group A — Onboarding & project lifecycle
 export function registerOnboard(program: Command): void {
   program
@@ -82,15 +89,32 @@ export function registerOnboard(program: Command): void {
     .description(
       'Set up a new MDK project interactively: checks the environment, asks which workers, apps and ' +
         'dashboard to include, writes mdk.yaml and package.json, and prints the commands to run it. ' +
-        'Needs an interactive terminal.',
+        'Interactive only: it takes no flags and needs a terminal.',
     )
-    .addHelpText('after', examples('mdk onboard'))
+    .addHelpText('after', `${examples('mdk onboard')}\n\n${UNATTENDED_SETUP}`)
     .action(runOnboard);
 }
 
+/**
+ * The route for a script, CI or a coding agent, which have no terminal: every
+ * step is a command that takes flags. Printed by `--help` and when there is no TTY.
+ */
+const UNATTENDED_SETUP = [
+  'Without a terminal (CI, a script, a coding agent), set the project up with commands that take flags:',
+  '  1. Write a minimal mdk.yaml: apiVersion: mdk/v1, kind: Stack, metadata.name,',
+  '     spec.gateway.port, empty spec.workers and spec.apps lists, and the private',
+  `     DHT onboard writes, spec.network.dht: { host: ${DEFAULT_DHT_HOST}, port: ${DEFAULT_DHT_PORT} }.`,
+  '     Without it the stack joins the public DHT, and Workers cannot register',
+  '     where outbound UDP is blocked, as on many CI runners.',
+  '  2. mdk add worker <source>   or   mdk create worker <name>',
+  '  3. mdk add app <source>      or   mdk create app <name>',
+  '  4. mdk rbac init, and mdk create dashboard for the UI.',
+  'The add and create commands write package.json and the mdk.yaml entries.',
+].join('\n');
+
 async function runOnboard(): Promise<void> {
   if (!process.stdin.isTTY) {
-    process.stderr.write('mdk onboard needs an interactive terminal (TTY).\n');
+    process.stderr.write(`mdk onboard is interactive only and needs a terminal (TTY).\n\n${UNATTENDED_SETUP}\n`);
     process.exit(1);
   }
 
@@ -160,6 +184,8 @@ async function runOnboard(): Promise<void> {
   // 4. Workers and apps -----------------------------------------------------
   section('Workers and apps');
 
+  // Catalog workers are not on npm: they are installed from a clone of the
+  // public MDK repo, made once the spec is written (see step 8).
   // Nothing to offer while the worker catalog is empty — skip the prompt rather
   // than show a multiselect with no options.
   let workerPackages: string[] | symbol = [];
@@ -172,35 +198,14 @@ async function runOnboard(): Promise<void> {
     if (isCancel(workerPackages)) bail();
   }
 
-  // A bundled worker is only runnable from an MDK checkout — its device mock
-  // loads a framework that sits beside it in the source tree. Say so now rather
-  // than letting `mdk run` fail on a package that was never installable.
-  for (const pkg of workerPackages as string[]) {
-    const entry = findCatalogWorker(pkg);
-    if (entry && resolveCatalogPackage(entry).unavailable) {
-      log.warn(
-        `${shortLabel(pkg)} ships with the MDK source tree, which is not present here — ` +
-          'so it cannot be linked, and installing it from the registry will fail.',
-      );
-    }
-  }
-
   const appPackages = await multiselect({
     message: 'Apps to install',
     options: APP_CATALOG.map(({ value, label, hint }) => ({ value, label, hint })),
     required: false,
   });
   if (isCancel(appPackages)) bail();
-
-  for (const pkg of appPackages as string[]) {
-    const entry = findCatalogApp(pkg);
-    if (entry && resolveCatalogPackage(entry).unavailable) {
-      log.warn(
-        `${shortLabel(pkg)} ships with the MDK source tree, which is not present here — ` +
-          'so it cannot be linked, and installing it from the registry will fail.',
-      );
-    }
-  }
+  // A picked app that cannot be installed here (it ships with the MDK source
+  // tree, which is not present) is reported once, when the install skips it.
 
   // Bundled apps' manifests are readable from the checkout before any
   // install, so their setup questions are asked now and the answers (defaults
@@ -273,14 +278,14 @@ async function runOnboard(): Promise<void> {
   const specPath = resolve(targetDir, 'mdk.yaml');
   const specExists = existsSync(specPath);
 
-  // Summarise by what the user picked, not by the resolved `package` — a bundled
-  // worker resolves to a checkout path, which is noise in a review panel.
+  // Summarise by what the user picked, not by where it is installed from.
   const workerSummary = (workerPackages as string[]).length
     ? (workerPackages as string[])
         .map((pkg) => {
           const entry = findCatalogWorker(pkg);
-          const bundled = entry ? resolveCatalogPackage(entry).bundled : false;
-          return bundled ? `${shortLabel(pkg)} ${theme.muted('(bundled, with mock)')}` : shortLabel(pkg);
+          const from = entry?.repoPath ? 'from tetherto/mdk' : entry?.source?.startsWith('github:') ? 'from GitHub' : '';
+          const detail = [from, entry?.mock ? 'with mock' : ''].filter(Boolean).join(', ');
+          return detail ? `${shortLabel(pkg)} ${theme.muted(`(${detail})`)}` : shortLabel(pkg);
         })
         .join(', ')
     : theme.muted('none');
@@ -311,7 +316,7 @@ async function runOnboard(): Promise<void> {
     message: specExists
       ? 'Overwrite mdk.yaml with these settings?'
       : 'Write mdk.yaml with these settings?',
-    initialValue: true,
+    initialValue: !specExists,
   });
   if (isCancel(proceed) || !proceed) bail();
 
@@ -320,14 +325,23 @@ async function runOnboard(): Promise<void> {
   w.start('Writing project files');
   await delay(400);
   let manifestCreated = false;
+  let backupPath: string | undefined;
+  const logBackupKept = (text: string) =>
+    backupPath && log.message(theme.muted(`${text} ${relative(targetDir, backupPath)}`));
   try {
     mkdirSync(targetDir, { recursive: true });
+    if (specExists) {
+      const backup = backupPathFor(specPath);
+      copyFileSync(specPath, backup, constants.COPYFILE_EXCL);
+      backupPath = backup;
+    }
     writeFileSync(specPath, toYaml(spec), 'utf8');
     const manifest = ensureProjectManifest(targetDir, stackName);
     manifestCreated = manifest === 'created';
     const gitignore = ensureProjectGitignore(targetDir);
     if (Object.keys(pendingSecrets).length) writeProjectEnv(targetDir, pendingSecrets);
     w.stop(`${tick} Wrote ${theme.value(specPath)}`);
+    logBackupKept('Kept the previous mdk.yaml as');
     if (manifest !== 'present') {
       log.message(
         theme.muted('Created package.json — path-backed packages use relative file: deps'),
@@ -343,29 +357,85 @@ async function runOnboard(): Promise<void> {
   } catch (error) {
     w.stop(theme.warn('Could not write the project files'));
     log.error(failureText(error));
+    logBackupKept('mdk.yaml may be incomplete — the previous one is at');
     bail();
   }
 
   // 8. Side-effects ---------------------------------------------------------
   // Install the selected plugins so the runtime can resolve them from the
-  // project's node_modules. A bundled package is path-backed with a relative
-  // `file:` dependency to its checkout (inside or outside the project folder);
-  // no checkout path is written into `workspaces`. `npm install` links it into
-  // `node_modules` under the package name; no `workers/<name>`/`apps/<name>`
-  // folder is created (those are only for packages the user owns via
-  // `mdk create`). Registry packages install normally. Local-path packages
-  // (scaffolded workers) are skipped — they are linked by `file:` deps from
-  // `mdk create` instead. Best-effort: a failed install is a warning, never a
-  // hard stop (the spec is already valid).
+  // project's node_modules. A catalog worker comes from a clone of the public
+  // MDK repo in `~/.mdk/src/mdk-<ref>` (it is not on npm): only its workspace's
+  // dependencies are installed there, then it is path-backed with a relative
+  // `file:` dependency to its folder in the clone. A bundled app is linked the
+  // same way from the checkout. No path is written into `workspaces`, and no
+  // `workers/<name>`/`apps/<name>` folder is created (those are only for
+  // packages the user owns via `mdk create`). Registry packages install
+  // normally. Local-path packages (scaffolded workers) are skipped — they are
+  // linked by `file:` deps from `mdk create` instead. Best-effort: a failed
+  // install is a warning, never a hard stop (the spec is already valid).
   const registryPackages: string[] = [];
   const githubPackages: string[] = [];
   let linkedBundled = false;
+  // Catalog workers linked from the clone, for the README's relink recipe.
+  const linkedFromClone: string[] = [];
+  let linkedClone: Extract<CloneResult, { ok: true }> | undefined;
+
+  const cloneWorkers = spec.spec.workers.flatMap((wk) => {
+    const repoPath = findCatalogWorker(wk.package)?.repoPath;
+    return repoPath ? [{ pkgName: wk.package, repoPath }] : [];
+  });
+  if (cloneWorkers.length) {
+    const c = spinner();
+    c.start(`Fetching workers from ${MDK_REPO_URL}`);
+    const clone = ensureMdkClone();
+    if (!clone.ok) {
+      c.stop(theme.warn(`Workers not installed: ${clone.message}`));
+      log.message(
+        theme.muted(
+          `Install manually: ${cloneCommand({ cloneDir: clone.dir, ref: mdkReleaseRef() })}, ` +
+            'then re-run `mdk onboard`.',
+        ),
+      );
+    } else {
+      const at = [clone.ref, clone.commit].filter(Boolean).join(' @ ');
+      const how = clone.fromEnv ? 'Using the MDK source in' : clone.reused ? 'Using the existing clone' : 'Cloned';
+      c.stop(`${tick} ${how} ${theme.value(clone.dir)}` + (at ? theme.muted(` @ ${at}`) : ''));
+      if (clone.warning) log.warn(clone.warning);
+      // A reused clone can predate a worker the catalog offers now. Linking its
+      // missing folder would fail the project's `npm install` (apps included),
+      // and `npm install -w` refuses an unknown workspace, so skip it here.
+      const present = cloneWorkers.filter(({ pkgName, repoPath }) => {
+        if (existsSync(join(clone.dir, repoPath, 'package.json'))) return true;
+        log.warn(
+          `${shortLabel(pkgName)} is not in the MDK source at ${clone.dir}${at ? ` (${at})` : ''}, ` +
+            'so it is not installed: this CLI offers a worker that source does not have yet.',
+        );
+        return false;
+      });
+      if (present.length) {
+        log.step(theme.brand('Installing worker dependencies in the clone'));
+        const deps = installCloneWorkers(clone.dir, present.map((wk) => wk.repoPath));
+        if (!deps.ok) log.warn(`Worker dependencies not installed: ${deps.message}`);
+      }
+      for (const { pkgName, repoPath } of present) {
+        try {
+          addFileDependency(targetDir, pkgName, join(clone.dir, repoPath));
+          linkedBundled = true;
+          linkedFromClone.push(repoPath);
+          linkedClone = clone;
+        } catch (error) {
+          log.warn(
+            `Could not link ${shortLabel(pkgName)}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
+    }
+  }
 
   const selections: Array<[string, CatalogEntry | undefined]> = [
-    ...spec.spec.workers.map((wk): [string, CatalogEntry | undefined] => [
-      wk.package,
-      findCatalogWorker(wk.package),
-    ]),
+    ...spec.spec.workers
+      .filter((wk) => !findCatalogWorker(wk.package)?.repoPath)
+      .map((wk): [string, CatalogEntry | undefined] => [wk.package, findCatalogWorker(wk.package)]),
     ...spec.spec.apps.map((a): [string, CatalogEntry | undefined] => [
       a.package,
       findCatalogApp(a.package),
@@ -384,6 +454,12 @@ async function runOnboard(): Promise<void> {
             `Could not link ${shortLabel(pkgName)}: ${error instanceof Error ? error.message : String(error)}`,
           );
         }
+        continue;
+      }
+      // Not on npm and no checkout to link from: installing it by name can only
+      // 404, and would fail the whole `npm install` with it.
+      if (resolved.unavailable) {
+        log.warn(`${shortLabel(pkgName)} is not installed: it ships with the MDK source tree, which is not present here.`);
         continue;
       }
     }
@@ -437,6 +513,21 @@ async function runOnboard(): Promise<void> {
     // The spec was just written, so the role is new: what can still refuse is the
     // app itself, a name that is a Kernel resource or permissions the policy cannot grant.
     try {
+      // Catalog apps come from GitHub, so high-risk access is granted only on an
+      // explicit yes here too, as `mdk add app` and `mdk rbac init` ask for it.
+      const plan = planAppGrant(targetDir, app.name, permissions);
+      const risky = plan.action === 'add' ? highRiskGrants(plan.requested?.rules) : [];
+      if (risky.length) {
+        log.warn(
+          `${shortLabel(app.package)} requests high-risk Kernel access for role ${plan.roleName}:\n` +
+            `${showRules(plan.requested?.rules, '  ')}\n${theme.warn('high-risk')}: ${risky.join('; ')}`,
+        );
+        const answer = await confirm({ message: `Grant ${shortLabel(app.package)} this high-risk Kernel access?`, initialValue: false });
+        if (isCancel(answer) || answer !== true) {
+          log.warn(`${shortLabel(app.package)} is not granted in spec.rbac; review it, then run \`mdk rbac init\`.`);
+          continue;
+        }
+      }
       grantApp(targetDir, app.name, permissions);
     } catch (error) {
       log.warn(`${shortLabel(app.package)} is not granted in spec.rbac (${(error instanceof Error ? error.message : String(error)).split('\n')[0]}); fix it, then run \`mdk rbac init\`.`);
@@ -473,6 +564,17 @@ async function runOnboard(): Promise<void> {
     if (Object.keys(answers).length && !applySetupAnswersToStackFile(targetDir, pluginPkg, answers)) {
       log.warn(`Could not write ${shortLabel(pluginPkg)} setup answers to mdk.yaml — add them manually under its config in spec.apps.`);
     }
+  }
+
+  // What a catalog app or worker still needs that installing it cannot write:
+  // files in the project, a credential. `mdk add app` prints the same note.
+  for (const pluginPkg of spec.spec.apps.map((a) => a.package)) {
+    const setup = findCatalogApp(pluginPkg)?.setup;
+    if (setup) log.warn(`${shortLabel(pluginPkg)}: ${setup}`);
+  }
+  for (const workerPkg of spec.spec.workers.map((wk) => wk.package)) {
+    const setup = findCatalogWorker(workerPkg)?.setup;
+    if (setup) log.warn(`${shortLabel(workerPkg)}: ${setup}`);
   }
 
   if (installSkill) {
@@ -519,6 +621,13 @@ async function runOnboard(): Promise<void> {
     stackName,
     workerNames: workers.map((wk) => wk.name),
     dashboardDir: dashboardPath ? relative(targetDir, dashboardPath) : undefined,
+    cloneWorkers: linkedClone && {
+      repoUrl: MDK_REPO_URL,
+      cloneDir: linkedClone.dir,
+      ref: linkedClone.ref,
+      commit: linkedClone.commit,
+      repoPaths: linkedFromClone,
+    },
   });
   if (readme === 'created') {
     log.message(theme.muted('Created README.md — project layout and commands'));

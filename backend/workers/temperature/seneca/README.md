@@ -8,9 +8,9 @@ Single device family, so the Worker takes no `model` option.
 
 ## Install
 
-> [!IMPORTANT]
-> `npm install @tetherto/mdk-worker-seneca` returns `E404`. The device Workers are not published to npm; they are
-> workspace packages in the public MDK repository. Clone it and install from the repository root instead.
+> [!NOTE]
+> `@tetherto/mdk-worker-seneca` is not on npm. In an MDK project, `mdk onboard` installs it. To run it on its own, clone the MDK
+> repository and install from its root:
 
 ```bash
 git clone https://github.com/tetherto/mdk.git

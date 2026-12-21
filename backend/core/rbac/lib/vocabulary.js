@@ -79,7 +79,7 @@ const KERNEL_ACTIONS = Object.freeze({
 
 // Sign-in actions: the caller has no token yet, so there is nothing to
 // evaluate. The issuer authenticates them itself (password, signed assertion,
-// refresh token, or for auth.delegate the operator's token being narrowed),
+// refresh token, or for auth.delegate the user's or service account's token being narrowed),
 // and every other action needs a token.
 const PUBLIC_KERNEL_ACTIONS = Object.freeze(['auth.login', 'auth.refresh', 'auth.token', 'auth.logout', 'auth.jwks', 'auth.delegate'])
 

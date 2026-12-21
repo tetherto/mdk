@@ -80,6 +80,7 @@
               "handler": { "type": "string", "description": "CommonJS handler path relative to the Worker Plugin directory. Removed from the contract published to Kernel." },
               "description": { "type": "string", "description": "What the command does physically." },
               "constraints": { "type": "string", "description": "Strict semantic limits (e.g., 'Do not call more than once every 15 minutes')." },
+              "riskLevel": { "type": "string", "enum": ["normal", "high"], "description": "`high` for a command that can redirect income or take devices down. `mdk doctor --security` fails when one is allowlisted at one vote." },
               "examples": {
                 "type": "array",
                 "description": "Concrete AI instruction workflows for how to utilize this command optimally.",
@@ -160,6 +161,17 @@
       "type": "integer",
       "minimum": 1,
       "description": "Interval at which WorkerRuntime polls every device's telemetry handlers and stores the result. An operator overrides it per worker instance in mdk.yaml spec.workers[].config. Absent: the runtime does not poll or store."
+    },
+    "telemetryTimeoutMs": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Limit on one live telemetry read of a device (a metrics read or one channel), all its handlers together. A handler call still pending then is answered as ERR_DEVICE_TIMEOUT and the device's remaining handlers in that read are skipped. A collector sweep gives each device the longer of this and telemetryPollIntervalMs. Default 8000, which keeps a live read inside the 10 s an RPC caller waits; raise it only for a device whose live reads are slower than that, knowing they may then fail at the caller with CHANNEL_DESTROYED. Overridable in mdk.yaml spec.workers[].config."
+    },
+    "telemetryConcurrency": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 64,
+      "description": "How many devices a telemetry sweep, or a Worker-scoped live metrics read, reads at once, at most 64. Default 1: device by device, in the configured order. Set it only when the devices are independent (each with its own address and connection), never for devices that share a bus or a gateway serving one request at a time. At 1, N devices that do not answer cost N times their limit in one such read. Overridable in mdk.yaml spec.workers[].config."
     },
     "aggregateCacheTtlMs": {
       "type": "integer",

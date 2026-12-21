@@ -28,14 +28,34 @@ export type UseQueryViewOptions<T> = {
    * @default [url]
    */
   queryKey?: readonly unknown[]
-  /** Read the route again every this many ms. Off when omitted. */
-  refetchInterval?: number
+  /** Read the route again every this many ms. Off when omitted or `false`. */
+  refetchInterval?: number | false
   /**
-   * Keep the last body on screen, as ready, while the next key (another period, say) loads,
-   * instead of falling back to loading.
+   * Keep the last body on screen, as ready and marked `stale`, while the next key (another
+   * period, say) loads, instead of falling back to loading.
    * @default false
    */
   keepPrevious?: boolean
+  /**
+   * Stay ready with the last good body when a later read of the same key fails, so a failed
+   * background refresh does not replace live figures with an error line. The kept body is
+   * marked `stale` until a read succeeds again.
+   * @default false
+   */
+  keepDataOnError?: boolean
+  /**
+   * How long a body counts as fresh, in ms: a mount or a window focus within it does not read
+   * the route again. `Infinity` keeps a cached body fresh for as long as the cache holds it; it
+   * does not stop `refetchInterval` or an explicit refresh, and a body no component has used for
+   * the client's `gcTime` is dropped and read again. The query client's default when omitted.
+   */
+  staleTime?: number
+  /**
+   * Retries of a failed read: a count, `false` for none, or a predicate that sees the failure
+   * count and the error, e.g. to give up at once on a 404. The query client's default when
+   * omitted.
+   */
+  retry?: boolean | number | ((failureCount: number, error: Error) => boolean)
   /** Appended to the error line when the Gateway or the app's runtime does not answer */
   unreachableHint?: DescribeRequestErrorOptions['unreachableHint']
   /** @default true */
@@ -70,6 +90,9 @@ export const useQueryView = <T>({
   queryKey,
   refetchInterval,
   keepPrevious = false,
+  keepDataOnError = false,
+  staleTime,
+  retry,
   unreachableHint,
   enabled = true,
 }: UseQueryViewOptions<T>): QueryView<T> => {
@@ -79,7 +102,10 @@ export const useQueryView = <T>({
     queryFn: () => mdkFetchParsed(url, parse, undefined, fetcher),
     refetchInterval,
     placeholderData: keepPrevious ? keepPreviousData : undefined,
+    // Left out when not given, so the query client's defaults apply.
+    ...(staleTime === undefined ? {} : { staleTime }),
+    ...(retry === undefined ? {} : { retry }),
     enabled,
   })
-  return toQueryView(query, url, { unreachableHint })
+  return toQueryView(query, url, { unreachableHint, keepDataOnError })
 }

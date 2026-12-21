@@ -53,7 +53,7 @@ can smuggle a second device command.
 come from (inline base64 payload, URL, path)? Is there a size cap (whatsminer:
 `device.conf.maxFirmwareSize`), and is it on by default? Is the image checked
 against a vendor signature or a hash the operator supplies before it is sent?
-Is the filename sanitised? A URL source is an SSRF and a fetch of unverified
+Is the filename sanitized? A URL source is an SSRF and a fetch of unverified
 code. A path source is an arbitrary file read on the worker host.
 
 **W5. Network and pool reconfiguration.** `setNetwork`, `setupPools`,

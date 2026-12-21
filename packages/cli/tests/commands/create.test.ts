@@ -15,6 +15,7 @@ vi.mock('../../src/lib/dashboard.js', () => ({
   createDashboard: createDashboardMock,
   dashboardNameFromStack: (name: string) => `${name}-dashboard`,
   defaultTemplateRef: () => 'v9.9.9',
+  findDashboardDir: () => null,
   LEGACY_PEER_DEPS_RETRY_NOTICE: 'npm install failed, so it was retried with --legacy-peer-deps; the npm error above can be ignored.',
 }));
 

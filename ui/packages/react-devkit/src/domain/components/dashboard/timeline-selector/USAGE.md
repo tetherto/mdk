@@ -13,7 +13,7 @@ the selected timeline and passes it to its chart queries.
 | `value` | Required | `string` | - | Currently selected timeline value (e.g. `'1m'`, `'5m'`) |
 | `className` | Optional | `string` | - | Tailwind/BEM class hook on the trigger |
 | `label` | Optional | `string` | `"Time range"` | ARIA label / placeholder for the trigger |
-| `options` | Optional | `TimelineOption[]` | `getTimelineOptions()` | Available options — defaults to {@link getTimelineOptions}. Pass a custom list to localise labels or restrict the range |
+| `options` | Optional | `TimelineOption[]` | `getTimelineOptions()` | Available options — defaults to {@link getTimelineOptions}. Pass a custom list to localize labels or restrict the range |
 <!-- END GENERATED: props -->
 
 ## Example

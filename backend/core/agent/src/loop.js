@@ -3,6 +3,7 @@ import { DEFAULT_LIMITS, REQUEST_TIMEOUT_MS, requiresApproval, MAX_REPAIR_RETRIE
 import { EVENT } from './events.js'
 import { renderTools, renderCoverage, RESULT, validateToolResult, agentMeta, verbOf } from './tools.js'
 import { unwrapToolText } from './mcp.js'
+import { APPROVER_MAX_LENGTH } from '@tetherto/mdk-protocol/envelope'
 
 export const TRUNCATED_NOTE = '\n\n[cut off at the output limit — ask for fewer items, or raise the token limit]'
 
@@ -64,6 +65,50 @@ function clampForHistory (text) {
 }
 
 /**
+ * Did this id come from somewhere, or did the model make it up?
+ *
+ * Two sources count: what the operator just asked, and a ref the agent itself
+ * sent to a tool THIS turn.
+ *
+ * The second is the one the question alone cannot cover. A rejected write
+ * leaves `answered` false, so the answer goes through the figures check; the
+ * loop's own prompt then asks the model to report it "naming the device and
+ * never the tool"; and by that point `asked` is that prompt rather than the
+ * operator's "reboot SN500", so the id is in neither. The answer that followed
+ * the instruction was thrown away, twice, and the operator was told something
+ * vaguer by a model that had already said the right thing. The id was never
+ * invented: the loop validated it and sent it to the server one step earlier.
+ *
+ * Deliberately NOT widened to every `user` turn of the conversation. Session
+ * writes each turn's tool results back as `user` messages, so that would let
+ * the ids from an earlier `list_devices` ground a later "which devices are
+ * offline now?" -- an answer assembled from a stale list, with no fresh call
+ * behind it, and invisible to the digit check because an answer made only of
+ * ids has no digits left once they are stripped. Freshness is the point of the
+ * check: a ref this turn has already dispatched is current by construction,
+ * one from three turns ago is not.
+ *
+ * Model output is no source either: nothing here reads an `assistant` turn, so
+ * an id the model invented and then repeated is caught exactly as before.
+ */
+export function groundedIn (id, asked, calledRefs = new Set()) {
+  const needle = id.toLowerCase()
+  return calledRefs.has(needle) || String(asked ?? '').toLowerCase().includes(needle)
+}
+
+/** Every id-shaped string in a tool call's arguments, lowercased, added to `into`. */
+export function collectRefs (args, into) {
+  const walk = (value) => {
+    if (typeof value === 'string') {
+      for (const match of value.match(ID_SHAPED) ?? []) into.add(match.toLowerCase())
+    } else if (Array.isArray(value)) value.forEach(walk)
+    else if (value && typeof value === 'object') Object.values(value).forEach(walk)
+  }
+  walk(args)
+  return into
+}
+
+/**
  * Key-order invariant fingerprinting so {ref, attr} and {attr, ref} produce the same string.
  */
 function canonicalFingerprint (tool, args) {
@@ -99,6 +144,9 @@ export async function * runToolLoop ({ model, system, messages, tools, mcp, notC
   const lastUserMessage = () => [...convo].reverse().find((m) => m.role === 'user')?.content ?? ''
   let echoes = 0 // bounded retries when the model answers with the question itself
   let stale = 0 // bounded retries when it states fleet figures without asking a tool for them
+  // Ids this turn may speak without having invented them: every ref the agent
+  // sent to a tool. See groundedIn below.
+  const calledRefs = new Set()
 
   for (let step = 0; step < maxSteps; step++) {
     let text = ''
@@ -166,7 +214,7 @@ export async function * runToolLoop ({ model, system, messages, tools, mcp, notC
       // of them. An id the operator did not name and no tool returned came from the same place a
       // remembered figure does.
       const namedIds = (said.match(ID_SHAPED) ?? [])
-        .filter((id) => !asked.toLowerCase().includes(id.toLowerCase()))
+        .filter((id) => !groundedIn(id, asked, calledRefs))
       const figures = said.replace(ID_SHAPED, '')
       if ((/\d/.test(figures) || namedIds.length > 0) && stale < MAX_STALE_RETRIES) {
         stale++
@@ -228,6 +276,7 @@ export async function * runToolLoop ({ model, system, messages, tools, mcp, notC
     }
     seen.add(fingerprint)
 
+    collectRefs(call.args, calledRefs)
     yield { type: EVENT.TOOL_CALL, name: call.tool, args: call.args }
 
     // How long the operator held the turn at the prompt. Carried on the result so a consumer
@@ -235,10 +284,20 @@ export async function * runToolLoop ({ model, system, messages, tools, mcp, notC
     // wait, so a card left open for fourteen seconds reported the tool as taking fourteen
     // seconds. The eval runner already subtracts this; the UI could not, because nothing told it.
     let approvalWaitMs
+    let approvedBy
     if (requiresApproval(call.tool, toolByName.get(call.tool))) {
       const askedAt = Date.now()
-      const approved = yield { type: EVENT.PENDING_APPROVAL, name: call.tool, args: call.args }
+      const answer = yield { type: EVENT.PENDING_APPROVAL, name: call.tool, args: call.args }
       approvalWaitMs = Date.now() - askedAt
+      // The consumer answers `true`/`false`/`null` or `{ approved, by }`. Only `approved: true`
+      // approves an object: `{ approved: false }` is truthy, and must still read as a rejection.
+      const isObject = answer !== null && typeof answer === 'object'
+      const approved = isObject ? (typeof answer.approved === 'boolean' ? answer.approved : null) : answer
+      // Who approved goes to the MCP server with this one call, for the Kernel's command log.
+      // It is one line there: a tab or line break inside a pasted name becomes a space, since
+      // the server drops an approver that holds one, and the write would name nobody.
+      const by = isObject && typeof answer.by === 'string' ? answer.by.replace(/\s+/g, ' ').trim().slice(0, APPROVER_MAX_LENGTH) : ''
+      if (approved && by) approvedBy = by
       if (!approved) {
         // `false` is an operator's rejection. `null`/`undefined` means no decision arrived: the
         // approval expired or the client went away. Both block the write, but only a rejection
@@ -274,7 +333,7 @@ export async function * runToolLoop ({ model, system, messages, tools, mcp, notC
     let failed = false
     let violation = null
     try {
-      const r = await mcp.callTool(call.tool, call.args)
+      const r = await mcp.callTool(call.tool, call.args, approvedBy ? { approvedBy } : undefined)
       result = r.text
       failed = r.isError
       if (!failed) {

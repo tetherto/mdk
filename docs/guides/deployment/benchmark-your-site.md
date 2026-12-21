@@ -24,11 +24,16 @@ runs on your own hardware, instead of by hand. See [when to use this][benchmark-
 ## Next steps
 
 - [Benchmark results and operating limits](benchmark-results.md): representative results from this harness, measured limits, and recommended operating envelopes
+- Fill in the [capacity and metrics template][capacity-template] by hand for a topology this harness doesn't cover yet
+- Run [a multi-Worker site][run-all-workers] to reproduce a profile's topology before benchmarking it
 
 ## Links
 
 [capacity-template]: capacity-metrics-template.md
 <!-- docs@tether.io: capacity-template → guides/deployment/capacity-metrics-template -->
+
+[run-all-workers]: run-all-workers-site.md
+<!-- docs@tether.io: run-all-workers → guides/deployment/run-all-workers-site -->
 
 [benchmark-readme]: ../../../backend/tests/benchmark/README.md
 <!-- docs@tether.io: benchmark-readme → guides/deployment/benchmark-your-site#overview -->
@@ -37,7 +42,7 @@ runs on your own hardware, instead of by hand. See [when to use this][benchmark-
 <!-- docs@tether.io: benchmark-when → guides/deployment/benchmark-your-site#when-to-use-this -->
 
 [benchmark-config]: ../../../backend/tests/benchmark/config/benchmark.config.json.example
-<!-- docs@tether.io: benchmark-config → https://github.com/tetherto/mdk/blob/v0.15.0/backend/tests/benchmark/config/benchmark.config.json.example -->
+<!-- docs@tether.io: benchmark-config → https://github.com/tetherto/mdk/blob/v1.0.0/backend/tests/benchmark/config/benchmark.config.json.example -->
 
 [benchmark-run]: ../../../backend/tests/benchmark/README.md#quickstart
 <!-- docs@tether.io: benchmark-run → guides/deployment/benchmark-your-site#quickstart -->

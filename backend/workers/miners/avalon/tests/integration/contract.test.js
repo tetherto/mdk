@@ -2,8 +2,10 @@
 
 const test = require('brittle')
 const { once } = require('node:events')
+const net = require('node:net')
 const path = require('path')
-const { loadContract, createInstance, validateParams } = require('@tetherto/mdk-worker')
+const { loadContract, createInstance, WorkerRuntimeV2, validateParams } = require('@tetherto/mdk-worker')
+const { ACTIONS, MESSAGE_TYPES, PROTOCOL_VERSION } = require('@tetherto/mdk-protocol/actions')
 const avMock = require('../../mock/server')
 
 const PKG_DIR = path.join(__dirname, '..', '..')
@@ -22,9 +24,27 @@ function instanceFor (id, opts, config = {}) {
 
 const deviceOpts = (port) => ({ address: '127.0.0.1', port, password: 'root', type: 'miner-av-a1346' })
 
+// A miner that accepts connections and never answers.
+async function startSilent (t) {
+  const sockets = new Set()
+  const server = net.createServer((socket) => sockets.add(socket))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.teardown(() => {
+    for (const socket of sockets) socket.destroy()
+    server.close()
+  })
+  return server.address().port
+}
+
+function envelope (action, payload, deviceId) {
+  return { id: 'r1', version: PROTOCOL_VERSION, type: MESSAGE_TYPES.REQUEST, action, sender: 'kernel:kernel:test', target: null, deviceId, timestamp: Date.now(), payload }
+}
+
 test('contract loads from the package root with every declared handler', (t) => {
   const { contract, entries, publishedContract } = loadContract(PKG_DIR)
   t.is(contract.metadata.provider, 'canaan')
+  t.is(contract.telemetryConcurrency, 16, 'miners are independent, so a sweep reads them at once')
   t.is(entries.telemetry.size, 9)
   t.is(entries.commands.size, 4)
   for (const entry of publishedContract.capabilities.telemetry) {
@@ -125,4 +145,29 @@ test('an unreachable miner fails the snap channel with ERR_MINER_UNREACHABLE', a
 
   await t.exception(instance.telemetry.get('snap')({}), /ERR_MINER_UNREACHABLE/)
   await t.exception(instance.telemetry.get('power')({}))
+})
+
+test('a miner that never answers: reads end as ERR_MINER_UNREACHABLE within timeout and a command settles FAILED', async (t) => {
+  const port = await startSilent(t)
+  const runtime = new WorkerRuntimeV2(PKG_DIR, {
+    workerId: 'avalon-test',
+    devices: [{ deviceId: 'AV-SILENT', config: { ...deviceOpts(port), timeout: 300 } }],
+    config: { telemetryPollIntervalMs: null }
+  })
+  await runtime._openContexts()
+
+  let started = Date.now()
+  const res = await runtime.handleRequest(envelope(ACTIONS.TELEMETRY_PULL, { query: { type: 'metrics' } }, 'AV-SILENT'))
+  t.ok(Date.now() - started < 1500, `metrics answered in ${Date.now() - started} ms`)
+  for (const [name, value] of Object.entries(res.payload.metrics)) {
+    t.ok(/^ERR_MINER_UNREACHABLE/.test(value.error), `${name}: ${value.error}`)
+  }
+  const health = await runtime.handleRequest(envelope(ACTIONS.TELEMETRY_PULL, { query: { type: 'health' } }, 'AV-SILENT'))
+  t.is(health.payload.value.reachable, false)
+
+  started = Date.now()
+  const cmd = await runtime.handleRequest(envelope(ACTIONS.COMMAND_REQUEST, { commandId: 'c1', command: 'setLED', params: { enabled: false } }, 'AV-SILENT'))
+  t.is(cmd.payload.status, 'FAILED')
+  t.is(cmd.payload.error, 'ERR_MINER_UNREACHABLE: no answer within 300 ms')
+  t.ok(Date.now() - started < 1000, `command failed in ${Date.now() - started} ms`)
 })

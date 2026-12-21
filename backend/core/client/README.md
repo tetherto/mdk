@@ -53,10 +53,13 @@ is optional (only needed for an up-front warmup) — methods connect lazily on f
 ```js
 const { createMdkClient } = require('@tetherto/mdk-client')
 
-// kernelKey: from kernel.getPublicKey() in-process, or the key file Kernel
-// publishes on start (`@tetherto/mdk-core`'s DEFAULT_KEY_FILE). kernelCredential:
-// the service account to sign in as. Inside an app, use config.mdkClient from
-// require('@tetherto/mdk-gateway/plugin') instead: the app runtime builds it.
+// kernelKey: from kernel.getPublicKey() in-process, or the key file the Kernel
+// publishes on start (`.mdk/kernel.key` in an `mdk run` project). kernelCredential:
+// the service account to sign in as; a credential file from `mdk sa add` stores the
+// key as privateKeyPem, so pass { name, privateKey: privateKeyPem }. A script beside
+// `mdk run` builds this whole config with clientConfigFromProject (see below).
+// Inside an app, use config.mdkClient from require('@tetherto/mdk-gateway/plugin')
+// instead: the app runtime builds it.
 const client = createMdkClient({ kernelKey, kernelCredential: { name: 'operator-agent', privateKey } })
 
 // Aggregated, retry-wrapped status (recommended for tooling/operators)
@@ -91,7 +94,7 @@ recovery is always driven by the next caller-initiated request.
 | `config.kernelKeyPair` | Optional | `{ publicKey, secretKey } \| () => keyPair` | None | DHT keypair the client dials with, so the [Kernel allowlist](../kernel/README.md#transports) can name it; without it the caller key is random per process |
 | `config.kernelBootstrap` | Optional | `array` | None | HyperDHT bootstrap list for the client's DHT node (a [private DHT](../../../docs/guides/deployment/private-dht.md)) |
 | `config.kernelDhtHost` | Optional | `string` | All interfaces | Interface the client's DHT node binds |
-| `config.kernelCredential` | Optional | `{ name, privateKey }` | None | The service account to sign in as (an app's `app:<name>`, or an agent). The client signs in on first use, sends the access token with every request, and renews it before it expires |
+| `config.kernelCredential` | Optional | `{ name, privateKey }` | None | The service account to sign in as (an app's `app:<name>`, or an agent). The client signs in on first use, sends the access token with every request, and renews it before it expires. `privateKey` may be a function returning the key, called at every sign-in: the app runtime passes one that re-reads its credential file, so a running app follows `mdk sa rotate` |
 | `opts.tokenSource` | Optional | `{ getToken, reset }` | None | Any other source of access tokens, such as a user session, instead of `kernelCredential` |
 | `opts.errorCode` | Optional | `string` | `'ERR_MDK_CLIENT_UNAVAILABLE'` | Overrides the rejection code every request-issuing method throws when there's no connection. Not validated against the [documented error codes](#errors): any string is accepted, since an app's controller commonly passes its own code instead. |
 | `opts.timeout` | Optional | `number` (ms) | `30000` | Default per-request timeout. Every method also takes a trailing `{ timeout }` to override it for one call (see [Request timeouts](#request-timeouts)) |
@@ -100,7 +103,8 @@ recovery is always driven by the next caller-initiated request.
 The Kernel authorizes every request by its access token, against `spec.rbac`. A request it refuses for authorization
 throws, with the code as `err.code`: `ERR_KERNEL_TOKEN_REQUIRED` (no credential or token source),
 `ERR_KERNEL_TOKEN_INVALID` (retried once with a fresh token first), `ERR_KERNEL_ACTOR_INVALID` (the operator's token, not
-retried) or `ERR_KERNEL_ACTION_FORBIDDEN` (no rule allows it). A refusal never comes back as a reply, so `res.workers || []`
+retried), `ERR_KERNEL_ACCOUNT_INVALID` (a served service account's token, not retried) or `ERR_KERNEL_ACTION_FORBIDDEN` (no
+rule allows it). A refusal never comes back as a reply, so `res.workers || []`
 cannot mistake "may not" for "there are none".
 
 `client.withActor(actorToken)` returns the same Kernel actions acting for an operator: each request carries `actorToken` in
@@ -110,6 +114,18 @@ the operator's own access token there, and one delegated to another service acco
 synchronous on both client forms, shares the connection, and has no `connect`, `close` or way to read the token back. An app
 runtime hands it to controllers as `req.mdk` (see [`@tetherto/mdk-app-runtime`](../app-runtime/README.md)), so app code
 rarely calls it directly.
+
+`client.withContext(context)` returns the same view for whoever an app runtime serves a request for, and
+`withActor(token)` is `withContext({ actor: token })`. A field that is `undefined` or `null` is left out:
+
+| Field        | Type     | Sent as               | What the Kernel does with it |
+| ------------ | -------- | --------------------- | ---------------------------- |
+| `actor`      | `string` | `envelope.actor`      | Verifies the operator's token and allows the request only when `spec.rbac` allows both the app and the operator |
+| `account`    | `string` | `envelope.account`    | On a command request, verifies a service account's token (an agent's), delegated to this client's service account (`delegateToken`), and records it as the caller in the write-command log, via the app. It authorizes the app alone. |
+| `approvedBy` | `string` | `envelope.approvedBy` | Records the approver the account reported, at most 256 characters, beside the account. It needs an `account` |
+
+`actor` and `account` together, an unknown field, or an `approvedBy` without an `account` throw
+`ERR_MDK_CLIENT_CONTEXT_INVALID` before anything is sent.
 Every other Kernel error is still a `{ error }` reply.
 
 A host booted without a reachable Kernel keeps its routes up and fails per request with `opts.errorCode`, rather than
@@ -166,7 +182,7 @@ const { workers, totalDevices } = await client.getStatus()
 |-------------|----------|----------|---------|---------------------------|
 | `retries`   | Optional | `number` | `3`     | Attempts before giving up |
 | `retryDelayMs` | Optional | `number` | `600` | Delay between attempts   |
-| `timeoutMs` | Optional | `number` | `8000`  | Per-attempt timeout; rejects with `ERR_MDK_STATUS_TIMEOUT` |
+| `timeoutMs` | Optional | `number` | `8000`  | Per-attempt timeout. After the last attempt, `getStatus()` rejects with that attempt's error: `ERR_MDK_STATUS_TIMEOUT` when the Kernel didn't answer in time, or the error the request failed with, such as an `ERR_KERNEL_*` code or `CHANNEL_CLOSED`. A sign-in that outlasts the timeout ends in `ERR_MDK_REQUEST_TIMEOUT`, with the sign-in's failure as `cause` if it had already failed |
 
 #### `listWorkers()` → `Promise<{ workers }>`
 
@@ -261,8 +277,10 @@ runs them; those services set what a read addressed to one device returns and wh
 A reply is the Worker's payload, or `{ error }` when the Kernel has nothing to read: `ERR_DEVICE_NOT_FOUND` (no Worker owns
 the device), `ERR_WORKER_NOT_ROUTABLE` (its Worker has not reconnected since the Kernel started) or `ERR_WORKER_UNREACHABLE`
 (the Worker did not answer in the Kernel's time). A Worker that answers but cannot read the device replies
-`{ deviceId, error, timestamp }`. None of these throw, so check `res.error` before the field you expect. A Worker that hangs
-usually shows as `ERR_MDK_REQUEST_TIMEOUT` thrown by the client, whose own timeout runs out first. The Kernel's
+`{ deviceId, error, timestamp }`. None of these throw, so check `res.error` before the field you expect. A device that does
+not answer comes back as `ERR_DEVICE_TIMEOUT` in the payload, inside the Worker's
+[device read time limit](../mdk-worker/README.md#device-read-time-limit). A read that takes longer than about 10 s throws
+instead; see [Request timeouts](#request-timeouts). The Kernel's
 [per-device reads](../kernel/README.md#per-device-reads) list every case.
 
 #### `pullSnapshot({ workers, metrics?, from?, to?, granularity? })` → `Promise<{ devices, snapshotTs, errors? }>`
@@ -503,7 +521,7 @@ These call the Kernel's [token issuer](../identity/README.md). Each sign-in reso
 | `serviceAccountToken(assertion, { bind })` | `auth.token`  | Service-account sign-in; tokens bind to this client's key unless `bind: false`  |
 | `logout(refreshToken)`     | `auth.logout`  | Ends the session: `{ revoked }`                     |
 | `getJwks()`                | `auth.jwks`    | The issuer's public keys for verifying access tokens: `{ keys }` |
-| `delegateToken(token, to)` | `auth.delegate` | Trade an operator's access token for a short-lived one only the service account `to` (`app:<name>`) may present, as the actor (see `withActor`): `{ tokenType, accessToken, expiresIn }` |
+| `delegateToken(token, to)` | `auth.delegate` | Trade an operator's or a service account's access token for a short-lived one only the service account `to` (`app:<name>`) may present: an operator's as the actor (see `withActor`), a service account's as the account. Resolves `{ tokenType, accessToken, expiresIn }`. |
 
 ### Identity administration methods
 
@@ -548,7 +566,12 @@ Fetch multiple staged actions by an array of ids.
 
 #### `queryActions(opts)` → `Promise<object>`
 
-Query staged actions with MongoDB-style filter expressions. `opts`: `{ queries, suffix, groupBatch }`.
+Query staged actions with MongoDB-style filter expressions. `opts`: `{ queries, suffix, groupBatch, cursor }`. Resolves one
+array per query `type`. Each query reads at most its `opts.limit` records (default and most 1000), before its `query`
+filters them. With `cursor: true` it resolves `{ actions, next }` instead: `actions` is that type map, and `next[type]` the
+id to resume from with `filter.gt` (`lt` with `reverse`), or `null` once the range is read to its end. With `cursor` and
+`groupBatch` together, a page runs past `opts.limit` to finish a batch it started, so no batch is answered twice. See the
+Kernel's [`action.query` bounds](../kernel/README.md#input-limits).
 
 #### `voteAction(opts)` → `Promise<1>`
 
@@ -567,16 +590,21 @@ These are the codes the client raises itself. A code in a reply's `error` or `er
 (such as `ERR_KERNEL_ACTION_FORBIDDEN`), comes from the [Kernel](../kernel/README.md#errors) or the
 [Worker Runtime](../mdk-worker/README.md#errors). A refused envelope, payload, or command parameter (`ERR_ENVELOPE_*`,
 `ERR_PAYLOAD_*`, `ERR_PARAM_*`) comes from [`@tetherto/mdk-protocol`](../protocol/README.md).
+`ERR_MDK_REQUEST_TIMEOUT` and `ERR_MDK_STATUS_TIMEOUT` carry their code as `err.code`, so match on it rather than the
+message.
 
 | Code                         | Fires when                          | Fix                          |
 | ---------------------------- | ----------------------------------- | ---------------------------- |
-| `ERR_MDK_CLIENT_UNAVAILABLE` | `createMdkClient`'s `config.kernelKey` is missing, connecting failed, or a request could not reach the Kernel | Supply `config.kernelKey` (or `opts.transport`), or check Kernel connectivity |
+| `ERR_MDK_CLIENT_UNAVAILABLE` | `createMdkClient`'s `config.kernelKey` is missing, connecting failed, or a request could not reach the Kernel. A `CHANNEL_CLOSED` in the message means the Kernel is not running, is on another DHT, or does not admit the caller's key | Supply `config.kernelKey` (or `opts.transport`), or check Kernel connectivity. Against an `mdk run` stack, build the config with [`clientConfigFromProject`](#read-your-stack-from-a-script) |
 | `ERR_MDK_CLIENT_TRANSPORT_REQUIRED` | `createRawMdkClient` called with neither `opts.hrpc` nor `opts.transport` | Pass one of them |
 | `ERR_MDK_CLIENT_HRPC_KEY_REQUIRED` | `createRawMdkClient({ hrpc: {...} })` called without `hrpc.key` | Pass the Kernel's public key as `hrpc.key` |
-| `ERR_MDK_CLIENT_ACTOR_REQUIRED` | `withActor()` is called without a token string | Pass the operator's token delegated to this client's service account |
+| `ERR_MDK_CLIENT_ACTOR_REQUIRED` | `withActor()` is called without a token string, or `withContext()` with an `actor` that is not a non-empty string | Pass the operator's token delegated to this client's service account |
+| `ERR_MDK_CLIENT_ACCOUNT_INVALID` | `withContext()` is called with an `account` that is not a non-empty string | Pass the service account's access token delegated to this client's service account (`delegateToken`) |
+| `ERR_MDK_CLIENT_APPROVED_BY_INVALID` | `withContext()` is called with an `approvedBy` that is not a non-empty string of at most 256 characters, or that holds a control character such as a line break | Pass the approver's id, or leave it out |
+| `ERR_MDK_CLIENT_CONTEXT_INVALID` | `withContext()` is called with something other than an object, an unknown field, `actor` and `account` together, or `approvedBy` without `account` (the message names which) | Pass `{ actor }` or `{ account, approvedBy? }` |
 | `ERR_MDK_CLIENT_NO_SUCH_METHOD` | A `createMdkClient` call names a property that isn't an own method of the raw client (inherited members such as `constructor` or `toString` included) | Check the method name |
 | `ERR_HRPC_NOT_CONNECTED` | A `createRawMdkClient` client's request-issuing method (not e.g. `close()`) is called before `connect()` has run, or after `close()` | Call `connect()` first |
-| `ERR_MDK_REQUEST_TIMEOUT` | A request got no reply within its timeout (default `30000` ms, `opts.timeout` / `hrpc.timeout`, or a per-call `{ timeout }`) | Check the peer's reachability, or raise the timeout for slow calls |
+| `ERR_MDK_REQUEST_TIMEOUT` | A request got no reply within its timeout (default `30000` ms, `opts.timeout` / `hrpc.timeout`, or a per-call `{ timeout }`). After an earlier attempt or sign-in failed, the message reads `ERR_MDK_REQUEST_TIMEOUT: the last failed attempt ended with <message>`, such as `CHANNEL_CLOSED: …`, and `err.cause` holds that failure | Read `err.cause` first. Otherwise check the peer's reachability, or raise the timeout for slow calls |
 | `ERR_MDK_CLIENT_TIMEOUT_INVALID` | A `timeout` option is not a positive finite number of milliseconds | Pass a positive number |
 | `ERR_MDK_RESPONSE_INVALID` | A reply is not valid JSON; the message carries the reason (`ERR_RESPONSE_NOT_JSON`) | Check that `hrpc.key` is the Kernel listener key and the Kernel runs a compatible protocol version |
 | `ERR_MDK_STATUS_TIMEOUT` | `getStatus()`'s per-attempt timeout elapsed without Kernel answering `listWorkers()` | Increase `timeoutMs`, or check Kernel reachability |
@@ -595,10 +623,22 @@ await mdkClient.sendCommand('wm-001', 'reboot', {}, { timeout: 60000 })
 await mdkClient.pushAction({ query, action, params, voter }, { timeout: 10000 })
 ```
 
-A request that runs out of time rejects with `ERR_MDK_REQUEST_TIMEOUT`. `getStatus({ timeoutMs })` passes its
+A request that runs out of time rejects with `ERR_MDK_REQUEST_TIMEOUT`. When an earlier attempt or the sign-in failed, the error
+carries that failure as `cause`. `getStatus({ timeoutMs })` passes its
 per-attempt timeout to the request as well. A client that signs in with a credential first waits for its access token,
 also for at most `timeout`: a sign-in in progress is shared by every request that needs it, so it keeps the default
-timeout, and a request with a shorter one stops waiting on it without cancelling it.
+timeout, and a request with a shorter one stops waiting on it without canceling it.
+
+A request still pending about 10 s after it was sent fails sooner than its timeout, with
+`ERR_MDK_CLIENT_UNAVAILABLE: CHANNEL_DESTROYED: channel destroyed`: `@hyperswarm/rpc` tears its pooled connection down 10 s
+after the last request on it was sent, answered or not. Two telemetry reads can run that long:
+
+- A Worker-scoped `metrics` read through `pullWorkerQuery({ workers, type: 'metrics' })`, which reads the Worker's devices
+  one after another by default, so each device that does not answer adds the Worker's per-device limit
+- Any live read of a Worker whose `telemetryTimeoutMs` is raised close to the connection's 10 s limit
+
+The [device read time limit](../mdk-worker/README.md#device-read-time-limit) says how a Worker bounds both. Fleet reads
+from the store, `pullSnapshot` and `pullAggregate`, make no device call and are not affected.
 
 ## Transport details
 
@@ -633,8 +673,10 @@ const { config } = require('@tetherto/mdk-gateway/plugin')
 module.exports = config.mdkClient
 ```
 
-For a custom Gateway or a standalone tool talking to Kernel outside a plugin, `@tetherto/mdk-client` is the package to use. Every
-request past sign-in carries an access token, so a client with neither `kernelCredential` nor `opts.tokenSource` gets
+For a custom Gateway or a standalone tool talking to Kernel outside a plugin, `@tetherto/mdk-client` is the package to use. A
+script beside a stack started with `mdk run` builds its whole config with one call: [read your stack from a
+script](#read-your-stack-from-a-script). Every request past sign-in carries an access token, so a client with neither
+`kernelCredential` nor `opts.tokenSource` gets
 `ERR_KERNEL_TOKEN_REQUIRED`. The following must exist before the client connects:
 
 - A service account the Kernel knows. [`mdk sa add <name>`](../../../packages/cli/README.md#users-and-service-accounts) creates one,
@@ -644,8 +686,9 @@ request past sign-in carries an access token, so a client with neither `kernelCr
   action, which the [vocabulary](../rbac/README.md#vocabulary) governs as `workers: list`. Without it, the Kernel answers
   `ERR_KERNEL_ACTION_FORBIDDEN`.
 - The Kernel's HRPC listener public key as `kernelKey`, which is not the account's signing key. Take it from
-  `kernel.getPublicKey()` in process, or from the key file the Kernel publishes on start (`@tetherto/mdk-core`'s
-  `DEFAULT_KEY_FILE`).
+  `kernel.getPublicKey()` in process, or from the key file the Kernel publishes on start: `.mdk/kernel.key` in an `mdk run`
+  project, or the `keyFile` passed to `getKernel` (default `~/.mdk/.kernel-key`, which belongs to whichever Kernel last
+  started with the default).
 - A `config.kernelKeyPair` when the Kernel's [caller allowlist](../kernel/README.md#caller-admission-and-authorization) names its
   callers, so the client dials with a key the allowlist can hold. Without one, the caller key is random per process, and a
   fail-closed Kernel refuses the connection. This is transport admission, separate from signing in.
@@ -680,6 +723,118 @@ main().catch((err) => { console.error(err); process.exit(1) })
 `waitForWorkers({ count: 4 })` resolves once four Workers are READY, each with at least one device, and throws
 `ERR_MDK_WAIT_WORKERS_TIMEOUT` otherwise, so set `count` to the fleet this tool expects.
 
+## Read your stack from a script
+
+A Node script beside a stack started with `mdk run` connects as a service account of that stack.
+`clientConfigFromProject` from [`@tetherto/mdk-core`](../mdk/README.md#clientconfigfromprojectprojectdir-opts--promiseconfig) reads
+what `mdk run` leaves in the project's `.mdk` directory and resolves to the whole `createMdkClient` config:
+
+| Config key         | Comes from                                                                                         |
+| ------------------ | -------------------------------------------------------------------------------------------------- |
+| `kernelKey`        | `.mdk/kernel.key`, which the Kernel writes when it starts                                          |
+| `kernelKeyPair`    | A key pair kept in `.mdk/scripts/<caller>/identity/`, created on first use. Its public key is published to `.mdk/trusted-keys/script-<caller>.pub`, the directory the Kernel admits callers from |
+| `kernelCredential` | The account's credential file: `.mdk/credentials/agents/<name>.json`, or `.mdk/credentials/apps/<app>.json` for `app:<app>`. The file's `privateKeyPem` becomes `privateKey` |
+| `kernelBootstrap`, `kernelDhtHost` | `.mdk/network.json`, the private DHT the stack resolved from `spec.network.dht`; absent on the public DHT |
+
+> [!IMPORTANT]
+> `clientConfigFromProject` was added in 1.0.0. On an earlier release, requiring `@tetherto/mdk-core/lib/project-client` fails
+> with `ERR_PACKAGE_PATH_NOT_EXPORTED`.
+
+Create the account the script signs in as. A running Kernel registers it at once, a stopped one at its next start:
+
+```bash
+npx mdk sa add reader
+```
+
+Grant it what the script reads. `getStatus()` is the `worker.list` action, governed as `workers: list`, and a telemetry pull is
+`devices: read`. Add a role and a binding to `spec.rbac` in `mdk.yaml`, beside the ones already there:
+
+```yaml
+spec:
+  rbac:
+    roles:
+      - name: site-reader
+        rules:
+          - resources: [workers]
+            verbs: [list]
+          - resources: [devices]
+            verbs: [read]
+    bindings:
+      - role: site-reader
+        subjects:
+          - kind: ServiceAccount
+            name: reader
+```
+
+Apply it to the running Kernel:
+
+```bash
+npx mdk rbac apply
+```
+
+Install both packages where the script lives, at the version of the stack's other MDK packages:
+
+```bash
+npm install @tetherto/mdk-client @tetherto/mdk-core
+```
+
+The script requires `@tetherto/mdk-core/lib/project-client` rather than the package root, which loads the Kernel and the
+Gateway:
+
+```js
+// read-site.cjs, run as: node read-site.cjs <project-dir>
+'use strict'
+
+const { createMdkClient } = require('@tetherto/mdk-client')
+const { clientConfigFromProject } = require('@tetherto/mdk-core/lib/project-client')
+
+async function main () {
+  // Resolves once the Kernel has had time to admit this script's key: about 3 s the first time.
+  const client = createMdkClient(await clientConfigFromProject(process.argv[2], { account: 'reader' }))
+  try {
+    const { workers, totalDevices } = await client.getStatus()
+    const devices = (n) => `${n} device${n === 1 ? '' : 's'}`
+    for (const w of workers) console.log(`${w.workerId} ${w.state} ${devices(w.deviceCount)}`)
+    console.log(devices(totalDevices))
+  } finally {
+    await client.close()
+  }
+}
+
+main().catch((err) => { console.error(err); process.exit(1) })
+```
+
+Expected output for a project with one Worker, `rig`, scaffolded by `mdk create worker rig`:
+
+```text
+rig READY 1 device
+1 device
+```
+
+The first run with a new key pair waits about 3 s before it resolves, whether or not the stack is running; a later run
+does not. On the public DHT the first request of every run then takes about 3.4 s more to find the Kernel; on a private
+DHT it answers in milliseconds. With the stack stopped, `getStatus()` fails after about 13 s, and a single call such as
+`listWorkers()` after about 4 s.
+
+| Option        | Default    | Description |
+| ------------- | ---------- | ----------- |
+| `account`     | None       | The service account: an agent name from `mdk sa add`, or `app:<app>`. Pass this or `credential` |
+| `credential`  | None       | The path of a credential file, relative to the project, in place of `account` |
+| `caller`      | `'script'` | Names the key pair. Scripts that should be told apart in the trusted-keys directory pass their own |
+| `stack`       | None       | A stack started with `mdk run --file <stack>.yaml`, whose state is in `.mdk/stacks/<stack>/` |
+| `admitWaitMs` | `3000`     | How long after its key is published the call resolves. `0` suits a script that retries its first request itself |
+
+`clientConfigFromProject` throws `ERR_KERNEL_KEY_FILE_NOT_FOUND` before the stack's first `mdk run`, naming any
+`--file` stacks the project has run, and `ERR_MDK_CREDENTIAL_NOT_FOUND` for an account with no credential in the stack;
+the [mdk-core errors](../mdk/README.md#errors) list the rest.
+
+> [!IMPORTANT]
+> A script that builds the config by hand and skips the trusted-keys step fails: `listWorkers()` with
+> `ERR_MDK_CLIENT_UNAVAILABLE: CHANNEL_CLOSED: channel closed: the Kernel is not running, is on another DHT, or does not
+> admit the caller's key` after about 8 s, and `getStatus()`, which retries, with `ERR_MDK_REQUEST_TIMEOUT: the last failed
+> attempt ended with CHANNEL_CLOSED: ...` after about 25 s. The Kernel admits only keys it was given, so publish the key
+> pair the client dials with, or use `clientConfigFromProject`, which does.
+
 ## Directory layout
 
 ```text
@@ -696,6 +851,10 @@ client/
 - [Run Kernel and the Gateway](../../../docs/guides/gateway/run.md) — Kernel must be running before `client.connect()` can succeed
 - [Understand how an app's runtime hands it a `mdk-client` and what the Gateway adds around it](../gateway/README.md#extend-the-gateway)
 - [Understand the MDK Protocol and Kernel's role as the kernel](../../../docs/concepts/architecture.md)
-- [MVP site example](../../../examples/mvp-site/README.md) — see `createMdkClient` used end-to-end with Kernel and Workers
+- [MVP site example](../../../examples/mvp-site/README.md): MDK's example mining site, with `createMdkClient` used end-to-end with Kernel and Workers
 - [`startGateway()` option reference](../mdk/README.md) — if you are wiring `mdk-client` into a custom Gateway
 - [Restrict Kernel callers](../../../docs/guides/security/index.md): the allowlist that names this keypair
+
+## License
+
+This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details. Attribution notices are in the [NOTICE](NOTICE) file.

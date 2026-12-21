@@ -118,13 +118,14 @@ below 0.7 is green, 0.7 to 1.0 amber, 1.0 or more red.
 | 2,000 / 1         | green                   | 2,003      | 0.200    | 994                   | 828                | Worker, 65.3                             |
 | 2,000 / 4         | green                   | 624        | 0.062    | 1,766                 | 863                | Kernel, 32.4                             |
 | 5,000 / 1         | **red**                 | 12,403     | 1.240    | 737                   | 902                | Worker, 108.3                            |
-| 5,000 / 5         | green in 1 of 2, **red** in 1 of 2 | 3,496 | 0.350 | 490 and 1,466     | 88 and 732         | Kernel, 28.7                             |
+| 5,000 / 5         | green in 1 of 2, **red** in 1 of 2 | 3,496 | 0.350 | 490 and 1,466     | 732 and 88         | Kernel, 28.7                             |
 
 The 10-device amber run timed out 14 of its saturation reads (`ERR_MDK_REQUEST_TIMEOUT`). That is the load shape, not a fault:
 1,000 readers against 10 devices queue about 100 reads per device, and reads to one device run one after another (see
 [Read latency is driver-bound](#read-latency-is-driver-bound)).
 
-The red 5,000 / 5 run kept its reads and collection green and failed both command thresholds. 2,105 of its 2,524 action
+The 5,000 / 5 row gives both runs, green first, because one run failed and a median would hide that. The red run kept its
+reads and collection green and failed both command thresholds. 2,105 of its 2,524 action
 submits were rejected with `ERR_WORKER_NOT_ROUTABLE`, and the 419 it accepted took 2,591 ms at p99, against the 2,000 ms
 action threshold. The Kernel returns that code when the target Worker is not `READY` or its
 [health monitor][kernel-health-monitor] marks it `SICK` or `DEAD`. The monitor pings each Worker every 5 s with a 3 s timeout,
@@ -152,13 +153,13 @@ submits per second for 3 s.
 | 2,000 / 1         | 325             | 528   | 1,113 | 1,291             | 2,407  | 3.6                       | 12.8 | 17.0                         | 282              |
 | 2,000 / 4         | 246             | 439   | 1,610 | 959               | 2,573  | 3.4                       | 59.9 | 58.7                         | 147              |
 | 5,000 / 1         | 391             | 4,190 | 5,683 | 10,069            | 10,487 | 3.0                       | 8.8  | 85.9                         | 664              |
-| 5,000 / 5         | 339             | 3,643 | 5,284 | 7,040             | 10,998 | 3.7                       | 67.2 | 423 and 951                  | 703 and 2,591    |
+| 5,000 / 5         | 339             | 3,643 | 5,284 | 7,040             | 10,998 | 3.7                       | 67.2 | 422 and 951                  | 703 and 2,591    |
 
 "Action accept" is the time for the Kernel to accept a command (`status: 'QUEUED'`). Nothing has reached the device at that
 point; the harness does not time execution or confirm the outcome (see [What these results don't cover](#what-these-results-dont-cover)).
 A single command is accepted in a few milliseconds at every fleet size. Under sustained submits, acceptance slowed as the fleet
-grew: from 1,000 devices up it took tens of milliseconds at p50, and at 5,000 devices across 5 Workers it took 423 ms at p50 in the green run and 951 ms in the red one, whose p99 of 2,591 ms crossed the 2,000 ms
-action threshold. The 5,000 / 5 row gives both runs, green first, because one run failed and a median would hide that.
+grew: from 1,000 devices up it took tens of milliseconds at p50, and at 5,000 devices across 5 Workers it took 422 ms at p50
+in the green run and 951 ms in the red one, whose p99 of 2,591 ms crossed the 2,000 ms action threshold.
 
 The fleet summary is the harness app's aggregate route: it reads every device through the Kernel, so its latency tracks fleet
 size. Every column except action accept under load rests on 50 samples per run, so treat p95 as the representative tail
@@ -218,7 +219,7 @@ counts from the moment the process is killed.
 | Fleet-wide outage | Kill to first failed read                | 12–32 ms                    | 24 ms               | 25–28 ms               |
 | Fleet-wide outage | Kill to every metrics channel failing    | 4.6–4.7 s                   | 4.7 s               | 4.6–4.7 s              |
 | Fleet-wide outage | Mocks restarted to reads served again    | 317–333 ms                  | 343 ms              | 324–334 ms             |
-| Unresponsive devices | Worst-case sweep time (analytical)    | 10 s × ⌈devices / 500⌉      | 100 s               | 100 s                  |
+| Unresponsive devices | Worst-case sweep time (analytical, harness settings) | 10 s × ⌈devices / 500⌉      | 100 s               | 100 s                  |
 
 READY and device reads being served again are separate events for both restarts: the restarted process answers status calls
 before its devices are reachable through the Kernel again. The gap was under 3.5 s in 29 of 32 drills. One 10-device Worker restart took 20.8 s
@@ -229,8 +230,11 @@ one device. A stopped listener refuses connections immediately, and every failed
 The first failed read came from the `snap` channel, which reads the device live and reports the failure as
 `{ success: false }`. The other channels kept returning each device's last values, including `status: "mining"`, until the
 driver's 5 s device-data cache expired, after which every channel returned `ECONNREFUSED`. A device that hangs instead of
-refusing is bounded by the 10 s per-device timeout; the analytical row multiplies that by the number of 500-device concurrency
-waves, which is a worst case, not a measurement.
+refusing is bounded by the harness's 10 s per-device request timeout. The analytical row multiplies that by the number of
+waves of the harness's 500 reads in flight: it uses the harness's load constants, not the Worker's own collection sweep, and is
+a worst case, not a measurement. On a site, the Worker's own
+[device read time limit][worker-read-limit] sets the bound instead: each sweep allows a device the longer of
+`telemetryTimeoutMs` and the poll interval, and reads `telemetryConcurrency` devices at once.
 
 ## Measured limits
 
@@ -249,8 +253,9 @@ reads, which skip it, stayed green.
 
 ### One Kernel per Gateway
 
-A Gateway connects to exactly one Kernel. `startGateway()` resolves a single `kernelKey` and hands that one key to every app
-runtime it hosts, and `mdk.yaml` declares one Kernel per stack. No MDK component spans sites, federates Kernel registries, or
+A Gateway connects to exactly one Kernel: `startGateway()` resolves a single `kernelKey`. `mdk.yaml` declares one Kernel per
+stack, and `mdk run` gives each app runtime that same Kernel's key; each app runtime opens its own connection to it, with its
+own identity. No MDK component spans sites, federates Kernel registries, or
 shares state between Kernels.
 
 Add Kernels for separate sites, not to work around one site's device count: inside a site, scale by adding Workers, which the
@@ -344,8 +349,8 @@ hardware with [the benchmark harness][benchmark-harness] before relying on them.
    5 s the cached channels keep returning the last values. The health channel marks a device unreachable only when no channel
    answers, so it keeps reporting `reachable` until the cache expires; the drill did not record it, this follows from the Worker
    runtime's code. After that every channel fails and the health channel records the error.
-3. Expect a hung device to cost up to the 10 s per-device timeout per concurrency wave in each collection sweep; a refused
-   connection costs almost nothing.
+3. Expect a hung device to cost up to the Worker's [device read time limit][worker-read-limit] per wave of
+   `telemetryConcurrency` reads in each collection sweep; a refused connection costs almost nothing.
 4. After devices return, reads succeed again within about 350 ms; no MDK process needs restarting.
 
 ### Scale a site
@@ -400,16 +405,19 @@ process and invalidates the profile.
 <!-- docs@tether.io: scalability → concepts/scalability -->
 
 [worker-health]: ../../../backend/core/mdk-worker/README.md#device-health-channel
-<!-- docs@tether.io: worker-health → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#device-health-channel -->
+<!-- docs@tether.io: worker-health → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md#device-health-channel -->
+
+[worker-read-limit]: ../../../backend/core/mdk-worker/README.md#device-read-time-limit
+<!-- docs@tether.io: worker-read-limit → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md#device-read-time-limit -->
 
 [kernel-recovery]: ../../../backend/core/kernel/README.md#commandstatemachine
-<!-- docs@tether.io: kernel-recovery → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#commandstatemachine -->
+<!-- docs@tether.io: kernel-recovery → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md#commandstatemachine -->
 
 [kernel-health-monitor]: ../../../backend/core/kernel/README.md#healthmonitor
-<!-- docs@tether.io: kernel-health-monitor → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#healthmonitor -->
+<!-- docs@tether.io: kernel-health-monitor → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md#healthmonitor -->
 
 [published-reports]: ../../../backend/tests/benchmark/published/2026-10-27-m3max/README.md
-<!-- docs@tether.io: published-reports → https://github.com/tetherto/mdk/blob/v0.15.0/backend/tests/benchmark/published/2026-10-27-m3max/README.md -->
+<!-- docs@tether.io: published-reports → https://github.com/tetherto/mdk/blob/v1.0.0/backend/tests/benchmark/published/2026-10-27-m3max/README.md -->
 
 [deployment-topologies]: ../../concepts/deployment-topologies.md
-<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/deployment-topologies.md -->
+<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v1.0.0/docs/concepts/deployment-topologies.md -->

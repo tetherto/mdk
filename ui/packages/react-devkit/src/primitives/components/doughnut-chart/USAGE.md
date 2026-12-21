@@ -7,8 +7,9 @@ A Chart.js doughnut chart with a custom HTML legend, slice toggle, and percentag
 
 | Prop | Status | Type / Options | Default | Description |
 |------|--------|----------------|---------|-------------|
-| `data` | Required | `DoughnutChartDataset[]` | - | Array of labelled slices |
+| `data` | Required | `DoughnutChartDataset[]` | - | Array of labeled slices |
 | `allHiddenMessage` | Optional | `React.ReactNode` | `"All slices hidden"` | Shown in the ring when the legend has hidden every slice that has a value, so the chart does not go blank. `null` shows nothing |
+| `ariaLabel` | Optional | `string` | - | What the chart shows, in words: the canvas is otherwise silent to a screen reader. Given, the canvas is `role="img"` with this as its name, e.g. "Subsidy 99.5%, Fees 0.5%" |
 | `borderWidth` | Optional | `number` | `4` | Border width between segments (default: 4) |
 | `className` | Optional | `string` | - | Additional class for the root element |
 | `cutout` | Optional | `string` | `"75%"` | Doughnut cutout percentage (default: '75%') |
@@ -17,6 +18,7 @@ A Chart.js doughnut chart with a custom HTML legend, slice toggle, and percentag
 | `legendPosition` | Optional | `"left" \| "right" \| "top" \| "bottom"` | `"top"` | Where to place the legend relative to the chart (default: 'top') |
 | `minSliceAngle` | Optional | `number` | `0` | Smallest angle, in degrees, a visible non-zero slice is drawn with, so a tiny share (e.g. 0.5%) stays visible. Only the drawing changes: the legend and tooltip keep the true values and percentages. `0` draws every slice to scale |
 | `options` | Optional | `object` | - | Chart.js options – merged with defaults |
+| `resetKey` | Optional | `string \| number` | - | Shows every slice again when it changes, for one chart fed another set of slices under the same labels (one per tab, say). The legend's hidden slices otherwise carry over until the labels change, so new data can open with every slice hidden |
 | `tooltip` | Optional | `ChartTooltipConfig` | - | Custom HTML tooltip configuration. When provided, replaces the default doughnut tooltip (which shows label, value with unit, and percentage). Use `valueFormatter` to replicate the percentage display if needed |
 | `unit` | Optional | `string` | `""` | Unit suffix appended to values in tooltips and legends |
 
@@ -60,3 +62,7 @@ import { DoughnutChart } from "@tetherto/mdk-react-devkit"
   `borderWidth` also helps, since the border is drawn over each slice
 - Once the legend hides every slice that has a value, the empty ring says "All slices hidden". Pass `allHiddenMessage`
   to word it differently, or `null` to show nothing
+- The legend's hidden slices last until the labels change. A chart that shows another set of slices under the same
+  labels (one doughnut across tabs, say) passes `resetKey` (the tab), so each set opens with every slice shown.
+  Prefer it to `key={tab}`: a new `key` mounts a new chart, so every tab switch rebuilds the Chart.js instance and
+  replays the opening animation, while `resetKey` keeps the chart and only shows its slices again

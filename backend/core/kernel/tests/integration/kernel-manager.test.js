@@ -158,6 +158,20 @@ test('kernel-manager - init refuses the renamed hrpc.whitelist config key', asyn
   await t.exception(() => kernel.init(), /ERR_KERNEL_WHITELIST_RENAMED/)
 })
 
+test('kernel-manager - init refuses an invalid hrpc.maxEnvelopeBytes before opening anything', async (t) => {
+  const tmpDir = createTmpDir(t)
+  const storeDir = path.join(tmpDir, 'store')
+
+  fs.writeFileSync(path.join(tmpDir, 'config', 'kernel.json'), JSON.stringify({
+    hrpc: { allowlist: [], maxEnvelopeBytes: 10 }
+  }))
+
+  const kernel = new KernelManager({}, { storeDir, root: tmpDir })
+
+  await t.exception(() => kernel.init(), /ERR_ENVELOPE_MAX_BYTES_INVALID/)
+  t.absent(kernel.hrpcListener, 'no listener was built')
+})
+
 test('kernel-manager - with HRPC config starts listener', async (t) => {
   const tmpDir = createTmpDir(t)
 

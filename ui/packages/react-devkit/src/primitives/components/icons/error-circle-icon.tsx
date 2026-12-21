@@ -3,7 +3,7 @@ import { createIcon } from './create-icon'
 /**
  * A cross in a circle, drawn as a line. `CoreAlert` uses it for the error type.
  *
- * @category misc
+ * @category media
  * @domain generic
  * @tier advanced
  */

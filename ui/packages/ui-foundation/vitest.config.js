@@ -1,6 +1,8 @@
 import { resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
 
+import { testEnv } from '../../vitest.config.base.ts'
+
 export default defineConfig({
   resolve: {
     alias: {
@@ -11,6 +13,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     globals: true,
+    env: testEnv,
     include: ['src/**/*.{test,spec}.ts'],
     exclude: ['node_modules', 'dist', 'build', 'coverage', '**/*.d.ts'],
 

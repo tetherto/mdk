@@ -6,14 +6,14 @@ const crypto = require('crypto')
 const { spawn } = require('child_process')
 
 // Code is never located by walking up the directory tree: MDK packages are
-// resolved by name (node_modules), and the one thing that still needs the
-// source checkout — seeding config from its example files — takes it from
-// MDK_REPO_ROOT, which startServices writes into the generated PM2/compose
-// config.
+// resolved by name (node_modules). MDK_REPO_ROOT names only the folder the
+// config tree is created in, any writable folder: initialize() seeds it from
+// the installed kernel and gateway packages. startServices writes it into the
+// generated PM2/compose config.
 function resolveRepoRoot (env = process.env) {
   const root = env.MDK_REPO_ROOT
   if (typeof root !== 'string' || !root.trim()) {
-    throw new Error('ERR_MDK_REPO_ROOT_REQUIRED: set MDK_REPO_ROOT to the MDK source checkout (startServices({ repoRoot }) writes it into the generated PM2/compose config)')
+    throw new Error('ERR_MDK_REPO_ROOT_REQUIRED: set MDK_REPO_ROOT to a writable folder for the config tree (startServices({ repoRoot }) writes it into the generated PM2/compose config)')
   }
   return path.resolve(root)
 }
@@ -202,6 +202,17 @@ function parseWorkerEnv (env = process.env) {
   return parsed
 }
 
+// The commands a standalone V2 worker answers write.calls.request for, each
+// with the approve votes it needs (the mdk.yaml `config.writeActions` shape):
+// MDK_WORKER_WRITE_ACTIONS, a JSON object such as {"reboot":2}. The runtime
+// checks the names and vote counts; null when unset.
+function parseWorkerWriteActions (env = process.env) {
+  if (!env.MDK_WORKER_WRITE_ACTIONS) return null
+  const parsed = _parseJson(env.MDK_WORKER_WRITE_ACTIONS, 'ERR_MDK_WORKER_WRITE_ACTIONS_INVALID')
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('ERR_MDK_WORKER_WRITE_ACTIONS_INVALID: expected a JSON object')
+  return parsed
+}
+
 // The fields a standalone V2 worker's device metadata may carry (the
 // mdk.yaml `config.metadata` shape): MDK_WORKER_METADATA_SCHEMA, a JSON
 // object. The runtime checks it and each device's metadata against it.
@@ -223,7 +234,8 @@ async function _bootV2 (pkgDir, opts, load = require) {
     allowedKeys: opts.allowedKeys || [],
     allowAll: opts.allowAll === true,
     env: opts.env || {},
-    config: opts.model ? { model: opts.model } : {},
+    // The runtime reads writeActions from config and checks it against the contract.
+    config: { ...(opts.model ? { model: opts.model } : {}), ...(opts.writeActions ? { writeActions: opts.writeActions } : {}) },
     metadataSchema: opts.metadataSchema || null,
     devices: opts.devices
   })
@@ -309,7 +321,7 @@ function resolveDht (env = process.env) {
 
 async function runWorker (repoRoot) {
   if (typeof repoRoot !== 'string' || !repoRoot) {
-    throw new Error('ERR_MDK_REPO_ROOT_REQUIRED: runWorker needs the MDK source checkout (MDK_REPO_ROOT)')
+    throw new Error('ERR_MDK_REPO_ROOT_REQUIRED: runWorker needs MDK_REPO_ROOT, a writable folder for the config tree')
   }
   const { initialize } = requireMdk()
   const worker = process.env.WORKER
@@ -334,7 +346,7 @@ async function runWorker (repoRoot) {
 
   const { spec, factory } = resolveWorkerBoot(worker)
 
-  const v2 = { devices: parseWorkerDevices(), env: parseWorkerEnv(), metadataSchema: parseWorkerMetadataSchema() }
+  const v2 = { devices: parseWorkerDevices(), env: parseWorkerEnv(), metadataSchema: parseWorkerMetadataSchema(), writeActions: parseWorkerWriteActions() }
 
   if (spec.pool) {
     const workerId = `${spec.prefix}-${rack}`
@@ -456,7 +468,8 @@ module.exports = {
   main,
   parseWorkerDevices,
   parseWorkerEnv,
-  parseWorkerMetadataSchema
+  parseWorkerMetadataSchema,
+  parseWorkerWriteActions
 }
 
 if (require.main === module) {

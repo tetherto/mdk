@@ -8,7 +8,7 @@ import './styles.scss'
  * The panel's subtitle while nothing is selected — a prompt rather than a
  * blank, so the panel reads as waiting rather than broken.
  *
- * @category misc
+ * @category cards
  * @domain mining-operations
  * @tier advanced
  */
@@ -62,7 +62,7 @@ export type PanelSectionProps = {
 
 /**
  * One titled block inside a `SidePanel` — the readings of a miner, the power
- * controls, a download. Labelled rather than merely spaced, so a screen reader
+ * controls, a download. Labeled rather than merely spaced, so a screen reader
  * can skip between them.
  *
  * @category cards
@@ -87,7 +87,7 @@ export type MetricGridProps = {
 
 /**
  * Readings in two columns, label over value. A row carrying a `state` is drawn
- * in that socket state's colour, so a status in the panel and its tile in the
+ * in that socket state's color, so a status in the panel and its tile in the
  * grid agree at a glance.
  *
  * @category data-display

@@ -7,6 +7,7 @@ import { Fragment, type JSX, type ReactNode } from 'react'
 import { SkeletonBlock } from '../skeleton'
 import { getTableCellAlignClassName } from './data-table-cell-align'
 import { getColumnWidthStyle } from './data-table-column-width'
+import { columnIds } from './data-table.constants'
 
 export type TableBodyProps<I = unknown> = {
   table: Table<I>
@@ -57,7 +58,11 @@ export const TableBody = <I = unknown,>({
                 key={cell.id}
                 // oxlint-disable-next-line react/forbid-dom-props -- width only for columns that set a size
                 style={getColumnWidthStyle(cell.column)}
-                className={getTableCellAlignClassName(align)}
+                className={
+                  cn(getTableCellAlignClassName(align), {
+                    'mdk-table__cell--row-chevron': cell.column.id === columnIds.rowChevron,
+                  }) || undefined
+                }
               >
                 {flexRender(cell.column.columnDef.cell, cell.getContext())}
               </td>

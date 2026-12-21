@@ -6,7 +6,7 @@ import { formatCount, formatPercent } from '../../utils/device-utils'
 /**
  * The power percentages the controls offer, highest first.
  *
- * @category misc
+ * @category actions
  * @domain mining-operations
  * @tier advanced
  */
@@ -16,7 +16,7 @@ export const POWER_PCT_OPTIONS = [100, 90, 80, 70, 60, 50] as const
  * Shown wherever a power control is off because the site has commands
  * disabled — a read-only demo, or an operator without the right.
  *
- * @category misc
+ * @category actions
  * @domain mining-operations
  * @tier advanced
  */
@@ -30,7 +30,7 @@ export const COMMANDS_OFF_MESSAGE = 'Commands are off on this site.'
  * into pods, shelters or sheds, and the devkit has no business enumerating
  * what a site calls its own hardware.
  *
- * @category misc
+ * @category actions
  * @domain mining-operations
  * @tier advanced
  */
@@ -57,7 +57,7 @@ export const controlsUnsupportedMessage = (unitNoun: string = DEFAULT_UNIT_NOUN)
  * What a power command acts on: a whole container, or miners picked one by
  * one. The confirmation words each differently.
  *
- * @category misc
+ * @category actions
  * @domain mining-operations
  * @tier advanced
  */

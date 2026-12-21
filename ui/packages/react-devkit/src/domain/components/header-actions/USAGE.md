@@ -11,10 +11,11 @@ Top-bar buttons designed to live in the `actions` slot of `<AppHeader>`:
 | Prop | Status | Type / Options | Default | Description |
 |------|--------|----------------|---------|-------------|
 | `className` | Optional | `string` | - | Additional class names |
-| `counts` | Optional | `AlarmsBellButtonCounts` | `{}` | Severity-bucketed alarm counts rendered in the stacked badge |
+| `counts` | Optional | `AlarmsBellButtonCounts` | `{}` | Severity-bucketed alarm counts for the 2×2 grid. Give any of them and all four cells show, a missing one as `0`; give none and the grid is dropped, unless `loading` is set |
 | `label` | Optional | `string` | `"Active alarms"` | Accessible label. Defaults to "Active alarms" |
+| `loading` | Optional | `boolean` | - | Counts are being fetched: every cell shows `-` instead of a stale number |
 | `onClick` | Optional | `(event: React.MouseEvent<HTMLButtonElement, MouseEvent>) => void` | - | Click handler — typically opens an alerts panel or routes to /alerts |
-| `onSeverityClick` | Optional | `(severity: AlarmSeverity, event: React.MouseEvent<HTMLButtonElement, MouseEvent>) => void` | - | Click handler for an individual severity count. When provided, each badge row becomes its own button so an operator can jump straight to the alerts page filtered by that severity (e.g. `/alerts?severity=critical`). When omitted, the counts render as plain (non-interactive) text |
+| `onSeverityClick` | Optional | `(severity: AlarmSeverity, event: React.MouseEvent<HTMLButtonElement, MouseEvent>) => void` | - | Click handler for an individual severity count. When provided, each cell becomes its own button so an operator can jump straight to the alerts page filtered by that severity (e.g. `/alerts?severity=critical`). When omitted, the counts render as plain (non-interactive) text |
 
 ### `ProfileMenu` props
 
@@ -33,9 +34,10 @@ Top-bar buttons designed to live in the `actions` slot of `<AppHeader>`:
 
 | Field | Status | Type / Options | Default | Description |
 |------|--------|----------------|---------|-------------|
-| `critical` | Optional | `number` | - | Critical alarm count, shown as the top badge row; omit to hide the row |
-| `high` | Optional | `number` | - | High alarm count, shown as the middle badge row; omit to hide the row |
-| `medium` | Optional | `number` | - | Medium alarm count, shown as the bottom badge row; omit to hide the row |
+| `critical` | Optional | `number` | - | Critical alarm count (red, top left). Blinks while above 0 |
+| `high` | Optional | `number` | - | High alarm count (orange, top right) |
+| `medium` | Optional | `number` | - | Medium alarm count (amber, bottom left) |
+| `warning` | Optional | `number` | - | Warning count (yellow, bottom right) |
 
 ### `ProfileMenuItem`
 
@@ -47,23 +49,24 @@ Top-bar buttons designed to live in the `actions` slot of `<AppHeader>`:
 | `description` | Optional | `React.ReactNode` | - | Optional secondary line under the label (e.g. "Current: Europe/Podgorica") |
 | `disabled` | Optional | `boolean` | - | Disable the menu item |
 | `icon` | Optional | `React.ReactNode` | - | Optional leading icon |
-| `overline` | Optional | `React.ReactNode` | - | Optional small line above the label, naming what the label shows (e.g. "Timezone" over "America/Campo_Grande"). The label is then the emphasised line |
+| `overline` | Optional | `React.ReactNode` | - | Optional small line above the label, naming what the label shows (e.g. "Timezone" over "America/Campo_Grande"). The label is then the emphasized line |
 
 ### `ProfileMenuIdentity`
 
 | Field | Status | Type / Options | Default | Description |
 |------|--------|----------------|---------|-------------|
 | `icon` | Optional | `React.ReactNode` | `<UserAvatarIcon />` | Override the row's leading icon |
-| `name` | Optional | `React.ReactNode` | - | Display name, shown first in the muted colour |
-| `primary` | Optional | `React.ReactNode` | - | The emphasised line, e.g. the signed-in email or login |
-| `role` | Optional | `React.ReactNode` | - | Role label, shown last in the muted colour |
+| `name` | Optional | `React.ReactNode` | - | Display name, shown first in the muted color |
+| `primary` | Optional | `React.ReactNode` | - | The emphasized line, e.g. the signed-in email or login |
+| `role` | Optional | `React.ReactNode` | - | Role label, shown last in the muted color |
 <!-- END GENERATED: props -->
 
 ## `AlarmsBellButton`
 
-Renders a bell icon with a three-line severity-stacked count badge
-(critical / high / medium). Counts are caller-provided — bucket the rows
-your alerts route returns.
+Renders a bell icon with a 2×2 severity grid on its left:
+critical and high on top, medium and warning below, each on a tint of its
+color. Counts are caller-provided — bucket the rows your alerts route
+returns. The critical count blinks while it is above 0.
 
 ```tsx
 import { AlarmsBellButton } from '@tetherto/mdk-react-devkit'
@@ -74,10 +77,10 @@ const counts = (incidents ?? []).reduce(
     ...acc,
     [row.severity]: (acc[row.severity] ?? 0) + 1,
   }),
-  { critical: 0, high: 0, medium: 0 },
+  { critical: 0, high: 0, medium: 0, warning: 0 },
 )
 
-<AlarmsBellButton counts={counts} onClick={() => navigate('/alerts')} />
+<AlarmsBellButton counts={counts} loading={incidents === undefined} onClick={() => navigate('/alerts')} />
 ```
 
 ## `ProfileMenu`
@@ -89,7 +92,7 @@ surface — keep it short.
 ```tsx
 import { ProfileMenu, authStore } from '@tetherto/mdk-react-devkit'
 
-<ProfileMenu
+;<ProfileMenu
   user={currentUserEmail}
   items={[
     {
@@ -131,5 +134,8 @@ uses both for its build version:
 
 - Both buttons own their styles in cascade layer `mdk`; consumer overrides
   in `app` win without specificity hacks
-- The bell badge hides itself entirely when all counts are undefined — the
-  empty state is the loading state too
+- Give the bell any count and all four cells show, a missing one as `0`, so
+  an empty cell never reads as missing data. Give none and the grid is dropped, unless `loading` is set.
+  Pass `loading` to show `-` in every cell while counts are fetched.
+- Each cell shows `<severity>: <count>` on hover, or just the severity while `loading`. Without `onSeverityClick` the grid is hidden from assistive tech,
+  so put the counts in `label` if screen-reader users need them.

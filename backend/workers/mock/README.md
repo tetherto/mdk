@@ -6,7 +6,8 @@ of just a few lines.
 ## Two axes
 
 - **Inheritance (behavior):** `BaseMock` → `<category>.mock` → `<device>` leaf. The base owns all
-  the boilerplate — the yargs CLI, mock-control-agent wiring, bulk-file expansion, initial-state
+  the boilerplate: the device CLI (built on `node:util` `parseArgs`, so a worker installed on its own needs no CLI
+  library), mock-control-agent wiring, bulk-file expansion, initial-state
   loading, `--type` validation, the `{ state, start, stop, reset, exit }` lifecycle the control
   plane reads, and the `createServer` entry point. Category and leaf mocks add only behavior + a
   little config.
@@ -37,7 +38,7 @@ backend/workers/mock/
 Device leaves stay in `backend/workers/<category>/<device>/mock/` and `require` their category mock
 by relative path — the same convention the managers already use.
 
-Whatsminer is a [partner-maintained external Worker](../../../docs/reference/workers/supported-workers.md); there is no
+Whatsminer is a [vendor-built external Worker](../../../docs/reference/workers/supported-workers.md); there is no
 in-repo Whatsminer mock leaf, though the generic `tcp` transport it speaks lives here.
 
 ## Coverage
@@ -79,7 +80,17 @@ class SiemensMock extends PowerMeterMock {
 module.exports = SiemensMock.expose(module) // -> { createServer }, and runs the CLI when invoked directly
 ```
 
-plus `initial_states/default.js` (its register map). For a `miner`/`container` whose transport
+plus `initial_states/default.js` (its register map).
+
+A mock that takes its own flags declares them in `static extraCliOptions`, keyed by camelCase name. Each spec takes
+only `type` (`string`, `number`, or `boolean`), `alias` (one character), `default`, and `description`. The CLI parser
+is Node's `util.parseArgs`, not yargs, so yargs keys such as `choices`, `array`, `count`, `coerce`, and `demandOption`
+are refused with `ERR_MOCK_CLI_OPTION` when the mock starts. A repeated flag keeps its last value. An undeclared flag
+still reaches the mock's `ctx`, with a number or `true`/`false` value converted, as `powerW=17000` does through the
+shared runner. A value with a leading zero or an integer too long to hold exactly stays a string, but declare an ID-like
+option as `string` rather than rely on that. `--help` lists every declared flag, shared and
+`extraCliOptions` alike, each with its type, description and default, then exits. An `extraCliOptions` entry named
+`help` is refused with `ERR_MOCK_CLI_OPTION`. For a `miner`/`container` whose transport
 isn't fixed by the category, also implement `createTransport()` to return the adapter it speaks
 (see [`containers/antspace`](../containers/antspace/README.md) for HTTP, [`miners/avalon`](../miners/avalon/README.md) for TCP, [`containers/bitdeer`](../containers/bitdeer/README.md) for MQTT). A
 brand-new wire protocol only needs one new `transports/<x>.transport.js` adapter.
@@ -89,5 +100,8 @@ brand-new wire protocol only needs one new `transports/<x>.transport.js` adapter
 | Code                | Fires when                        | Fix                                      |
 | ------------------- | --------------------------------- | ---------------------------------------- |
 | `ERR_ABSTRACT`      | An abstract mock method is not overridden: `createTransport()`, `routes()`, or a transport's `listen()` | Implement the method named in the error message on your mock or transport |
+| `ERR_MOCK_CLI_NUMBER` | A number flag such as `--port` is given no value, an empty value, or one that is not a finite number | Pass a number, for example `--port 10883` |
+| `ERR_MOCK_CLI_OPTION` | An `extraCliOptions` spec uses a key other than `type`, `alias`, `default`, and `description`, a `type` other than `string`, `number`, and `boolean`, an alias longer than one character, or the reserved name `help` | Keep the spec to the supported keys, and map yargs-only features onto them in the mock |
+| `ERR_MOCK_CLI_POSITIONAL` | The CLI gets a bare argument instead of a flag, such as `10883` instead of `--port 10883` | Pass every value with its flag |
 | `ERR_INVALID_STATE` | A mock's `type` has no matching `initial_states/<type>.js` and no `default.js` | Add an initial-state file for the type, or a `default.js` |
 | `ERR_UNSUPPORTED`   | A mock is constructed with a `type` not in its class's declared `TYPES`        | Use a `type` the mock declares in `TYPES` |

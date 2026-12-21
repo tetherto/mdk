@@ -32,21 +32,41 @@ function _isError (value) {
  * returned (the device-reachability signal); `error` is the first handler
  * failure. A path the result does not hold is a per-metric error only — the
  * device answered.
+ *
+ * `limits` ({ timeoutMs, signal, onAbandoned }) bounds the whole sweep: each
+ * handler call gets what is left of timeoutMs (withDeadline). Once that runs
+ * out, or the signal aborts, the handlers not yet called are skipped and their
+ * metrics carry the same error, so a device that does not answer costs one
+ * timeout per sweep however many handlers it has. `onAbandoned` is passed to
+ * withDeadline, which calls it for each handler left running past the deadline.
  */
-async function sweep (ctx, entries, handlers, params) {
+async function sweep (ctx, entries, handlers, params, limits) {
   const results = new Map()
+  const until = limits ? Date.now() + limits.timeoutMs : null
   let answered = false
   let error = null
+  let expired = null
 
   for (const entry of entries || []) {
     if (results.has(entry.handler)) continue
+    if (!expired && limits && until <= Date.now()) expired = `ERR_DEVICE_TIMEOUT: ${ctx.deviceId}`
+    if (expired) {
+      results.set(entry.handler, { error: expired })
+      error = error || expired
+      continue
+    }
+    const call = (read) => handlers.get(entry.name)(ctx, params, read)
     try {
-      results.set(entry.handler, { value: await handlers.get(entry.name)(ctx, params) })
+      const value = limits
+        ? await withDeadline(call, ctx.deviceId, { timeoutMs: until - Date.now(), signal: limits.signal, onAbandoned: limits.onAbandoned })
+        : await call()
+      results.set(entry.handler, { value })
       answered = true
     } catch (err) {
       const failed = { error: publicError(err, 'ERR_TELEMETRY_FAILED') }
       results.set(entry.handler, failed)
       error = error || failed.error
+      if (DEADLINE_CODES.has(err?.code)) expired = failed.error
     }
   }
 
@@ -56,6 +76,61 @@ async function sweep (ctx, entries, handlers, params) {
     metrics[entry.name] = result.error ? result : (entry.path ? _extract(result.value, entry) : result.value)
   }
   return { metrics, answered, error }
+}
+
+const DEADLINE_CODES = new Set(['ERR_DEVICE_TIMEOUT', 'ERR_WORKER_STOPPING'])
+
+/**
+ * Settles as `call()` does unless `timeoutMs` passes first (rejects with
+ * ERR_DEVICE_TIMEOUT: <deviceId>) or `signal` aborts (ERR_WORKER_STOPPING).
+ * The call itself is not cancelled: what it settles with later is dropped,
+ * a late rejection included, so it raises no unhandled rejection. It is
+ * called with { signal }, aborted once its result will be dropped, so a
+ * handler can stop its own work and keep state it advances only for a result
+ * that was taken. The timer keeps the process up only while the call is
+ * pending, at most timeoutMs.
+ *
+ * `onAbandoned`, when given, is called once with a promise that settles when
+ * the abandoned call finally does (and never rejects). A caller that polls on
+ * a timer uses it to tell "this device is slow" from "this device's last read
+ * is still running", so it does not stack a second read on the first.
+ */
+function withDeadline (call, deviceId, { timeoutMs, signal, onAbandoned }) {
+  return new Promise((resolve, reject) => {
+    const dropped = new AbortController()
+    let running = null
+    let timer = null
+    const settle = (fn, value) => {
+      if (timer === null) return
+      clearTimeout(timer)
+      timer = null
+      signal.removeEventListener('abort', onAbort)
+      fn(value)
+    }
+    const fail = (code, message) => {
+      const err = new Error(message)
+      err.code = code
+      if (timer !== null) {
+        dropped.abort(err)
+        // Still pending, so what it settles with will be dropped: hand the
+        // caller its tail, after the reject below so one throw there cannot
+        // leave the call untracked.
+        if (onAbandoned && running) {
+          const tail = running.then(() => {}, () => {})
+          settle(reject, err)
+          onAbandoned(tail)
+          return
+        }
+      }
+      settle(reject, err)
+    }
+    const onAbort = () => fail('ERR_WORKER_STOPPING', 'ERR_WORKER_STOPPING')
+    timer = setTimeout(() => fail('ERR_DEVICE_TIMEOUT', `ERR_DEVICE_TIMEOUT: ${deviceId}`), timeoutMs)
+    if (signal.aborted) return onAbort()
+    signal.addEventListener('abort', onAbort)
+    running = Promise.resolve().then(() => call({ signal: dropped.signal }))
+    running.then((value) => settle(resolve, value), (err) => settle(reject, err))
+  })
 }
 
 function _extract (result, entry) {
@@ -737,4 +812,4 @@ function _day (ts) {
   return new Date(ts).toISOString().slice(0, 10)
 }
 
-module.exports = { sweep, openTelemetryStore, createPoller, snapshot, validateOps, aggregate, toEntry, createAggregateCache, OPS_BY_TYPE, rollup, createArchive, MAX_RANGE_POINTS_PER_DEVICE, MAX_RANGE_POINTS_TOTAL }
+module.exports = { sweep, withDeadline, openTelemetryStore, createPoller, snapshot, validateOps, aggregate, toEntry, createAggregateCache, OPS_BY_TYPE, rollup, createArchive, MAX_RANGE_POINTS_PER_DEVICE, MAX_RANGE_POINTS_TOTAL }

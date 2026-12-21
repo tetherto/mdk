@@ -5,8 +5,8 @@
  * body and keeps the refresh token in an httpOnly, SameSite=Strict cookie the
  * page cannot read. This provider holds the access token in memory only, renews
  * it from the cookie on a timer and whenever a request comes back 401, and
- * restores the session on reload with one silent refresh, skipped only once
- * this browser has signed out. Signing out ends the session at the issuer.
+ * restores the session on reload with one silent refresh, which always asks
+ * the Gateway. Signing out ends the session at the issuer.
  *
  * Nothing it holds is written to `localStorage`. Keeping the refresh token in a
  * cookie scripts cannot read buys nothing if the access token sits on disk next
@@ -88,9 +88,8 @@ export type PasswordAuthProvider = AuthProvider & {
    *
    * Works for a session this page never signed in for — an OAuth callback that
    * set the refresh cookie at the Gateway and redirected back — because the
-   * cookie, not any local record, is what it presents. It skips the request
-   * only once this browser has signed out here, which is the one state that
-   * proves there is nothing to find.
+   * cookie, not any local record, is what it presents. It always makes the
+   * request, so a visit with no session costs one refresh answered 401.
    */
   restore: () => Promise<boolean>
   /** Who the current token belongs to, from the Gateway. */
@@ -115,10 +114,8 @@ const DEFAULT_REFRESH_INTERVAL_MS = 4 * 60 * 1000
  * this provider just stopped using the singleton. A `bearerTokenAuth` or
  * `gatewayRedirectAuth` app needs `mdk:auth` and never reaches here.
  *
- * The session hint is deliberately left in place: it holds no secret, and
- * `restore()` reads it to decide whether a refresh is worth asking for. Clearing
- * it would sign an upgrading user out, which is the one outcome this change owes
- * them against.
+ * The refresh cookie is not touched: `restore()` always asks the Gateway, so an
+ * upgrading user stays signed in, which is the one outcome this change owes them.
  */
 const forgetPersistedSession = (): void => {
   try {

@@ -69,3 +69,57 @@ test('createAgent throws when strictToolGating: false is paired with capability:
   await t.exception(async () => createAgent({ provider: provider(), strictToolGating: false, capability: 'small' }),
     /strictToolGating:false requires capability "mid" or higher/)
 })
+
+test('createAgent validates charter and capability before resolving the provider', async (t) => {
+  let resolved = 0
+  const resolve = async () => {
+    resolved++
+    return { kind: 'qvac', mode: 'managed', close: async () => {} }
+  }
+  await t.exception(async () => createAgent({ provider: provider(), charter: '' }, { resolve }),
+    /charter must be a non-empty string/)
+  await t.exception(async () => createAgent({ provider: provider(), strictToolGating: false, capability: 'small' }, { resolve }),
+    /strictToolGating:false requires capability "mid" or higher/)
+  t.is(resolved, 0, 'invalid config never spawns a managed provider')
+})
+
+test('createAgent closes provider and mcp if MCP setup or admission fails', async (t) => {
+  let providerClosed = 0
+  let mcpClosed = 0
+  const resolve = async () => ({ kind: 'qvac', mode: 'managed', close: async () => { providerClosed++ } })
+
+  await t.exception(async () => createAgent(
+    { provider: provider(), mcp: { url: 'http://127.0.0.1:1/mcp' } },
+    { resolve, connect: async () => { throw new Error('mcp down') } }
+  ), /mcp down/)
+  t.is(providerClosed, 1, 'provider closed when MCP connection fails')
+
+  await t.exception(async () => createAgent(
+    { provider: provider(), mcp: { url: 'http://127.0.0.1:1/mcp' } },
+    {
+      resolve,
+      connect: async () => ({
+        listTools: async () => { throw new Error('list failed') },
+        close: async () => { mcpClosed++ }
+      })
+    }
+  ), /list failed/)
+  t.is(mcpClosed, 1, 'mcp closed when listTools fails')
+  t.is(providerClosed, 2, 'provider closed when listTools fails')
+})
+
+test('agent.close still closes the provider when mcp.close rejects', async (t) => {
+  let providerClosed = 0
+  const agent = await createAgent(
+    { provider: provider(), mcp: { url: 'http://127.0.0.1:1/mcp' } },
+    {
+      resolve: async () => ({ kind: 'qvac', mode: 'managed', close: async () => { providerClosed++ } }),
+      connect: async () => ({
+        listTools: async () => [],
+        close: async () => { throw new Error('mcp close failed') }
+      })
+    }
+  )
+  await t.exception(async () => agent.close(), /mcp close failed/)
+  t.is(providerClosed, 1, 'provider close runs in finally')
+})

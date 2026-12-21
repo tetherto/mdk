@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -86,40 +86,72 @@ test('deadLinks names each shipped Markdown line that links to a file the tarbal
   assert.deepEqual(deadLinks({ pkgDir, files: SHIPPED, read: fromSource, repoRoot: root }), [], 'the rewritten text passes')
 })
 
-// The gate: react-devkit's prepack pins what does not ship. Packed with --ignore-scripts, the same check
-// must find dead links, or the first assertion proves nothing.
-const DEVKIT = path.join(import.meta.dirname, '../ui/packages/react-devkit')
+// The gate: each wired package's rewrite pins what does not ship. Packed without it, the same check must find
+// dead links, or the first assertion proves nothing. The test runs the rewrite itself and packs with --ignore-scripts,
+// so it does not build: the CLI's prepack builds first, and the compat matrix runs that full pack.
+const PACK_LINKS = path.join(import.meta.dirname, '../docs/scripts/pack-links.mjs')
+const uiPkg = (name) => path.join(import.meta.dirname, '../ui/packages', name)
+const DEVKIT = uiPkg('react-devkit')
+const CLI = path.join(import.meta.dirname, '../packages/cli')
+const GATED = [
+  ['react-devkit', DEVKIT],
+  ['the CLI', CLI],
+  ['ui-foundation', uiPkg('ui-foundation')],
+  ['react-adapter', uiPkg('react-adapter')],
+  ['ui-agent', uiPkg('ui-agent')]
+]
 
-// Hardcoded, not derived from package.json: deriving would drop react-devkit if its hooks were removed, the very
-// break this gate is for. This tripwire fails on any change to which packages wire the hooks, so a second one
+// Hardcoded, not derived from package.json: deriving would drop a package if its hooks were removed, the very
+// break this gate is for. This tripwire fails on any change to which packages wire the hooks, so another one
 // gets its own gate.
-test('react-devkit is the only package whose prepack runs pack-links.mjs, so the gate below covers them all', () => {
+test('the packages whose prepack runs pack-links.mjs are exactly the ones the gate below covers', () => {
   const root = path.join(import.meta.dirname, '..')
   const wired = execFileSync('git', ['ls-files', '*package.json'], { cwd: root, encoding: 'utf8' })
     .split('\n').filter(Boolean).map((f) => path.join(root, f))
     .filter((f) => JSON.parse(readFileSync(f, 'utf8')).scripts?.prepack?.includes('pack-links.mjs'))
-  assert.deepEqual(wired, [path.join(DEVKIT, 'package.json')], 'extend the react-devkit tests below to every package listed')
+  assert.deepEqual(wired.sort(), GATED.map(([, d]) => path.join(d, 'package.json')).sort(), 'add every package listed to GATED')
 })
 
-function packedDeadLinks (t, ...flags) {
+function packed (t, pkgDir, { rewrite }) {
   const dest = mkdtempSync(path.join(tmpdir(), 'pack-links-tgz-'))
   t.after(() => rmSync(dest, { recursive: true, force: true }))
-  // The pack hooks edit the real checkout; a pack that fails before postpack must not leave it rewritten.
-  // A backup already there is not this test's: leave it, and the pack refuses as it should.
-  // An interrupted run (Ctrl+C, a CI timeout) never reaches t.after, so the checkout stays rewritten and every later pack
-  // refuses. Put it back with `node ../../../docs/scripts/pack-links.mjs restore` from ui/packages/react-devkit.
-  if (!existsSync(path.join(DEVKIT, '.pack-originals.json'))) t.after(() => restorePackage(DEVKIT))
-  const [{ filename, files }] = JSON.parse(execFileSync('npm', ['pack', '--json', '--pack-destination', dest, ...flags], { cwd: DEVKIT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }))
-  // Only the text comes from the extracted copy; deadLinks resolves links against DEVKIT.
+  if (rewrite) {
+    // The rewrite edits the real checkout; a test that fails before restore must not leave it rewritten.
+    // A backup already there is not this test's: leave it, and the rewrite refuses as it should.
+    // An interrupted run (Ctrl+C, a CI timeout) never reaches t.after, so the checkout stays rewritten and every later
+    // pack refuses. A left-behind `.pack-originals.json` names the package; restore that one from the repo root, e.g.
+    //   cd ui/packages/react-devkit && node ../../../docs/scripts/pack-links.mjs restore
+    //   cd packages/cli && node ../../docs/scripts/pack-links.mjs restore
+    // or sweep every gated package at once, from the repo root. `find`, not `git ls-files`: the backup is
+    // generated and .gitignore'd (`.pack-originals.json`, line 77), so git does not list it and the sweep
+    // would report success having restored nothing.
+    //   find . -name .pack-originals.json -not -path '*/node_modules/*' -printf '%h\0' |
+    //     xargs -0 -r -I{} sh -c 'cd "$1" && node "$0/docs/scripts/pack-links.mjs" restore' "$PWD" {}
+    if (!existsSync(path.join(pkgDir, '.pack-originals.json'))) t.after(() => restorePackage(pkgDir))
+    execFileSync('node', [PACK_LINKS, 'rewrite'], { cwd: pkgDir, stdio: ['ignore', 'ignore', 'inherit'] })
+  }
+  const [{ filename, files }] = JSON.parse(execFileSync('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', dest], { cwd: pkgDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }))
   execFileSync('tar', ['-xzf', path.join(dest, filename), '-C', dest])
-  const read = (f) => readFileSync(path.join(dest, 'package', f), 'utf8')
-  return deadLinks({ pkgDir: DEVKIT, files: files.map((f) => f.path), read })
+  // Only the text comes from the extracted copy; deadLinks resolves links against pkgDir.
+  return { files: files.map((f) => f.path), read: (f) => readFileSync(path.join(dest, 'package', f), 'utf8') }
 }
 
-test('react-devkit packed normally ships no Markdown linking to a file it does not ship', (t) => {
-  assert.deepEqual(packedDeadLinks(t), [])
-})
+for (const [name, pkgDir] of GATED) {
+  test(`${name} packed after its rewrite ships no Markdown linking to a file it does not ship`, (t) => {
+    assert.deepEqual(deadLinks({ pkgDir, ...packed(t, pkgDir, { rewrite: true }) }), [])
+  })
 
-test('react-devkit packed with --ignore-scripts does, so the check above can fail', (t) => {
-  assert.notDeepEqual(packedDeadLinks(t, '--ignore-scripts'), [])
+  test(`${name} packed without it does, so the check above can fail`, (t) => {
+    assert.notDeepEqual(deadLinks({ pkgDir, ...packed(t, pkgDir, { rewrite: false }) }), [],
+      `none found: is ${path.relative(path.join(import.meta.dirname, '..'), pkgDir)} still rewritten by an aborted pack? Restore it, as the comment in packed() says`)
+  })
+}
+
+// The templates' Markdown is the generated project's README, not the CLI's: a link in it means a file of that project.
+test('the CLI ships its templates\' Markdown as written', (t) => {
+  const templates = readdirSync(path.join(CLI, 'templates'), { recursive: true }).filter((f) => f.endsWith('.md')).map((f) => `templates/${f}`)
+  const source = templates.map((f) => readFileSync(path.join(CLI, f), 'utf8'))
+  const { read } = packed(t, CLI, { rewrite: true })
+  assert.ok(templates.length)
+  assert.deepEqual(templates.map(read), source)
 })

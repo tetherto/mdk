@@ -44,7 +44,9 @@ Antminer, and SealMiner workers, Ocean, EMCD, SpiderPool, and Foundry pool worke
   ([`backend/mcp-plugins/site`](./backend/mcp-plugins/site/)), with agent-contract metadata and curated granularity, and the
   site app's own HTTP routes, read off the same route table the Gateway forwards and converted into tools whose calls go
   to the site app's runtime, as the Gateway's requests do. The Gateway itself hosts no MCP server. Listed in
-  [`.mcp.json.example`](./.mcp.json.example).
+  [`.mcp.json.example`](./.mcp.json.example). The hand-authored tools call the Kernel as `mvp-mcp-tools`, so `/mcp`
+  asks for a bearer token, made on the first start in `.site-data/mcp/token`. Export it before you start the agent:
+  `export MDK_SITE_MCP_TOKEN="$(cat .site-data/mcp/token)"`.
 - **Independent processes**: every component above runs as its own PM2-supervised OS process
 
 ## Prerequisites
@@ -137,13 +139,22 @@ this example.
 
 ### Open the UI from another machine
 
-The gateway binds `0.0.0.0` but serves only the Host names it knows.
-To use the UI over the LAN, list the address you open it with in `config/site.deploy.json`:
+The gateway binds `127.0.0.1`. To use the UI over the LAN, set its `host` in `config/site.deploy.json` to the machine's address:
 
 ```json
-"gateway": { "allowedHosts": ["10.0.0.4:3000"] }
+"gateway": { "host": "10.0.0.4" }
 ```
 
+Restart the `gateway` role to apply it (`pm2 restart gateway`). The Gateway then listens on that address only, so on the
+machine itself open `http://10.0.0.4:3000/`, not `localhost`. It answers requests whose `Host` is that address or a loopback
+name. A client that reaches the site by another name, such as a hostname or the machine's `.local` name, gets
+`403 ERR_GATEWAY_HOST_NOT_ALLOWED` until the name is listed in `gateway.allowedHosts`:
+
+```json
+"gateway": { "host": "10.0.0.4", "allowedHosts": ["site.example.com"] }
+```
+
+Move the site off the demo password first, as the warning under [Users and permissions](#users-and-permissions) says.
 Remote operators then sign in as any user listed under `rbac.users` in [`config/site.deploy.json`](./config/site.deploy.json.example).
 
 > [!WARNING]
@@ -199,14 +210,15 @@ comes from that block, applied on the Kernel's next start:
 | Neither                 | A random one generated when the user is created, readable in `.site-data/credentials/users.json` |
 
 Every password needs at least 12 characters, or the Kernel refuses to start (`ERR_IDENTITY_PASSWORD_WEAK`). Changing a
-configured password resets it on the next start and ends that user's sessions. The passwords last set are kept in
+configured password resets it on the next start and ends that user's sessions, and so does removing `rbac.password` for a
+user still on `mdk-site-demo`, who gets a random one. The passwords last set are kept in
 `.site-data/credentials/users.json` (0600). Existing users take the configured groups, and a user removed from the file is
 deleted.
 
 > [!WARNING]
-> `mdk-site-demo` is public, and the Gateway listens on every interface (`0.0.0.0`). Anyone who can reach port `3000` can
-> sign in as `admin`. Keep the demo on a trusted network, or before opening it up, remove the `rbac.password` (users
-> then get random passwords) or set your own.
+> `mdk-site-demo` is public, so anyone who can reach port `3000` can sign in as `admin`. The Gateway listens on `127.0.0.1`
+> only. Before opening it up, remove the `rbac.password` and restart the `kernel` role (`pm2 restart kernel`), so each user
+> gets a random password, readable in `.site-data/credentials/users.json`, or set your own.
 
 > [!IMPORTANT]
 > `npm run setup:config` never overwrites a `config/site.deploy.json` you already have. If yours predates the `rbac` block,
@@ -297,7 +309,7 @@ A miner's `metadata` places it in the container detail grid. Every miner Worker 
 each miner's values by device id, and the overview reads them back with `mdkClient.queryDevices()` and joins them to the
 container's PDUs ([`lib/layout.js`](./backend/gateway-plugins/site/lib/layout.js)). The schema is this site's choice, not
 MDK's: another site declares the fields it places devices by. A miner with a `socket` but no `pdu` (a plain rack slot)
-or no `metadata` at all shows in an unlabelled group after the PDUs; one with no `metadata` sits in its Worker's
+or no `metadata` at all shows in an unlabeled group after the PDUs; one with no `metadata` sits in its Worker's
 `rack-<worker>` container, at its index in the Worker's list.
 
 Leave `opts.port` as `null`: each device is assigned its own mock port
@@ -423,17 +435,17 @@ Every process keeps its runtime state under one directory, `root` in `config/sit
 ├── gateway/           # Gateway config, identity, and store
 ├── gateway.key        # Gateway key the app runtimes admit
 ├── mcp.key            # MCP server key the app runtimes admit
-└── mcp/               # MCP caller identity
+└── mcp/               # MCP caller identity, and token (the bearer token /mcp asks for, 0600)
 ```
 
 Outside it, the Kernel also writes its public key to `~/.mdk/.kernel-key`, because `site.js` leaves
 [`getKernel()`'s `keyFile`](../../backend/core/mdk/README.md#getkernelopts--promisekernelmanager) at its default. The file holds
 no secret. A reset leaves it, and the next start overwrites it.
 
-What a change to [`config/devices.json`](./config/devices.json.example) after the first run needs depends on the worker. The
-Whatsminer, Antminer, and SealMiner adapters rebuild their device list from the file on every start, so a restart picks up miner
-changes. The SATEC powermeter worker registers its seed devices only **once**, on an empty store, so after a powermeter change
-clear state before restarting:
+A change to [`config/devices.json`](./config/devices.json.example) needs only a restart: the Whatsminer, Antminer, SealMiner,
+and SATEC adapters rebuild their device lists from the file on every start.
+
+To reset the state, stop the site and delete the directory. The next start recreates it:
 
 ```bash
 npm run stop:pm2

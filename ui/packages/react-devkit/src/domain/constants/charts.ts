@@ -40,9 +40,9 @@ export const CHART_TITLES = {
 export const CHART_EMPTY_DESCRIPTION = 'No data available at the moment'
 
 /**
- * Colours for a chart of miners by status (a doughnut or a stacked bar), as the operations
- * dashboard draws them. Unlike the tile colours, offline is white, which stays visible on the
- * dark chart background. Every one of `MinerStatuses` has its own colour, so a chart of any of
+ * Colors for a chart of miners by status (a doughnut or a stacked bar), as the operations
+ * dashboard draws them. Unlike the tile colors, offline is white, which stays visible on the
+ * dark chart background. Every one of `MinerStatuses` has its own color, so a chart of any of
  * them can be drawn; the compiler keeps the map in step with the statuses.
  *
  * @category charts

@@ -1,7 +1,7 @@
 # `ExportButton`
 
-Split-button trigger for downloading dashboard data. Left half labels the
-action; right half opens a `DropdownMenu` with the available formats.
+A two-segment button for downloading dashboard data. The whole button opens a
+`DropdownMenu` with the available formats.
 The page decides what to serialize and handles the download.
 
 <!-- BEGIN GENERATED: props — do not edit; npm run generate:usage-proptables (source: component JSDoc/types via registry.json) -->
@@ -33,6 +33,8 @@ import { downloadCsv, downloadJson } from "@tetherto/mdk-ui-foundation"
   serialize — the page-level handler builds the file from the data it is
   showing and triggers the download
 - Pass `formats={['csv']}` if you want a single-format button
+- The button has two segments, `↓ Export` and the chevron, split by a full-height line. Both open the menu, which is
+  as wide as the button and lists one item per format in the mono font.
 - Return a promise from `onExport` to show a spinner, with the button disabled, until
   the export settles. A rejection clears the spinner and is not rethrown, so show
   the failure (a toast, say) inside the handler

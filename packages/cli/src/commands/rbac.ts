@@ -2,7 +2,9 @@ import type { Command } from 'commander';
 import { stringify as toYaml } from 'yaml';
 import { examples } from '../lib/help.js';
 import { applyStackRbac, showStackRbac, type RbacApplyResult, type RbacShowResult } from '../lib/rbac-kernel.js';
-import { initPolicy, type InitResult } from '../lib/rbac-init.js';
+import type { PermissionReview } from '../lib/add-package.js';
+import { initPolicy, PermissionsNotAccepted, type InitResult } from '../lib/rbac-init.js';
+import { confirmPermissions, showPermissions } from './add.js';
 import { StackSpecError } from '../lib/spec.js';
 import { theme, tick, arrow } from '../lib/theme.js';
 
@@ -17,14 +19,22 @@ function outputFormat(cmd: Command): string {
   return output;
 }
 
-/** Runs a subcommand: spec errors (an invalid spec.rbac lists every problem) exit 1. */
-async function run<T>(cmd: Command, collect: () => Promise<T>, render: (value: T) => string, ok: (value: T) => boolean): Promise<void> {
+/**
+ * Runs a subcommand: spec errors (an invalid spec.rbac lists every problem) and
+ * an init refused for unaccepted high-risk app access exit 1.
+ */
+async function run<T>(
+  cmd: Command,
+  collect: (output: string) => Promise<T>,
+  render: (value: T) => string,
+  ok: (value: T) => boolean,
+): Promise<void> {
   const output = outputFormat(cmd);
   let value: T;
   try {
-    value = await collect();
+    value = await collect(output);
   } catch (error) {
-    if (!(error instanceof StackSpecError)) throw error;
+    if (!(error instanceof StackSpecError) && !(error instanceof PermissionsNotAccepted)) throw error;
     process.stderr.write(`${theme.warn('error')}: ${error.message}\n`);
     process.exitCode = 1;
     return;
@@ -106,11 +116,29 @@ export function registerRbac(program: Command): void {
     .description(
       'Writes ordinary roles and bindings into spec.rbac: the CLI\'s account (mdk-cli) bound to an admin role holding ' +
         'wildcards, and each app\'s grant from its mdk-app.yaml, as `mdk add app` writes it. A role you changed is left alone. ' +
+        'Each app role about to be written is printed first. High-risk access (policy: write, identities: write, actions: delegate, actions: vote, ' +
+        'devices: write on every device or across brands, such as miner/*, or workers: delete on every Worker) is granted only with --accept-permissions or an ' +
+        'interactive yes; without a terminal and without the flag init is refused, names the apps and rules, and writes nothing. ' +
         'Then applies the policy to a running Kernel; if that Kernel refuses, it applies mdk.yaml when it next starts.',
     )
     .option('-d, --dir <path>', 'Project directory containing mdk.yaml', '.')
-    .action((options: { dir: string }, cmd: Command) =>
-      run(cmd, () => initPolicy(options.dir), renderInit, (r) => r.apps.every((a) => a.action !== 'error')),
+    .option('--accept-permissions', 'Grant each app exactly the Kernel access it requests, high-risk included')
+    .addHelpText('after', examples('mdk rbac init', 'mdk rbac init --accept-permissions'))
+    .action((options: { dir: string; acceptPermissions?: boolean }, cmd: Command) =>
+      run(
+        cmd,
+        (output) => {
+          // Table output prints the review with the result; json/yaml keep stdout for the value.
+          const out = output === 'table' ? process.stdout : process.stderr;
+          return initPolicy(options.dir, {
+            acceptPermissions: options.acceptPermissions,
+            showPermissions: (review: PermissionReview) => showPermissions(review, out),
+            ...(process.stdin.isTTY ? { confirmPermissions: (review: PermissionReview) => confirmPermissions(review, out) } : {}),
+          });
+        },
+        renderInit,
+        (r) => r.apps.every((a) => a.action !== 'error'),
+      ),
     );
 
   rbac

@@ -1,7 +1,7 @@
 # Select
 
 Compound Radix-based select with `Select`, `SelectTrigger`, `SelectContent`,
-`SelectItem`, `SelectValue`, and `SelectGroup` pieces.
+`SelectItem`, `SelectClearItem`, `SelectValue`, and `SelectGroup` pieces.
 
 <!-- BEGIN GENERATED: props — do not edit; npm run generate:usage-proptables (source: component JSDoc/types via registry.json) -->
 ## Props
@@ -32,22 +32,26 @@ Compound Radix-based select with `Select`, `SelectTrigger`, `SelectContent`,
 
 | Case                                    | Behavior                                                    | What to do                                                                 |
 | --------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `SelectItem` with `value=""`            | Radix throws: an item value can't be an empty string        | Use a sentinel such as `"all"` and map it to "no filter" in `onValueChange` |
-| Controlled `value` is `""` or `undefined` | Nothing is selected and the trigger shows `SelectValue`'s `placeholder` | Expected; it's also the state after the `allowClear` button fires `onValueChange("")` |
+| `SelectItem` with `value=""`            | Radix throws: an item value can't be an empty string        | Use `SelectClearItem` for an "All" or "None" option                         |
+| Controlled `value` is `""` or `undefined` | Nothing is selected and the trigger shows `SelectValue`'s `placeholder` | Expected; it's also the state after `SelectClearItem` or the `allowClear` button fires `onValueChange("")` |
+
+`SelectClearItem` is an option that clears the selection. It takes no `value`: picking it reports `""` through
+`onValueChange`, and the trigger goes back to its placeholder.
 
 ```tsx
-const ALL = "all";
-
-<Select value={filter ?? ALL} onValueChange={(v) => setFilter(v === ALL ? undefined : v)}>
+<Select value={filter ?? ""} onValueChange={(v) => setFilter(v === "" ? undefined : v)}>
   <SelectTrigger>
     <SelectValue placeholder="Container" />
   </SelectTrigger>
   <SelectContent>
-    <SelectItem value={ALL}>All containers</SelectItem>
+    <SelectClearItem>All containers</SelectClearItem>
     <SelectItem value="cont-A">Container A</SelectItem>
   </SelectContent>
 </Select>
 ```
+
+To keep "All containers" showing in the trigger as the selected option, give it a value of its own instead
+(`<SelectItem value="all">`) and map that value to "no filter" in `onValueChange`.
 
 ## Notes
 

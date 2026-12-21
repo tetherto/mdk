@@ -1,9 +1,11 @@
+@use '../socket-state' as *;
+
 .mdk-heat-legend {
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 0 3px;
-  color: var(--mdk-color-text-secondary);
+  color: var(--mdk-color-white-5);
   font-size: 9px;
   line-height: 12px;
 
@@ -34,19 +36,19 @@
     font-weight: 500;
     white-space: nowrap;
 
-    // The same flat neutral the grid paints a tile with no reading in.
+    // The same flat warm grey the grid paints a tile with no reading in.
     > [data-heat='none'] {
       width: 9px;
       height: 9px;
-      background: rgb(var(--mdk-color-grey-idle));
+      background: $socket-heat-none;
     }
 
-    // A vacant socket is drawn as the grid draws it: outlined, not filled.
+    // A vacant socket outlined, not filled, on the legend panel's background.
     > [data-state='empty'] {
       width: 9px;
       height: 9px;
       border: 1px solid var(--mdk-color-white-12);
-      background: var(--mdk-color-surface);
+      background: var(--mdk-control-bg);
     }
   }
 

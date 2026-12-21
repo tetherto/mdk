@@ -3,7 +3,7 @@ import { createIcon } from './create-icon'
 /**
  * An "i" in a circle, drawn as a line. `CoreAlert` uses it for the info and accent types.
  *
- * @category misc
+ * @category media
  * @domain generic
  * @tier advanced
  */

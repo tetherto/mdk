@@ -11,8 +11,7 @@ const { WorkerRuntime } = require('@tetherto/mdk-worker')
 const { createRawMdkClient } = require('@tetherto/mdk-client')
 const { grantTestAdmin } = require('@tetherto/mdk-kernel/testing')
 const simPlugin = require('./fixtures/sim-plugin')
-
-const LOOPBACK = '127.0.0.1'
+const { LOOPBACK } = require('./fixtures/dht')
 
 async function startSite (t) {
   const testnet = await createTestnet(4, t.teardown)

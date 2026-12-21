@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-mcp",
-  "version": "0.15.0",
+  "version": "1.0.0",
   "description": "MDK MCP Server",
   "main": "server.js",
   "keywords": [
@@ -21,17 +21,19 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@tetherto/mdk-app-runtime": "^0.15.0",
-    "@tetherto/mdk-client": "^0.15.0",
-    "@tetherto/mdk-rbac": "^0.15.0",
+    "@tetherto/mdk-app-runtime": "^1.0.0",
+    "@tetherto/mdk-client": "^1.0.0",
+    "@tetherto/mdk-protocol": "^1.0.0",
+    "@tetherto/mdk-rbac": "^1.0.0",
     "debug": "4.4.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@hyperswarm/rpc": "3.5.1",
     "brittle": "3.18.0",
     "hyperdht": "6.34.1",
     "@bitfinex/lint-js": "^1.0.0",
-    "@tetherto/mdk-identity": "^0.15.0",
+    "@tetherto/mdk-identity": "^1.0.0",
     "corestore": "7.16.1",
     "hyperbee": "2.27.3"
   },
@@ -47,7 +49,8 @@
     "server.js",
     "plugin.js",
     "lib/",
-    "README.md"
+    "README.md",
+    "NOTICE"
   ],
   "exports": {
     ".": "./server.js",

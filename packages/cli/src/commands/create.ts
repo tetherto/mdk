@@ -18,6 +18,7 @@ import { grantLine } from '../lib/grant-report.js';
 import { DIRS } from '../lib/project.js';
 import { nodeVersionWarning } from '../lib/detect.js';
 import { theme, tick, arrow } from '../lib/theme.js';
+import { dashboardStep, projectState, runAppStep, runWorkerStep } from '../lib/next-steps.js';
 
 /**
  * Resolves the dashboard's package name and its location.
@@ -166,7 +167,7 @@ export function registerCreate(program: Command): void {
         out +=
           `\n${theme.label('Next steps')}\n` +
           `  ${theme.muted('1.')} Customize ${theme.value('mdk-contract.json')}, ${theme.value('src/')} + ${theme.value('mock/server.js')} for your device.\n` +
-          `  ${theme.muted('2.')} Run it: ${theme.cmd(`mdk run worker ${name}`)}\n`;
+          `  ${theme.muted('2.')} ${runWorkerStep(name, projectState(opts.dir))}\n`;
 
         process.stdout.write(out);
       },
@@ -286,11 +287,12 @@ export function registerCreate(program: Command): void {
               manualSnippet;
         }
 
+        const state = projectState(opts.dir);
         out +=
           `\n${theme.label('Next steps')}\n` +
           `  ${theme.muted('1.')} Add routes in ${theme.value('plugin/mdk-plugin.json')} + ${theme.value('plugin/controllers/')}.\n` +
           `  ${theme.muted('2.')} Set ${theme.key('id')} and ${theme.key('permissions')} in ${theme.value('mdk-app.yaml')} (after a change, ${theme.cmd(`mdk add app ${result.packageName} --accept-permissions`)} updates ${theme.key('spec.rbac')}, then ${theme.cmd('mdk rbac apply')} if the Kernel is running), then check it: ${theme.cmd(`mdk validate app ${result.appName}`)}\n` +
-          `  ${theme.muted('3.')} Run it: ${theme.cmd('mdk run')} ${theme.muted(`(or \`mdk run app ${result.appName}\` + \`mdk run gateway\`)`)}, then ${theme.cmd('mdk run dashboard')} to see its UI\n` +
+          `  ${theme.muted('3.')} ${runAppStep(result.appName!, state)}; then ${dashboardStep(state)}\n` +
           `  ${theme.muted('4.')} Edit the UI in ${theme.value('ui-src/')}; rebuild with ${theme.cmd('npm run build:ui')} (or ${theme.cmd('npm run dev:ui')} to rebuild on save).\n`;
 
         process.stdout.write(out);

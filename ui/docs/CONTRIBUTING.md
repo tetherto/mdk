@@ -20,8 +20,66 @@ monorepo.
 
 For a full verification before pushing, `npm run fullcheck` runs build,
 lint, typecheck, format, `check:packaging`, `check:html-sinks`,
-`check:agent-ready` on the devkit, `check:api-surface`, and `test:coverage`
-in one go.
+`check:object-lookups`, `check:agent-ready` on the devkit,
+`check:api-surface`, and `test:coverage` in one go.
+
+### Never index a plain object with a key you did not choose
+
+MDK is keyed by names it does not own: a tool name comes from whichever MCP
+server the operator points the agent at, an argument name comes from the model,
+and a miner, container, pool or tag name comes back from the fleet. `obj[key]`
+on a plain object does not read a property — it walks `Object.prototype`, where
+`constructor`, `toString`, `valueOf` and `__proto__` all resolve. Each is
+truthy, so `??` and `||` never reach the default, and a function or the
+prototype itself travels on as if it were a label. A site that names a unit
+`constructor` is a naming accident, and it should not be able to take a chart
+down.
+
+Two fixes, both already in the tree:
+
+```ts
+// read through an own-property check
+if (!Object.hasOwn(map, key)) return undefined
+const label = map[key]
+
+// or give the object no prototype to walk
+const acc = Object.create(null) as Record<string, Entry[]>
+```
+
+`npm run check:object-lookups` (in CI's `lint-ui` job) fails on a **new**
+`obj[key]` whose key type is a bare `string`. A key typed as a union of string
+literals is a set the compiler already closes, and is not reported. The lookups
+that predate the guard are listed in
+[`scripts/object-lookup-baseline.json`](../scripts/object-lookup-baseline.json);
+they are debt, not approval.
+
+**The baseline may only shrink.** `--update-baseline` rewrites the file from the
+working tree, so it is tempting as a way past a failure — but the
+`baseline-monotonicity` job compares the file against the PR base and fails on
+any entry added, which is exactly that move. Use the flag after *clearing* a
+lookup, to drop the entry that no longer matches anything. Clearing one is a
+welcome change in any PR.
+
+Three things to know before you hit them:
+
+- **Run `npm run build` first.** Cross-package types resolve through each
+  package's `dist/*.d.ts`, so on an unbuilt tree they are `any` and the check
+  finds fewer lookups than exist. It refuses to run rather than report that,
+  and `npm run fullcheck` and CI build before reaching it either way.
+- **Moving or renaming a baselined lookup fails the gate.** Entries are keyed by
+  path and expression text, so relocating a file, or renaming a variable inside
+  a baselined expression, reads as a removal plus an addition — and additions
+  fail. That is the intended price: fix those lookups in the PR that moves them.
+- **Writes are not covered.** The rule is about reading through a prototype, so
+  `obj[key] = value` is skipped. It has its own hazard —
+  `byName[device.name] = meta` with a device named `__proto__` replaces
+  `byName`'s prototype instead of adding a key — and a green check says nothing
+  about it. Build the object with `Object.create(null)` when you key a write by
+  a name you did not choose.
+
+Tests for a fix here must use the real trigger values — `constructor`,
+`toString`, `valueOf`, `__proto__` — not a generic unusual name. Nothing else
+reproduces the bug.
 
 ## Commit convention
 
@@ -82,7 +140,7 @@ npm run lint                             # oxlint
 npm run lint:fix
 npm run typecheck                        # tsc --noEmit
 npm run check                            # lint + format + typecheck
-npm run fullcheck                        # build + lint + typecheck + format + check:packaging + check:html-sinks + check:agent-ready + check:api-surface + test:coverage
+npm run fullcheck                        # build + lint + typecheck + format + check:packaging + check:html-sinks + check:object-lookups + check:agent-ready + check:api-surface + test:coverage
 npm run check:agent-ready --workspace @tetherto/mdk-react-devkit  # devkit contract only
 
 # Clean
@@ -130,6 +188,12 @@ The toolkit follows a **framework-first** naming convention:
      }
    }
    ```
+
+   Any `@tetherto/mdk-*` package it builds on belongs in `peerDependencies`
+   too, as do `zustand` and `@tanstack/react-query` — they carry module-scope
+   state, and a consumer must resolve one copy of each. Mirror every peer in
+   `devDependencies` with the same range so the workspace installs it to build
+   and test against. `npm run check:peers` enforces this.
 
 3. Add `tsconfig.json` extending [`tsconfig.base.json`](../tsconfig.base.json):
 
@@ -180,7 +244,7 @@ bookkeeping. When you spot a layering or pattern violation you can't fix
 right then (a component calling `useQuery`/`fetch`, a page doing unit
 conversions or building chart/table payloads inline, a tag or
 aggregate-field string leaking past the data layer), file a GitHub issue
-labelled `techdebt` naming the file and a one-sentence "why it violates" so
+labeled `techdebt` naming the file and a one-sentence "why it violates" so
 the next cleanup pass can pick it up.
 
 ## Testing guidelines
@@ -437,11 +501,7 @@ Closes #123
 
 ## Publishing
 
-We follow [Semantic Versioning](https://semver.org/):
-
-- **Major** — breaking changes.
-- **Minor** — backward-compatible features.
-- **Patch** — backward-compatible bug fixes.
-
-Releases are driven by Conventional Commits; the changelog is generated
-from the commit history.
+The UI packages ship at the same version as every other MDK package, in the same release. The
+[release and deprecation policy](../../docs/reference/releases.md) defines what each version promises, and the UI toolkit's
+[stability level](../../docs/reference/releases.md#stability-levels). The [release process](../../RELEASING.md) covers how a release
+is cut and how its changelog entry is written.

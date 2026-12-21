@@ -2,15 +2,15 @@
 title: Run MDK on a private HyperDHT
 description: The local and air-gapped profile, with private HyperDHT bootstrap nodes, an explicit bind interface and no public hyperdht.org traffic
 docs@tether_slug: guides/deployment/private-dht
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
 ## TL;DR
 
 - Under `mdk run`, `spec.network.dht` starts a private bootstrap and binds every DHT node to the interface you choose; the
   programmatic and PM2 profiles pass the same bootstrap list to every component
-- Confirm with `lsof -nP -iUDP`: every UDP socket of `mdk run` and its app runtimes (`pgrep -af 'mdk run|run-app.js'`) is
-  bound to that interface (for example `127.0.0.1:31737`), never `*` or `0.0.0.0`. The port alone proves nothing; the
+- Confirm with `lsof -nP -iUDP`: every UDP socket of `mdk run` and its app runtimes (`pgrep -af 'mdk run|run-app.js'` on
+  Linux, `pgrep -fl` on macOS) is bound to that interface (for example `127.0.0.1:31737`), never `*` or `0.0.0.0`. The port alone proves nothing; the
   address does. To check one process, use `lsof -nP -iUDP -a -p <pid>`.
 
 ## Overview
@@ -76,49 +76,36 @@ Each subsection is an alternative; pick the one that matches how the stack runs.
 
 ### A. Programmatic, one machine
 
-Start the bootstrap first and hand its list to every component. Set `AVALON_PASSWORD` to the miner's password before you
-run it: export it, or keep it in [`.env`][env-file] and start the script with `node --env-file=.env`:
+> Run from the folder that holds the service. Runtime: a host script. The Kernel keeps its state in a new folder under the
+> temporary directory each run.
 
-```js
-const path = require('path')
-const { startDhtBootstrap, getKernel, startGateway, onShutdown, shutdown } = require('@tetherto/mdk-core')
-const { WorkerRuntimeV2 } = require('@tetherto/mdk-worker')
+[Test a new Worker][test-a-worker-live]'s `run-live.js` hosts a Worker in the [single-process shape][deployment-topologies]:
+the script registers the Worker with the Kernel itself, so no topic is involved. Each Worker's guide gives the changes for
+its own package and device. To keep the script off the public network, start a bootstrap first and hand its list to every
+component the script starts:
 
-const main = async () => {
-  const storeDir = '/var/lib/mdk/avalon-1'
-  const net = await startDhtBootstrap({ host: '127.0.0.1', port: 31737 })
-  const dht = { bootstrap: net.bootstrap, dhtHost: '127.0.0.1' }
+| Component | What to pass                                                                                              |
+| --------- | --------------------------------------------------------------------------------------------------------- |
+| Bootstrap | `const net = await startDhtBootstrap({ host: "127.0.0.1", port: 31737 })`, from `@tetherto/mdk-core`, then `const dht = { bootstrap: net.bootstrap, dhtHost: net.host }` |
+| Kernel    | `hrpc: dht` and `discovery: { mode: "local" }` on `getKernel()`                                           |
+| Worker    | `bootstrap` and `dhtHost` on `WorkerRuntimeV2`: add `dht` to the options `startVendorWorker` takes in the host module and spread `...dht` into `WorkerRuntimeV2`'s, then pass `dht` to `startVendorWorker` in `run-live.js` |
+| Client    | `kernelBootstrap: dht.bootstrap` and `kernelDhtHost: dht.dhtHost` on `createMdkClient()`                   |
 
-  const kernel = await getKernel({ hrpc: dht, discovery: { mode: 'local' } })
-  const runtime = new WorkerRuntimeV2(path.dirname(require.resolve('@tetherto/mdk-worker-avalon/package.json')), {
-    workerId: 'avalon-1',
-    storeDir,
-    allowedKeys: [kernel.getClientPublicKey()],
-    devices: [{ deviceId: 'AV-001', config: { address: '192.168.1.30', port: 4028, password: process.env.AVALON_PASSWORD } }],
-    ...dht
-  })
-  await runtime.start()
-  await kernel.registerWorker(runtime.getPublicKey())
-  kernel._cleanup.push(() => runtime.stop())
-  await startGateway({ kernel, ...dht })
+`dhtHost` comes from the bootstrap, which resolves the interface when `host` names none, so every component binds the same
+one, never every interface.
 
-  onShutdown(async () => {
-    await shutdown(kernel) // the Gateway, then the Worker, then the Kernel
-    await net.close()
-  })
-}
+`run-live.js` stops everything after one read, and `shutdown(kernel)` stops a Gateway started on that Kernel too, so the
+script serves no HTTP. A service that stays up passes the same list to its Gateway, as [the table above](#pass-the-profile-to-each-component)
+gives for `startGateway()`.
 
-main().catch((err) => { console.error(err); process.exit(1) })
-```
-
-Ctrl+C stops every component, then closes the bootstrap with `net.close()`, so the bootstrap outlives every DHT node
-that joined it. The [signal handler][signal-handling] force-exits after three seconds: a Worker still waiting on an
-unreachable device can hold its `stop()` past that, and the process then exits before `net.close()` runs.
+Close the bootstrap last, with `await net.close()` after the Kernel and the Worker stop, so it outlives every DHT node that
+joined it.
 
 ### B. `mdk run`
 
 > Run from your project folder (holding `mdk.yaml`). Runtime: `mdk run`.
 
+`mdk run` registers the Workers it hosts in process and reads the rest from the project's key folder, so no topic is involved.
 Projects created with `mdk onboard` already have `spec.network.dht`. Add it to an older `mdk.yaml`:
 
 ```yaml
@@ -176,6 +163,10 @@ Start the Kernel before the Worker: the file is written when the Kernel starts, 
 joins the public DHT. `dhtFromProject` throws on a file it cannot trust — unreadable, unparseable, not an object, a malformed
 or public bootstrap entry, a `dhtHost` that is not an IP address — rather than falling back to the public network.
 
+A script that calls the Kernel with `createMdkClient` takes the same settings under the client's names, `kernelBootstrap` and
+`kernelDhtHost`, from [`clientConfigFromProject`][client-config], which also sets up the key pair and credential the Kernel
+requires. The [script walkthrough][script-walkthrough] runs one end to end.
+
 > [!IMPORTANT]
 > Every component dials the port the bootstrap runs on: `31737`, unless the stack sets another. A bootstrap list written by
 > hand, such as a Worker booted with `bootstrap: ['127.0.0.1:31737']` or a LAN machine's `bootstrap` list, keeps its port when
@@ -183,6 +174,13 @@ or public bootstrap entry, a `dhtHost` that is not an IP address — rather than
 > `dhtFromProject(projectDir)` rather than writing it by hand.
 
 ### C. PM2 with `startServices`
+
+> Run from `examples/pm2-services` in your MDK checkout, after `npm install` at its root. Runtime: PM2, plus a Kernel you
+> start yourself. The Kernel keeps its state in `~/.mdk`.
+
+`startServices` writes a PM2 file for a private bootstrap, Gateways, and Workers. It starts no Kernel, so the
+[`pm2-services` example][pm2-services] pairs it with one: [`services.js`][pm2-services-script] makes the call, and
+[`kernel.js`][pm2-kernel-script] is the Kernel those services register with.
 
 ```js
 await startServices({ runtime: 'pm2', repoRoot, dht: {}, services })
@@ -196,15 +194,81 @@ The generated `ecosystem.config.js` starts `mdk-dht-bootstrap` first, on `127.0.
 and no bootstrap app is generated. With a `bootstrap` list and no `host`, `MDK_DHT_HOST` is not set and every service binds all
 interfaces.
 
+This is the [microservices shape][deployment-topologies]: each service is a process of its own, and the Workers and the Kernel
+meet on a DHT topic. So the Kernel has to be told the same things as the services, and it has to be up before the Worker:
+
+| The Kernel needs    | In `kernel.js`                                                                                  |
+| ------------------- | ----------------------------------------------------------------------------------------------- |
+| The same bootstrap  | `hrpc: { bootstrap: ['127.0.0.1:31737'], dhtHost: '127.0.0.1' }`, or what `MDK_DHT_BOOTSTRAP` and `MDK_DHT_HOST` name, as for the generated services |
+| To admit the Worker | `discovery: { allowAnyWorker: true }` for local development; each Worker's key in `workerKeys` anywhere else |
+| To start first      | A Worker stops with `ERR_MDK_WORKER_ALLOWED_KEYS_REQUIRED` until the Kernel has published its key |
+| The Workers' topic  | The Kernel and the Workers meet on the topic in `~/.mdk/.dht-topic`. `kernel.js` writes the file when it is absent, so the Workers that start after it read the same one |
+
+The example's Worker reads an Avalon at `127.0.0.1:4028`. To try the stack before connecting hardware, start the Worker's mock
+there, in a terminal of its own:
+
+```bash
+npm --prefix ../.. run mock a1346 4028
+```
+
+Write the PM2 file, with the mock's password:
+
+```bash
+AVALON_PASSWORD=root node services.js
+```
+
+For a real miner, give its own password instead.
+
+Start the bootstrap alone, so every other component finds it serving:
+
+```bash
+pm2 start ecosystem.config.js --only mdk-dht-bootstrap
+```
+
+Start the Kernel in a second terminal:
+
+```bash
+node kernel.js
+```
+
+When it prints `Kernel started`, start the Gateway and the Worker:
+
+```bash
+pm2 start ecosystem.config.js --only mdk-gw,mdk-avalon-r1
+```
+
+Expected output in the Kernel's terminal, against the mock, ends with:
+
+```text
+Kernel running. Press Ctrl+C to stop.
+```
+
+Before that line it prints `Worker registered:` with the Worker's ID and the IDs of its devices. If no Worker registers
+within two minutes, it says so and keeps running, so you can fix the Worker under PM2 and restart it. The Kernel runs on your
+own store, `~/.mdk`, where the generated services look for it, and leaves its access policy and service accounts as they are.
+
+To stop, press Ctrl+C in the Kernel's terminal, then remove the PM2 apps with `pm2 delete ecosystem.config.js`.
+
+The [MVP site][run-a-site], MDK's example mining site, runs the same profile under PM2 with a Kernel role of its own.
+
 ## Verify the stack is private
 
 1. List the UDP sockets the MDK processes hold, and check each is bound to the chosen interface rather than `0.0.0.0` or `*`.
-   Under `mdk run`, the processes are `mdk run` and one app runtime per app (`pgrep -af 'mdk run|run-app.js'`). On Linux,
-   Node 24 shows in `lsof` as `MainThrea`, not `node`, so list every UDP socket, or filter by process ID:
+   Under `mdk run`, the processes are `mdk run` and one app runtime per app. To list them with their commands,
+   run `pgrep -af 'mdk run|run-app.js'` on Linux, or `pgrep -fl 'mdk run|run-app.js'` on macOS, where `-a` means something
+   else and the first form prints process IDs alone.
+
+   On Linux, Node 24 shows in `lsof` as `MainThrea`, not `node`, so list every UDP socket, or filter by process ID:
 
    ```bash
    lsof -nP -iUDP
    lsof -nP -iUDP -a -p <pid>
+   ```
+
+   On Linux without `lsof`, `ss` lists the same sockets, each with the ID of the process that holds it:
+
+   ```bash
+   ss -lunp
    ```
 
    The port alone proves nothing. Only the address, `127.0.0.1` or your chosen interface
@@ -233,10 +297,13 @@ discovery mode and for the Gateway: sockets bound to `127.0.0.1`, and routing ta
 <!-- docs@tether.io: terminology → reference/glossary -->
 
 [deployment-topologies]: ../../concepts/deployment-topologies.md
-<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/deployment-topologies.md -->
+<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v1.0.0/docs/concepts/deployment-topologies.md -->
 
 [test-a-worker]: ../workers/test-a-worker.md
 <!-- docs@tether.io: test-a-worker → guides/workers/test-a-worker -->
+
+[test-a-worker-live]: ../workers/test-a-worker.md#register-directly-with-a-live-kernel
+<!-- docs@tether.io: test-a-worker-live → guides/workers/test-a-worker#register-directly-with-a-live-kernel -->
 
 [all-workers]: run-all-workers-site.md
 <!-- docs@tether.io: all-workers → guides/deployment/run-all-workers-site -->
@@ -245,13 +312,26 @@ discovery mode and for the Gateway: sockets bound to `127.0.0.1`, and routing ta
 <!-- docs@tether.io: hosted-site → guides/deployment/hosted-site -->
 
 [mdk-readme]: ../../../backend/core/mdk/README.md
-<!-- docs@tether.io: mdk-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md -->
+<!-- docs@tether.io: mdk-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk/README.md -->
+
+[client-config]: ../../../backend/core/mdk/README.md#clientconfigfromprojectprojectdir-opts--promiseconfig
+<!-- docs@tether.io: client-config → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk/README.md#clientconfigfromprojectprojectdir-opts--promiseconfig -->
+
+[script-walkthrough]: ../../../backend/core/client/README.md#read-your-stack-from-a-script
+<!-- docs@tether.io: script-walkthrough → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/client/README.md#read-your-stack-from-a-script -->
 
 [integration-tests]: ../../../backend/tests/integration/tests/private-dht.test.js
-<!-- docs@tether.io: integration-tests → https://github.com/tetherto/mdk/blob/v0.15.0/backend/tests/integration/tests/private-dht.test.js -->
+<!-- docs@tether.io: integration-tests → https://github.com/tetherto/mdk/blob/v1.0.0/backend/tests/integration/tests/private-dht.test.js -->
 
-[signal-handling]: ../gateway/teardown.md#custom-signal-handling-with-onshutdown
-<!-- docs@tether.io: signal-handling → guides/gateway/teardown#custom-signal-handling-with-onshutdown -->
+[pm2-services]: ../../../examples/pm2-services/
+<!-- docs@tether.io: pm2-services → https://github.com/tetherto/mdk/tree/v1.0.0/examples/pm2-services -->
 
-[env-file]: ../../reference/setup/environment.md#write-a-value-in-env
-<!-- docs@tether.io: env-file → reference/setup/environment#write-a-value-in-env -->
+[pm2-services-script]: ../../../examples/pm2-services/services.js
+<!-- docs@tether.io: pm2-services-script → https://github.com/tetherto/mdk/blob/v1.0.0/examples/pm2-services/services.js -->
+
+[pm2-kernel-script]: ../../../examples/pm2-services/kernel.js
+<!-- docs@tether.io: pm2-kernel-script → https://github.com/tetherto/mdk/blob/v1.0.0/examples/pm2-services/kernel.js -->
+
+[run-a-site]: ../../tutorials/run-a-site.md
+<!-- docs@tether.io: run-a-site → tutorials/run-a-site -->
+

@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { createRef } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { Button } from '../index'
@@ -106,5 +107,81 @@ describe('Button', () => {
       </Button>,
     )
     expect(screen.getByTestId('btn')).toHaveAttribute('aria-label', 'Label')
+  })
+
+  describe('asChild', () => {
+    it('renders the child link with the button classes and content', () => {
+      render(
+        <Button asChild variant="primary" icon={<svg data-testid="icon" />}>
+          <a href="/costs">Set Monthly Cost</a>
+        </Button>,
+      )
+      const link = screen.getByRole('link', { name: 'Set Monthly Cost' })
+      expect(link).toHaveAttribute('href', '/costs')
+      expect(link).toHaveClass('mdk-button', 'mdk-button--variant-primary')
+      expect(link.querySelector('.mdk-button__children')).toHaveTextContent('Set Monthly Cost')
+      expect(screen.getByTestId('icon')).toBeInTheDocument()
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    })
+
+    it('marks a disabled link aria-disabled and out of the tab order', () => {
+      render(
+        <Button asChild disabled>
+          <a href="/costs">Costs</a>
+        </Button>,
+      )
+      const link = screen.getByRole('link', { name: 'Costs' })
+      expect(link).toHaveAttribute('aria-disabled', 'true')
+      expect(link).toHaveAttribute('tabindex', '-1')
+    })
+
+    it('does not open a focused link once it is disabled or loading', () => {
+      const onClick = vi.fn()
+      const { rerender } = render(
+        <Button asChild>
+          <a href="/costs" onClick={onClick}>
+            Costs
+          </a>
+        </Button>,
+      )
+      const link = screen.getByRole('link', { name: 'Costs' })
+      link.focus()
+      expect(fireEvent.click(link)).toBe(true)
+      expect(onClick).toHaveBeenCalledTimes(1)
+
+      for (const inactive of [{ disabled: true }, { loading: true }]) {
+        rerender(
+          <Button asChild {...inactive}>
+            <a href="/costs" onClick={onClick}>
+              Costs
+            </a>
+          </Button>,
+        )
+        expect(link).toHaveFocus()
+        // Enter on a focused link fires a click: it is cancelled and never reaches the link's own handler.
+        expect(fireEvent.click(link)).toBe(false)
+      }
+      expect(onClick).toHaveBeenCalledTimes(1)
+    })
+
+    it('types and forwards the ref and events as the link', () => {
+      const ref = createRef<HTMLAnchorElement>()
+      const hrefs: string[] = []
+      render(
+        <Button asChild ref={ref} onClick={(event) => hrefs.push(event.currentTarget.href)}>
+          <a href="/costs">Costs</a>
+        </Button>,
+      )
+      expect(ref.current).toBeInstanceOf(HTMLAnchorElement)
+      // `currentTarget.href` only compiles because the handler is typed for an anchor.
+      fireEvent.click(ref.current as HTMLAnchorElement)
+      expect(hrefs).toEqual([expect.stringMatching(/\/costs$/)])
+
+      const buttonRef = createRef<HTMLButtonElement>()
+      // @ts-expect-error without asChild the ref is a <button>'s
+      render(<Button ref={createRef<HTMLAnchorElement>()}>Save</Button>)
+      render(<Button ref={buttonRef}>Save</Button>)
+      expect(buttonRef.current).toBeInstanceOf(HTMLButtonElement)
+    })
   })
 })

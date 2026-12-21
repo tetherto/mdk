@@ -214,7 +214,7 @@ const server = await startGateway({
 | `opts.common` | Optional | `object` | `{}` | Overrides for `common.json`, the only home of `staticRootPath` and the Gateway's [app forwarding options](../gateway/README.md#app-forwarding); see [config management](#config-management) for how an existing file is merged |
 | `opts.httpd` | Optional | `object` | `{}` | Deprecated: `{ h0: { host } }`; its `host` is written to `common.json` (use `opts.common.host`) |
 | `opts.store` | Optional | `object` | `{}` | Overrides for `store.config.json` |
-| `opts.additionalRoutes` | Optional | `array` | None | Extra Fastify route definitions; a raw escape hatch, prefer `apps` |
+| `opts.additionalRoutes` | Optional | `array` | None | Extra Fastify route definitions; a raw escape hatch, prefer `apps`. With an authority, each needs a bearer token and a `spec.rbac` rule unless it sets `config.public: true`; see [Raw Fastify routes](../gateway/README.md#raw-fastify-routes) |
 | `opts.apps` | Optional | `array` | None | The complete set of apps this Gateway mounts, and nothing else is registered; [Apps](#apps) covers the shape |
 | `opts.gatewayKeyFile` | Optional | `string` | None | File the Gateway writes the public key it presents to app runtimes to, once it is serving |
 | `opts.statusProbeTokenFile` | Optional | `string` | None | File the Gateway writes (mode `0600`) a random token to at start. A loopback `GET /` carrying it in the `x-mdk-status-probe` header is left out of the request log; `mdk run` sets it to `.mdk/gateway/status-probe.token`, so `mdk status` probes stay out of the `mdk run` terminal |
@@ -223,7 +223,7 @@ const server = await startGateway({
 | `opts.trustedKeysDir` | Optional | `string\|false` | `opts.kernel.trustedKeysDir`, else `DEFAULT_TRUSTED_KEYS_DIR` | Where the Gateway publishes its client key (`status.rpcClientKey`) as `gateway.pub`; `false` disables. With `opts.kernel` the key is also admitted in-process |
 | `opts.trustedKeyName` | Optional | `string` | `'gateway'` | File name for that key (set it when several Gateways share a dir) |
 | `opts.authority` | Optional | `object` | From `opts.kernel` or `opts.gatewayCredential` | What checks every app route against `spec.rbac` and serves `/auth/*` (`@tetherto/mdk-app-runtime/lib/authority`). Default: the in-process `opts.kernel`'s issuer and policy |
-| `opts.gatewayCredential` | Optional | `{ name, privateKey }` | None | The Gateway's service account for a Kernel in another process (`opts.kernelKey`); it reads the policy, so it needs `policy: read` |
+| `opts.gatewayCredential` | Optional | `{ name, privateKey }` | None | The Gateway's service account for a Kernel in another process (`opts.kernelKey`); it reads the policy, so it needs `policy: read`. `privateKey` may be a function returning the key, called at every sign-in: `mdk run gateway` passes one that re-reads the credential file, so a running Gateway follows `mdk sa rotate`; a file it cannot use keeps the last key, with a warning |
 
 ### Apps
 
@@ -314,7 +314,56 @@ const runtime = new WorkerRuntimeV2(pkgDir, { workerId, storeDir, devices, allow
 Start the Kernel first: the file is written when the Kernel starts, and a host that reads it earlier joins the public DHT. A
 file that cannot be read or parsed throws `ERR_MDK_NETWORK_FILE_UNREADABLE` or `ERR_MDK_NETWORK_FILE_INVALID`, and a
 bootstrap entry or `dhtHost` that `parseBootstrap` or `parseDhtHost` refuses throws that function's error, rather than falling
-back to the public network.
+back to the public network. `dhtFromProject(projectDir, { stack })` reads a stack started with `mdk run --file <stack>.yaml`
+instead, from `.mdk/stacks/<stack>/network.json`. `projectStateDir(projectDir, stack)` from `@tetherto/mdk-core/lib/dht-bootstrap`
+returns that state dir, `.mdk` or `.mdk/stacks/<stack>`, and throws `ERR_MDK_STACK_NAME_INVALID` for a `stack` that is not a plain file name
+(empty, `.`, `..`, or a path). `createMdkClient` names the same settings `kernelBootstrap` and `kernelDhtHost`, so a client takes
+them from [`clientConfigFromProject`](#clientconfigfromprojectprojectdir-opts--promiseconfig), not from this result.
+
+### `clientConfigFromProject(projectDir, opts)` → `Promise<config>`
+
+The [`createMdkClient`](../client/README.md#createmdkclientconfig-opts--auto-connecting-client) config of a script that reads
+the stack in `projectDir`, started with `mdk run`, signed in as one of its service accounts. Require it from
+`@tetherto/mdk-core/lib/project-client`: the package root also loads the Kernel and resolves the Gateway. It was added
+in 1.0.0.
+
+```js
+const { createMdkClient } = require('@tetherto/mdk-client')
+const { clientConfigFromProject } = require('@tetherto/mdk-core/lib/project-client')
+
+async function main (projectDir) {
+  const client = createMdkClient(await clientConfigFromProject(projectDir, { account: 'reader' }))
+  try {
+    return await client.getStatus()
+  } finally {
+    await client.close()
+  }
+}
+```
+
+| Argument           | Status   | Type     | Default    | Description |
+| ------------------ | -------- | -------- | ---------- | ----------- |
+| `projectDir`       | Required | `string` | None       | The directory holding the stack's `mdk.yaml` |
+| `opts.account`     | One of `account` and `credential` | `string` | None | The service account to sign in as: an agent name from `mdk sa add <name>`, or `app:<app>` |
+| `opts.credential`  | One of `account` and `credential` | `string` | None | The path of the account's credential file, relative to `projectDir`, in place of `account` |
+| `opts.caller`      | Optional | `string` | `'script'` | Names the script's key pair: lowercase letters, digits, and dashes |
+| `opts.stack`       | Optional | `string` | None       | A stack started with `mdk run --file <stack>.yaml`: its state, credentials included, is read from `.mdk/stacks/<stack>/` |
+| `opts.admitWaitMs` | Optional | `number` | `TRUSTED_KEYS_RESCAN_MS` + 1000 (3000) | How long after the key file was written the call resolves; `0` for a script that retries its first request itself |
+
+It resolves to `{ kernelKey, kernelKeyPair, kernelCredential, kernelBootstrap?, kernelDhtHost? }`: the Kernel key from
+`kernel.key`, a key pair whose seed is kept at `scripts/<caller>/identity/seed` (created on first use, like
+`callerKeyPair`), the account's credential file loaded as `{ name, privateKey }`, and the DHT settings
+[`dhtFromProject`](#dhtfromprojectprojectdir---bootstrap-dhthost-) reads, renamed for the client. Every path is under the
+stack's state directory, `.mdk` or `.mdk/stacks/<stack>`.
+
+It publishes the key pair's public key as `trusted-keys/script-<caller>.pub`, the directory the Kernel admits callers from.
+A request sent before the Kernel admits a key fails with `CHANNEL_CLOSED`, so the call resolves no sooner than
+`admitWaitMs` after that file was written: a new key, or one another process published a moment ago, waits out the rest
+of the window, and a later run does not wait. It cannot tell whether the stack is running, so a new key waits the full
+window either way. Every check of the arguments, Kernel key, and credential runs before anything is written.
+
+The [script walkthrough](../client/README.md#read-your-stack-from-a-script) creates the account, binds its role, and runs a
+script end to end.
 
 ### `waitForDiscovery(kernel, timeout?)` → `Promise<WorkerEntry[]>`
 
@@ -382,13 +431,18 @@ const { DEFAULT_TOPIC_FILE, DEFAULT_KEY_FILE, DEFAULT_TRUSTED_KEYS_DIR } = requi
 // DEFAULT_TRUSTED_KEYS_DIR  — ~/.mdk/.trusted-keys (kernel.pub, gateway.pub, ...)
 ```
 
+These are the defaults of a Kernel started without a `keyFile` or `trustedKeysDir`. A stack started with `mdk run` uses its
+project's `.mdk/kernel.key` and `.mdk/trusted-keys/` instead, so a client of that stack never reads `DEFAULT_KEY_FILE`, which
+can hold the key of another Kernel.
+
 ## Generated stacks
 
 `startServices(config)` writes `ecosystem.config.js` and `mdk/` into the current directory. `config.runtime` must be
 `'pm2'`, the only runtime it generates; any other value, or none, throws `Unsupported runtime`. To run services in
 containers, run `mdk/worker.js` under your own supervisor.
-`config.repoRoot` (required, `ERR_MDK_REPO_ROOT_REQUIRED`) names the MDK source checkout the services run from; it is never
-searched for, and it reaches each process as `MDK_REPO_ROOT`. The Workers it starts join the DHT topic,
+`config.repoRoot` (required, `ERR_MDK_REPO_ROOT_REQUIRED`) names the folder each Worker creates its `tmp` config tree in:
+any writable folder, since a Worker loads from where `@tetherto/mdk-core` is installed. It is never searched for, and it
+reaches each process as `MDK_REPO_ROOT`. The Workers it starts join the DHT topic,
 so the Kernel you start with `getKernel()` must admit them: pass their RPC keys in `discovery.workerKeys` (or call
 `kernel.allowWorkerKey()`), or set `discovery.allowAnyWorker: true` for local development. Each
 file carries a `@generated by @tetherto/mdk-core` marker; a file without it is never overwritten
@@ -406,10 +460,12 @@ Each entry in `config.services` is a Gateway or a Worker:
 | `rack` | Worker | Yes | Rack name, the last part of the Worker id (the `RACK` variable) |
 | `devices` | Worker | Yes | Non-empty array of `{ id, opts, info? }`, the `mdk.yaml` `devices` shape |
 | `env` | Worker | No | Object of Worker env, such as `{ F2POOL_API_SECRET: '...' }` |
+| `writeActions` | Worker | No | The commands an approval-gated write may stage, each with the approve votes it needs, such as `{ reboot: 2 }`: the `mdk.yaml` [`config.writeActions`](../mdk-worker/README.md#write-actions) shape |
 
 Every Worker package runs on `WorkerRuntimeV2` and boots with a fixed device list, so every Worker entry needs `devices`. `startServices`
 writes them to `mdk-workers/<name>.devices.json`, and `env` to `mdk-workers/<name>.env.json`, both mode `0600`, and points the process
 at them with `MDK_WORKER_DEVICES_FILE` and `MDK_WORKER_ENV_FILE`. Device credentials and secrets stay out of `ecosystem.config.js`.
+`writeActions` holds no secret, so it goes to the process as `MDK_WORKER_WRITE_ACTIONS`, and the runtime checks it at boot.
 The example reads the miner's password from `AVALON_PASSWORD`: export it, or start the script with `node --env-file=.env`.
 
 ```js
@@ -540,7 +596,11 @@ The SDK wires the local cases:
 
 Helpers in `@tetherto/mdk-core/lib/local-discovery`: `trustedKeysDir(root)`, `publishTrustedKey(dir, name, key)`,
 `readTrustedKeys(dir)`, `watchTrustedKeys(dir, onKey)`, `admitTrustedKeys(kernel, dir)`, `trustKeysFromDir(runtime, dir)`,
-`waitForKernelKey(dir, { timeoutMs })`, `trustKernel(runtime, kernel)`, `callerKeyPair(dir)`.
+`waitForKernelKey(dir, { timeoutMs })`, `trustKernel(runtime, kernel)`, `callerKeyPair(dir)`. `trustedKeyFileProblem(file)` says
+why `readTrustedKeys` skips a key file, or returns `null` when it reads it. `watchTrustedKeys` rescans every
+`rescanMs`, `TRUSTED_KEYS_RESCAN_MS` (2000 ms) by default: the longest a published key waits when `fs.watch`
+misses it. A script beside `mdk run` takes
+its key pair, published to `.mdk/trusted-keys/`, from [`clientConfigFromProject`](#clientconfigfromprojectprojectdir-opts--promiseconfig).
 
 `publishWorkerKey(dir, workerId, key)` / `discoverWorkerKeys(kernel, dir)` (local discovery) apply the same rules as the
 trusted-keys dir: `workerId` must match `[A-Za-z0-9._-]+`, the dir is `0700` (an existing one that is a symlink, owned by
@@ -584,9 +644,16 @@ Config file precedence:
 | `ERR_GATEWAY_EXTRA_PLUGIN_DIRS_UNSUPPORTED` | `startGateway()` is called with `extraPluginDirs` | Run each app with `@tetherto/mdk-app-runtime` and pass it in `apps` |
 | `ERR_KERNEL_CLIENT_KEY_NOT_FOUND` | `waitForKernelKey` finds no `kernel.pub` in the trusted-keys dir in time | Start the Kernel first, or pass the Worker's `allowedKeys` explicitly |
 | `ERR_KERNEL_CLIENT_KEY_UNAVAILABLE` | `trustKernel` is called with a Kernel that has no HRPC client key | Start the Kernel (with HRPC enabled) before its Workers |
-| `ERR_KERNEL_KEY_FILE_NOT_FOUND` | `startGateway` cannot resolve a Kernel key from options or the key file | Start the Kernel first, pass `opts.kernelKey` or `opts.kernel`, or set `kernelKey: false` to run without a Kernel |
-| `ERR_KERNEL_KEY_FILE_INVALID` | The key file exists but is a symlink, owned by another user, group/world-writable, or not a 64-hex key | Delete it and start the Kernel again, which rewrites it |
+| `ERR_KERNEL_KEY_FILE_INVALID` | The key file exists but is a symlink, owned by another user, group/world-writable, or not a 64-hex key; or `clientConfigFromProject` reads a `kernel.key` that does not hold a 32-byte hex key | Delete it and start the stack again with `mdk run`, which rewrites it |
+| `ERR_KERNEL_KEY_FILE_NOT_FOUND` | `startGateway` cannot resolve a Kernel key from options or the key file, or `clientConfigFromProject` finds no `kernel.key` because the stack has never run. When the default stack has not run, the message names the `--file` stacks the project has | Start the Kernel first (`mdk run`, or `mdk run --file <stack>.yaml` with the `stack` option); for `startGateway`, pass `opts.kernelKey` or `opts.kernel`, or set `kernelKey: false` to run without a Kernel |
 | `ERR_MDK_WORKER_ALLOWED_KEYS_REQUIRED` | `service-bootstrap` boots a Worker with no trusted key | Start the Kernel first, set `MDK_WORKER_ALLOWED_KEYS`, or `MDK_WORKER_ALLOW_ALL=1` for development |
+| `ERR_MDK_ACCOUNT_INVALID` | `clientConfigFromProject`'s `account` is not a string, or is neither an agent name (lowercase letters, digits, and dashes) nor `app:<app>` | Pass the name `mdk sa list` shows |
+| `ERR_MDK_ADMIT_WAIT_INVALID` | `clientConfigFromProject`'s `admitWaitMs` is not a finite number of 0 or more | Pass milliseconds, or omit it for the default |
+| `ERR_MDK_CALLER_KEY_NOT_PUBLISHED` | `clientConfigFromProject` wrote the caller's key file, but the Kernel would ignore it: it is not a regular file, is group/world-writable, or is owned by another user. The message names the reason | Fix the trusted-keys directory's ownership and permissions (`0700`, owned by the user running the stack) |
+| `ERR_MDK_CALLER_NAME_INVALID` | `clientConfigFromProject`'s `caller` is not lowercase letters, digits, and dashes | Rename it, for example `nightly-report` |
+| `ERR_MDK_CREDENTIAL_INVALID` | `clientConfigFromProject` reads a credential file that is not JSON, has no `name` and `privateKeyPem`, or whose `name` is not `opts.account` | Rotate it with `mdk sa rotate <name>`, or pass the account the file belongs to |
+| `ERR_MDK_CREDENTIAL_NOT_FOUND` | `clientConfigFromProject` finds no credential file for `account` under `.mdk/credentials/`, or none at `credential` | Create it with `mdk sa add <name>`; an app's is created by `mdk add app` |
+| `ERR_MDK_CREDENTIAL_REQUIRED` | `clientConfigFromProject` is called without an options object, with neither `opts.account` nor `opts.credential`, with both, or with a `credential` that is not a non-empty string | Pass one of them |
 | `ERR_MDK_DHT_BOOTSTRAP_INVALID` | A bootstrap entry is not `host:port` with a port from 1 to 65535 | List entries as `host:port`, for example `127.0.0.1:31737` |
 | `ERR_MDK_DHT_BOOTSTRAP_PUBLIC` | A private bootstrap list names a public `*.hyperdht.org` node or its address | List only your own bootstrap nodes |
 | `ERR_MDK_DHT_CONFIG_INVALID` | `config.dht` is not an object | Pass an object |
@@ -596,20 +663,22 @@ Config file precedence:
 | `ERR_MDK_DHT_PORT_INVALID` | The bootstrap port is not an integer from 1 to 65535 | Pass a valid UDP port |
 | `ERR_MDK_GENERATED_FILE_CONFLICT` | `startServices` would overwrite a file in the site dir it did not generate | Move the file away or pass `overwrite: true` |
 | `ERR_MDK_INIT_ROOT_REQUIRED` | `initialize()` is called without `opts.root` (or `opts.sources`) | Pass `opts.root`, the directory the `tmp` config tree is created in |
-| `ERR_MDK_NETWORK_FILE_INVALID` | `dhtFromProject` reads a `<projectDir>/.mdk/network.json` that is not valid JSON, or is not a JSON object | Delete it and start the Kernel again; `mdk run` rewrites it |
-| `ERR_MDK_NETWORK_FILE_UNREADABLE` | `dhtFromProject` cannot read that file (permissions, or it is a directory) | Fix its ownership, or delete it and start the Kernel again |
-| `ERR_MDK_PROJECT_DIR_REQUIRED` | `dhtFromProject` is called without a non-empty project directory path | Pass the directory that holds the stack's `mdk.yaml` |
-| `ERR_MDK_REPO_ROOT_REQUIRED` | `startServices` has no `config.repoRoot`, or the service bootstrap runs a Worker without `MDK_REPO_ROOT` | Pass `repoRoot` / set `MDK_REPO_ROOT` to the MDK source checkout |
+| `ERR_MDK_NETWORK_FILE_INVALID` | `dhtFromProject` (or `clientConfigFromProject`, which calls it) reads a `<projectDir>/.mdk/network.json` that is not valid JSON, or is not a JSON object | Delete it and start the Kernel again; `mdk run` rewrites it |
+| `ERR_MDK_NETWORK_FILE_UNREADABLE` | `dhtFromProject` (or `clientConfigFromProject`) cannot read that file (permissions, or it is a directory) | Fix its ownership, or delete it and start the Kernel again |
+| `ERR_MDK_PROJECT_DIR_NOT_FOUND` | `clientConfigFromProject`'s `projectDir` does not exist or is not a directory | Pass the directory that holds the stack's `mdk.yaml` |
+| `ERR_MDK_PROJECT_DIR_REQUIRED` | `dhtFromProject` or `clientConfigFromProject` is called without a non-empty project directory path | Pass the directory that holds the stack's `mdk.yaml` |
+| `ERR_MDK_REPO_ROOT_REQUIRED` | `startServices` has no `config.repoRoot`, or the service bootstrap runs a Worker without `MDK_REPO_ROOT` | Pass `repoRoot` / set `MDK_REPO_ROOT` to a writable folder for the Workers' config tree |
 | `ERR_KEYS_DIR_UNSAFE` | A Worker-keys dir is not a real directory, is owned by another user, or is group/world-writable | Use a private (`0700`) directory owned by the service user |
 | `ERR_MDK_SERVICE_ENV` | The `SERVICE` env var is unset | Set `SERVICE` to `gateway`, `worker` or `dht-bootstrap` |
 | `ERR_MDK_SERVICE_NAME_INVALID` | A service `name` (gateway or Worker) is not letters, digits, `.`, `_` and `-`, or two services share one | Rename the service; the name becomes a PM2 app and its `mdk-workers/` file name |
+| `ERR_MDK_SERVICE_NAME_RESERVED` | A service is named `dht-bootstrap` while `config.dht` generates that service | Rename the service |
 | `ERR_MDK_SERVICE_PORT_INVALID` | A gateway service's `port` is not an integer from 1 to 65535 | Pass the port as a number |
 | `ERR_MDK_SERVICE_RACK_INVALID` | A Worker service's `rack` is not letters, digits, `.`, `_` and `-` | Rename the rack; it becomes a path segment under `data/` |
+| `ERR_MDK_SERVICE_UNKNOWN` | `SERVICE` is set to something other than `gateway`, `worker` or `dht-bootstrap` | Set `SERVICE` to `gateway`, `worker` or `dht-bootstrap` |
 | `ERR_MDK_SERVICES_INVALID` | `config.services` is not an array of objects | Pass an array of gateway and Worker services |
 | `ERR_MDK_SERVICES_OPTION_UNSUPPORTED` | `config` sets `image`, `host`, `dht.subnet`, `dht.internal` or a service `host`, none of which `startServices` reads | Remove them; to run services in containers, run `mdk/worker.js` under your own supervisor |
+| `ERR_MDK_STACK_NAME_INVALID` | The `stack` option of `clientConfigFromProject` or `dhtFromProject` is empty, `.`, `..`, or holds a path separator | Pass the `--file` spec's file name without `.yaml`, for example `lab` for `lab.yaml` |
 | `ERR_MDK_TOPIC_FILE_INVALID` | The DHT topic file (`DEFAULT_TOPIC_FILE`) does not hold a 64-hex topic | Delete it; the next Kernel or Worker writes a new one |
-| `ERR_MDK_SERVICE_NAME_RESERVED` | A service is named `dht-bootstrap` while `config.dht` generates that service | Rename the service |
-| `ERR_MDK_SERVICE_UNKNOWN` | `SERVICE` is set to something other than `gateway`, `worker` or `dht-bootstrap` | Set `SERVICE` to `gateway`, `worker` or `dht-bootstrap` |
 | `ERR_MDK_WORKER_ENV` | A Worker is started without both `WORKER` and `RACK`, with a `RACK` other than letters, digits, `.`, `_` and `-`, or a non-pool Worker without `TYPE` | Set `WORKER` and a plain `RACK`, and set `TYPE` for non-pool Workers |
 | `ERR_MDK_WORKER_METADATA_SCHEMA_INVALID` | `MDK_WORKER_METADATA_SCHEMA` is not a JSON object | Set it to the `config.metadata` shape, for example `{"container":{"type":"string"}}` |
 | `ERR_MDK_WORKER_CONTRACT_MISSING` | The `WORKER` package has no `mdk-contract.json` | Point `WORKER` at a Worker package |
@@ -617,6 +686,7 @@ Config file precedence:
 | `ERR_MDK_WORKER_DEVICES_INVALID` | A device list (`services[].devices`, `MDK_WORKER_DEVICES` or the devices file) is not valid JSON, is empty, or has a device with no `id` | Pass a non-empty array of `{ id, opts }` |
 | `ERR_MDK_WORKER_DEVICES_REQUIRED` | `startServices` gets a WorkerRuntimeV2 Worker with no `services[].devices`, or `worker.js` boots one with neither `MDK_WORKER_DEVICES` nor `MDK_WORKER_DEVICES_FILE` | Add `devices` to the service entry, or set one of the variables |
 | `ERR_MDK_WORKER_ENV_INVALID` | `services[].env`, `MDK_WORKER_ENV` or the env file is not a JSON object | Pass an object |
+| `ERR_MDK_WORKER_WRITE_ACTIONS_INVALID` | `services[].writeActions` or `MDK_WORKER_WRITE_ACTIONS` is not a JSON object | Pass a map of command name to votes, such as `{ reboot: 2 }` |
 | `ERR_SHUTDOWN_FORCE_MS_INVALID` | `onShutdown`'s `forceMs`, or the `shutdownForceMs` of `getKernel` or `startGateway`, is not a number from `0` to `2147483647` | Pass the timeout in ms as a number in that range |
 | `ERR_TRUSTED_KEY_INVALID` | `publishTrustedKey()` or `publishWorkerKey()` is given a key that is not 32-byte hex | Pass the caller's public key |
 | `ERR_TRUSTED_KEY_NAME_INVALID` | `publishTrustedKey()` or `publishWorkerKey()` is given a name with characters outside `A-Z a-z 0-9 . _ -` | Rename the key or the Worker |
@@ -627,10 +697,11 @@ Config file precedence:
 mdk/
 ├── index.js              # `initialize`, `getKernel`, `startKernel`, `startGateway`, `waitForDiscovery`, `shutdown`; re-exports `startServices` and the DHT helpers
 ├── services.js           # `startServices` — facility bootstrap helpers
-├── worker.js             # Process entry for PM2, Docker and `node mdk/worker.js`; runs service-bootstrap
+├── worker.js             # Process entry for PM2, your own supervisor and `node mdk/worker.js`; runs service-bootstrap
 ├── lib/
 │   ├── dht-bootstrap.js    # `startDhtBootstrap`, `dhtFromEnv`, `dhtFromProject`: private HyperDHT network
-│   └── local-discovery.js  # `discovery: { mode: 'local' }` helpers and the trusted-keys (admission) helpers
+│   ├── local-discovery.js  # `discovery: { mode: 'local' }` helpers and the trusted-keys (admission) helpers
+│   └── project-client.js   # `clientConfigFromProject`: a script's client config for an `mdk run` stack
 ├── utils/
 │   ├── constants.js        # MDK_STORE and other well-known names
 │   ├── initialize.js       # `initialize()`: seeds the `<root>/tmp` config tree
@@ -645,5 +716,10 @@ mdk/
 - [Run the Gateway](../../../docs/guides/gateway/run.md): programmatic and standalone startup, auth configuration, and HRPC key setup
 - [Add hardware devices](../../workers/README.md): understand how Workers register devices and expose them to Kernel
 - [Add custom routes with apps](../../../docs/guides/gateway/apps.md): extend the Gateway with its own route handlers
-- [See the MVP site example](../../../examples/mvp-site/README.md): multi-Worker, multi-device setup in a separate-process topology
+- [See the MVP site example](../../../examples/mvp-site/README.md): MDK's example mining site, a multi-Worker, multi-device setup in a
+  separate-process topology
 - [Understand the full MDK layer model](../../../docs/concepts/architecture.md)
+
+## License
+
+This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details. Attribution notices are in the [NOTICE](NOTICE) file.

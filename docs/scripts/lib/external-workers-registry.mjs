@@ -1,5 +1,5 @@
 // Pure helpers for comparing backend/workers/external-workers.json (the registry of
-// partner-maintained Workers the catalog lists) against the git-pinned Worker dependencies
+// vendor-built Workers the catalog lists) against the git-pinned Worker dependencies
 // of examples/mvp-site/package.json. No I/O: callers pass the parsed registry and the
 // dependencies object, so the same code runs in a unit test and against the real files.
 //
@@ -9,7 +9,7 @@
 //   stale    both pin the same repository at different commits, so the catalog describes a
 //            different contract than the example installs
 // A registry entry the example does not pin is not a finding: the example is a demo, not the
-// superset of every partner Worker.
+// superset of every vendor-built Worker.
 
 const GIT_DEP_RE = /^git\+https:\/\/github\.com\/([^/]+)\/([^/#]+?)(?:\.git)?#([0-9a-f]{40})$/i
 const REPO_URL_RE = /^https:\/\/github\.com\/([^/]+)\/([^/]+?)\/?$/

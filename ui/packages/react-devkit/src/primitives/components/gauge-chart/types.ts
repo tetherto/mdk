@@ -11,7 +11,7 @@ export type GaugeSvgProps = {
   nrOfLevels: number
   textColor?: string
   needleColor?: string
-  /** Custom arc-segment proportions (auto-normalised); overrides `nrOfLevels`. */
+  /** Custom arc-segment proportions (auto-normalized); overrides `nrOfLevels`. */
   arcsLength?: number[]
   /** Hide the needle + hub (e.g. for a progress-style gauge). */
   hideNeedle?: boolean

@@ -219,7 +219,7 @@ test('aggregate groups on declared metadata, and still on the deprecated info bl
       { ...DEVICES[1], metadata: { rack: 'r1', slot: 3 } }
     ]
   })
-  t.is(warnings.filter((line) => line.includes('DEPRECATED') && line.includes('`info`')).length, 1, 'one warning for the worker')
+  t.is(warnings.filter((line) => line.startsWith('[mdk] MDK-DEP-0006: ') && line.includes('`info`')).length, 1, 'one warning for the worker, with its deprecation ID')
   await untilStored(runtime, 'SIM-001')
   await untilStored(runtime, 'SIM-002')
 
@@ -240,19 +240,31 @@ test('aggregate groups on declared metadata, and still on the deprecated info bl
 })
 
 test('aggregate answers expire with the cache TTL', async (t) => {
-  const runtime = await createPolling(t, { config: { telemetryPollIntervalMs: 10, aggregateCacheTtlMs: 0 } })
-  await untilStored(runtime, 'SIM-001')
-  await runtime._telemetry.poller.stop()
   const ops = { total: { op: 'sum', src: 'metrics.power' } }
-  const first = (await runtime.handleRequest(req({ type: 'aggregate', ops }, 'SIM-001'))).payload
-  t.alike(first.ops, { total: 3000 })
+  const ask = async (runtime) => (await runtime.handleRequest(req({ type: 'aggregate', ops }, 'SIM-001'))).payload.ops
   // Written behind the collector's back, so nothing clears the cache.
-  await runtime._telemetry.store.put('SIM-001', Date.now(), { hashrate_rt: 100, power: 200, status: 'mining' })
-  const cached = (await runtime.handleRequest(req({ type: 'aggregate', ops }, 'SIM-001'))).payload
-  t.alike(cached.ops, { total: 3000 }, 'served from the cache within the TTL')
+  const putBehind = (runtime) => runtime._telemetry.store.put('SIM-001', Date.now(), { hashrate_rt: 100, power: 200, status: 'mining' })
+
+  // A ttl of 0 floors at one poll interval — a minute here, so what the hit
+  // shows is the floor being applied and not a race with the clock. Without
+  // the floor the TTL would be 0 and the second answer would be the new
+  // point. (Reading the hit back inside a 10 ms TTL is what it used to do,
+  // and the store write in between put a disk flush inside the window.)
+  const floored = await createPolling(t, { config: { telemetryPollIntervalMs: 60000, aggregateCacheTtlMs: 0 } })
+  await untilStored(floored, 'SIM-001')
+  await floored._telemetry.poller.stop()
+  t.alike(await ask(floored), { total: 3000 })
+  await putBehind(floored)
+  t.alike(await ask(floored), { total: 3000 }, 'served from the cache within the TTL')
+
+  // And an answer does lapse: 10 ms of it, read back 15 ms later.
+  const brief = await createPolling(t, { config: { telemetryPollIntervalMs: 5, aggregateCacheTtlMs: 10 } })
+  await untilStored(brief, 'SIM-001')
+  await brief._telemetry.poller.stop()
+  t.alike(await ask(brief), { total: 3000 })
+  await putBehind(brief)
   await new Promise((resolve) => setTimeout(resolve, 15))
-  const later = (await runtime.handleRequest(req({ type: 'aggregate', ops }, 'SIM-001'))).payload
-  t.alike(later.ops, { total: 200 }, 'a TTL of one poll interval recomputes after it')
+  t.alike(await ask(brief), { total: 200 }, 'and recomputes once the TTL is past')
 
   t.exception(
     () => new WorkerRuntime(polling, { workerId: 'w', devices: DEVICES, telemetryStoreDir: tmpDir(t), config: { aggregateCacheTtlMs: '10s' } }),

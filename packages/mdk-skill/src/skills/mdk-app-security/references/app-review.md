@@ -50,7 +50,7 @@ fleet summary is site-sensitive data (hashrate, power, device ids): it should be
 `auth: true` unless the vendor documents why not. Any route that writes must be
 `auth: true`.
 
-**A2. Route authorization and labelling.** Does `safety` match the handler
+**A2. Route authorization and labeling.** Does `safety` match the handler
 (`read-only` routes must reach no write method)? Is `verb` set where the HTTP
 method does not say it (a POST that only reads)? Does a device-commanding route
 set `resourceName` so an operator's rule can be scoped to `miner/antminer/*`?

@@ -255,6 +255,24 @@ describe('describeApproval', () => {
       { label: 'Target rack', value: '3' },
     ])
   })
+
+  // The arg names are model-controlled JSON, so this needs no `toolLabels` from
+  // the host at all: `ARG_LABELS.constructor` is a function, and a function in
+  // `label` renders as nothing and is used as the row's React key.
+  it.each(['constructor', 'toString', '__proto__'])(
+    'humanizes the argument named %s rather than reading it off a prototype',
+    (key) => {
+      const rows = describeApproval({ ...approval, name: 'do_thing', args: { [key]: 1 } })
+      expect(rows).toHaveLength(2)
+      expect(typeof rows[1]?.label).toBe('string')
+      expect(typeof rows[1]?.value).toBe('string')
+    },
+  )
+
+  it('keeps every row a string for a tool named constructor', () => {
+    const rows = describeApproval({ ...approval, name: 'constructor' }, { act_device: 'Send' })
+    expect(rows[0]).toEqual({ label: 'Action', value: 'Constructor' })
+  })
 })
 
 describe('describeApprovalIntent', () => {
@@ -271,6 +289,17 @@ describe('describeApprovalIntent', () => {
       'This runs purge cache. Review and approve to proceed.',
     )
   })
+
+  // `toolLabel` returning a function here is what actually takes the panel
+  // down: this calls `.toLowerCase()` on whatever comes back.
+  it.each(['constructor', 'toString', '__proto__'])(
+    'describes a tool named %s without throwing',
+    (name) => {
+      expect(() =>
+        describeApprovalIntent({ ...approval, name }, { act_device: 'Send command' }),
+      ).not.toThrow()
+    },
+  )
 })
 
 describe('ApprovalCard', () => {

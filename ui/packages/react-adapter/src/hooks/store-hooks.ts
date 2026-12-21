@@ -17,7 +17,7 @@ const selectAuthState = (state: AuthStore): AuthStore => state
  * React-bound view of the session store — token, permissions and their actions.
  *
  * Reads the store the active `AuthProvider` publishes, so
- * `auth={bearerTokenAuth({ store: createAuthStore() })}` is honoured here and
+ * `auth={bearerTokenAuth({ store: createAuthStore() })}` is honored here and
  * in everything built on this hook (`useCheckPerm`, `useHasPerms`,
  * `RequireAuth`). Outside an `MdkProvider`, or under a provider that holds no
  * store, it reads the `authStore` singleton as before.

@@ -92,7 +92,7 @@ export function generateStack () {
     try {
       // onboard.ts writes `toYaml(spec)` with the same `yaml` package.
       writeFileSync(path.join(dir, 'mdk.yaml'), stringify(await onboardSpec()))
-      const worker = addPackage({ kind: 'worker', source: '', dir, path: path.join(REPO_ROOT, WORKER_PATH) })
+      const worker = await addPackage({ kind: 'worker', source: '', dir, path: path.join(REPO_ROOT, WORKER_PATH) })
       if (!worker.ok) fail(`mdk add worker --path ${WORKER_PATH}: ${worker.message}`)
       const app = createApp({ name: APP_NAME, parentDir: dir, install: false })
       if (!app.ok) fail(`mdk create app ${APP_NAME}: ${app.message} ${app.detail ?? ''}`.trim())

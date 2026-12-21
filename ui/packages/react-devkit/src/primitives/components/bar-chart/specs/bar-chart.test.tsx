@@ -7,6 +7,7 @@ type CanvasProps = {
   data: { labels?: unknown[]; datasets: Record<string, unknown>[] }
   options: Record<string, any>
   showDataLabels?: boolean
+  ariaLabel?: string
 }
 
 const canvas = vi.hoisted(() => ({ last: undefined as CanvasProps | undefined }))
@@ -181,5 +182,13 @@ describe('BarChart datasets', () => {
 
     expect(props.data.datasets[0]?.backgroundColor).toBe('#ff000080')
     expect(typeof props.data.datasets[1]?.backgroundColor).toBe('function')
+  })
+})
+
+describe('BarChart ariaLabel', () => {
+  it('passes the label to the canvas', async () => {
+    const props = await renderChart({ ariaLabel: 'Revenue over 13 months' })
+
+    expect(props.ariaLabel).toBe('Revenue over 13 months')
   })
 })

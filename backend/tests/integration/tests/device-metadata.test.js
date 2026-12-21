@@ -12,6 +12,7 @@ const { grantTestAdmin } = require('@tetherto/mdk-kernel/testing')
 const { createMdkClient } = require('@tetherto/mdk-client')
 const { WorkerRuntime } = require('@tetherto/mdk-worker')
 const simPlugin = require('./fixtures/sim-plugin')
+const { LOOPBACK } = require('./fixtures/dht')
 
 const WORKER_ID = 'meta-rack-1'
 // mdk.yaml `config.metadata` and `config.devices[].metadata`, as the CLI hands them over.
@@ -41,6 +42,7 @@ async function setup (t) {
     workerId: WORKER_ID,
     kernelTopic: topic,
     bootstrap,
+    dhtHost: LOOPBACK,
     allowAll: true,
     devices: DEVICES,
     metadataSchema: SCHEMA
@@ -51,7 +53,7 @@ async function setup (t) {
   const kernel = createKernel({
     db: path.join(tmpDir, 'store'),
     root: tmpDir,
-    listeners: { hrpc: { bootstrap } },
+    listeners: { hrpc: { bootstrap, dhtHost: LOOPBACK } },
     discovery: { topic, workerKeys: [runtime.getPublicKey().toString('hex')] },
     cadences: { telemetryPullMs: 60000, healthPingMs: 60000, statePullMs: 60000 }
   })
@@ -66,6 +68,7 @@ async function setup (t) {
     kernelKey: kernel.getPublicKey().toString('hex'),
     kernelKeyPair: () => keyPair,
     kernelBootstrap: bootstrap,
+    kernelDhtHost: LOOPBACK,
     kernelCredential: await grantTestAdmin(kernel)
   })
   t.teardown(() => client.close(), { order: -1 })

@@ -1,8 +1,9 @@
 {
   "name": "@tetherto/mdk",
-  "version": "0.15.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Stand-in for the @tetherto/mdk monorepo peer dependency of emcd-mdk-worker, spiderpool-mdk-worker and foundry-mdk-worker. Maps the monorepo paths they require onto this workspace's packages.",
+  "license": "Apache-2.0",
   "engines": {
     "node": ">=24"
   }

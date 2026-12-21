@@ -16,7 +16,7 @@ export type SocketRow<TMiner extends ContainerMiner = ContainerMiner> = {
  * Empty sockets are in on purpose: an export is what an operator reconciles
  * against a rack, and a missing row reads as a missing socket.
  *
- * @category misc
+ * @category actions
  * @domain mining-operations
  * @tier advanced
  */

@@ -1,3 +1,9 @@
+// The height of the phone app bar; the phone menu opens right under it.
+$phone-bar-height: 3.5rem;
+// The phone layout's widest screen: BREAKPOINTS.MOBILE_MAX, which
+// useDeviceResolution's isMobile uses in App.tsx. Keep the two equal.
+$phone-max: 767px;
+
 @layer app {
   /**
    * Demo App Styles
@@ -101,16 +107,125 @@
       @include flex_align;
 
       gap: 0.5rem;
+
+      /* Phones: an app bar pinned to the top, so the menu button stays in
+       * reach however far the page is scrolled, and the menu opens right
+       * under it (below). The menu button lines up with the menu's icons. */
+      @media (max-width: $phone-max) {
+        position: sticky;
+        /* Past the scroll container's own 2rem padding, to its top edge. */
+        top: -2rem;
+        z-index: 2;
+        min-height: $phone-bar-height;
+        margin: -2rem -2rem 0;
+        padding: 0 1rem 0 0.75rem;
+        border-bottom: 1px solid var(--mdk-color-white-transparent);
+        /* The page's own background, so the bar reads as part of it. */
+        background: var(--mdk-color-surface-elevated);
+      }
     }
 
-    &__header-menu-button {
+    /* Phones: the sidebar is the menu the bar's button opens. It starts under
+     * the bar, in the same colour, so the bar and the open menu are one
+     * surface split by the bar's line. */
+    @media (max-width: $phone-max) {
+      /* Above everything the page floats, such as the co-pilot's chat button. */
+      &__nav.mdk-sidebar--overlay {
+        top: $phone-bar-height;
+        z-index: 1001;
+        width: 100%;
+        height: auto;
+        border: 0;
+        background: var(--mdk-color-surface-elevated);
+
+        /* The bar's cross closes the menu. */
+        .mdk-sidebar__toggle {
+          display: none;
+        }
+      }
+
+      .mdk-sidebar__backdrop {
+        top: $phone-bar-height;
+        z-index: 1000;
+      }
+
+      /* Phones show a scrollbar only while scrolling, over the page: without a
+       * gutter the bar's line runs to the edge, and locking the page below
+       * shifts nothing. */
+      &__main {
+        scrollbar-width: none;
+
+        &::-webkit-scrollbar {
+          display: none;
+        }
+      }
+
+      /* The page stays put behind the open menu. */
+      &__main--menu-open {
+        overflow: hidden;
+      }
+    }
+
+    /* An icon, no box, and no hover color left behind by a
+     * tap on a touch screen. */
+    &__header-menu-button,
+    &__header-menu-button:hover,
+    &__header-menu-button:active {
       padding: 0.25rem;
+      border-color: transparent;
+      background: transparent;
+      color: color-mix(in srgb, var(--mdk-color-white) 70%, transparent);
+    }
+
+    /* The size of the menu's own icons. */
+    &__header-menu-button svg {
+      width: 20px;
+      height: 20px;
+    }
+
+    &__header-menu-button:focus-visible {
+      outline: 2px solid var(--mdk-color-primary);
+      outline-offset: 2px;
     }
 
     &__breadcrumbs {
       @media (min-width: 767px) {
         margin-bottom: -1.5rem;
       }
+    }
+
+    /* Phones: the app bar's title, in place of the breadcrumb trail. The
+     * sections above the page, small and muted, over the page's name; each
+     * one line, ellipsised only when it does not fit. */
+    /* Only carries `inert` while the phone menu is open; adds no box. */
+    &__page {
+      display: contents;
+    }
+
+    &__phone-title {
+      @include flex_column;
+
+      flex: 1 1 0;
+      gap: 0.125rem;
+      min-width: 0;
+    }
+
+    &__phone-title-trail,
+    &__phone-title-page {
+      @include text_ellipsis;
+    }
+
+    &__phone-title-trail {
+      font-size: 0.6875rem;
+      line-height: 1rem;
+      color: var(--color-text-secondary);
+    }
+
+    &__phone-title-page {
+      font-size: 0.875rem;
+      font-weight: 700;
+      line-height: 1.25rem;
+      color: var(--mdk-color-white);
     }
   }
 
@@ -775,11 +890,25 @@
     font-weight: 700;
     line-height: 1.25rem;
     white-space: nowrap;
+    min-width: 0;
     color: var(--mdk-color-white);
 
     .mdk-wordmark {
+      flex: 0 0 auto;
       color: var(--mdk-color-primary);
     }
+
+    &__name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+
+  /* AppHeader's bottom line meets the sidebar's corner cut. A demo header has
+   * no sidebar beside it, so the line would start part-way across: drop it. */
+  .demo-section .mdk-app-header::after {
+    display: none;
   }
 
   .demo-section-loader {
@@ -1184,4 +1313,26 @@
 .demo-section__narrow {
   max-width: 420px;
   overflow: hidden;
+}
+
+// A chart card inside a DemoBlock, whose body sizes to its children: the card needs a width to fill.
+.demo-section__chart-card {
+  width: 100%;
+}
+
+// A table inside a DemoBlock, whose body sizes to its children: the table needs a width to fill.
+.demo-table-block {
+  width: 100%;
+}
+
+.demo-section__meter-grid {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.demo-section__narrow-breakdown {
+  width: 100%;
+  max-width: 420px;
 }

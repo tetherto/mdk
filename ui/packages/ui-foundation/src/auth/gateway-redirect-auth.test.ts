@@ -7,9 +7,14 @@ import { MdkFetchError } from '@/types/api-mining.types'
 
 const freshStore = () => createAuthStore()
 
-/* A token in the Gateway's shape: the `roles:` segment is what `getRoles` reads
- * and what the refresh call echoes back. */
-const TOKEN = 'session:abc:roles:admin:site_manager'
+/* The shape the legacy mining Gateway issues — `pub:api:<uuid>-<userId>-roles:…`,
+ * from `_issueDbToken` in `@tetherto/svc-facs-auth`. The uuid is synthetic.
+ *
+ * The `-roles:` run is what `getRoles` reads and what the refresh call echoes
+ * back, and the hyphen is the whole point: this file used to assert against
+ * `session:abc:roles:admin:site_manager`, a shape no producer emits, so it kept
+ * passing while the parse returned nothing for every real token. */
+const TOKEN = 'pub:api:00000000-0000-4000-8000-000000000000-7-roles:admin:site_manager'
 
 const NONCE = 'nonce-1234'
 
@@ -380,6 +385,47 @@ describe('gatewayRedirectAuth', () => {
       const client = createMdkQueryClient({ apiBaseUrl: 'http://api.test', auth })
 
       await expect(auth.refresh?.(client)).resolves.toBeNull()
+    })
+
+    /* The 400 an MDK Gateway answers with: `/auth/token` there requires an
+     * `assertion`, so the body this provider sends is refused by schema
+     * validation. Verified against a running 1.0 Gateway:
+     *   {"statusCode":400,"message":"body must have required property 'assertion'"} */
+    it('says why the renewal failed when it is pointed at an MDK Gateway', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const store = freshStore()
+      store.getState().setToken(TOKEN)
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          new Response(
+            JSON.stringify({ message: "body must have required property 'assertion'" }),
+            { status: 400, headers: { 'content-type': 'application/json' } },
+          ),
+        ),
+      )
+
+      const auth = gatewayRedirectAuth({ store })
+      const client = createMdkQueryClient({ apiBaseUrl: 'http://api.test', auth })
+
+      await expect(auth.refresh?.(client)).rejects.toThrow()
+
+      /* Three failing renewals, the last from a provider of its own: the
+       * renewal runs on a timer, so a limit that only held within one call —
+       * or only within one provider — would still fill the console for as long
+       * as the tab stayed open. Without the module-level guard this is three
+       * warnings rather than one, which is what makes the limit tested rather
+       * than merely present. */
+      await expect(auth.refresh?.(client)).rejects.toThrow()
+      await expect(gatewayRedirectAuth({ store }).refresh?.(client)).rejects.toThrow()
+
+      expect(warn).toHaveBeenCalledOnce()
+      expect(String(warn.mock.calls[0]?.[0])).toMatch(/passwordAuth\(\)/)
+
+      /* A 400 says the request was wrong, not that the session is over —
+       * signing the operator out over a misconfiguration would be worse. */
+      expect(auth.isSessionEnded?.(new MdkFetchError(400, 'x'))).toBe(false)
+      warn.mockRestore()
     })
   })
 

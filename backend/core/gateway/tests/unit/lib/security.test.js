@@ -474,3 +474,291 @@ test('writeGatewayKeyFile - private directory, file not group/other-writable, no
   t.is(fs.readFileSync(file, 'utf8'), 'cd'.repeat(32))
   t.alike(fs.readdirSync(dir), ['gateway.key'])
 })
+
+// ==================== the sign-in routes' own rate limit ====================
+
+const { rateLimitPluginOptions, authRateLimitProxyWarning, DEFAULT_AUTH_RATE_LIMIT, AUTH_RATE_LIMIT_ACCOUNT_FACTOR: DEFAULT_ACCOUNT_FACTOR } = require('../../../workers/lib/security')
+const { createAuthRoutes } = require('../../../workers/lib/auth-routes')
+
+test('resolveSecurityOptions - authRateLimit: 10 a minute by default, merged, false, or refused', (t) => {
+  t.alike(resolveSecurityOptions({}, {}).authRateLimit, { max: 10, timeWindow: '1 minute' })
+  t.alike(DEFAULT_AUTH_RATE_LIMIT, { max: 10, timeWindow: '1 minute' })
+  t.alike(resolveSecurityOptions({ authRateLimit: { max: 3 } }, {}).authRateLimit, { max: 3, timeWindow: '1 minute' }, 'from common.json, over the default')
+  t.alike(resolveSecurityOptions({ authRateLimit: { max: 3 } }, { authRateLimit: { timeWindow: 30000 } }).authRateLimit, { max: 10, timeWindow: 30000 }, 'ctx wins')
+  t.is(resolveSecurityOptions({ authRateLimit: false }, {}).authRateLimit, false)
+  t.is(resolveSecurityOptions({}, { authRateLimit: 'false' }).authRateLimit, false)
+  t.alike(resolveSecurityOptions({ authRateLimit: { max: 3, maxPerAddress: 50 } }, {}).authRateLimit, { max: 3, timeWindow: '1 minute', maxPerAddress: 50 })
+  for (const bad of [5, 'x', [], { max: 0 }, { max: 1.5 }, { max: '10' }, { timeWindow: '' }, { timeWindow: -1 }, { timeWindow: 0 }, { timeWindow: Infinity }, { timeWindow: 'garbage' }, { timeWindow: '-1 minute' }, { timeWindow: '0 ms' }, { timeWindow: ' 1 minute ' }, { timeWindow: '1 fortnight' }, { max: 5, keyGenerator: () => 'k' }, { max: 5, maxPerAddress: 4 }, { maxPerAddress: 1.5 }, { max: 5, maxPerAccount: 4 }, { maxPerAccount: '50' }]) {
+    t.exception(() => resolveSecurityOptions({ authRateLimit: bad }, {}), /ERR_GATEWAY_AUTH_RATE_LIMIT_INVALID/, JSON.stringify(bad))
+  }
+  for (const good of ['1 minute', '30s', '1.5 hours', '2 h', 500]) {
+    t.is(resolveSecurityOptions({ authRateLimit: { timeWindow: good } }, {}).authRateLimit.timeWindow, good, `a window @fastify/rate-limit reads: ${good}`)
+  }
+})
+
+test('rateLimitPluginOptions - the global limit, else the plugin alone for the sign-in routes, else none', (t) => {
+  const on = resolveSecurityOptions({}, {})
+  t.is(rateLimitPluginOptions(on), on.rateLimit)
+  const perRouteOnly = rateLimitPluginOptions(resolveSecurityOptions({ rateLimit: false }, {}))
+  t.is(perRouteOnly.global, false)
+  t.is(typeof perRouteOnly.errorResponseBuilder, 'function')
+  t.is(rateLimitPluginOptions(resolveSecurityOptions({ rateLimit: false, authRateLimit: false }, {})), null)
+})
+
+// The sign-in routes as the worker mounts them, behind the rate-limit plugin as the worker registers it.
+async function signInServer ({ slowLogin = false, ...sec }) {
+  const o = resolveSecurityOptions({}, sec)
+  const app = Fastify()
+  const plugin = rateLimitPluginOptions(o)
+  if (plugin) app.register(require('@fastify/rate-limit'), plugin)
+  const tokens = async () => ({ tokenType: 'Bearer', accessToken: 'a', expiresIn: 1, refreshToken: 'r', refreshExpiresIn: 1 })
+  const refuse = (code) => { throw Object.assign(new Error(code), { code }) }
+  // A password 'bad' is wrong; an assertion signed 'bad' does not verify; 'busy' is an issuer refusal that is no failure.
+  const login = async ({ password }) => {
+    if (slowLogin) await new Promise(resolve => setTimeout(resolve, 20))
+    if (password === 'bad') refuse('ERR_IDENTITY_INVALID_CREDENTIALS')
+    if (password === 'busy') refuse('ERR_IDENTITY_LOGIN_BUSY')
+    // eslint-disable-next-line prefer-promise-reject-errors
+    if (password === 'null') return Promise.reject(null)
+    return tokens()
+  }
+  const token = async ({ assertion }) => {
+    if (slowLogin) await new Promise(resolve => setTimeout(resolve, 20))
+    if (assertion.endsWith('.bad')) refuse('ERR_IDENTITY_ASSERTION_INVALID')
+    return tokens()
+  }
+  const authority = { login, token, refresh: tokens, logout: async () => ({ revoked: true }) }
+  app.register(async () => {
+    for (const r of createAuthRoutes(authority, { rateLimit: o.authRateLimit, keyGenerator: o.rateLimit?.keyGenerator, allowList: o.rateLimit?.allowList, ipv6Subnet: o.rateLimit?.ipv6Subnet })) app.route(r)
+    app.get('/other', async () => ({ ok: true }))
+  })
+  app.setErrorHandler((err, request, reply) => {
+    const body = errorResponse(err)
+    reply.status(body.statusCode).send(body)
+  })
+  await app.ready()
+  return app
+}
+
+async function codes (app, url, n, payload, remoteAddress) {
+  const out = []
+  for (let i = 0; i < n; i++) out.push((await app.inject({ method: url === '/other' ? 'GET' : 'POST', url, payload, ...(remoteAddress ? { remoteAddress } : {}) })).statusCode)
+  return out
+}
+
+// An unsigned assertion naming `sub`: the limit reads the name before the issuer verifies anything.
+const assertionFor = (sub) => `${Buffer.from('{"alg":"EdDSA"}').toString('base64url')}.${Buffer.from(JSON.stringify({ sub, iss: sub })).toString('base64url')}.sig`
+
+const LOGIN = { username: 'u', password: 'p' }
+const BAD = (username = 'u') => ({ username, password: 'bad' })
+const badAssertionFor = (sub) => assertionFor(sub).replace(/\.sig$/, '.bad')
+
+test('gateway http - failed sign-ins are limited per address and account; successful ones are not', async (t) => {
+  const app = await signInServer({ authRateLimit: { max: 3 }, rateLimit: { max: 100, timeWindow: '1 minute' } })
+  t.teardown(() => app.close())
+
+  t.alike(await codes(app, '/auth/login', 5, BAD()), [401, 401, 401, 429, 429], 'guessing is cut off at authRateLimit.max failures')
+  const limited = await app.inject({ method: 'POST', url: '/auth/login', payload: LOGIN })
+  t.is(limited.json().message, 'ERR_RATE_LIMITED', 'the right password too, until the window ends')
+  t.is(limited.headers['x-ratelimit-limit'], '3')
+  t.ok(Number(limited.headers['retry-after']) >= 1)
+  t.alike(await codes(app, '/auth/login', 6, { username: 'kiosk', password: 'p' }), Array(6).fill(200), 'successful sign-ins do not count')
+  t.alike(await codes(app, '/auth/login', 3, { username: 'kiosk', password: 'busy' }), [503, 503, 503], 'nor does a busy issuer')
+  t.alike(await codes(app, '/auth/token', 4, { assertion: badAssertionFor('agent') }), [401, 401, 401, 429], '/auth/token counts its own failures')
+  t.alike(await codes(app, '/auth/refresh', 5, { refreshToken: 'r' }), Array(5).fill(200), '/auth/refresh stays on the global limit')
+  t.alike(await codes(app, '/other', 2), [200, 200], 'other routes are unaffected')
+})
+
+test('gateway http - the per-address ceiling counts every sign-in request, and holds with the global rate limit off', async (t) => {
+  const app = await signInServer({ rateLimit: false, authRateLimit: { max: 2, maxPerAddress: 4 } })
+  t.teardown(() => app.close())
+  t.alike(await codes(app, '/auth/login', 5, LOGIN), [200, 200, 200, 200, 429], 'maxPerAddress bounds the issuer\'s work from one address')
+  t.alike(await codes(app, '/auth/refresh', 6, { refreshToken: 'r' }), Array(6).fill(200), 'nothing else is limited')
+})
+
+test('gateway http - the default sign-in limit is 10 failures a minute', async (t) => {
+  const app = await signInServer({})
+  t.teardown(() => app.close())
+  t.alike(await codes(app, '/auth/login', 11, BAD()), [...Array(10).fill(401), 429])
+})
+
+test('gateway http - authRateLimit: false leaves sign-in under the global limit only', async (t) => {
+  const app = await signInServer({ authRateLimit: false, rateLimit: { max: 12, timeWindow: '1 minute' } })
+  t.teardown(() => app.close())
+  t.alike(await codes(app, '/auth/login', 12, BAD()), Array(12).fill(401))
+})
+
+test('gateway http - /auth/login failures count per address and username: one client\'s failures lock out no one else', async (t) => {
+  const app = await signInServer({ authRateLimit: { max: 2 } })
+  t.teardown(() => app.close())
+  t.alike(await codes(app, '/auth/login', 3, BAD('mallory')), [401, 401, 429], 'one username is cut off at max failures')
+  t.alike(await codes(app, '/auth/login', 1, BAD(' MALLORY ')), [429], 'a spelling variant of it shares the bucket')
+  t.alike(await codes(app, '/auth/login', 1, { username: 'alice', password: 'p' }), [200], 'another user on the same address still signs in')
+  t.alike(await codes(app, '/auth/login', 2, BAD('mallory'), '10.0.0.2'), [401, 401], 'another address has its own bucket')
+})
+
+test('gateway http - /auth/login: one username has a failure ceiling over every address, maxPerAccount', async (t) => {
+  const app = await signInServer({ authRateLimit: { max: 2, maxPerAccount: 3 } })
+  t.teardown(() => app.close())
+  const as = (payload, ip, n) => codes(app, '/auth/login', n, payload, ip)
+  t.alike(await as(BAD('alice'), '10.0.0.1', 2), [401, 401], 'max failures from one address')
+  t.alike(await as(BAD('alice'), '10.0.0.2', 2), [401, 429], 'a second address reaches the account ceiling')
+  t.alike(await as(BAD('ALICE '), '10.0.0.3', 1), [429], 'a third address too, under any spelling')
+  t.alike(await as({ username: 'bob', password: 'p' }, '10.0.0.3', 1), [200], 'other accounts are not affected')
+  t.is(DEFAULT_ACCOUNT_FACTOR, 5, 'five times max by default')
+
+  const fresh = await signInServer({ authRateLimit: { max: 2, maxPerAccount: 3 } })
+  t.teardown(() => fresh.close())
+  const ok = []
+  for (let i = 0; i < 6; i++) ok.push((await fresh.inject({ method: 'POST', url: '/auth/login', payload: { username: 'alice', password: 'p' }, remoteAddress: `10.0.1.${i}` })).statusCode)
+  t.alike(ok, Array(6).fill(200), 'successful sign-ins from many addresses never reach it')
+})
+
+test('gateway http - /auth/token: no account-wide count, so a forged name keeps no agent out', async (t) => {
+  const app = await signInServer({ authRateLimit: { max: 2, maxPerAccount: 2 } })
+  t.teardown(() => app.close())
+  for (const ip of ['10.0.0.1', '10.0.0.2', '10.0.0.3']) {
+    t.alike(await codes(app, '/auth/token', 3, { assertion: badAssertionFor('agent-a') }, ip), [401, 401, 429], `junk naming agent-a from ${ip} fills only that address's bucket`)
+  }
+  t.alike(await codes(app, '/auth/token', 3, { assertion: assertionFor('agent-a') }, '10.0.0.9'), [200, 200, 200], 'the real agent still signs in, as often as it needs')
+  t.alike(await codes(app, '/auth/token', 1, { assertion: badAssertionFor('agent-b') }, '10.0.0.1'), [401], 'another name from the same address has its own bucket')
+})
+
+test('gateway http - an issuer that rejects with null answers an error and gives the failure slot back', async (t) => {
+  const app = await signInServer({ authRateLimit: { max: 1 } })
+  t.teardown(() => app.close())
+  const odd = await app.inject({ method: 'POST', url: '/auth/login', payload: { username: 'u', password: 'null' } })
+  t.is(odd.json().message, 'ERR_AUTH_UNAVAILABLE', 'no TypeError from the refusal itself')
+  t.alike(await codes(app, '/auth/login', 2, BAD()), [401, 429], 'the odd refusal took no failure slot')
+})
+
+test('gateway http - a username too long or missing gets no bucket of its own', async (t) => {
+  const app = await signInServer({ authRateLimit: { max: 2, maxPerAddress: 4 } })
+  t.teardown(() => app.close())
+  // The body schema refuses both before the per-account count; the per-address one still counts them.
+  t.alike(await codes(app, '/auth/login', 2, { username: 'x'.repeat(129), password: 'p' }), [400, 400])
+  t.alike(await codes(app, '/auth/login', 1, { password: 'p' }), [400])
+  t.alike(await codes(app, '/auth/login', 2, { username: 'alice', password: 'p' }), [200, 429], 'the address ceiling counted them')
+})
+
+test('gateway http - /auth/token: an assertion with no readable name shares one failure bucket per address', async (t) => {
+  const app = await signInServer({ authRateLimit: { max: 2 } })
+  t.teardown(() => app.close())
+  const bad = ['a.bad', 'a.b.bad', `x.${Buffer.from('[]').toString('base64url')}.bad`, `x.${Buffer.from('{"sub":1}').toString('base64url')}.bad`]
+  const got = []
+  for (const assertion of bad) got.push((await app.inject({ method: 'POST', url: '/auth/token', payload: { assertion } })).statusCode)
+  t.alike(got, [401, 401, 429, 429])
+})
+
+test('gateway http - a client the global rateLimit allowList exempts is neither checked nor counted', async (t) => {
+  for (const allowList of [['10.9.9.9'], (req, key) => key === '10.9.9.9']) {
+    const app = await signInServer({ authRateLimit: { max: 2 }, rateLimit: { max: 100, timeWindow: '1 minute', allowList } })
+    t.teardown(() => app.close())
+    t.alike(await codes(app, '/auth/token', 4, { assertion: badAssertionFor('agent') }, '10.9.9.9'), [401, 401, 401, 401], `${typeof allowList}: failures do not count`)
+    t.alike(await codes(app, '/auth/token', 1, { assertion: assertionFor('agent') }, '10.9.9.9'), [200], 'and a valid assertion is served')
+    t.alike(await codes(app, '/auth/login', 3, BAD('op'), '10.0.0.1'), [401, 401, 429], 'other clients are still limited')
+  }
+})
+
+test('gateway http - the per-account key extends the global rateLimit keyGenerator', async (t) => {
+  const app = await signInServer({ authRateLimit: { max: 1 }, rateLimit: { max: 100, timeWindow: '1 minute', keyGenerator: (req) => req.headers['x-client'] || req.ip } })
+  t.teardown(() => app.close())
+  const login = (client) => app.inject({ method: 'POST', url: '/auth/login', payload: BAD(), headers: { 'x-client': client } })
+  t.is((await login('a')).statusCode, 401)
+  t.is((await login('a')).statusCode, 429)
+  t.is((await login('b')).statusCode, 401, 'a client the keyGenerator tells apart has its own bucket')
+})
+
+test('FailureCounter - windows end, slots are given back, and the map stays bounded without a scan', (t) => {
+  const { FailureCounter } = require('../../../workers/lib/auth-routes')
+  const c = new FailureCounter(1000, 3)
+  const first = c.add('a', 0)
+  t.is(c.add('a', 0), first, 'one entry per window')
+  t.is(c.waitFor('a', 2, 500), 1, 'at the limit: wait until the window ends')
+  t.is(c.waitFor('a', 3, 500), 0, 'under a higher limit')
+  c.remove('a', first, 500)
+  t.is(c.count('a', 500), 1, 'a slot given back')
+  t.is(c.waitFor('a', 2, 1000), 0, 'the window ended')
+
+  // A reply that lands after its window ended gives nothing back from the next one.
+  const late = new FailureCounter(1000, 10)
+  const old = late.add('k', 0)
+  const next = late.add('k', 1500)
+  late.add('k', 1600)
+  late.remove('k', old, 1700)
+  t.is(late.count('k', 1700), 2, 'the newer window keeps both its counts')
+  late.remove('k', next, 1700)
+  t.is(late.count('k', 1700), 1, 'its own entry is given back')
+
+  // evict: false keeps every live key when full, and admits new ones once keys expire.
+  const kept = new FailureCounter(1000, 2, { evict: false })
+  kept.add('target', 0); kept.add('target', 0); kept.add('junk1', 10)
+  t.is(kept.add('junk2', 20), null, 'full of live keys: a new name is not admitted')
+  t.is(kept.count('target', 20), 2, 'and the live count is not evicted')
+  t.ok(kept.add('junk3', 1005), 'once a key expires there is room again')
+  t.is(kept.count('junk1', 1005), 1)
+  c.add('b', 0); c.add('c', 10); c.add('d', 20); c.add('e', 30)
+  t.ok(c._entries.size <= 3, 'never more keys than the bound')
+  t.ok(c._entries.has('e'), 'the newest key is kept')
+  t.absent(c._entries.has('b'), 'the key closest to expiry went first')
+  c.add('f', 1015)
+  t.alike([...c._entries.keys()], ['d', 'e', 'f'], 'expired keys are swept from the front, up to the first live one')
+})
+
+test('gateway http - requests in flight together cannot all pass the check before a failure is counted', async (t) => {
+  const app = await signInServer({ authRateLimit: { max: 3 }, slowLogin: true })
+  t.teardown(() => app.close())
+  const all = await Promise.all(Array.from({ length: 10 }, () => app.inject({ method: 'POST', url: '/auth/login', payload: BAD() })))
+  const got = all.map(r => r.statusCode).sort()
+  t.alike(got, [...Array(3).fill(401), ...Array(7).fill(429)], 'only max of them reach the issuer')
+})
+
+test('gateway http - the trusted-address exemption is tied to the exact username', async (t) => {
+  const app = await signInServer({ authRateLimit: { max: 2, maxPerAccount: 3 } })
+  t.teardown(() => app.close())
+  t.alike(await codes(app, '/auth/login', 1, { username: 'Alice', password: 'p' }, '10.0.0.9'), [200], 'Alice signs in from 10.0.0.9')
+  for (const ip of ['10.0.0.1', '10.0.0.2']) await codes(app, '/auth/login', 2, BAD('alice'), ip)
+  t.alike(await codes(app, '/auth/login', 1, BAD('alice'), '10.0.0.9'), [429], 'guesses at alice from that address are not exempt')
+  t.alike(await codes(app, '/auth/login', 1, { username: 'Alice', password: 'p' }, '10.0.0.9'), [200], 'Alice herself still is')
+})
+
+test('gateway http - /auth/token reserves no slot: a fleet sharing one service account may sign in together', async (t) => {
+  const app = await signInServer({ authRateLimit: { max: 3 }, slowLogin: true })
+  t.teardown(() => app.close())
+  const fleet = await Promise.all(Array.from({ length: 12 }, () => app.inject({ method: 'POST', url: '/auth/token', payload: { assertion: assertionFor('agent') } })))
+  t.alike(fleet.map(r => r.statusCode), Array(12).fill(200), 'more than max valid sign-ins at once, all served')
+  t.alike(await codes(app, '/auth/token', 4, { assertion: badAssertionFor('agent') }), [401, 401, 401, 429], 'failures still count, once the issuer refuses them')
+})
+
+test('gateway http - an address that recently signed an account in is exempt from its account-wide count', async (t) => {
+  const app = await signInServer({ authRateLimit: { max: 2, maxPerAccount: 3 } })
+  t.teardown(() => app.close())
+  t.alike(await codes(app, '/auth/login', 1, { username: 'op', password: 'p' }, '10.0.0.9'), [200], 'the operator signs in from their usual address')
+  for (const ip of ['10.0.0.1', '10.0.0.2']) await codes(app, '/auth/login', 2, BAD('op'), ip)
+  t.alike(await codes(app, '/auth/login', 1, BAD('op'), '10.0.0.3'), [429], 'the account-wide count is reached for everyone else')
+  t.alike(await codes(app, '/auth/login', 1, { username: 'op', password: 'p' }, '10.0.0.9'), [200], 'the operator\'s address still gets in')
+  t.alike(await codes(app, '/auth/login', 3, BAD('op'), '10.0.0.9'), [401, 401, 429], 'still under max failures per address')
+})
+
+test('gateway http - the per-account count keys an IPv6 client by the global rateLimit\'s ipv6Subnet', async (t) => {
+  // Two addresses in one /64: by the plugin's default /64 they are one client.
+  const shared = await signInServer({ authRateLimit: { max: 2 } })
+  t.teardown(() => shared.close())
+  await codes(shared, '/auth/login', 2, BAD(), '2001:db8::1')
+  t.alike(await codes(shared, '/auth/login', 1, BAD(), '2001:db8::2'), [429], 'one /64 shares the count by default')
+
+  // With ipv6Subnet: 128 the plugin keys each address apart, and so does the per-account count.
+  const apart = await signInServer({ authRateLimit: { max: 2 }, rateLimit: { ipv6Subnet: 128 } })
+  t.teardown(() => apart.close())
+  await codes(apart, '/auth/login', 2, BAD(), '2001:db8::1')
+  t.alike(await codes(apart, '/auth/login', 1, BAD(), '2001:db8::2'), [401], 'each /128 has its own count')
+})
+
+test('authRateLimitProxyWarning - only with the sign-in limit on and trustProxy off', (t) => {
+  const warning = authRateLimitProxyWarning(resolveSecurityOptions({}, {}))
+  t.ok(/trustProxy is off/.test(warning) && /100 attempts per window/.test(warning), warning)
+  t.ok(/40 attempts/.test(authRateLimitProxyWarning(resolveSecurityOptions({}, { authRateLimit: { max: 4 } }))))
+  t.ok(/7 attempts/.test(authRateLimitProxyWarning(resolveSecurityOptions({}, { authRateLimit: { max: 4, maxPerAddress: 7 } }))))
+  t.is(authRateLimitProxyWarning(resolveSecurityOptions({}, { trustProxy: '10.0.0.1' })), null)
+  t.is(authRateLimitProxyWarning(resolveSecurityOptions({}, { authRateLimit: false })), null)
+})

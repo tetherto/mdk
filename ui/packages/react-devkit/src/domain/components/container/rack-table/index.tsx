@@ -4,10 +4,10 @@ import type { RackRow } from '../types'
 
 import './styles.scss'
 
-// DataTable adds each column's `size` to the table's min-width. A small size keeps
-// the table inside a card, and the columns share the card width.
-const COLUMN_SIZE = 1
-const COLUMN_DEFAULTS = { size: COLUMN_SIZE, enableSorting: false } as const
+// No column sets a `size`: DataTable would write it as an inline width on every
+// cell and add it to the table's min-width. The column widths live in
+// styles.scss, on a fixed table layout.
+const COLUMN_DEFAULTS = { enableSorting: false } as const
 
 const columnsFor = (rackHeader: string): DataTableColumnDef<RackRow>[] => [
   { accessorKey: 'name', header: rackHeader, ...COLUMN_DEFAULTS },
@@ -60,6 +60,8 @@ export const RackTable = ({ racks, rackHeader = 'Rack', className }: RackTablePr
     columns={columnsFor(rackHeader)}
     getRowId={(rack) => rack.id}
     enablePagination={false}
+    wrapperClassName="mdk-rack-table__wrapper"
+    contentClassName="mdk-rack-table__content"
     tableClassName={cn('mdk-rack-table', className)}
   />
 )

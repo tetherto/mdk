@@ -10,14 +10,22 @@ const MENU_GAP = 8
 
 /**
  * How far below the trigger the menu opens: 8px below the bottom of the
- * AppHeader the trigger sits in, whatever that header's height, measured when
- * the menu opens. Outside an AppHeader, 8px below the trigger.
+ * AppHeader row the trigger sits in, whatever that row's height, measured when
+ * the menu opens. On a phone the header's stats drop to a second row under the
+ * trigger's; the menu opens under the trigger's row, not under the stats.
+ * Outside an AppHeader, 8px below the trigger.
  */
 const menuOffsetFor = (trigger: HTMLElement | null): number => {
   const header = trigger?.closest('.mdk-app-header')
   if (!trigger || !header) return MENU_GAP
-  const below = header.getBoundingClientRect().bottom - trigger.getBoundingClientRect().bottom
-  return Math.max(0, below) + MENU_GAP
+  const triggerBottom = trigger.getBoundingClientRect().bottom
+  const main = header.querySelector(':scope > .mdk-app-header__main')
+  const mainTop = main?.getBoundingClientRect().top
+  const rowBottom =
+    mainTop !== undefined && mainTop >= triggerBottom
+      ? mainTop
+      : header.getBoundingClientRect().bottom
+  return Math.max(0, rowBottom - triggerBottom) + MENU_GAP
 }
 
 /** The footer only shows details, so choosing it must not close the menu. */
@@ -36,7 +44,7 @@ export type ProfileMenuItem = {
   description?: ReactNode
   /**
    * Optional small line above the label, naming what the label shows (e.g.
-   * "Timezone" over "America/Campo_Grande"). The label is then the emphasised line.
+   * "Timezone" over "America/Campo_Grande"). The label is then the emphasized line.
    */
   overline?: ReactNode
   /** Disable the menu item. */
@@ -45,11 +53,11 @@ export type ProfileMenuItem = {
 
 /** Who is signed in. Each line is optional; a line that is not given is not rendered. */
 export type ProfileMenuIdentity = {
-  /** Display name, shown first in the muted colour */
+  /** Display name, shown first in the muted color */
   name?: ReactNode
-  /** The emphasised line, e.g. the signed-in email or login */
+  /** The emphasized line, e.g. the signed-in email or login */
   primary?: ReactNode
-  /** Role label, shown last in the muted colour */
+  /** Role label, shown last in the muted color */
   role?: ReactNode
   /**
    * Override the row's leading icon

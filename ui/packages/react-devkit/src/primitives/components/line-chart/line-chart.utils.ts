@@ -18,6 +18,7 @@ import {
   SCALE_MIN_PADDING,
   SCALE_PADDING_FACTOR_FOR_FLOAT,
   SCALE_PADDING_FACTOR_FOR_INT,
+  TIME_OF_DAY_TICK_MARK_TYPES,
   TOOLTIP_DEFAULT_OFFSET,
   VISIBLE_POINTS_BY_TIMELINE,
 } from './line-chart.constants'
@@ -275,7 +276,7 @@ export const buildTooltipContent = ({
     }
 
     row.appendChild(textSpan(label || customLabel || '', { marginRight: '8px' }))
-    // Through CSSOM, so a value that is not a colour is discarded by the parser
+    // Through CSSOM, so a value that is not a color is discarded by the parser
     // instead of ending the attribute it was being written into.
     row.appendChild(textSpan(valueWithUnit, { color: borderColor }))
 
@@ -301,3 +302,85 @@ export const buildTooltipContent = ({
 
 export const getVisibleDataPointsForTimeline = (timeline: string): number =>
   VISIBLE_POINTS_BY_TIMELINE[timeline] ?? 24
+
+/**
+ * Whether a `date-fns` format prints a time of day (hours, minutes, seconds, a day
+ * period, a localized time such as `p` or `Pp`, or a timestamp), ignoring text quoted
+ * in `'...'`. `P` alone is a localized date and prints none.
+ */
+export const formatShowsTimeOfDay = (dateFormat: string): boolean =>
+  /[HhKkmsSaBbpTt]/.test(dateFormat.replace(/'[^']*'/g, ''))
+
+/**
+ * The time-axis tick label of a mark in `customDateFormat`. With `skipFinerTimeLabels`, a
+ * mark inside a day (lightweight-charts' `Time` and `TimeWithSeconds` marks) is left blank
+ * when the format prints no time of day, since it would repeat its day's date.
+ */
+export const formatTimeTickMark = (
+  timestamp: number,
+  tickMarkType: number,
+  dateFormat: string,
+  skipFinerTimeLabels = false,
+): string => {
+  // Check if timestamp is valid before processing
+  if (typeof timestamp !== 'number' || Number.isNaN(timestamp) || !Number.isFinite(timestamp)) {
+    return ''
+  }
+
+  if (
+    skipFinerTimeLabels &&
+    TIME_OF_DAY_TICK_MARK_TYPES.has(tickMarkType) &&
+    !formatShowsTimeOfDay(dateFormat)
+  ) {
+    return ''
+  }
+
+  const date = new Date(timestamp * 1000)
+
+  // Validate date before formatting
+  if (Number.isNaN(date.getTime())) {
+    return ''
+  }
+
+  return format(date, dateFormat)
+}
+
+/** Measures text in a canvas font, or `null` where there is no canvas to measure with. */
+let measureContext: OffscreenCanvasRenderingContext2D | null | undefined
+const measureTextWidth = (text: string, font: string): number | null => {
+  if (measureContext === undefined) {
+    measureContext =
+      typeof OffscreenCanvas === 'undefined' ? null : new OffscreenCanvas(1, 1).getContext('2d')
+  }
+  if (!measureContext) return null
+  measureContext.font = font
+  return measureContext.measureText(text).width
+}
+
+/** lightweight-charts' default axis font, for a chart whose `layout` sets none. */
+const DEFAULT_AXIS_FONT = {
+  fontSize: 12,
+  fontFamily: `-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif`,
+}
+
+/**
+ * Pads a time-axis label with spaces as wide as its text, before it (`start`) or after it
+ * (`end`). lightweight-charts centers a label on its point, so the padded label's text starts
+ * or ends at the point: an edge label then sits inside the axis instead of being cut in half.
+ * Without a canvas to measure with, one space per character is used, exact for a monospace font.
+ */
+export const padEdgeTickLabel = (
+  label: string,
+  side: 'start' | 'end',
+  font?: { fontSize?: number; fontFamily?: string },
+): string => {
+  const cssFont = `${font?.fontSize ?? DEFAULT_AXIS_FONT.fontSize}px ${
+    font?.fontFamily ?? DEFAULT_AXIS_FONT.fontFamily
+  }`
+  const labelWidth = measureTextWidth(label, cssFont)
+  const spaceWidth = measureTextWidth(' ', cssFont)
+  const spaces =
+    labelWidth !== null && spaceWidth ? Math.round(labelWidth / spaceWidth) : label.length
+  const pad = ' '.repeat(spaces)
+  return side === 'start' ? `${pad}${label}` : `${label}${pad}`
+}

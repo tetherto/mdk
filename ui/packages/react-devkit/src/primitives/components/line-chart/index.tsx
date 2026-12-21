@@ -1,6 +1,15 @@
 import { format } from 'date-fns/format'
 import { getTimezoneOffset } from 'date-fns-tz'
-import type { IChartApi, LineData, MouseEventHandler, Time } from 'lightweight-charts'
+import type {
+  DeepPartial,
+  IChartApi,
+  ISeriesApi,
+  LineData,
+  LineStyleOptions,
+  MouseEventHandler,
+  SeriesOptionsCommon,
+  Time,
+} from 'lightweight-charts'
 import _forEach from 'lodash/forEach'
 import _isArray from 'lodash/isArray'
 import _isEqual from 'lodash/isEqual'
@@ -15,13 +24,76 @@ import type { JSX } from 'react'
 import {
   autoscaleProvider,
   buildTooltipContent,
+  formatTimeTickMark,
   getVisibleDataPointsForTimeline,
+  padEdgeTickLabel,
 } from './line-chart.utils'
-import { CHART_COLORS, DEFAULT_PRICE_FORMAT, GAP, LINE_STYLE, OFFSET } from './line-chart.constants'
+import {
+  CHART_COLORS,
+  DEFAULT_PRICE_FORMAT,
+  DEFAULT_SCALE_MARGINS,
+  GAP,
+  LINE_STYLE,
+  OFFSET,
+} from './line-chart.constants'
 import { withErrorBoundary } from '../error-boundary'
 import { cn } from '../../utils'
-import { resolveChartLegendStrokeColor } from '../../utils/chart-options'
+import { getAreaFillColors, resolveChartLegendStrokeColor } from '../../utils/chart-options'
 import type { LightWeightLineChartProps, LineDataset, LineSeriesApi } from './types'
+
+/** The color options of a line series. */
+const lineColorOf = (dataset: LineDataset): { color: string } => ({
+  color: resolveChartLegendStrokeColor(dataset.borderColor),
+})
+
+/** The color options of an area series: the line, and the fill under it. */
+const areaColorsOf = (
+  dataset: LineDataset,
+): { lineColor: string; topColor: string; bottomColor: string } => ({
+  lineColor: resolveChartLegendStrokeColor(dataset.borderColor),
+  ...getAreaFillColors(dataset.borderColor, dataset.fillOpacity),
+})
+
+/** The options a line and an area series share. */
+type SharedSeriesOptions = DeepPartial<
+  Pick<LineStyleOptions, 'lineStyle' | 'lineWidth'> & SeriesOptionsCommon
+>
+
+// lightweight-charts' own defaults for the options below. `applyOptions` merges,
+// so an option that is simply left out keeps whatever was applied last: a value
+// that is cleared has to be sent back as its default.
+const DEFAULT_LINE_WIDTH = 3
+const DEFAULT_FONT_SIZE = 12
+const DEFAULT_FONT_FAMILY =
+  "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif"
+
+/**
+ * A dataset's `borderWidth` as series options, or lightweight-charts' default
+ * width without one. Its type allows whole pixels only, but the renderer draws
+ * any width, so a fractional one such as 1.5 is passed as is.
+ */
+const lineWidthOf = (dataset: LineDataset): Pick<SharedSeriesOptions, 'lineWidth'> => ({
+  lineWidth: (dataset.borderWidth || DEFAULT_LINE_WIDTH) as LineStyleOptions['lineWidth'],
+})
+
+/** Fewest time points an edge-to-edge plot needs: two slots span the plot at most. */
+const EDGE_TO_EDGE_MIN_POINTS = 3
+
+/**
+ * Applies options to a dataset's series together with its colors, which a line
+ * and an area name differently (`color` against `lineColor` and its fill).
+ */
+const applySeriesOptions = (
+  series: LineSeriesApi,
+  dataset: LineDataset,
+  options: SharedSeriesOptions,
+): void => {
+  if (dataset.fill) {
+    ;(series as ISeriesApi<'Area', Time>).applyOptions({ ...options, ...areaColorsOf(dataset) })
+  } else {
+    ;(series as ISeriesApi<'Line', Time>).applyOptions({ ...options, ...lineColorOf(dataset) })
+  }
+}
 
 /**
  * Time-series line chart built on `lightweight-charts`. Supports multi-series
@@ -62,6 +134,8 @@ const LightWeightLineChart = ({
   beginAtZero = false,
   showPointMarkers = false,
   height = 240,
+  skipFinerTimeLabels = false,
+  chartStyle,
 }: LightWeightLineChartProps): JSX.Element => {
   const chartContainerRef = useRef<HTMLDivElement | null>(null)
   const lineSeriesRef = useRef<LineSeriesApi[]>([])
@@ -78,6 +152,9 @@ const LightWeightLineChart = ({
   const lastAppliedPriceScaleWidth = useRef(0)
 
   const chartRef = useRef<IChartApi | null>(null)
+  // The first and last time on the time scale (seconds), for the edge labels of an
+  // edge-to-edge chart
+  const edgeTimesRef = useRef<{ first: number; last: number } | null>(null)
   const handleChartRef = (apiRef?: IChartApi): void => {
     const api = apiRef ?? null
     if (providedChartRef) {
@@ -106,10 +183,66 @@ const LightWeightLineChart = ({
     }
   }, [])
 
+  const {
+    fontFamily,
+    fontSize,
+    textColor,
+    gridColor,
+    axisLineColor,
+    boldTimeLabels,
+    scaleMargins,
+    edgeToEdge = false,
+  } = chartStyle ?? {}
+  const scaleMarginTop = scaleMargins?.top ?? DEFAULT_SCALE_MARGINS.top
+  const scaleMarginBottom = scaleMargins?.bottom ?? DEFAULT_SCALE_MARGINS.bottom
+
+  // Time points on the time scale: every distinct `x` of every dataset, gaps included.
+  // Counted in whole seconds, as the series are plotted: two samples inside the
+  // same second share one slot.
+  const timePointCount = useMemo(() => {
+    const times = new Set<number>()
+    _forEach(data?.datasets, ({ data: points }) => {
+      _forEach(points, ({ x }) => {
+        times.add(_round(x / 1000))
+      })
+    })
+    return times.size
+  }, [data?.datasets])
+
+  /**
+   * Shows the logical range from `from` to `to`. Edge to edge, the range is
+   * pulled in half a slot at each end, so the first and last points sit on the
+   * plot's edges instead of in the middle of their slots.
+   */
+  const showLogicalRange = (from: number, to: number): void => {
+    const timeScale = chartRef.current?.timeScale()
+    if (!timeScale) return
+    timeScale.setVisibleLogicalRange(
+      edgeToEdge && to - from >= EDGE_TO_EDGE_MIN_POINTS - 1
+        ? { from: from + 0.5, to: to - 0.5 }
+        : { from, to },
+    )
+  }
+
+  /** Fits the whole series: `fitContent`, or edge to edge when `chartStyle.edgeToEdge` is set. */
+  const fitTimeScale = (): void => {
+    if (edgeToEdge && timePointCount >= EDGE_TO_EDGE_MIN_POINTS) {
+      showLogicalRange(0, timePointCount - 1)
+      return
+    }
+    chartRef.current?.timeScale().fitContent()
+  }
+  // The latest helpers, for callbacks that outlive a render (the debounced resize, the
+  // memoised range update) without being rebuilt each time the data changes
+  const fitTimeScaleRef = useRef(fitTimeScale)
+  fitTimeScaleRef.current = fitTimeScale
+  const showLogicalRangeRef = useRef(showLogicalRange)
+  showLogicalRangeRef.current = showLogicalRange
+
   const debouncedResetTimeScale = useMemo(
     () =>
       _debounce(() => {
-        chartRef.current?.timeScale().fitContent()
+        fitTimeScaleRef.current()
       }, 250),
     [],
   )
@@ -126,7 +259,9 @@ const LightWeightLineChart = ({
       height,
       autoSize: true,
       layout: {
-        textColor: CHART_COLORS.WHITE_ALPHA_06,
+        textColor: textColor ?? CHART_COLORS.WHITE_ALPHA_06,
+        fontFamily: fontFamily || DEFAULT_FONT_FAMILY,
+        fontSize: fontSize || DEFAULT_FONT_SIZE,
         background: {
           type: 'solid',
           color: backgroundColor,
@@ -135,7 +270,7 @@ const LightWeightLineChart = ({
       },
       grid: {
         vertLines: { visible: false },
-        horzLines: { color: CHART_COLORS.WHITE_ALPHA_01, visible: true },
+        horzLines: { color: gridColor ?? CHART_COLORS.WHITE_ALPHA_01, visible: true },
       },
       localization: {
         priceFormatter: priceFormatter || yTicksFormatter,
@@ -152,27 +287,29 @@ const LightWeightLineChart = ({
         secondsVisible: false,
         fixLeftEdge: true,
         fixRightEdge: true,
-        borderColor: CHART_COLORS.WHITE_ALPHA_02,
+        borderColor: axisLineColor ?? CHART_COLORS.WHITE_ALPHA_02,
         uniformDistribution,
+        allowBoldLabels: boldTimeLabels !== false,
+        // Keeps an edge-to-edge range when the chart is resized, where a resize would
+        // otherwise keep the slot width and lose the edges
+        lockVisibleTimeRangeOnResize: Boolean(edgeToEdge),
         ...(customDateFormat && {
-          tickMarkFormatter: (timestamp: number) => {
-            // Check if timestamp is valid before processing
-            if (
-              typeof timestamp !== 'number' ||
-              Number.isNaN(timestamp) ||
-              !Number.isFinite(timestamp)
-            ) {
-              return ''
-            }
-
-            const date = new Date(timestamp * 1000)
-
-            // Validate date before formatting
-            if (Number.isNaN(date.getTime())) {
-              return ''
-            }
-
-            return format(date, customDateFormat)
+          tickMarkFormatter: (timestamp: number, tickMarkType: number) => {
+            const label = formatTimeTickMark(
+              timestamp,
+              tickMarkType,
+              customDateFormat,
+              skipFinerTimeLabels,
+            )
+            const edges = edgeTimesRef.current
+            if (!edgeToEdge || !edges || !label) return label
+            // Edge to edge the first and last points sit on the plot's edges, where a label
+            // centered on its point would be cut in half: pad it so its text starts (first)
+            // or ends (last) at the point and stays whole
+            const font = chartRef.current?.options().layout
+            if (timestamp === edges.first) return padEdgeTickLabel(label, 'start', font)
+            if (timestamp === edges.last) return padEdgeTickLabel(label, 'end', font)
+            return label
           },
         }),
       },
@@ -199,8 +336,8 @@ const LightWeightLineChart = ({
         borderVisible: false,
         minimumWidth: 50,
         scaleMargins: {
-          top: 0.2,
-          bottom: 0.1,
+          top: scaleMarginTop,
+          bottom: scaleMarginBottom,
         },
         ticksVisible: true,
       },
@@ -217,6 +354,16 @@ const LightWeightLineChart = ({
       uniformDistribution,
       verticalLineLabelVisible,
       yTicksFormatter,
+      skipFinerTimeLabels,
+      textColor,
+      fontFamily,
+      fontSize,
+      gridColor,
+      axisLineColor,
+      boldTimeLabels,
+      edgeToEdge,
+      scaleMarginTop,
+      scaleMarginBottom,
     ],
   )
 
@@ -275,6 +422,10 @@ const LightWeightLineChart = ({
         if (mapped.label !== ds.label) {
           return false
         }
+        // A line and an area are different series types, so a changed `fill` rebuilds.
+        if (!!mapped.fill !== !!ds.fill) {
+          return false
+        }
         if (
           resolveChartLegendStrokeColor(mapped.borderColor) !==
           resolveChartLegendStrokeColor(ds.borderColor)
@@ -300,19 +451,19 @@ const LightWeightLineChart = ({
       if (!chartRef.current) {
         return
       }
-      const lineColor = resolveChartLegendStrokeColor(dataset.borderColor)
-      const lineSeriesOptions: Parameters<IChartApi['addLineSeries']>[0] = {
-        color: lineColor,
-        ...(dataset.borderWidth && { lineWidth: dataset.borderWidth as 1 | 2 | 3 | 4 }),
+      const sharedOptions = {
+        ...lineWidthOf(dataset),
         lineStyle: LINE_STYLE[dataset.lineStyle ?? 'solid'],
         priceFormat: seriesPriceFormat,
         lastValueVisible: false,
         crosshairMarkerVisible: false,
         priceLineVisible: false,
         pointMarkersVisible: showPointMarkers,
+        autoscaleInfoProvider: autoscaleProvider(beginAtZero),
       }
-      lineSeriesOptions.autoscaleInfoProvider = autoscaleProvider(beginAtZero)
-      const lineSeries = chartRef.current.addLineSeries(lineSeriesOptions)
+      const lineSeries: LineSeriesApi = dataset.fill
+        ? chartRef.current.addAreaSeries({ ...sharedOptions, ...areaColorsOf(dataset) })
+        : chartRef.current.addLineSeries({ ...sharedOptions, ...lineColorOf(dataset) })
       lineSeriesRef.current.push(lineSeries)
       seriesToDatasetMap.current.set(lineSeries, dataset)
     }
@@ -332,10 +483,10 @@ const LightWeightLineChart = ({
         if (!ds || !series) {
           continue
         }
-        series.applyOptions({
+        applySeriesOptions(series, ds, {
           visible: ds.visible !== false,
-          color: resolveChartLegendStrokeColor(ds.borderColor),
           lineStyle: LINE_STYLE[ds.lineStyle ?? 'solid'],
+          ...lineWidthOf(ds),
           priceFormat: seriesPriceFormat,
         })
         seriesToDatasetMap.current.set(series, ds)
@@ -526,9 +677,9 @@ const LightWeightLineChart = ({
       if (visiblePoints < totalDataPoints) {
         const fromIndex = totalDataPoints - visiblePoints
         const toIndex = totalDataPoints - 1
-        chartRef.current.timeScale().setVisibleLogicalRange({ from: fromIndex, to: toIndex })
+        showLogicalRangeRef.current(fromIndex, toIndex)
       } else {
-        chartRef.current.timeScale().fitContent()
+        fitTimeScaleRef.current()
       }
       didZoomRef.current = true
     }
@@ -540,22 +691,43 @@ const LightWeightLineChart = ({
     // Use browser's current timezone offset for consistent time display
     // Only apply offset if fixedTimezone is provided, otherwise timestamps are already in local time
     const currentTimezoneOffset = fixedTimezone ? getTimezoneOffset(fixedTimezone) : 0
+    let firstTime = Infinity
+    let lastTime = -Infinity
 
-    _forEach(data.datasets, ({ data: datasetData, visible, borderColor }, index) => {
+    _forEach(data.datasets, (dataset, index) => {
+      const { data: datasetData, visible } = dataset
       if (_isArray(datasetData)) {
-        const formattedData = _map(datasetData, ({ x, y }) => ({
-          time: _round((x + currentTimezoneOffset) / 1000) as Time,
-
-          value: _isNil(y) ? undefined : skipRound ? y : _round(y, roundPrecision || 0),
-        }))
-        const lineColor = resolveChartLegendStrokeColor(borderColor)
-        lineSeriesRef.current[index]?.setData(formattedData as LineData<Time>[])
-        lineSeriesRef.current[index]?.applyOptions({
-          visible,
-          color: lineColor,
+        const formattedData = _map(datasetData, ({ x, y }) => {
+          const time = _round((x + currentTimezoneOffset) / 1000)
+          firstTime = Math.min(firstTime, time)
+          lastTime = Math.max(lastTime, time)
+          return {
+            time: time as Time,
+            value: _isNil(y) ? undefined : skipRound ? y : _round(y, roundPrecision || 0),
+          }
         })
+        const series = lineSeriesRef.current[index]
+        if (series) {
+          series.setData(formattedData as LineData<Time>[])
+          applySeriesOptions(series, dataset, { visible })
+        }
       }
     })
+
+    if (edgeToEdge) {
+      const previous = edgeTimesRef.current
+      edgeTimesRef.current = Number.isFinite(firstTime)
+        ? { first: firstTime, last: lastTime }
+        : null
+      // Time-axis labels are cached by time, so a point that stops being an edge would keep
+      // its padded label: applying time-scale options clears the cache
+      if (
+        previous?.first !== edgeTimesRef.current?.first ||
+        previous?.last !== edgeTimesRef.current?.last
+      ) {
+        chartRef.current?.timeScale().applyOptions({})
+      }
+    }
 
     // Use requestAnimationFrame to ensure chart has processed the data before setting visible range
     if (shouldResetZoom) {
@@ -571,6 +743,7 @@ const LightWeightLineChart = ({
     roundPrecision,
     shouldResetZoom,
     updateVisibleRange,
+    edgeToEdge,
   ])
 
   useEffect(() => {
@@ -580,9 +753,34 @@ const LightWeightLineChart = ({
   useEffect(() => {
     if (chartRef?.current && disableAutoRange) {
       if (totalDataPoints === 0) return
-      chartRef.current.timeScale().fitContent()
+      fitTimeScale()
     }
   }, [disableAutoRange, totalDataPoints])
+
+  // Edge to edge with `disableAutoRange`, the chart is fitted once it exists and whenever its
+  // time points or the setting change. Without the setting lightweight-charts' own edge
+  // clamping fits a new chart, with the half-slot inset this setting removes.
+  useEffect(() => {
+    if (!edgeToEdge || !disableAutoRange || !chartRef?.current) return
+    if (timePointCount === 0) return
+    fitTimeScale()
+  }, [createChart, edgeToEdge, disableAutoRange, timePointCount])
+
+  // `edgeToEdge` switched on or off on a chart that is already showing: the range it was
+  // given was fitted the other way, so fit it again. A range the user zoomed or panned to
+  // is theirs and is left alone.
+  const fittedEdgeToEdgeRef = useRef(edgeToEdge)
+  useEffect(() => {
+    if (fittedEdgeToEdgeRef.current === edgeToEdge) return
+    fittedEdgeToEdgeRef.current = edgeToEdge
+    if (!chartRef?.current || timePointCount === 0 || userHasZoomedRef.current) return
+    if (disableAutoRange) {
+      fitTimeScale()
+      return
+    }
+    didZoomRef.current = false
+    updateVisibleRange()
+  }, [edgeToEdge])
 
   // Initial visible range setup after chart is ready
   useEffect(() => {
@@ -616,7 +814,7 @@ const LightWeightLineChart = ({
 }
 
 /**
- * Customisable time-series line chart built on `lightweight-charts`, with
+ * Customizable time-series line chart built on `lightweight-charts`, with
  * built-in zoom, tooltip, and legend. Data is passed via props; the
  * component does no fetching.
  *

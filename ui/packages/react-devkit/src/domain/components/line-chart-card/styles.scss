@@ -6,6 +6,8 @@
   width: 100%;
   box-sizing: border-box;
   min-height: var(--mdk-line-chart-card-min-height, 350px);
+  font-family: var(--font-mono);
+  position: relative;
 
   @media (min-width: 769px) {
     width: auto;
@@ -39,6 +41,25 @@
     overflow: hidden;
     padding: 20px 0;
     min-height: 200px;
+  }
+
+  /* Stale: the chart stays on screen, dimmed under a loader, until fresh data lands. Only the
+   * chart dims: the title and the range selector stay as they are, since picking the next range
+   * is what the reader does meanwhile. */
+  &--stale .mdk-lw-line-chart-wrapper-outer {
+    opacity: 0.5;
+    transition: opacity 0.15s ease-in-out;
+  }
+
+  /* Sits in the chart area, which is the container's positioned box, so the loader is centred
+   * over the chart and not over the whole card. */
+  &__stale-overlay {
+    @include flex_column_center;
+
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
   }
 
   &__empty {

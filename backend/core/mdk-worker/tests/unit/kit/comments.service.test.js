@@ -83,3 +83,39 @@ test('requireAuthenticatedUser refuses calls without ctx.user', async (t) => {
   await t.exception(svc.saveThingComment({ thingId: 'd1', comment: 'hi', user: 'op' }), /ERR_COMMENT_USER_UNAUTHENTICATED/)
   t.is(await svc.saveThingComment({ thingId: 'd1', comment: 'hi' }, { user: 'op' }), 1)
 })
+
+test('two comments saved at once both land when the host serializes the change', async (t) => {
+  // `loadThing` hands back a copy, as a real store does: read, change and write
+  // as separate steps means the second writer saves a record it read before the
+  // first one landed, and the first comment is gone. The host's queue is only a
+  // fix if the whole read-change-save runs inside it.
+  const records = { d1: { id: 'd1' } }
+  let seq = 0
+  let writes = Promise.resolve()
+  const serialize = (fn) => {
+    const run = writes.then(fn, fn)
+    writes = run.then(() => {}, () => {})
+    return run
+  }
+
+  const svc = new CommentsService({
+    loadThing: async (req) => structuredClone(records[req.thingId]),
+    saveThing: async (thg) => { records[thg.id] = thg },
+    mutateThing: (req, change) => serialize(async () => {
+      const thg = structuredClone(records[req.thingId])
+      await change(thg)
+      records[thg.id] = thg
+      return thg
+    }),
+    checkThingExists: () => {},
+    generateId: () => `c-${++seq}`
+  })
+
+  await Promise.all([
+    svc.saveThingComment({ thingId: 'd1', comment: 'first', user: 'op' }),
+    svc.saveThingComment({ thingId: 'd1', comment: 'second', user: 'op' })
+  ])
+
+  t.is(records.d1.comments.length, 2, 'neither comment overwrites the other')
+  t.alike(records.d1.comments.map((c) => c.comment).sort(), ['first', 'second'])
+})

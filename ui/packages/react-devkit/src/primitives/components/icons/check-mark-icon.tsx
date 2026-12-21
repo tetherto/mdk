@@ -3,7 +3,7 @@ import { createIcon } from './create-icon'
 /**
  * Check mark, drawn as a line. `CoreAlert` uses it for the success type.
  *
- * @category misc
+ * @category media
  * @domain generic
  * @tier advanced
  */

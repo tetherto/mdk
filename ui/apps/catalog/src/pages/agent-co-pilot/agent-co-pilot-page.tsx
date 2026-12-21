@@ -6,7 +6,7 @@ import { ChatUIEntry, CoPilot, createConversationStore } from '@tetherto/mdk-ui-
 
 import { DemoBlock } from '../../components/demo-block'
 import { DemoPageHeader } from '../../components/demo-page-header'
-import { PROMPTS, TOOL_LABELS } from './demo-content'
+import { PROMPTS, SUGGESTIONS, TOOL_LABELS } from './demo-content'
 import { createDemoGateway } from './demo-gateway'
 
 import './agent-co-pilot-page.scss'
@@ -62,12 +62,13 @@ export const AgentCoPilotPage = (): JSX.Element => {
 
       <DemoBlock
         title="Docked overlay"
-        description="How it ships by default: one line in the app root, collapsed to a launcher in the corner until it is opened. Look bottom-right."
+        description="How it ships by default: one line in the app root, collapsed to a launcher in the corner until it is opened. Look bottom-right. This one passes `suggestions`, so the empty transcript offers two questions to click."
       >
         <CoPilot
           store={dockedStore}
           fetchImpl={gateway.fetchImpl}
           toolLabels={TOOL_LABELS}
+          suggestions={SUGGESTIONS}
           status="Demo gateway · 4 tools"
         />
         <Typography variant="secondary">

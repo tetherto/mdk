@@ -141,6 +141,36 @@ test('resolveWorkerBoot hosts a directory-loaded package on WorkerRuntimeV2 with
   t.ok(handle.runtime.stopped)
 })
 
+test('resolveWorkerBoot passes writeActions to WorkerRuntimeV2 in its config, beside the model', async (t) => {
+  const ctor = []
+  const load = () => ({
+    WorkerRuntimeV2: class {
+      constructor (dir, opts) { ctor.push(opts) }
+      async start () {}
+      async stop () {}
+    }
+  })
+  const pkgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mdk-boot-pkg-'))
+  t.teardown(() => fs.rmSync(pkgDir, { recursive: true, force: true }))
+  fs.writeFileSync(path.join(pkgDir, 'mdk-contract.json'), JSON.stringify({ metadata: { deviceFamily: 'miner', modelsSupported: ['A1346'] } }))
+  load.resolve = () => path.join(pkgDir, 'package.json')
+  const { factory } = resolveWorkerBoot('@your-org/mdk-worker-avalon', load)
+  const devices = [{ deviceId: 'AV-1', config: {} }]
+  await factory({ workerId: 'w', storeDir: '/data', model: 'a1346', allowedKeys: ['k'], devices, writeActions: { reboot: 2 } })
+  await factory({ workerId: 'w', storeDir: '/data', model: 'a1346', allowedKeys: ['k'], devices, writeActions: null })
+  t.alike(ctor[0].config, { model: 'a1346', writeActions: { reboot: 2 } })
+  t.alike(ctor[1].config, { model: 'a1346' }, 'unset leaves config as it was')
+})
+
+test('parseWorkerWriteActions reads MDK_WORKER_WRITE_ACTIONS as a JSON object', (t) => {
+  const { parseWorkerWriteActions } = require('../../utils/service-bootstrap')
+  t.is(parseWorkerWriteActions({}), null)
+  t.alike(parseWorkerWriteActions({ MDK_WORKER_WRITE_ACTIONS: '{"reboot":2}' }), { reboot: 2 })
+  t.exception(() => parseWorkerWriteActions({ MDK_WORKER_WRITE_ACTIONS: 'nope' }), /ERR_MDK_WORKER_WRITE_ACTIONS_INVALID/)
+  t.exception(() => parseWorkerWriteActions({ MDK_WORKER_WRITE_ACTIONS: '[["reboot",2]]' }), /ERR_MDK_WORKER_WRITE_ACTIONS_INVALID: expected a JSON object/)
+  t.exception(() => parseWorkerWriteActions({ MDK_WORKER_WRITE_ACTIONS: 'null' }), /ERR_MDK_WORKER_WRITE_ACTIONS_INVALID/)
+})
+
 test('parseWorkerDevices reads the mdk.yaml devices shape from env or a file', (t) => {
   const { parseWorkerDevices, parseWorkerEnv, parseWorkerMetadataSchema } = require('../../utils/service-bootstrap')
   t.exception(() => parseWorkerDevices({}), /ERR_MDK_WORKER_DEVICES_REQUIRED/)

@@ -8,6 +8,7 @@ import { registerRemove } from './commands/remove.js';
 import { registerValidate } from './commands/validate.js';
 import { registerRestart, registerRun, registerStop } from './commands/run.js';
 import { registerStatus } from './commands/inspect.js';
+import { registerDoctor } from './commands/doctor.js';
 import { registerRbac } from './commands/rbac.js';
 import { registerUser } from './commands/user.js';
 import { registerSa } from './commands/sa.js';
@@ -27,6 +28,7 @@ const HELP_GROUPS: Record<string, string> = {
   stop: 'Run:',
   restart: 'Run:',
   status: 'Run:',
+  doctor: 'Run:',
   rbac: 'Auth:',
   user: 'Auth:',
   serviceaccount: 'Auth:',
@@ -40,7 +42,7 @@ const HELP_GROUPS: Record<string, string> = {
 /**
  * Builds the full `mdk` command tree. Every command reads `mdk <verb> [noun]`.
  *
- * `onboard`, `create`, `add`, `remove`, `validate`, `run`, `stop`, `restart`, `status`, `rbac`, `user`, `sa`,
+ * `onboard`, `create`, `add`, `remove`, `validate`, `run`, `stop`, `restart`, `status`, `doctor`, `rbac`, `user`, `sa`,
  * `login`, `logout`, `whoami`, `skill add` and `version` are implemented.
  */
 export function buildProgram(): Command {
@@ -66,6 +68,7 @@ export function buildProgram(): Command {
   registerStop(program);
   registerRestart(program);
   registerStatus(program);
+  registerDoctor(program);
   registerRbac(program);
   registerUser(program);
   registerSa(program);

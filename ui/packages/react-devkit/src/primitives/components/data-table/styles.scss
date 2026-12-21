@@ -5,8 +5,28 @@ $sort-icon-size: 24px;
 // Ant Design's line-height ratio (22px at 14px), which the reference app's tables use.
 $cell-line-height: 1.5715;
 
+// Sizing hooks. Each value below reads a custom property and falls back to the
+// table's own default, so a table nobody configures looks exactly as before.
+// Set them on the wrapper (`wrapperClassName`) or any ancestor for the margin,
+// and on the table (`tableClassName`) or above for the cell values:
+//   --mdk-table-margin                 wrapper margin (10px 0)
+//   --mdk-table-header-cell-padding    header cell padding (10px 16px)
+//   --mdk-table-header-font-size       header text size (12px)
+//   --mdk-table-header-font-weight     header text weight (600)
+//   --mdk-table-header-line-height     header line height (1.5715)
+//   --mdk-table-cell-padding           body cell padding (16px)
+//   --mdk-table-cell-font-size         body text size (14px)
+//   --mdk-table-cell-line-height       body line height (1.5715)
+//   --mdk-table-row-chevron-cell-padding  padding of the row chevron's cells,
+//                                      body and header (each one's own padding)
+//   --mdk-table-row-chevron-sort-slot  width the chevron column's header keeps
+//                                      for a sort icon it never shows (24px);
+//                                      0 lets the column go narrower
+//   --mdk-table-row-chevron-size       row chevron box (16px)
+// Custom properties inherit, so a table nested in an expanded row picks up the
+// outer table's values unless it sets its own.
 .#{$_prefix} {
-  margin: 10px 0;
+  margin: var(--mdk-table-margin, 10px 0);
 
   &-content-wrapper {
     position: relative;
@@ -60,8 +80,8 @@ $cell-line-height: 1.5715;
       scrollbar-width: auto;
 
       &::-webkit-scrollbar {
-        width: 4px;
-        height: 4px;
+        width: $scrollbar-size;
+        height: $scrollbar-size;
         background-color: transparent;
       }
 
@@ -156,13 +176,13 @@ $cell-line-height: 1.5715;
         border-bottom: 1px solid var(--mdk-table-row-border);
 
         th {
-          padding: 10px 16px;
+          padding: var(--mdk-table-header-cell-padding, 10px 16px);
           color: var(--mdk-table-text-primary);
           background-color: var(--mdk-table-header-bg);
           border-spacing: 0;
-          font-size: 12px;
-          font-weight: 600;
-          line-height: $cell-line-height;
+          font-size: var(--mdk-table-header-font-size, 12px);
+          font-weight: var(--mdk-table-header-font-weight, 600);
+          line-height: var(--mdk-table-header-line-height, #{$cell-line-height});
 
           position: sticky;
           top: 0;
@@ -178,6 +198,20 @@ $cell-line-height: 1.5715;
 
           &.sorted {
             background-color: var(--mdk-table-header-sorted-bg, var(--mdk-color-white-transparent));
+          }
+
+          // The chevron column's header is empty: its padding follows the
+          // chevron cell's, and its sort slot can be given up, so the column
+          // can be as narrow as `rowChevronColumnWidth` asks.
+          &.#{$_prefix}__cell--row-chevron {
+            padding: var(
+              --mdk-table-row-chevron-cell-padding,
+              var(--mdk-table-header-cell-padding, 10px 16px)
+            );
+
+            .#{$_prefix}-header-sort {
+              min-width: var(--mdk-table-row-chevron-sort-slot, #{$sort-icon-size});
+            }
           }
 
           &.mdk-table__cell--align-center .#{$_prefix}-header-content {
@@ -200,10 +234,17 @@ $cell-line-height: 1.5715;
 
               .#{$_prefix}-header-sort {
                 // Reserves the sort icon's width so the header doesn't shift when a
-                // column becomes sorted.
+                // column becomes sorted. It takes no height: the icon is taller
+                // than the title's line, so it would make the header taller once
+                // a column is sorted. Centered on the title, it overflows into the
+                // cell's padding instead.
+                display: flex;
+                align-items: center;
                 min-width: $sort-icon-size;
+                height: 0;
 
                 svg {
+                  flex-shrink: 0;
                   color: var(--mdk-color-primary);
                 }
               }
@@ -237,13 +278,13 @@ $cell-line-height: 1.5715;
           }
 
           td {
-            padding: 16px;
+            padding: var(--mdk-table-cell-padding, 16px);
             margin: 0;
             color: var(--mdk-table-cell-text);
             border-spacing: 0;
-            font-size: 14px;
+            font-size: var(--mdk-table-cell-font-size, 14px);
             font-weight: 400;
-            line-height: $cell-line-height;
+            line-height: var(--mdk-table-cell-line-height, #{$cell-line-height});
             border-bottom: 1px solid var(--mdk-table-row-border);
 
             &.mdk-table__cell--align-center {
@@ -254,8 +295,23 @@ $cell-line-height: 1.5715;
               text-align: right;
             }
 
+            &.#{$_prefix}__cell--row-chevron {
+              padding: var(
+                --mdk-table-row-chevron-cell-padding,
+                var(--mdk-table-cell-padding, 16px)
+              );
+            }
+
             .#{$_prefix}-body__row-selection {
               line-height: 0;
+            }
+
+            .#{$_prefix}-body__row-chevron {
+              display: block;
+              width: var(--mdk-table-row-chevron-size, 16px);
+              height: var(--mdk-table-row-chevron-size, 16px);
+              margin-left: auto;
+              opacity: 0.6;
             }
           }
         }

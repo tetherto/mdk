@@ -67,12 +67,49 @@ or a value outside an allowed set.
 handler-file checks. The catalog generator uses this mode. `dir` is the package directory used to resolve handler paths
 when semantic checks are enabled; without it, only the handler-file checks are skipped.
 
+## Write actions
+
+An [approval-gated write](../../../docs/concepts/control-plane.md#approval-gated-writes) stages only on Workers that answer
+the Kernel's `write.calls.request` with calls. A `WorkerRuntimeV2` Worker answers it for the commands named in
+`config.writeActions`: a map of command name to the approve votes it needs, from 1 to 10, set in the Worker's `mdk.yaml`
+`spec.workers[].config` (the runtime's `opts.config`):
+
+```yaml
+spec:
+  workers:
+    - name: avalon
+      config:
+        writeActions:
+          reboot: 2
+```
+
+- Each name is a command the Worker publishes. Once approved, each call runs as that command on its device, through
+  the Kernel's command dispatcher.
+- A push's `query` selects among the Worker's declared devices by `id` or a declared
+  [`metadata.<field>`](#device-metadata). A device that still carries the deprecated `info` block also matches on
+  `info.<key>`. The device config never reaches the query: `config.*` matches nothing, and `opts.*` throws
+  `ERR_QUERY_PATH_FORBIDDEN`.
+- Every matched device gets a call: no device-side check runs before the write is staged. A device that can't run the
+  command fails when the approved call runs.
+- An action not in the map answers with no calls, so the Kernel leaves the Worker out of the push without an error. The
+  push fails with `ERR_KERNEL_ACTION_CALLS_EMPTY` only when no Worker answers with a call.
+- A runtime given `opts.services` allowlists on its own `actions` service, the
+  [write action allowlist](#write-action-allowlist), and refuses `config.writeActions` with `ERR_WRITE_ACTIONS_WITH_SERVICES`
+
+With `writeActions` unset or empty, and no injected `actions` service, the Worker answers `write.calls.request` with
+`ERR_UNKNOWN_ACTION`. The push gives that Worker no calls and lists it in `errors` as
+`<workerId>: ERR_UNKNOWN_ACTION: write.calls.request`, even when another Worker stages the write.
+
+`mdk run` passes the key from `mdk.yaml`. A stack generated with
+[`startServices`](../mdk/README.md#generated-stacks) takes the same map as a Worker service's `writeActions`.
+
 ## Store services
 
 > [!CAUTION]
-> **Deprecated.** Store services are the legacy thing/adapter Worker surface: `opts.services`, the built-ins in this
-> section and `ctx.services` in handlers. Nothing in MDK builds the `services` object: a host that injects one
-> constructs it itself, for example from the [device kit](#device-kit-tethertomdk-workerkit) services. Build a new Worker
+> **Superseded.** Store services are the legacy thing/adapter Worker surface: `opts.services`, the built-ins in this
+> section and `ctx.services` in handlers. No first-party Worker builds the `services` object: a host that injects one
+> builds it itself, from the [device kit](#device-kit-tethertomdk-workerkit) services or `createWorkerInfra`, for a host still on
+> `WorkerRuntime`. Build a new Worker
 > as a directory-loaded package on `WorkerRuntimeV2` with no `services`, the shape
 > [Build a third-party Worker](../../../docs/guides/workers/build-a-worker.md) walks through.
 >
@@ -82,8 +119,9 @@ when semantic checks are enabled; without it, only the handler-file checks are s
 >   list is fixed at construction, so a device change is a config edit and a restart
 > - Store-backed history and aggregates (`logs`, `historical_logs`, `logs_multi`, `stats`) and pool `ext_data`
 > - Device comments and Worker settings
-> - Kernel write actions (`pushAction`): the Kernel resolves candidate writes with `write.calls.request`, which only a
->   Worker with the `actions` service answers
+>
+> Kernel write actions don't need store services: a `WorkerRuntimeV2` Worker allowlists them with
+> [`config.writeActions`](#write-actions).
 
 A [`WorkerRuntime`](lib/worker-runtime.js) host can inject an `opts.services` object naming which of the store-backed
 capabilities below to serve. When present, [`service-builtins.js`](lib/service-builtins.js) answers the matching
@@ -108,7 +146,8 @@ The Kernel authorizes a telemetry pull as `devices: read` on the device the enve
 the query, so each builtin decides what a device-addressed read returns. A builtin answers only when its service is
 present. Otherwise a plugin telemetry channel of the same name answers, in the plugin's own terms and outside this
 table; with no such channel, the Worker answers [`ERR_UNKNOWN_QUERY_TYPE`, or `ERR_DEVICE_ID_REQUIRED`](#errors) when no
-device is addressed. Workers the MDK boots with `runtime: 'v2'` get no store services.
+device is addressed. Workers the MDK boots with `runtime: 'v2'` get no store services;
+[`config.writeActions`](#write-actions) answers write calls without one.
 
 | Builtin                        | A read addressed to one device returns                           |
 |--------------------------------|------------------------------------------------------------------|
@@ -142,15 +181,18 @@ a fresh host boots with zero devices, takes `registerThing` writes to populate t
 provisioned set on its next restart. See [Build a third-party Worker](../../../docs/guides/workers/build-a-worker.md)'s
 troubleshooting section for the constructor-level error (`ERR_DEVICES_REQUIRED`).
 
-The device kit ships no `provisioning` service, so a host that serves `registerThing` brings its own. No first-party
-Worker uses this surface. The Avalon,
-Antspace, Bitdeer, ABB, SATEC, Schneider, Seneca and F2Pool Workers, like the partner-maintained Whatsminer, Antminer
-and Ocean Workers listed in [`backend/workers/external-workers.json`](../../workers/external-workers.json), are
-directory-loaded packages hosted on `WorkerRuntimeV2` with no `services`.
+A host that serves `registerThing` can take its `provisioning` service from the device kit: `DeviceProvisioningService`, or
+the whole service set from [`createWorkerInfra`](#device-kit-tethertomdk-workerkit). No first-party Worker injects store
+services or serves `registerThing`. The Avalon, Antspace, Bitdeer, ABB, SATEC, Schneider, Seneca and F2Pool Workers, like
+the vendor-built Whatsminer, Antminer and Ocean Workers listed in
+[`backend/workers/external-workers.json`](../../workers/external-workers.json), are directory-loaded packages hosted on
+`WorkerRuntimeV2` with no `services`.
 
 ### Write action allowlist
 
-The kit's [`ActionsService`](lib/kit/services/actions.service.js) is the `actions` service. It answers
+The kit's [`ActionsService`](lib/kit/services/actions.service.js) is the `actions` service a host that injects
+`opts.services` builds itself. [`config.writeActions`](#write-actions) builds one too, which the runtime keeps out of
+`ctx.services`, so no handler can widen the operator's allowlist. It answers
 `write.calls.request` only for actions on its allowlist, each with the number of votes the action needs:
 
 ```js
@@ -188,10 +230,45 @@ const { Miner, HttpClient, PoolService, libStats } = require('@tetherto/mdk-work
 | `constants` | Device constants (statuses, power modes, log and stat keys, ...) |
 | `templates.alerts`, `templates.stats` | Base alert and stats templates a Worker's own templates extend |
 | `LogsService`, `LogHistoryService`, `SettingsService`, `CommentsService`, `AlertsService`, `StatsService`, `SnapsService`, `ActionsService` | Store-backed services, the implementations a host can inject as [store services](#store-services) |
+| `DeviceProvisioningService` | The `provisioning` service, which writes device changes one at a time |
+| `createWorkerInfra(opts)`, `THING_CONF_DEFAULTS` | Builds the store services and `DeviceProvisioningService` on one store, for the superseded [store services](#store-services) surface |
 | `PoolService`, `poolUtils.constants`, `poolUtils.time` | HTTP-polling pool Worker base and its helpers |
 | `HttpClient`, `HttpError` | HTTP client on Node's native `fetch` |
 | `libStats` | [`@tetherto/mdk-stats`](../stats/README.md), the telemetry aggregation ops |
 | `utils` | Snapshot, log, filter and secret-redaction helpers |
+
+`DeviceProvisioningService` runs every device change in its write queue: `mutateThing(req, change)` reads a device, applies
+`change`, and writes it back in one turn. Pass `(req, change) => provisioning.mutateThing(req, change)` to `CommentsService`
+as its `mutateThing` option: without it, a comment edit can overwrite a device change that lands between its read and its
+write. `createWorkerInfra` passes it already.
+
+`createWorkerInfra` has no caller in the repo, so this is its wiring, in the order the services need it. It resolves
+`{ services, bindRuntime, startTimers, stop, ... }`; `services` goes to a `WorkerRuntime`, and the services reach the
+devices only once `bindRuntime` has run:
+
+```js
+const { WorkerRuntime } = require('@tetherto/mdk-worker')
+const { createWorkerInfra } = require('@tetherto/mdk-worker/kit')
+
+const infra = await createWorkerInfra({ storeDir, deviceType: 'miner-wm-m56s', seedDevices })
+const runtime = new WorkerRuntime(plugin, {
+  workerId,
+  devices,
+  allowedKeys: [kernel.getClientPublicKey()], // without it, start() throws ERR_WORKER_ALLOWED_KEYS_REQUIRED
+  services: infra.services
+})
+infra.bindRuntime(runtime)
+await runtime.start()
+infra.startTimers()
+// on shutdown
+await infra.stop({ runtime })
+```
+
+`seedDevices` are `registerThing` payloads, each applied once: a ledger in the store records them, so a boot that failed
+part-way resumes and a device an operator deleted is not re-created. A seed with no `id` is tracked by its content,
+whatever the order of its properties. A ledger first written over devices already in the store, or by an older release
+that seeded a device with no `id`, carries an `anon` flag, and under it every seed with no `id` is skipped, then and
+later: give each seed an `id`.
 
 `new HttpClient({ baseUrl, timeout })` exposes `get`, `post`, `put`, `patch`, `delete` and `head`, each
 `(path, { qs, headers, body, encoding, timeout, signal })` resolving to `{ body, headers }`. `encoding: 'json'` sends and
@@ -239,7 +316,7 @@ The kit services treat everything arriving over RPC as untrusted:
   `user` param; a command with no forwarded requester (an older Kernel, an in-process dispatch) falls back to `user`.
 - **Worker-wide commands are Worker-scoped.** The Kernel authorizes a device-addressed command for that device alone, so
   `registerThing` and `saveSettings` addressed to a device are refused with `ERR_COMMAND_WORKER_SCOPE_REQUIRED`, and
-  `forgetThings` addressed to a device forgets that device only, whatever `query` it carries.
+  `forgetThings` addressed to a device forgets that device only, whatever `query` or `all: true` it carries.
 - **Responses are capped.** `HttpClient` refuses a response body larger than `maxBytes` (16 MiB by default, per client or
   per request; `0` lifts the cap) with `ERR_HTTP_RESPONSE_TOO_LARGE`. A `'raw'` body is the caller's stream and is not
   capped.
@@ -341,6 +418,7 @@ await runtime.start()
 | `allowAll`    | `false` | Admit every DHT peer that learns the Worker key. Development only; logs a warning at start |
 | `bootstrap`   | HyperDHT public bootstrap | Bootstrap nodes for the Worker's HyperDHT node; pass the same list to every component on a private DHT network |
 | `dhtHost`     | All interfaces | Interface the Worker's DHT node binds, such as `127.0.0.1` ([private DHT](../../../docs/guides/deployment/private-dht.md)) |
+| `maxEnvelopeBytes` | `4194304` (4 MiB) | Largest request the runtime parses, in bytes: an integer from 1024 to 67108864 (64 MiB), else the constructor throws `ERR_ENVELOPE_MAX_BYTES_INVALID`. See [Request hardening](#request-hardening) |
 
 Admit the Kernel's **client** key (`kernel.getClientPublicKey()`), not its listener key (`getPublicKey()`), and no other,
 so every command reaches a device through the Kernel's checks and its
@@ -357,9 +435,9 @@ answers `telemetry.pull` `{ query: { type: 'health' } }` for each device with wh
 
 | Field            | Meaning                                                                         |
 | ---------------- | ------------------------------------------------------------------------------- |
-| `reachable`      | `true` when any telemetry channel answered on the last poll, `false` when none did or the device is offline, `null` before the first poll |
+| `reachable`      | `true` when any telemetry channel answered on the last poll, `false` when none did (the device is offline, every channel failed, or the read ran out of [time](#device-read-time-limit) before one answered), `null` before the first poll |
 | `lastSuccessAt`  | Time (ms) of the last poll a channel answered, or `null`                        |
-| `lastError`      | The last channel error code ([`ERR_TELEMETRY_FAILED`](#errors), [`ERR_DEVICE_UNAVAILABLE: <id>`](#errors), or the handler's `ERR_*`), kept after the device recovers |
+| `lastError`      | The last channel error code ([`ERR_TELEMETRY_FAILED`](#errors), [`ERR_DEVICE_UNAVAILABLE: <id>`](#errors), [`ERR_DEVICE_TIMEOUT: <id>`](#errors), or the handler's `ERR_*`), kept after the device recovers |
 | `lastErrorAt`    | Time (ms) of that error, or `null`                                              |
 
 "Worker up, device silent" is `reachable: false` on a `READY`, `HEALTHY` Worker. A plugin that knows better (a device with its
@@ -370,12 +448,49 @@ const { value } = await mdkClient.pullTelemetry('wm-001', 'health')
 // { reachable: false, lastSuccessAt: 1792505336310, lastError: 'ERR_TELEMETRY_FAILED', lastErrorAt: 1792505336317 }
 ```
 
+## Device read time limit
+
+Every live telemetry read of a device is limited to `telemetryTimeoutMs` in total: the handlers of one `metrics` read
+together, Worker-scoped or not, or one channel read. A collector sweep has no caller waiting, so it gives each device the
+longer of `telemetryTimeoutMs` and `telemetryPollIntervalMs`: a slow device still has its readings stored, and only one that
+would hold the store past the next sweep is cut off. A handler call still pending when the time runs out is answered as
+`ERR_DEVICE_TIMEOUT: <deviceId>` in that channel's `{ error }`, the handlers not yet called in that read are skipped with
+the same marker, and the call's late result is dropped. Every telemetry handler is called with `{ signal }` after `params`,
+an `AbortSignal` that aborts at that moment and on `stop()`: a handler can pass it to its own I/O, and one that keeps a
+cursor advances it only while the signal is not aborted, so rows of a dropped result are read again. The [device health channel](#device-health-channel) records it as
+the device's `lastError`, whether the read was a `metrics` read, a sweep, or a single channel, and reports the device
+unreachable when no channel answered before the time ran out. A device that answered some channels first stays reachable:
+it is slow, not gone.
+
+The default, 8000 ms, keeps a live read inside the 10 s a Kernel or `@tetherto/mdk-client` caller's connection survives a
+pending request, so a device that does not answer reaches the caller as an error in the payload rather than as a
+`CHANNEL_DESTROYED` transport failure. `stop()` abandons the device calls still pending (`ERR_WORKER_STOPPING`) instead of
+waiting for them.
+
+The limit is per device. A collector sweep and a Worker-scoped `metrics` read (no `deviceId`) go device by device in the
+configured order, so N devices that do not answer cost N times their limit in one such read, and a Worker-scoped live read
+can outlive the caller's 10 s again. The next sweep starts only once the current one has finished, so with a device that does
+not answer, every device's points arrive at the poll interval plus that device's cost. `telemetryConcurrency` (default 1, at most 64) reads that many devices at
+once, so up to that many devices that do not answer cost one time limit together. Raise it only where the devices are
+independent, each with its own address and connection; leave it at 1 for devices behind one gateway or bus that serves one
+request at a time, such as Modbus units on a shared RS-485 line. The Avalon Worker sets 16.
+
+Set `telemetryTimeoutMs` in the contract for a Worker whose healthy reads take longer, such as a pool API client that spaces
+its calls out, and override it per instance in `mdk.yaml` `spec.workers[].config`. Above about 9000 ms a live read of a
+device that does not answer can fail at the caller with `CHANNEL_DESTROYED` again. A value above the poll interval applies to
+sweeps too.
+
+Command handlers have no runtime time limit: the Kernel settles a command that gets no answer as `TIMEOUT`
+(`ERR_COMMAND_UNCONFIRMED`), so a long-running command such as a firmware upload is never reported `FAILED` while it may
+still be running. A handler should still fail on its own, with its `ERR_*` code, when its device does not answer.
+
 ## Telemetry collector
 
 A Worker gets a collector when `telemetryPollIntervalMs` is set in its contract or in `mdk.yaml` `spec.workers[].config`:
-the runtime sweeps every online device once at start and then on that interval, calling each distinct handler once per
+the runtime sweeps every device once at start and then on that interval, calling each distinct handler once per
 device and extracting every metric declared against it by its `path`, and stores the result as one `{ data, ts }` point
-per device. Fleet reads are then answered from that store with no device call, and the sweep updates the
+per device. A device the runtime holds offline gets a point of `ERR_DEVICE_UNAVAILABLE` markers, and a device that does
+not answer within [`telemetryTimeoutMs`](#device-read-time-limit) gets `ERR_DEVICE_TIMEOUT` markers. Fleet reads are then answered from that store with no device call, and the sweep updates the
 [device health channel](#device-health-channel) like a live poll does. `telemetryPollIntervalMs: null` in `mdk.yaml` turns
 a contract's polling off; with the key in neither place, the runtime never polls or stores.
 
@@ -411,6 +526,8 @@ spec:
 | Key                       | Default               | Effect                                        |
 | ------------------------- | --------------------- | --------------------------------------------- |
 | `telemetryPollIntervalMs` | none (collector off) | Sweep interval; a positive integer |
+| `telemetryTimeoutMs` | 8000 | Limit on one live telemetry read of a device; a sweep gives each device the longer of this and the poll interval. See [Device read time limit](#device-read-time-limit). Applies whether or not the Worker polls |
+| `telemetryConcurrency` | 1 | Devices a sweep or a Worker-scoped `metrics` read reads at once, at most 64; 1 reads them one after another in the configured order. Raise it only for independent devices; see [Device read time limit](#device-read-time-limit) |
 | `aggregateCacheTtlMs` | one poll interval | How long an identical `aggregate` query is answered from memory while no sweep stores a point (floored at one poll interval); any sweep that stores a point drops every cached answer |
 | `telemetryRetention.rawMs` | 86400000 (24 h) | Points stay at poll resolution for this long |
 | `telemetryRetention.rollupIntervalMs` | 300000 (5 min) | Older points are replaced by one point per bucket of this size: the mean for `number` metrics, rounded to twelve significant digits so retention adds no floating-point noise, and the last value otherwise |
@@ -431,8 +548,9 @@ device only (a third, `archive`, is device-scoped and listed under [Archive](#ar
 | `{ type: 'aggregate', ops }` | `{ ops: { [name]: result }, partial, deviceCount }`, the op spec run over the latest point of every device whose point holds a reading (`deviceCount`); `partial` (the pre-tally pack the Kernel merges) is on Worker-scoped answers only |
 
 A metric whose handler failed at that sweep is returned as its stored `{ error }` marker, so a reader can tell a gap from
-a value; a device that answered nothing gets a point of markers, so a snapshot still says when it was last tried and why
-it failed. A point retention rolled up carries `n`, the readings it stands for. The `metrics` query keeps reading the
+a value; a device that answered nothing, timed out or is held offline gets a point of markers, so a snapshot still says
+when it was last tried and why it failed, and never shows its last good reading as current. An `aggregate` leaves out a
+device whose latest point holds no reading, and a metric whose latest value is a marker. A point retention rolled up carries `n`, the readings it stands for. The `metrics` query keeps reading the
 device live, and the Kernel's scheduled pull leaves a polling Worker out: the capability payload carries the poll
 interval in force (an `mdk.yaml` override included, and no key when polling is off), so nothing polls a device twice.
 
@@ -469,9 +587,9 @@ section describes. Metadata never reaches the plugin. Without a schema `identity
 a device with metadata is refused.
 
 > [!IMPORTANT]
-> A device spec's `info` block (`{ deviceId, config, info }`, the CLI's `config.devices[].info`) is deprecated: it is
-> unchecked, the Kernel never sees it, and only aggregates read it, as an untyped `info.<key>`. The runtime logs a
-> deprecation warning when any device carries one. Declare the same labels as metadata and read them as
+> A device spec's `info` block (`{ deviceId, config, info }`, the CLI's `config.devices[].info`) is deprecated as
+> `MDK-DEP-0006`: it is unchecked, the Kernel never sees it, and only aggregates read it, as an untyped `info.<key>`. The
+> runtime logs a deprecation warning when any device carries one. Declare the same labels as metadata and read them as
 > `metadata.<field>`.
 
 ### Archive
@@ -499,7 +617,7 @@ never revisit it. A restored point is marked as restored in the store, so a late
 including the first pass after a restart, which rescans a device's whole series.
 
 > [!NOTE]
-> A Worker that also enables the deprecated [store services](#store-services) (`stats`, `snaps`) runs two pollers: the
+> A Worker that also enables the superseded [store services](#store-services) (`stats`, `snaps`) runs two pollers: the
 > legacy snaps collector and this one. They do not share data.
 
 The Hyperbee store is append-only; the retention pass deletes old points and, when the runtime owns the store (a
@@ -511,6 +629,10 @@ passes a Hyperbee sub keeps block reclamation for itself. Debug namespace: `mdk:
 The Worker RPC key is reachable without going through the Kernel, so the runtime does not trust the caller to have
 checked anything:
 
+- **Request size:** a request larger than `maxEnvelopeBytes` (default 4 MiB, `MAX_ENVELOPE_BYTES` from
+  [`@tetherto/mdk-protocol`](../protocol/README.md#request-size-limit)) is refused with `ERR_ENVELOPE_TOO_LARGE` before it
+  is parsed, after the caller key check. This bounds the parse and the work after it, not receipt: the transport has the
+  whole request in memory by then, and caps one at just under 16 MiB.
 - **Command params** are validated against the contract's declared `params` (`type`, `required`, `enum`, `min`/`max`)
   before the handler runs, after positional (`{ value }` / `{ args }`) normalization. Undeclared keys pass through;
   a `null` or missing optional param is skipped. The built-in commands are checked against their published entries
@@ -558,6 +680,7 @@ refuses a failing call or device with the [protocol's `ERR_PARAM_*`, `ERR_PARAMS
 | `ERR_CONTRACT_ENUM`                        | A value sits outside the schema's allowed set, such as a `unit` outside the canonical vocabulary | Use one of the values the message lists   |
 | `ERR_CONTRACT_HANDLER_NOT_FOUND`           | A `handler` path resolves to no file in the package directory | Correct the handler path, or add the missing file |
 | `ERR_CONTRACT_INVALID_JSON`                | The package's `mdk-contract.json` cannot be parsed as JSON | Correct the JSON syntax in `mdk-contract.json` |
+| `ERR_CONTRACT_MAXIMUM`                     | A numeric value is above the maximum the schema sets for it, such as a `telemetryConcurrency` over 64 | Lower the value to at most the maximum the message names |
 | `ERR_CONTRACT_MINIMUM`                     | A numeric value is below the minimum the schema sets for it | Raise the value to at least the minimum the message names |
 | `ERR_CONTRACT_NOT_FOUND`                   | `mdk-contract.json` cannot be read in the package directory | Ensure `mdk-contract.json` exists in the package directory |
 | `ERR_CONTRACT_PARAM_BOUNDS_INVALID`        | A command parameter declares a `min` above its `max` | Correct the bounds so `min` is not above `max` |
@@ -566,6 +689,7 @@ refuses a failing call or device with the [protocol's `ERR_PARAM_*`, `ERR_PARAMS
 | `ERR_CONTRACT_RETENTION_INVALID`           | `telemetryRetention` sets `rawMs` or `rollupIntervalMs` above `keepMs` | Keep `keepMs` at least as long as both windows |
 | `ERR_CONTRACT_TYPE`                        | A value's JSON type differs from the one the schema declares | Correct the value's type                  |
 | `ERR_CONTRACT_UNEXPECTED`                  | The contract carries a property the schema does not define | Remove the property, or correct its spelling |
+| `ERR_ENVELOPE_TOO_LARGE`                   | A request is larger than the runtime's `maxEnvelopeBytes` (default 4 MiB); it is refused before it is parsed | Send a smaller request, or raise `maxEnvelopeBytes` |
 | `ERR_DEVICE_CONFIG_INVALID`                | A device spec supplies `config` that is not a plain object (an array or `null` is refused) | Pass `config` as an object or omit it     |
 | `ERR_DEVICE_ID_DUPLICATE`                  | Two device specs share the same `deviceId`           | Give each device a unique `deviceId`      |
 | `ERR_DEVICE_ID_INVALID`                    | A device spec's `deviceId` contains a NUL character | Remove the NUL from the `deviceId`        |
@@ -574,7 +698,8 @@ refuses a failing call or device with the [protocol's `ERR_PARAM_*`, `ERR_PARAMS
 | `ERR_DEVICE_INFO_INVALID`                  | A device spec supplies `info` that is not a plain object (an array or `null` is refused) | Pass `info` as an object of labels or omit it |
 | `ERR_DEVICE_INSTANCE_MISSING`              | A handler is invoked for a device that has no open instance | Register the device and open its instance before invoking handlers |
 | `ERR_DEVICE_NOT_FOUND`                     | A request targets a `deviceId` the Worker does not hold | Target a `deviceId` the Worker manages    |
-| `ERR_DEVICE_UNAVAILABLE`                   | A telemetry or command request targets a device that is not online | Wait for the device to reconnect and come online before retrying |
+| `ERR_DEVICE_TIMEOUT`                       | A telemetry read of a device (a `metrics` read, a collector sweep, or one channel) runs past `telemetryTimeoutMs`. Carried as `ERR_DEVICE_TIMEOUT: <deviceId>` in each `{ error }` marker the read did not fill, and as the device's `lastError` | Check the device's power, address and network path; raise `telemetryTimeoutMs` only for a device whose healthy reads take longer |
+| `ERR_DEVICE_UNAVAILABLE`                   | A telemetry or command request targets a device that is not online; each collector sweep also stores it as the marker for every metric of such a device | Wait for the device to reconnect and come online before retrying |
 | `ERR_DEVICES_REQUIRED`                     | The runtime is started with an empty or missing device list where empty is not allowed | Supply at least one device spec           |
 | `ERR_GRANULARITY_INVALID`                  | A `snapshot` query sets a `granularity` that does not resolve to a whole number of milliseconds, one or more | Send a whole-millisecond `granularity`, or omit it |
 | `ERR_GRANULARITY_TOO_FINE`                 | A `snapshot` query's range divided by its `granularity` asks for more than 100000 sample steps | Widen the `granularity`, or narrow `from`..`to` |
@@ -614,6 +739,7 @@ refuses a failing call or device with the [protocol's `ERR_PARAM_*`, `ERR_PARAMS
 | `ERR_TELEMETRY_ARCHIVE_DIR_REQUIRED`       | On a polling Worker, `telemetryArchive` is `true` and the runtime has a `store` but no `telemetryArchiveDir`, `telemetryStoreDir` or `storeDir` | Pass one of those directories, or turn the archive off |
 | `ERR_TELEMETRY_ARCHIVE_DISABLED`           | An `archive` query reaches a Worker whose archive is off | Set `telemetryPollIntervalMs` and `telemetryArchive: true` for that Worker, or skip the query |
 | `ERR_TELEMETRY_ARCHIVE_INVALID`            | On a polling Worker, the contract or `mdk.yaml` `spec.workers[].config` sets `telemetryArchive` to something other than a boolean | Set `true` or `false`, or omit it         |
+| `ERR_TELEMETRY_CONCURRENCY_INVALID`        | The contract, or `mdk.yaml` `spec.workers[].config`, sets `telemetryConcurrency` to something other than an integer between 1 and 64 | Set an integer from 1 to 64, or omit it to read devices one at a time |
 | `ERR_TELEMETRY_FAILED`                     | A telemetry handler or built-in query throws an error whose message does not start with `ERR_` (details are logged locally) | Check the Worker's `mdk:worker:runtime` debug log; throw `ERR_*` errors from handlers |
 | `ERR_TELEMETRY_PATH_MISSING`               | A metric's declared `path` is missing from its handler's result, on a `metrics` pull or a collector sweep. The metric's value is the `{ error }` marker (stored when the Worker polls), and the read itself succeeds. | Correct the metric's `path`, or return that field from the handler |
 | `ERR_TELEMETRY_POLL_INTERVAL_INVALID`      | The contract, or `mdk.yaml` `spec.workers[].config`, sets `telemetryPollIntervalMs` to something other than an integer between 1 and 2147483647 | Set a positive integer of milliseconds within that range, or omit it so the plugin does not poll |
@@ -621,6 +747,7 @@ refuses a failing call or device with the [protocol's `ERR_PARAM_*`, `ERR_PARAMS
 | `ERR_TELEMETRY_RETENTION_INVALID`          | On a polling Worker, `telemetryRetention`, in the contract or `mdk.yaml` `spec.workers[].config`, is not an object, has an unknown key, has a value that is not a positive integer, or has a `keepMs` shorter than `rawMs` or `rollupIntervalMs` | Set `rawMs`, `rollupIntervalMs` and `keepMs` as positive integers with `keepMs` the longest |
 | `ERR_TELEMETRY_STORE_DISABLED`             | A `snapshot` or `aggregate` query reaches a Worker that does not poll | Set `telemetryPollIntervalMs` for that Worker, or read devices live |
 | `ERR_TELEMETRY_STORE_REQUIRED`             | A polling Worker's runtime gets no `store`, `telemetryStoreDir` or `storeDir` | Pass one of them; `mdk run` passes `telemetryStoreDir` itself |
+| `ERR_TELEMETRY_TIMEOUT_INVALID`            | The contract, or `mdk.yaml` `spec.workers[].config`, sets `telemetryTimeoutMs` to something other than an integer between 1 and 2147483647 | Set a positive integer of milliseconds, or omit it for the default 8000 |
 | `ERR_UNKNOWN_ACTION`                       | An envelope carries an action the runtime does not handle | Send a supported action                   |
 | `ERR_UNKNOWN_COMMAND`                      | A command request names a command the plugin does not define | Send a command declared in the contract   |
 | `ERR_UNKNOWN_QUERY_TYPE`                   | A telemetry query names a type the plugin does not provide | Query a telemetry type declared in the contract |
@@ -629,6 +756,9 @@ refuses a failing call or device with the [protocol's `ERR_PARAM_*`, `ERR_PARAMS
 | `ERR_WORKER_CALLER_NOT_ALLOWED`            | A request arrives from a caller whose public key is not, or is no longer, on the allowlist, for example after `revokeKey()`. At connect, a caller not on the allowlist is dropped with no code | Add the caller's key to `allowedKeys`, or dial with an allowed keypair |
 | `ERR_WORKER_DIR_REQUIRED`                  | WorkerRuntimeV2 is started without a non-empty `dir` string | Pass the Worker package directory as `dir` |
 | `ERR_WORKER_ID_REQUIRED`                   | The runtime is constructed without a `workerId` string | Pass a `workerId` string                  |
+| `ERR_WORKER_STOPPING`                      | `stop()` is called while a telemetry read waits on a device; the read gives up and the collector stores no point for it | None; the Worker is shutting down |
+| `ERR_WRITE_ACTIONS_INVALID`                | `config.writeActions` (`mdk.yaml` `spec.workers[].config`, or a `startServices` Worker's `writeActions`) is set to something other than a map, names a command the Worker does not publish, or gives a vote count that is not an integer from 1 to 10, the most the Kernel accepts | Map each published command to a whole number of votes from 1 to 10, such as `reboot: 2` |
+| `ERR_WRITE_ACTIONS_WITH_SERVICES`          | A runtime gets both `opts.services` and `config.writeActions` | Allowlist the actions on the injected `actions` service, or drop `opts.services` |
 
 ## Next steps
 
@@ -637,3 +767,7 @@ See:
 - [`backend/core/docs/README.md`](../docs/README.md#worker-runtime-tethertomdk-worker): where this package sits
   in Core's dependency graph
 - [Workers](../../workers/README.md): the plugin packages this runtime hosts
+
+## License
+
+This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details. Attribution notices are in the [NOTICE](NOTICE) file.

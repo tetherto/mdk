@@ -1,0 +1,17 @@
+.mdk-value-with-unit {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+
+  &__value {
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+
+  &__unit {
+    font-size: 12px;
+    color: rgba(var(--mdk-color-white-rgb), 0.4);
+  }
+}

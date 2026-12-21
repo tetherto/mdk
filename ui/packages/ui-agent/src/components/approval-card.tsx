@@ -5,7 +5,7 @@ import type { JSX } from 'react'
 import type { ToolLabels } from '../core/tool-label'
 import type { PendingApproval } from '../core/turn'
 import { AGENT_LABELS } from '../branding'
-import { humanizeToolName, toolLabel } from '../core/tool-label'
+import { humanizeToolName, ownLabel, toolLabel } from '../core/tool-label'
 
 /** Args the reference site tools use to name their target, most specific first. */
 const TARGET_KEYS = ['ref', 'deviceId', 'device', 'id', 'name'] as const
@@ -13,9 +13,12 @@ const TARGET_KEYS = ['ref', 'deviceId', 'device', 'id', 'name'] as const
 /**
  * Friendlier names for argument keys the reference tools use.
  *
- * `action` matters most: without it the card shows two rows both labelled
+ * `action` matters most: without it the card shows two rows both labeled
  * "Action" — the tool itself, and the tool's `action` argument — which is what
  * the design calls "Command". Anything not listed is humanized from its key.
+ *
+ * Read through `ownLabel`, never indexed directly: the keys are the model's
+ * own JSON, so `constructor` and `__proto__` are argument names it can send.
  */
 const ARG_LABELS: Record<string, string> = {
   action: 'Command',
@@ -48,12 +51,15 @@ export type ApprovalRow = { label: string, value: string }
 export function describeApproval(approval: PendingApproval, labels?: ToolLabels): ApprovalRow[] {
   const rows: ApprovalRow[] = [{ label: 'Action', value: toolLabel(approval.name, labels) }]
 
-  const targetKey = TARGET_KEYS.find((key) => key in approval.args)
+  const targetKey = TARGET_KEYS.find((key) => Object.hasOwn(approval.args, key))
   if (targetKey) rows.push({ label: 'Device', value: describeValue(approval.args[targetKey]) })
 
   for (const [key, value] of Object.entries(approval.args)) {
     if (key === targetKey) continue
-    rows.push({ label: ARG_LABELS[key] ?? humanizeToolName(key), value: describeValue(value) })
+    rows.push({
+      label: ownLabel(ARG_LABELS, key) ?? humanizeToolName(key),
+      value: describeValue(value),
+    })
   }
 
   return rows
@@ -70,7 +76,7 @@ export function describeApproval(approval: PendingApproval, labels?: ToolLabels)
  */
 export function describeApprovalIntent(approval: PendingApproval, labels?: ToolLabels): string {
   const action = toolLabel(approval.name, labels).toLowerCase()
-  const targetKey = TARGET_KEYS.find((key) => key in approval.args)
+  const targetKey = TARGET_KEYS.find((key) => Object.hasOwn(approval.args, key))
   const target = targetKey ? describeValue(approval.args[targetKey]) : null
 
   return target

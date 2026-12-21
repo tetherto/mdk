@@ -10,6 +10,7 @@ import { DIRS, fileSpec } from './project.js';
 import { isInside, NAME_RE } from './names.js';
 import { checkoutRoot, UI_PACKAGES_BUILD, unbuiltPackages } from './checkout.js';
 import { pkg as cliPkg } from './pkg.js';
+import { MDK_FALLBACK_REF, MDK_REPO_URL, mdkReleaseRef } from './mdk-repo.js';
 import { DASHBOARD_APPS_ENV, type DashboardApp } from './dashboard-apps.js';
 import { installShutdown } from './shutdown.js';
 import { theme } from './theme.js';
@@ -19,7 +20,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 /** Template subtree name — a runnable Vite app that doubles as the CLI template. */
 const TEMPLATE_DIR_NAME = 'mdk-ui-shell-template';
 
-const REPO_URL = 'https://github.com/tetherto/mdk';
+const REPO_URL = MDK_REPO_URL;
 
 /** The template's path inside the MDK repo, which its docs' relative links are written against. */
 const TEMPLATE_REPO_PATH = `examples/${TEMPLATE_DIR_NAME}`;
@@ -33,11 +34,11 @@ const CLI_ROOT = resolve(__dirname, '..', '..');
  * with rather than whatever is on a mutable branch.
  */
 export function defaultTemplateRef(): string {
-  return `v${cliPkg.version}`;
+  return mdkReleaseRef();
 }
 
 /** Ref a failed default-release-tag fetch falls back to: the release tag may not be published yet. */
-const FALLBACK_TEMPLATE_REF = 'main';
+const FALLBACK_TEMPLATE_REF = MDK_FALLBACK_REF;
 
 /**
  * Points a failed fetch at `--ref main`, but only when the ref it failed on is

@@ -7,43 +7,131 @@
   gap: 16px;
 }
 
-.mdk-container-card {
-  cursor: pointer;
+// The card's rules and bands: white at 10%, as the site overview design draws them.
+$_line: var(--mdk-color-white-transparent);
+$_dim: var(--mdk-color-white-5);
+// Each band is inset 15px inside the card's 1px border: content 16px from its outer edge.
+$_band-padding: 16px 15px;
+// The label column of a metric pair, so the values line up under each other.
+$_metric-label-width: 110px;
 
-  &__header {
+// Doubled with `.mdk-card` so these win over the Card primitive's own rules
+// without depending on stylesheet order.
+.mdk-card.mdk-container-card {
+  cursor: pointer;
+  // A plain rectangle on the panel background: no notched corner. The whole
+  // card opens the container, so it keeps the orange outline on hover.
+  clip-path: none;
+  border-color: $_line;
+
+  &::before {
+    display: none;
+  }
+
+  &:hover {
+    border-color: var(--mdk-color-primary);
+  }
+
+  // A 64px header with its rule: the name, the model 4px under, consumption top right.
+  .mdk-container-card__header {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
     gap: 16px;
+    padding: 13px 15px 12px;
   }
 
-  &__body {
+  // The body as bands, each ruled off edge to edge: power controls, efficiency
+  // and hash rate, the rack table, the status tiles.
+  .mdk-container-card__body {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 0;
+    padding: 0;
+  }
+}
+
+// Nested under the block so these win over the Typography and Select
+// primitives' single-class rules without depending on stylesheet order.
+.mdk-container-card {
+  & &__name,
+  & &__consumption {
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 18px;
+  }
+
+  & &__name {
+    color: var(--mdk-color-white);
+  }
+
+  & &__model {
+    margin-top: 4px;
+    font-size: 12px;
+    line-height: 16px;
+    color: $_dim;
+  }
+
+  & &__controls,
+  & &__metrics,
+  & &__racks,
+  & &__status {
+    padding: $_band-padding;
+    border-bottom: 1px solid $_line;
+
+    &:last-child {
+      padding-bottom: 15px;
+      border-bottom: 0;
+    }
   }
 
   // The slot carries no layout of its own: whatever the consumer puts here
   // brings its own. It used to be a two-column grid, which made the two selects
   // of a PowerCommandControls — itself a two-column grid — share a single cell
   // and render at half width.
-  &__controls {
+  & &__controls {
     display: block;
+
+    // Selects in the slot are outlined on the card's own background, the label
+    // 14px in from the box's outer edge.
+    .mdk-select__trigger {
+      padding-right: 7px;
+      padding-left: 13px;
+      background: transparent;
+      font-weight: 500;
+    }
   }
 
-  &__metrics {
+  & &__metrics {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
   }
 
-  &__metric {
-    display: flex;
+  // Each label in a fixed column, so the values line up; with the 12px gap of
+  // the metrics grid, the second pair starts under the second select.
+  & &__metric {
+    display: grid;
+    grid-template-columns: $_metric-label-width auto;
     align-items: baseline;
-    gap: 8px;
   }
 
-  &__title {
+  & &__metric-label,
+  & &__metric-value {
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 16px;
+  }
+
+  & &__metric-label {
+    color: $_dim;
+  }
+
+  & &__metric-value {
+    color: var(--mdk-color-white);
+  }
+
+  & &__title {
     color: inherit;
     text-decoration: none;
 

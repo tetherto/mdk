@@ -30,7 +30,7 @@ const GoogleLogo = (): JSX.Element => (
   </svg>
 )
 
-export type SignInGoogleButtonProps = Omit<ButtonProps, 'onClick' | 'children'> & {
+export type SignInGoogleButtonProps = Omit<ButtonProps, 'onClick' | 'children' | 'asChild'> & {
   /**
    * Base URL of the OAuth backend (no trailing slash). Click navigates to
    * `${oauthBaseUrl}/oauth/google`.
@@ -45,7 +45,7 @@ export type SignInGoogleButtonProps = Omit<ButtonProps, 'onClick' | 'children'> 
    */
   label?: string
   /**
-   * Override the click behaviour entirely. When set, `oauthBaseUrl` is ignored.
+   * Override the click behavior entirely. When set, `oauthBaseUrl` is ignored.
    *
    * Your handler is then responsible for starting the flow the way the
    * provider expects — call `beginGatewayRedirect` rather than assigning

@@ -349,3 +349,85 @@ test('actor: device writes for action pushes need both', async (t) => {
   t.absent(auth.authorizer.canWriteDevice(tuner, 'AM-001', { kind: 'user', sub: 'bob' }))
   t.absent(auth.authorizer.canWriteDevice({ kind: 'serviceaccount', sub: 'app:sentinel' }, 'AM-001', { kind: 'user', sub: 'alice' }))
 })
+
+// An app serving an agent's MCP call: the agent's service account rides as
+// `account`. Spec.rbac binds it to no device rule (only app routes), and it
+// is recorded, never evaluated.
+async function setupAccounts (t) {
+  const ctx = await setupActors(t)
+  const agent = generateCredential()
+  await ctx.auth.identity.upsertServiceAccount({ name: 'operator-agent', publicKey: agent.publicKey })
+  const credential = { name: 'operator-agent', privateKey: agent.privateKeyPem }
+  ctx.tokens.agent = await mintToken(ctx.auth.identity, credential)
+  // The operator's token reaches an app delegated to it (auth.delegate), never raw:
+  // 0.15 made that a requirement, so the fixture has to mint what a Gateway forwards.
+  // A service account's is delegated the same way (1.0), so a named account is
+  // handed to the asking app too; any other value is sent as given.
+  const delegate = async (token, who) => (await ctx.auth.identity.delegate({ token, to: `app:${who}` })).accessToken
+  const askFor = async (who, account, action, { deviceId, payload, actor } = {}) => {
+    const actorToken = actor ? await delegate(ctx.tokens[actor], who) : undefined
+    const accountToken = ctx.tokens[account] ? await delegate(ctx.tokens[account], who) : account
+    return ctx.auth.authorizer.authorize(build({ action, type: MESSAGE_TYPES.REQUEST, sender: 'x', deviceId, payload, auth: ctx.tokens[who], account: accountToken, actor: actorToken }), { publicKey: 'ab'.repeat(32) })
+  }
+  return { ...ctx, credential, askFor, delegate }
+}
+
+test('account: verified and named, never evaluated; the app alone is authorized', async (t) => {
+  const { askFor, decisions } = await setupAccounts(t)
+  const reboot = (deviceId) => ({ deviceId, payload: { command: 'reboot' } })
+
+  const ok = await askFor('tuner', 'agent', ACTIONS.COMMAND_REQUEST, reboot('AM-101'))
+  t.ok(ok.allowed, 'an account with no device rule passes when the app may')
+  t.alike(ok.identity, { kind: 'serviceaccount', sub: 'app:tuner' })
+  t.absent('actor' in ok, 'never an actor')
+  t.alike([decisions.at(-1).accountSub, decisions.at(-1).accountRoles, decisions.at(-1).roles], ['operator-agent', [], ['tuner']])
+
+  const refused = await askFor('sentinel', 'agent', ACTIONS.COMMAND_REQUEST, reboot('AM-001'))
+  t.is(refused.error, 'ERR_KERNEL_ACTION_FORBIDDEN: app:sentinel may not write devices miner/antminer/antminer-a/AM-001', 'the app is refused as itself')
+  t.alike([decisions.at(-1).accountSub, decisions.at(-1).accountRoles], ['operator-agent', []], 'a refusal names the account too')
+
+  t.ok((await askFor('tuner', 'sentinel', ACTIONS.COMMAND_REQUEST, reboot('AM-101'))).allowed)
+  t.alike([decisions.at(-1).accountSub, decisions.at(-1).accountRoles.length > 0], ['app:sentinel', true], 'an account bound to roles reports them')
+})
+
+test('account: read only on a command request, so a read outlives the account token', async (t) => {
+  const { askFor, decisions } = await setupAccounts(t)
+  for (const account of ['agent', 'alice', 'x.y.z']) {
+    t.ok((await askFor('sentinel', account, ACTIONS.TELEMETRY_PULL, { deviceId: 'AM-002' })).allowed, account)
+    t.absent('accountSub' in decisions.at(-1), 'and names no account')
+  }
+  t.ok((await askFor('sentinel', 'agent', ACTIONS.TELEMETRY_PULL, { deviceId: 'AM-002', actor: 'alice' })).allowed, 'nor is it refused beside an actor')
+  t.is(decisions.at(-1).actorSub, 'alice')
+})
+
+test('account: only a current, unbound service account token from this issuer, delegated to the caller, never beside an actor', async (t) => {
+  const { auth, tokens, askFor, credential, delegate } = await setupAccounts(t)
+  const pull = { deviceId: 'AM-001', payload: { command: 'reboot' } }
+
+  t.is((await askFor('tuner', tokens.agent, ACTIONS.COMMAND_REQUEST, pull)).error, 'ERR_KERNEL_ACCOUNT_INVALID: ERR_IDENTITY_TOKEN_CLAIMS', 'the account\'s own access token is refused: it never reaches an app')
+  const toSentinel = await delegate(tokens.agent, 'sentinel')
+  t.is((await askFor('tuner', toSentinel, ACTIONS.COMMAND_REQUEST, pull)).error, 'ERR_KERNEL_ACCOUNT_INVALID: ERR_IDENTITY_TOKEN_BINDING', 'nor one handed to another app')
+
+  t.is((await askFor('tuner', 'alice', ACTIONS.COMMAND_REQUEST, pull)).error, 'ERR_KERNEL_ACCOUNT_INVALID: ERR_IDENTITY_TOKEN_CLAIMS', 'a user is no account')
+  const assertion = createAssertion({ name: credential.name, privateKey: credential.privateKey })
+  const bound = (await auth.identity.token({ assertion, cnf: 'ab'.repeat(32) })).accessToken
+  t.ok((await askFor('tuner', bound, ACTIONS.COMMAND_REQUEST, pull)).error.startsWith('ERR_KERNEL_ACCOUNT_INVALID'), 'nor is a bound token, even to the caller\'s own key')
+  t.ok((await askFor('tuner', 'x.y.z', ACTIONS.COMMAND_REQUEST, pull)).error.startsWith('ERR_KERNEL_ACCOUNT_INVALID'))
+
+  // Issued two hours ago: the assertion and the issuer both read the shifted clock.
+  const realNow = Date.now
+  const issuerNow = auth.identity.now
+  Date.now = auth.identity.now = () => realNow() - 2 * 3600 * 1000
+  const stale = await mintToken(auth.identity, credential).finally(() => { Date.now = realNow; auth.identity.now = issuerNow })
+  t.is((await askFor('tuner', stale, ACTIONS.COMMAND_REQUEST, pull)).error, 'ERR_KERNEL_ACCOUNT_INVALID: ERR_IDENTITY_TOKEN_EXPIRED')
+
+  const both = await askFor('tuner', 'agent', ACTIONS.COMMAND_REQUEST, { ...pull, actor: 'alice' })
+  t.is(both.error, 'ERR_KERNEL_ACCOUNT_INVALID: actor and account together', 'one request is served for one identity')
+
+  const alone = await auth.authorizer.authorize(build({ action: ACTIONS.STATE_PULL, type: MESSAGE_TYPES.REQUEST, sender: 'x', deviceId: 'AM-001', account: tokens.agent }), { publicKey: 'ab'.repeat(32) })
+  t.ok(alone.error.startsWith('ERR_KERNEL_TOKEN_REQUIRED'), 'an account token is never enough on its own')
+
+  const handed = await delegate(tokens.agent, 'tuner')
+  await auth.identity.upsertServiceAccount({ name: 'operator-agent', publicKey: generateCredential().publicKey })
+  t.is((await askFor('tuner', handed, ACTIONS.COMMAND_REQUEST, pull)).error, 'ERR_KERNEL_ACCOUNT_INVALID: ERR_IDENTITY_TOKEN_REVOKED', 'revoked with the key change')
+})

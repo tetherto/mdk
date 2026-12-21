@@ -30,7 +30,7 @@ const CategoryCard = ({
 
 const CATEGORY_DESCRIPTIONS: Record<string, { description: string; path: string }> = {
   Guides: {
-    description: 'Getting started, adapter hooks and CSS theming for the MDK toolkit',
+    description: 'Getting started, adapter hooks and CSS theming for the MDK App Toolkit',
     path: '/getting-started',
   },
   Forms: {

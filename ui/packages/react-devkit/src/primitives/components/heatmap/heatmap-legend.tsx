@@ -7,10 +7,10 @@ const formatBound = (bound: number | string, unit?: string): string =>
 
 /**
  * HeatmapLegend — low/high scale labels over either a gradient bar or a row of
- * discrete swatches, matching the colours used by {@link Heatmap}.
+ * discrete swatches, matching the colors used by {@link Heatmap}.
  *
  * Pick `variant="stepped"` when the heatmap buckets values into fixed steps: a
- * continuous bar there promises a precision the colours do not have.
+ * continuous bar there promises a precision the colors do not have.
  *
  * @example
  * ```tsx

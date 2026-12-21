@@ -18,7 +18,8 @@ A device Worker is a **Worker Plugin**: a package directory holding an
 `mdk-contract.json` plus one small handler module per telemetry channel and
 per command. It exports no module of its own. `WorkerRuntimeV2`
 (`@tetherto/mdk-worker`) loads the directory and instantiates the plugin once
-per device — handlers are plain `(params)` functions that read device context
+per device — handlers are plain `(params)` functions (a telemetry handler also
+takes `{ signal } = {}`) that read device context
 from `require('@tetherto/mdk-worker/device')`. Workers are **site-agnostic**:
 they know nothing about the site they run in, so everything here is testable
 locally against a device mock before a Kernel ever exists.
@@ -66,8 +67,9 @@ In a CLI-managed project, scaffold and register in one step:
 mdk create worker <name>
 ```
 
-This copies the CLI Worker template into `workers/<name>`, links it as an npm
-workspace member (root `npm install`, skip with `--no-install`), and appends
+This copies the CLI Worker template into `workers/<name>`, links it into the
+project's `package.json` as a relative `file:` dependency (no `workspaces` key;
+root `npm install`, skip with `--no-install`), and appends
 it under `mdk.yaml` → `spec.workers` with a `mock: true` seed device (skip
 with `--no-stack-entry`) — so it is runnable immediately with
 `mdk run worker <name>` before you change a line.
@@ -125,10 +127,16 @@ module fresh per device. Throw `ERR_*` errors. No envelopes, no base classes.
 ### 6. Wire the handlers
 
 There is no `connect()` and no `plugin/index.js`. Each handler is
-`async (params) => result` and talks to the device through `src/client.js`
-(or by reading ambient context itself). Telemetry returns the channel value
-(matching the contract's declared `type`); commands return a result object or
-throw an `ERR_*` error. Full runtime semantics: [`references/worker-base-api.md`](references/worker-base-api.md).
+`async (params) => result` and talks to the device through `src/client.js` (or
+by reading ambient context itself). A telemetry handler is
+`async (params, { signal } = {}) => value`: keep the default, since
+`mdk validate worker --smoke` calls it with `params` alone. `signal` is an
+`AbortSignal` that aborts when the read runs past `telemetryTimeoutMs` or the
+Worker stops: pass it to the device call, and advance a cursor only while it is
+not aborted. Telemetry returns the channel value (matching the contract's
+declared `type`); commands return a result object or throw an `ERR_*` error.
+Full runtime semantics:
+[`references/worker-base-api.md`](references/worker-base-api.md).
 
 Template pattern:
 

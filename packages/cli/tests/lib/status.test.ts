@@ -53,7 +53,7 @@ vi.mock('../../src/lib/npm.js', async (importOriginal) => ({
 
 const { collectStatus, isLive } = await import('../../src/lib/status.js');
 const { kernelKeyFile, trustedKeysDir } = await import('../../src/lib/runtime.js');
-const { appChildFile, runLockFile, writeAppChildFile } = await import('../../src/lib/run-lock.js');
+const { APP_NOT_READY_PID, appChildFile, runLockFile, writeAppChildFile } = await import('../../src/lib/run-lock.js');
 const { sessionFile } = await import('../../src/lib/session.js');
 // The unpatched loader, for the one test that checks the real client.
 const realRequire = (await vi.importActual<typeof import('node:module')>('node:module')).createRequire(import.meta.url);
@@ -513,6 +513,13 @@ describe('collectStatus', () => {
     writeAppChildFile(dir, 'ops', 999999999, process.ppid);
     report = await collectStatus(dir);
     expect(report.stack.apps.items[0], 'a crashed runtime waiting to restart is not running').toMatchObject({ running: false, pid: null });
+    expect(report.health).toBe('degraded');
+
+    // `mdk run` printed "did not start" (e.g. ERR_CONFIG_MISSING): the supervisor holds the lock and retries, but no runtime answered ready.
+    writeAppChildFile(dir, 'ops', APP_NOT_READY_PID, process.ppid);
+    report = await collectStatus(dir);
+    expect(report.stack.apps.items[0], 'an app that never answered ready is not running').toMatchObject({ running: false, pid: null });
+    expect(report.stack.apps.running).toBe(1);
     expect(report.health).toBe('degraded');
   });
 

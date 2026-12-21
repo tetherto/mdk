@@ -13,6 +13,7 @@ import {
   getChartDataAvailability,
   getChartLegendItemStyles,
   LineChart,
+  Loader,
   withErrorBoundary,
 } from '@primitives'
 
@@ -68,7 +69,10 @@ const mapToLineChartData = (
   datasets: datasets.map((ds) => ({
     label: ds.label,
     borderColor: legendStrokeColor(ds.borderColor),
+    borderWidth: ds.borderWidth,
     lineStyle: ds.lineStyle,
+    fill: ds.fill,
+    fillOpacity: ds.fillOpacity,
     data: ds.data,
     visible: !hiddenMap[ds.label ?? ''],
   })),
@@ -85,6 +89,8 @@ const LineChartCardInner = ({
   title,
   detailLegends = false,
   isLoading = false,
+  isStale = false,
+  error,
   shouldResetZoom = true,
   chartProps,
   chartRef: externalChartRef,
@@ -180,9 +186,13 @@ const LineChartCardInner = ({
       />
     ) : undefined
 
+  // Loading and error each replace the chart, so there is nothing stale left to mark.
+  const showStale = Boolean(isStale) && !isLoading && !error
+
   return (
     <div
-      className={cn('mdk-line-chart-card', className)}
+      className={cn('mdk-line-chart-card', { 'mdk-line-chart-card--stale': showStale }, className)}
+      aria-busy={showStale || isLoading || undefined}
       // oxlint-disable-next-line react/forbid-dom-props -- consumer-supplied minHeight, passed as a custom property
       style={
         {
@@ -199,6 +209,7 @@ const LineChartCardInner = ({
         highlightedValue={chartData?.highlightedValue}
         rangeSelector={rangeSelector}
         loading={isLoading}
+        error={error}
         empty={!isLoading && !hasData}
         emptyMessage="No records found"
         footer={footer}
@@ -215,6 +226,11 @@ const LineChartCardInner = ({
           shouldResetZoom={shouldResetZoom}
           {...chartProps}
         />
+        {showStale && (
+          <div className="mdk-line-chart-card__stale-overlay">
+            <Loader />
+          </div>
+        )}
       </ChartContainer>
     </div>
   )
@@ -222,7 +238,8 @@ const LineChartCardInner = ({
 
 /**
  * Composable line-chart card with title, timeline range selector, legend
- * (basic or detailed), error boundary, and an optional min/max/avg footer.
+ * (basic or detailed), loading / stale / error states, error boundary, and an
+ * optional min/max/avg footer.
  *
  * Accepts either pre-shaped `data` or `rawData` + a `dataAdapter` callback so
  * upstream domain components can keep their data wrangling local.

@@ -18,7 +18,7 @@ async function freePort () {
 
 module.exports = {
   async setup () {
-    const config = { host: '127.0.0.1', port: await freePort(), containerId: 'SMOKE_D40', model: 'm56', conf: { delay: 0 } }
+    const config = { host: '127.0.0.1', port: await freePort(), containerId: 'SMOKE_D40', model: 'm56' }
     const mock = createServer(config)
 
     return {

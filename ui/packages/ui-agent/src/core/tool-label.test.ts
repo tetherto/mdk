@@ -28,6 +28,23 @@ describe('toolLabel', () => {
       'Inspect transformer',
     )
   })
+
+  // The map is a plain object literal from the host, and the name comes from
+  // whichever MCP server the operator points the agent at — so every one of
+  // these is a tool name someone can ship, and every one of them resolves on
+  // `Object.prototype` to a function or to the prototype itself. Returned as a
+  // label it reaches `.toLowerCase()` in `describeApprovalIntent`.
+  it.each(['constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__'])(
+    'does not read %s off the prototype of the supplied map',
+    (name) => {
+      expect(toolLabel(name, { summarize_site: 'Site status' })).toBe(humanizeToolName(name))
+    },
+  )
+
+  it('ignores an own value that is not a string', () => {
+    // The map crosses a package boundary; nothing enforces its value type at runtime.
+    expect(toolLabel('act', { act: 42 as unknown as string })).toBe('Act')
+  })
 })
 
 describe('formatDuration', () => {

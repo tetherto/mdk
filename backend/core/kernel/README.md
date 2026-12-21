@@ -85,6 +85,7 @@ Factory that returns a configured, unstarted `KernelManager`. Caller controls th
 | `opts.listeners.hrpc`           | Optional | `object\|false` | Enabled          | HRPC listener config; `false` to disable             |
 | `opts.listeners.hrpc.bootstrap` | Optional | `array`    | Public DHT            | HyperDHT bootstrap nodes; pass the same list to every component on a private DHT network |
 | `opts.listeners.hrpc.dhtHost`   | Optional | `string`   | All interfaces        | Interface the Kernel's DHT node binds: `127.0.0.1` on one machine, a LAN address on an isolated LAN ([private DHT](../../../docs/guides/deployment/private-dht.md)) |
+| `opts.listeners.hrpc.maxEnvelopeBytes` | Optional | `number` | `4194304` (4 MiB, `MAX_ENVELOPE_BYTES`) | Largest request the listener parses, in bytes: an integer from 1024 to 67108864 (64 MiB), else `init()` throws `ERR_ENVELOPE_MAX_BYTES_INVALID`. A bigger request is received, then refused with `ERR_ENVELOPE_TOO_LARGE` before it is parsed; the transport caps a request at just under 16 MiB, so a limit above that changes nothing. `conf.kernel.hrpc.maxEnvelopeBytes` for a `KernelManager` |
 | `opts.auth.allowlist`           | Optional | `Array<string\|{key}>` | `[]` (admits nobody) | The HRPC caller keys that may connect — see [Caller admission and authorization](#caller-admission-and-authorization). `getKernel()` in `@tetherto/mdk-core` names this option `hrpc.allowlist` |
 | `opts.discovery.workerKeys`     | Optional | `string[]` | `[]` (admits nobody)  | Worker RPC keys accepted from the discovery topic — see [Kernel → Worker](#kernel--worker) |
 | `opts.discovery.allowAnyWorker` | Optional | `boolean`  | `false`               | Admit every Worker that announces on the topic. Development only; logs a warning |
@@ -254,8 +255,9 @@ Validates incoming command envelopes, resolves the owning Worker from the regist
 
 Every `command.request` is recorded in the Kernel store, accepted or not: an `attempt` entry with the caller (its token's
 subject, else its transport key, and the roles `spec.rbac` binds to it; `requesterId` for in-process callers), the app it came
-`via` when an app acted for an operator (`caller` is then the operator, and `via` the app's subject and roles), the command,
-its target (`scope`, `deviceId`, `workerId`, `targets`), its params with secret-looking fields replaced by `[REDACTED]`, the
+`via` when an app acted for an operator or served a service account (`caller` is then the operator or the account, and `via` the
+app's subject and roles), the `approvedBy` a served service account reported (`{ key, reportedBy }`: the approver as reported,
+and the account that reported it; never checked), the command, its target (`scope`, `deviceId`, `workerId`, `targets`), its params with secret-looking fields replaced by `[REDACTED]`, the
 outcome (`QUEUED` or `REJECTED`) and the error. A request `spec.rbac` refuses (`ERR_KERNEL_ACTION_FORBIDDEN`) is recorded too.
 A `command.request-batch` is recorded as one `command.request` attempt per listed device, a batch `spec.rbac` refuses included.
 Each accepted command adds a `settled` entry with its terminal state. Entries are kept for `kernel.commandLogTtlMs` (default 30
@@ -345,11 +347,12 @@ after discovery; they do not change DHT discovery traffic.
 ### `HealthMonitor`
 
 Ping-based checker for the Worker process, not for the devices behind it. Sends `health.ping` to every `READY` Worker on the
-`healthPingMs` cadence with a 3 s timeout; the Worker answers from memory with a constant `OK` and performs no device I/O. One or
-two misses mark the Worker `SICK`, `healthFailureThreshold` misses (default 3) mark it `DEAD`, and one reply restores `HEALTHY`. The
-only effect of `SICK` and `DEAD` is routing: `isRoutable()` returns false, so command dispatch is refused, while the registry state
-stays `READY` and [telemetry pulls](#per-device-reads) continue. A `READY` and `HEALTHY` Worker says nothing about whether its
-devices are reachable; that is reported per device in its [`health` telemetry channel](../mdk-worker/README.md#device-health-channel).
+`healthPingMs` cadence with a 3 s timeout; the Worker answers from memory with a constant `OK` and performs no device I/O. A miss
+marks the Worker `SICK`, `healthFailureThreshold` misses in a row (default 3) mark it `DEAD`, and one reply restores `HEALTHY`. The
+only effect of `SICK` and `DEAD` is routing: `isRoutable()` returns false, so command dispatch is refused and fleet reads skip the
+Worker, while the registry state stays `READY` and [telemetry pulls](#per-device-reads) continue. A `READY` and `HEALTHY`
+Worker says nothing about whether its devices are reachable; that is reported per device in its
+[`health` telemetry channel](../mdk-worker/README.md#device-health-channel).
 
 **State machine per Worker:**
 ```text
@@ -365,6 +368,9 @@ Handles the write-action approval lifecycle at the Kernel layer. Methods are inv
 - `pushAction()` / `pushActionsBatch()` — stage an action, resolve targets via `ActionCaller`, record votes required
 - Vote counting against `ACTION_NEG_VOTES_THRESHOLD`; delegates to Workers once the configured positive vote threshold is met
 - Wraps `@tetherto/svc-facs-action-approver` behind MDK protocol envelopes
+- Keeps, per action, the identities `spec.rbac` allowed to push or approve it (store `kernel-action-authz`), and checks them again
+  against the policy in force when the action executes. The records go when it executes, and when the approver holds a canceled or
+  voted-down action in `done`; start drops those of every action already in `done`, such as records a crash left
 - `action.get`, `action.get-batch` and `action.query` return a copy of each record with secret-looking `params` fields
   (`password`, `secret`, `token`, `apiKey`, `privateKey`, `credentials`, and similar) replaced by `[REDACTED]`; the stored
   copy the approver executes is unchanged
@@ -447,7 +453,7 @@ becomes `antminer`). A device that is unknown, or whose Worker is not ready, has
 `resourceNames` never matches it. The token's identity also replaces self-asserted identity: `command.request` records
 its subject as `requesterId`, and a caller votes, pushes and cancels as its subject unless a rule grants it
 `actions: delegate` (an app voting for the user it authenticated). Each decision is emitted as `authz-decision`
-(`{ action, kind, sub, actorSub?, actorRoles?, allowed, reason, resource, resourceName?, policyVersion }`).
+(`{ action, kind, sub, actorSub?, actorRoles?, accountSub?, accountRoles?, allowed, reason, resource, resourceName?, policyVersion }`).
 
 The per-row `rpcKey` on `worker.list` is checked against the same rules, but separately: it emits no `authz-decision`,
 and it omits the field rather than refusing the row, so a caller reading `rpcKey` off a row it may not read gets
@@ -465,8 +471,23 @@ revoked since (a password change, a disabled user) is refused. A delegated token
 ignored), and the `by` of an `rbac.apply`; the app is recorded `via`. An `actor` without `auth` is refused, so an operator's
 token never stands in for the app's.
 
+**Service accounts via an app.** An app serving a service account's request (an agent calling an app route through the MCP
+server or the Gateway) sends that account's token, delegated to the app (`auth.delegate`), in `envelope.account`, beside its own in `envelope.auth`. The Kernel
+reads it on a `command.request` or `command.request-batch` only, so a read never fails over the account's token, and
+verifies it there: it must be a current service account token from this issuer, bound to no transport key, and delegated to
+the very app that sent `envelope.auth` (`azp`). The account's own access token is refused there, so an app never holds a token
+it could replay at the Gateway or the MCP server as the account. It is never evaluated against `spec.rbac`: the app alone is authorized, so an agent whose
+rules cover only app routes still writes through the app, and gains nothing the app does not hold. The account is recorded as
+the `caller` in the write-command log, `via` the app, and with it the `envelope.approvedBy` it reported (the operator who
+approved the write in the agent app), which is recorded only beside a verified account and dropped otherwise. The app stays
+the voter on pushes, votes and cancels, the `by` of an `rbac.apply`, and the identity device writes are checked for. The account is the one whose request the app
+was serving when it sent the command: the Kernel cannot tell a command the account asked for from one the app chose to send
+during that request. A user's
+token, the account's own (undelegated) token, one delegated to another app, a bound one, or one revoked since is refused, and so is an `account` beside an `actor`: a request is served for one
+identity. An `account` without `auth` is refused like an `actor`.
+
 A request with no token gets `ERR_KERNEL_TOKEN_REQUIRED`, a bad or foreign token `ERR_KERNEL_TOKEN_INVALID`, a bad operator
-token `ERR_KERNEL_ACTOR_INVALID`, and one no rule allows `ERR_KERNEL_ACTION_FORBIDDEN: <sub> may not <verb> <resource> [<name>]`
+token `ERR_KERNEL_ACTOR_INVALID`, a bad service account token `ERR_KERNEL_ACCOUNT_INVALID`, and one no rule allows `ERR_KERNEL_ACTION_FORBIDDEN: <sub> may not <verb> <resource> [<name>]`
 (`<operator> (via <sub>) may not ...` when the operator is the one refused). In-process calls (no transport caller) are not
 checked.
 
@@ -517,11 +538,50 @@ this retry is what admits it.
 
 ### Input limits
 
+A request larger than `hrpc.maxEnvelopeBytes` (default 4 MiB, `MAX_ENVELOPE_BYTES` from
+[`@tetherto/mdk-protocol/envelope`](../protocol/README.md)) is refused with `ERR_ENVELOPE_TOO_LARGE` before it is parsed, so
+one caller cannot make the Kernel parse, validate and handle more than that. The listener has received the whole request by
+then: what it receives is bounded by the transport, at just under 16 MiB a request
+([request size limit](../protocol/README.md#request-size-limit)), so a limit above that changes nothing. The largest request the protocol limits allow, a
+`command.request-batch` of 1000 devices with every token at its maximum, is about 160 KiB.
+
 Every request runs `validateFull` (envelope plus per-action payload schema) before routing. Caller arrays are capped
 (`LIMITS` in [`protocol/schemas.js`](../protocol/schemas.js): 1000 `targets`/`ids`, 1000 `deviceIds` or `commandIds` in a
 batch, 100 `batchActionsPayload`, 50 `queries`, 256 `params`). `action.query` filters accept only plain comparison and logical operators
 (`$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$and`, `$or`, `$nor`, `$not`, `$exists`, `$type`, `$size`,
 `$all`, `$elemMatch`); `$regex`, `$where`, `$expr` and anything else is `ERR_QUERY_INVALID`.
+
+Every `action.query` read is bounded. The Kernel builds each store read itself: an entry's `filter` keeps only integer
+`gt`, `gte`, `lt` and `lte` action ids (timestamps), and its `opts` only `limit` (default and at most 1000) and a boolean
+`reverse`; other keys are ignored. The read stops at `limit` records before the entry's `query` and the request's `suffix`
+filter them, so a page can come back empty while later records match. To page, send `cursor: true` with the request:
+the answer is then `{ actions, next }`, `actions` the usual one array per `type` and `next[type]` the id of the last record
+that query's read reached when it stopped at `limit`, or `null` when it read to the end of its range. `next` is taken
+before any filter, so it moves on even when nothing on the page matched: send the next page with `filter.gt` set to it
+(`filter.lt` with `reverse`) until it is `null`. Without `cursor` the answer is the type map alone, with no sign that a
+read was cut short. Without `cursor`, a query that leaves `opts.limit` to the default and gets that many records back logs a warning
+(once per `type`) on the Kernel. Both maps are keyed by `type`, so a `type` may appear once in `queries`; a repeat is
+`ERR_QUERIES_TYPE_DUPLICATE`.
+
+With `groupBatch` (a boolean, or the string `'true'` or `'false'` read as one), one request expands at
+most 200 distinct batches across all its queries. The Kernel counts them after each query's own read and before it reads
+any batch, so a request over that is refused with `ERR_QUERY_GROUP_BATCH_TOO_MANY` without the expansion work. The action
+store has no index by batch: each expansion reads the batch's 2-minute window in pages of 1000 records until the window
+ends, so a busy window costs more reads but never gives part of a batch. Batches whose windows overlap share one read of
+the merged span. One request reads at most 25,000 records in all,
+its queries and batch expansions together; past that it is refused with `ERR_QUERY_READ_BUDGET`.
+
+With `cursor` and `groupBatch` together, a page runs on past its `opts.limit` to the end of a batch it started, rather
+than giving that batch whole on this page and again on the next. Every record it passes over on the way joins the page,
+so the cursor never steps over one, and a record among them that belongs to a batch of its own pulls that batch in too,
+until the page holds whole batches and nothing else moved; the batches pulled in this way count towards the 200. `next`
+is then the last record the page covers, not where `limit` fell, so a batch is answered once. A page can therefore hold
+more than `opts.limit` entries, and the extra reads count against the request's budget as any expansion does.
+
+The records that join the page this way stop at the query's own `filter`: a batch running past `filter.lte` (past
+`filter.gte` with `reverse`) still comes whole in its `actions`, but nothing out there is added as an entry of its own,
+and no batch is pulled in by one. `next` can therefore sit outside the range the filter asked for — resume with it and
+the original `filter`, and the next page comes back empty with `next` `null`.
 
 > [!NOTE]
 > The [`auth-allowlist` example](../../../examples/mvp-site/backend/auth-allowlist.example.js) shows the two-run key exchange with
@@ -619,14 +679,40 @@ Enumerating which devices a scope covers is the caller's job. A `targets` list o
 
 All state is persisted in Hyperbee (append-only B-tree over Hypercore):
 
-| Store                | Purpose                         |
-|----------------------|---------------------------------|
-| `kernel-registry`    | Worker identities and state     |
-| `kernel-device-metadata` | Each Worker's device metadata schema and values |
-| `ork-capabilities`   | Device → contract mappings      |
-| `kernel-command-wal` | Command WAL for crash recovery  |
-| `kernel-rbac`        | The `spec.rbac` in force and every applied version |
-| `kernel-identity`    | Users, service accounts, signing keys, and sessions |
+| Store                    | Purpose                                             |
+|--------------------------|-----------------------------------------------------|
+| `kernel-registry`        | Worker identities and state                         |
+| `kernel-device-metadata` | Each Worker's device metadata schema and values     |
+| `kernel-capabilities`    | Each Worker's contract, keyed by `workerId`         |
+| `kernel-command-wal`     | Command WAL for crash recovery                      |
+| `kernel-command-log`     | Every `command.request` attempt and its outcome     |
+| `kernel-rbac`            | The `spec.rbac` in force and every applied version  |
+| `kernel-identity`        | Users, service accounts, signing keys, and sessions |
+
+`kernel-capabilities` holds the contract each Worker sent when it became ready. After a restart the Kernel reads it to give a
+Worker that has not reconnected its `deviceFamily` and `brand`, so the Worker keeps its RBAC name and its `worker.list` row.
+
+`ork-capabilities` is the deprecated key of the same store (`MDK-DEP-0001`). A Kernel that starts with an empty
+`kernel-capabilities` copies every `ork-capabilities` entry into it and logs
+`[mdk] MDK-DEP-0001: Kernel store key ork-capabilities is deprecated. Copied <n> entries to kernel-capabilities.`
+It reads and writes `kernel-capabilities` only from then on and leaves `ork-capabilities` as it is, so a Kernel release that
+reads the deprecated key still starts on the contracts it stored. The
+[deprecations register](../../../docs/reference/releases.md#deprecations-register) gives the earliest release that can remove the
+copy.
+
+```mermaid
+sequenceDiagram
+  participant K as Kernel
+  participant O as ork-capabilities
+  participant N as kernel-capabilities
+  K->>N: open at start
+  alt N empty and O has entries
+    K->>O: read all
+    K->>N: copy (idempotent)
+    K-->>K: log MDK-DEP-0001 once
+  end
+  Note over K,N: Reads and writes: N only.<br/>O is left as it was
+```
 
 `kernel-rbac` holds the [RBAC](../rbac/README.md) policy. `createKernel({ rbac })` (and `getKernel`) takes `spec.rbac` from
 `mdk.yaml`: `init()` refuses an invalid one with `ERR_RBAC_POLICY_INVALID`, and `start()` applies it; `null` applies the empty
@@ -649,6 +735,19 @@ npx brittle tests/integration/csm.test.js   # integration test
 
 Tests use real Corestore + `tmpdir` — no mocks for storage.
 
+### Test helpers (`@tetherto/mdk-kernel/testing`)
+
+`grantTestAdmin`, `grantTestToken`, `createTestAuth` and `mintToken` sign a service account in with full access, for
+tests that talk to a Kernel over HRPC. They grant every permission, so they run only when `NODE_ENV=test` (every
+package's `npm test` sets it) or when the process opts in with `MDK_ALLOW_TESTING=1`, for a script or benchmark that runs
+outside a test runner. Otherwise they throw `ERR_KERNEL_TESTING_DISABLED`. With `NODE_ENV=production` they throw
+`ERR_KERNEL_TESTING_IN_PRODUCTION`, even with the opt-in set. Never point them at a running site's store.
+
+```bash
+NODE_ENV=test node my-test.js           # a test runner that does not set NODE_ENV
+MDK_ALLOW_TESTING=1 node my-script.js   # a script outside a test runner
+```
+
 ## Errors
 
 | Code                     | Fires when                              | Fix                                       |
@@ -660,7 +759,7 @@ Tests use real Corestore + `tmpdir` — no mocks for storage.
 | `ERR_AGGREGATE_PARTIAL_INVALID` | A Worker's aggregate partial is not a plain object, a requested op name maps to something that is not a plain object, or folding it throws; that Worker is dropped and the rest are still merged | Check that Worker's runtime version and its telemetry contract |
 | `ERR_AGGREGATE_PARTIAL_MISSING` | A Worker answers an aggregate with no `partial` to fold; that Worker is dropped and the rest are still merged | Check that Worker's runtime version |
 | `ERR_AGGREGATE_SPEC_INVALID` | A fleet aggregate names an unknown op, an op that cannot merge across Workers (`alerts_aggr`, `alerts_group_cnt`), an unsafe result name, or nested `objOps`/`nestedOps` that are not `{ src, op: 'sum' }`; the whole call is refused before any Worker is asked | Name only ops that merge across Workers, and keep nested ops to `sum` |
-| `ERR_CANCELLED`         | A queued command is cancelled before it executes | Resubmit the command if execution is still wanted |
+| `ERR_CANCELLED`         | A queued command is canceled before it executes | Resubmit the command if execution is still wanted |
 | `ERR_CHANNEL_NO_SEND_METHOD` | The target channel exposes no usable send path (no HRPC key with an initialized RPC layer, and no `request()` function) | Use a channel created by `connect()`, or provide an in-process `request` handler |
 | `ERR_CHANNEL_NOT_CONNECTED` | A send is attempted with no channel object | Establish the Worker channel before sending |
 | `ERR_CHANNEL_RPC_KEY_REQUIRED` | `connect()` is called without the Worker's `rpcKey` | Pass the Worker's RPC public key to `connect()` |
@@ -691,7 +790,10 @@ Tests use real Corestore + `tmpdir` — no mocks for storage.
 | `ERR_KERNEL_NOT_INITIALIZED` | `start()`, `applyRbac()`, or `verifyToken()` is called before the Kernel is initialized | Call `init()` first |
 | `ERR_KERNEL_NOT_STARTED` | `registerWorker` is called before the Kernel is started    | Start the Kernel before registering Workers |
 | `ERR_KERNEL_SERVICE_ACCOUNTS_INVALID` | `ctx.serviceAccounts` is not a list           | Pass `[{ name, publicKey }]`, or omit it |
+| `ERR_KERNEL_TESTING_DISABLED` | A helper from `@tetherto/mdk-kernel/testing` (`grantTestAdmin`, `grantTestToken`, `createTestAuth`, `mintToken`) runs without `NODE_ENV=test` or `MDK_ALLOW_TESTING=1` | Run the test with `NODE_ENV=test`, or set `MDK_ALLOW_TESTING=1` for a script outside a test runner; a deployment signs in with a real credential bound in `spec.rbac` |
+| `ERR_KERNEL_TESTING_IN_PRODUCTION` | A helper from `@tetherto/mdk-kernel/testing` runs with `NODE_ENV=production`, whatever `MDK_ALLOW_TESTING` says | Remove the test helper from the deployment; sign in with a real credential bound in `spec.rbac` |
 | `ERR_KERNEL_SHUTDOWN`    | A command is executing or dispatched when the Kernel drains for shutdown    | After the Kernel restarts, read the device state back and resubmit only if the command did not take effect |
+| `ERR_KERNEL_ACCOUNT_INVALID` | On a command request, `envelope.account` fails verification: malformed, expired, revoked, not a service account's token, bound to a transport key, or not delegated to the calling app (the `ERR_IDENTITY_TOKEN_*` code follows); or it comes beside `envelope.actor` (`actor and account together`) | Delegate the service account's access token to the calling app (`auth.delegate`) and send that as the account, never the account's own token, and never beside an actor |
 | `ERR_KERNEL_ACTOR_INVALID` | `envelope.actor` fails verification: malformed, expired, revoked, not a user's token, bound to a transport key, not delegated, or delegated to another service account than the caller's (the `ERR_IDENTITY_TOKEN_*` code follows) | Send the operator's token delegated to the calling app (`auth.delegate`), never their own access token; the operator signs in again if it was revoked |
 | `ERR_KERNEL_TOKEN_INVALID` | `envelope.auth` fails verification: malformed, expired, signed by an unknown key, or bound to another transport key (the `ERR_IDENTITY_TOKEN_*` code follows) | Sign in again; use a token only from the caller it was issued to |
 | `ERR_KERNEL_TOKEN_REQUIRED` | A request other than sign-in (`auth.*`) carries no `envelope.auth` | Sign in, and send the access token with every request (`kernelCredential` on the client) |
@@ -700,15 +802,18 @@ Tests use real Corestore + `tmpdir` — no mocks for storage.
 | `ERR_PAYLOAD_INVALID`    | `pushActionsBatch` receives a `batchActionsPayload` that is not an array. The protocol's [`ERR_PAYLOAD_INVALID`](../protocol/README.md#errors) checks an auth or identity payload instead | Send `batchActionsPayload` as an array |
 | `ERR_QUERIES_INVALID`    | `queryActions` receives a `queries` value that is not an array | Pass `queries` as an array |
 | `ERR_QUERIES_TYPE_INVALID` | A query entry omits a string `type`               | Give every query entry a string `type` |
-| `ERR_QUERY_INVALID`      | A write-call `query` is not a plain object or is not a valid mingo query; or a `device.query`, or an `action.query` entry's `query` or `fields`, uses an operator outside the allowlist or a projection operator, nests deeper than 8 levels, holds more than 200 keys, or maps a projection field to a value other than `0`, `1`, `true`, or `false`; or a `device.query` `limit` is outside `1` to `10000` | Pass a valid mingo query object with the allowed operators, within those limits |
+| `ERR_QUERIES_TYPE_DUPLICATE` | `queries` names one `type` in more than one entry, whose answers (and `cursor`s) would overwrite each other | Send each `type` once per request, and the others in their own requests |
+| `ERR_QUERY_READ_BUDGET` | One `action.query` request would read more than 25,000 records across its queries and `groupBatch` window pages | Lower `opts.limit`, narrow `filter`, send fewer queries, or leave out `groupBatch` and page with `cursor` |
+| `ERR_QUERY_GROUP_BATCH_TOO_MANY` | A `groupBatch` `action.query` request would expand more than 200 distinct batches across its queries; refused before any batch is read | Lower each query's `opts.limit`, narrow its `filter`, or send fewer queries |
+| `ERR_QUERY_INVALID`      | A write-call `query` is not a plain object or is not a valid mingo query; or a `device.query`, or an `action.query` entry's `query` or `fields`, uses an operator outside the allowlist or a projection operator, nests deeper than 8 levels, holds more than 200 keys, or maps a projection field to a value other than `0`, `1`, `true`, or `false`; or a `device.query` `limit` is outside `1` to `10000`; or an `action.query` entry's `filter` or `opts` is not an object, or a `filter` bound is not a non-negative integer | Pass a valid mingo query object with the allowed operators, within those limits |
 | `ERR_RPC_NOT_INITIALIZED` | A channel request runs before the transport's RPC layer is initialized | Initialize the Kernel transport before sending over the channel |
 | `ERR_TARGETS_INVALID` | An approved action runs with `targets` that are not a plain object | Check the stored action's `targets`: it maps each Worker id to that Worker's calls |
 | `ERR_UNEXPECTED_ACTION` | A Worker answers the identity or capability request with a different action; logged under `mdk:kernel:discovery`, and registration fails | Fix the Worker's reply action |
 | `ERR_UNKNOWN_ACTION`     | An envelope routed in-process with no caller has an `action` with no route handler. Over HRPC the protocol check answers `ERR_ENVELOPE_ACTION_UNKNOWN` first, and an action the Kernel does not serve gets `ERR_KERNEL_ACTION_FORBIDDEN` | Send a supported action |
 | `ERR_WORKERS_REQUIRED`    | A `telemetry.pull` with no `deviceId` is a `snapshot` or `aggregate` whose `query.workers` is missing or not a non-empty array of Worker id strings, or has any other or no `type` and a `query.workers` array that is empty or holds a non-string | List the Worker ids to read; a fleet read never defaults to every registered Worker |
-| `ERR_WORKER_CONTRACT_INVALID` | A Worker's capability reply is missing or fails contract validation; `registerWorker` refuses it | Fix the Worker's `mdk-contract.json` (`mdk validate worker`) |
+| `ERR_WORKER_CONTRACT_INVALID` | A Worker's capability reply is missing, does not arrive within 10 seconds, or fails contract validation; `registerWorker` refuses it | Confirm the Worker is still running, and fix its `mdk-contract.json` (`mdk validate worker`) |
 | `ERR_WORKER_DEVICE_CONFLICT` | A Worker lists a `deviceId` that another `workerId` owns; the whole Worker is refused | Terminate the owner (`worker.terminate`) if it was renamed or removed, or give the device another id |
-| `ERR_WORKER_IDENTITY_UNAVAILABLE` | A Worker does not answer the identity request, or answers without a `workerId` and device ids; `registerWorker` refuses it | Confirm the Worker is running and serves the MDK Protocol |
+| `ERR_WORKER_IDENTITY_UNAVAILABLE` | A Worker does not answer the identity request within 10 seconds, or answers without a `workerId` and device ids; `registerWorker` refuses it | Confirm the Worker is running and serves the MDK Protocol |
 | `ERR_WORKER_ID_REQUIRED` | A `worker.terminate` envelope, or a Worker- or rack-scoped command, omits `workerId` | Include `workerId` in the payload |
 | `ERR_WORKER_KEY_CONFLICT` | A `workerId` registered with one RPC key is claimed with another | Terminate the old registration (`worker.terminate`) if the new key is the one to keep |
 | `ERR_WORKER_NOT_FOUND`   | The referenced `workerId` is not registered                                 | Register the Worker, or use a known `workerId` |
@@ -722,7 +827,8 @@ Kernel validates every inbound envelope, its payload, and a command's parameters
 [`@tetherto/mdk-protocol`](../protocol/README.md), and refuses a message that fails with the
 [protocol's `ERR_ENVELOPE_*`, `ERR_PAYLOAD_*`, `ERR_PARAM_*`, and `ERR_PARAMS_INVALID` codes](../protocol/README.md#errors). Callers that go through
 [`@tetherto/mdk-client`](../client/README.md) or a [`WorkerRuntimeV2`](../mdk-worker/lib/worker-runtime-v2.js) never construct
-envelopes by hand, so they never hit `ERR_ENVELOPE_*`. Because that check runs first, an HRPC caller gets the protocol's code in
+envelopes by hand, so they hit no `ERR_ENVELOPE_*` code but `ERR_ENVELOPE_TOO_LARGE`, which refuses a request over
+`hrpc.maxEnvelopeBytes` before it is parsed. Because that check runs first, an HRPC caller gets the protocol's code in
 place of `ERR_COMMAND_REQUIRED`, `ERR_COMMAND_ID_REQUIRED`, `ERR_COMMAND_IDS_REQUIRED`, `ERR_QUERIES_INVALID`, `ERR_PAYLOAD_INVALID`,
 and, for a Worker- or rack-scoped command, `ERR_WORKER_ID_REQUIRED`; those rows are seen mostly in-process.
 
@@ -740,7 +846,7 @@ kernel/
 ├── lib/
 │   ├── kernel.manager.js     # KernelManager (EventEmitter) — lifecycle orchestration
 │   ├── dht-port.js           # @tetherto/mdk-kernel/dht: re-export of @tetherto/mdk-protocol/dht
-│   ├── testing.js            # @tetherto/mdk-kernel/testing: service-account sign-in for tests over HRPC (tests only: grants full access, refuses NODE_ENV=production)
+│   ├── testing.js            # @tetherto/mdk-kernel/testing: service-account sign-in for tests over HRPC (tests only: grants full access; needs NODE_ENV=test or MDK_ALLOW_TESTING=1)
 │   ├── protocol/             # Re-exports of @tetherto/mdk-protocol (actions, envelope, params, schemas)
 │   ├── modules/
 │   │   ├── worker-registry/  # WorkerRegistry + states
@@ -781,3 +887,7 @@ kernel/
 - Follow the [write-action approval flow (UI → Gateway → Kernel)](../../../docs/guides/gateway/write-actions.md)
 - Choose a [deployment shape](../../../docs/concepts/deployment-topologies.md)
 - Review the [full MDK architectural model](../../../docs/concepts/architecture.md)
+
+## License
+
+This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details. Attribution notices are in the [NOTICE](NOTICE) file.

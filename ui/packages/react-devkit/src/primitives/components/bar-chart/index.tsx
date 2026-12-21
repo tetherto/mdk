@@ -108,6 +108,11 @@ export type BarChartProps = {
   height?: number
   /** Additional class for the wrapper `div` */
   className?: string
+  /**
+   * What the chart shows, in words: the canvas is otherwise silent to a screen reader. Given,
+   * the canvas is `role="img"` with this as its name, e.g. "Hashrate over 30 days, in PH/s".
+   */
+  ariaLabel?: string
 }
 
 /**
@@ -133,6 +138,7 @@ export const BarChart = forwardRef<HTMLDivElement, BarChartProps>(
       formatDataLabel,
       height = 300,
       className,
+      ariaLabel,
     },
     ref,
   ) => {
@@ -329,7 +335,12 @@ export const BarChart = forwardRef<HTMLDivElement, BarChartProps>(
         style={{ height }}
       >
         <Suspense fallback={null}>
-          <BarCanvas data={chartData} options={mergedOptions} showDataLabels={labelsWired} />
+          <BarCanvas
+            data={chartData}
+            options={mergedOptions}
+            showDataLabels={labelsWired}
+            ariaLabel={ariaLabel}
+          />
         </Suspense>
       </div>
     )

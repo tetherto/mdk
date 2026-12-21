@@ -147,7 +147,7 @@ test('createMcpServer - omitting apps serves only native tools', async (t) => {
   })
 
   const port = nextPort++
-  await startServer(t, path.join(dir, 'root'), port, {}, [dir])
+  await startServer(t, path.join(dir, 'root'), port, {}, [dir], undefined, { allowUnauthenticated: true })
   const mcp = await connectClient(t, port)
 
   const { tools } = await mcp.listTools()
@@ -247,6 +247,33 @@ test('createMcpServer - the agent app, matched by its mdk-app.yaml id under any 
   const { tools } = await mcp.listTools()
   t.alike(tools.map((tool) => tool.name).sort(), ['authed', 'ro', 'unstated', 'write'], 'only the other app\'s routes should be tools')
   t.ok(warned.includes('withholding the routes of app "broken"') && warned.includes('ERR_APP_MANIFEST_INVALID'), 'the broken manifest should be named in a warning')
+})
+
+test('createMcpServer - an app whose route schema the server must not run is withheld alone, with an error', async (t) => {
+  const testnet = await createTestnet(4, t.teardown)
+  const dir = tmpDir(t)
+  const mixed = { name: 'mixed', appDir: writeMixedApp(path.join(dir, 'mixed')), keyFile: path.join(dir, 'mixed.key') }
+  const vendorDir = path.join(dir, 'vendor')
+  writeFixture(vendorDir, {
+    'mdk-app.yaml': 'id: io.tether.test-vendor\nversion: 1.0.0\ndisplayName: Vendor\n',
+    'mdk-plugin.json': {
+      name: '@test/mdk-app-vendor',
+      version: '1.0.0',
+      description: 'a route with a slow pattern',
+      routes: [{ id: 'lookup', description: 'lookup', safety: 'read-only', http: { method: 'GET', path: '/lookup/{id}', parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string', pattern: '^(a+)+$' } }] }, handler: './controllers/whoami.js' }]
+    }
+  })
+  const vendor = { name: 'vendor', appDir: vendorDir, keyFile: path.join(dir, 'vendor.key') }
+
+  const lines = []
+  const logger = { warn: (msg) => lines.push(`warn:${msg}`), error: (msg) => lines.push(`error:${msg}`) }
+  const port = nextPort++
+  await startServer(t, path.join(dir, 'mcp'), port, { kernelBootstrap: testnet.bootstrap, kernelDhtHost: LOOPBACK }, [], [vendor, mixed], { logger })
+  const mcp = await connectClient(t, port)
+
+  const { tools } = await mcp.listTools()
+  t.alike(tools.map((tool) => tool.name), ['ro'], 'the other app\'s tools are served')
+  t.ok(lines.some((l) => l.startsWith('error:mdk-mcp: withholding the routes of app "vendor": ERR_MCP_ROUTE_SCHEMA_PATTERN: route "lookup" schema uses /parameters/0/schema/pattern')), lines.join('\n'))
 })
 
 test('createMcpServer - an auth route whose permissions the identity lacks is withheld, as the Gateway verifier would refuse it', async (t) => {

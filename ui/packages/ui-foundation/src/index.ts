@@ -1,5 +1,5 @@
 /**
- * @tetherto/mdk-ui-foundation — framework-agnostic headless core for the MDK Devkit.
+ * @tetherto/mdk-ui-foundation — framework-agnostic headless core for the MDK App Toolkit.
  *
  * Exposes:
  *   - Zustand vanilla stores: auth / devices / timezone / notifications

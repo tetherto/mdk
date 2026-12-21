@@ -1,42 +1,54 @@
-@use "@primitives/styles/mixins" as *;
+@use '@primitives/styles/mixins' as *;
 
 @layer mdk {
-  /* The compound selector outranks the bare `.mdk-button` so we override
-   * the default `width: 100%` / stretch behaviour without `!important`. */
+  /* The compound selector outranks the bare `.mdk-button`, so the button sizes to its content and its two segments
+   * reach its edges (no padding of its own) without `!important`. */
   .mdk-button.mdk-export-button {
-    display: inline-flex;
+    @include inline_flex_align;
+
+    // Stretch, not centre: the segments run the button's full height, so the chevron's line reaches both edges.
+    align-items: stretch;
     width: auto;
     min-width: 0;
     max-width: max-content;
-    gap: 0.5rem;
+    padding: 0;
+
+    .mdk-button__content,
+    .mdk-button__children {
+      align-items: stretch;
+      gap: 0;
+    }
   }
 
   .mdk-export-button {
+    &__main {
+      @include flex_align;
+
+      gap: 8px;
+      padding: 0 20px 0 16px;
+    }
+
+    &__icon {
+      flex: 0 0 auto;
+      width: 16px;
+      height: 16px;
+    }
+
     &__label {
       flex: 0 0 auto;
     }
 
+    /* The chevron's own segment, split from the label by a full-height line in the button's border colour. */
     &__chevron {
-      flex: 0 0 auto;
-      width: 0.875rem;
-      height: 0.875rem;
-      margin-left: 0.5rem;
-      padding-left: 0.625rem;
-      border-left: 1px solid color-mix(
-        in srgb,
-        var(--mdk-color-text-secondary, #b7b7af) 30%,
-        transparent
-      );
-      box-sizing: content-box;
-      opacity: 0.85;
-    }
+      @include flex_center;
 
-    /* Radix exposes the trigger width as `--radix-dropdown-menu-trigger-width`
-     * on the content element — wire it through so the menu matches the
-     * trigger width visually. */
-    &__menu {
-      width: var(--radix-dropdown-menu-trigger-width);
-      min-width: var(--radix-dropdown-menu-trigger-width);
+      padding: 0 12px;
+      border-left: 1px solid var(--mdk-button-secondary-border);
+
+      svg {
+        width: 16px;
+        height: 16px;
+      }
     }
   }
 }

@@ -5,22 +5,6 @@ import { setActiveAuthStore } from '../store/active-auth-store.js'
 import { createBearerFetcher } from './mdk-fetch.js'
 import { DEFAULT_API_BASE_URL, type Fetcher } from './runtime.js'
 
-const readViteEnv = (key: string): string | undefined => {
-  try {
-    // `import.meta` is a syntactic form. We read it via a runtime indirection
-    // so this file remains importable from CommonJS Node tooling that doesn't
-    // know about it. Static analysers can't see through the indirection,
-    // hence the `// oxlint-disable-next-line` below.
-    // oxlint-disable-next-line no-new-func
-    const reader = new Function('return import.meta') as () => {
-      env?: Record<string, string | undefined>
-    }
-    return reader()?.env?.[key]
-  } catch {
-    return undefined
-  }
-}
-
 const readNodeEnv = (key: string): string | undefined => {
   try {
     // Read off `globalThis` rather than the `process` global: this is browser
@@ -33,8 +17,24 @@ const readNodeEnv = (key: string): string | undefined => {
 }
 
 /**
- * The env var naming the API base URL. `VITE_` for bundlers that expose
- * `import.meta.env`, the bare name for Node.
+ * The env var naming the API base URL — one name per place it can come from.
+ *
+ * Only `node` is read here: {@link resolveApiBaseUrl} looks it up on
+ * `process.env`. `vite` is a name for **your app** to read and forward:
+ *
+ * ```tsx
+ * <MdkProvider apiBaseUrl={import.meta.env.VITE_MDK_API_URL} />
+ * ```
+ *
+ * Not because a bundler couldn't reach into this package — Vite does
+ * substitute `import.meta.env.VITE_*` inside dependency code, in dev and in a
+ * build. It's that this package ships one `dist/` for every consumer, and
+ * outside a bundler `import.meta.env` is `undefined`: a bare read is a
+ * `TypeError` that takes the module down with it. Plain Node is a supported
+ * consumer here — `check:node-esm` loads every export that way on each build,
+ * and the headless guide is built on it — and nothing says the bundler is
+ * Vite. So the package reads `process.env`, which exists or doesn't without
+ * throwing, and the app forwards whatever its own build gave it.
  *
  * Namespaced on purpose: a host app very often has its own `API_BASE_URL` for
  * its own backend, and MDK reading that by accident is a hard bug to see.
@@ -47,12 +47,10 @@ export const API_BASE_URL_ENV = {
 } as const
 
 /**
- * Names accepted for one major with a warning. The shell template read
- * `VITE_API_BASE_URL` while the resolver below only ever looked at
- * `VITE_MDK_API_URL`, so setting either one worked in some layers and silently
- * did nothing in others — a trap worth removing rather than preserving.
+ * The former names, accepted for one major with a warning. Same split as
+ * {@link API_BASE_URL_ENV}: `node` is read here, `vite` is your app's to read.
  *
- * @deprecated Use {@link API_BASE_URL_ENV}. Removed in the next major.
+ * @deprecated MDK-DEP-0002: use {@link API_BASE_URL_ENV}. Removal: 2.0.0.
  * @category query
  */
 export const DEPRECATED_API_BASE_URL_ENV = {
@@ -64,13 +62,15 @@ export const DEPRECATED_API_BASE_URL_ENV = {
  * clients would otherwise repeat it on every construction. */
 let deprecationWarned = false
 
+/* Only ever called with the `process.env` name — the bundler names are read by
+ * the app, not here, so there is no second case to branch on. */
 const warnDeprecatedEnv = (name: string): void => {
   if (deprecationWarned) return
   deprecationWarned = true
   // oxlint-disable-next-line no-console -- deprecation notice for the host developer, once per process
   console.warn(
-    `[mdk] ${name} is deprecated and will stop being read in the next major. `
-    + `Rename it to ${name.startsWith('VITE_') ? API_BASE_URL_ENV.vite : API_BASE_URL_ENV.node}.`,
+    `[mdk] MDK-DEP-0002: ${name} is deprecated. `
+    + `Use ${API_BASE_URL_ENV.node}.`,
   )
 }
 
@@ -92,12 +92,18 @@ const firstConfigured = (
  * Resolves the API base URL:
  *
  *   1. Explicit override (caller-supplied, typically from `MdkProvider`).
- *      An explicit empty string (`''`) is honoured as "use relative URLs" — the
+ *      An explicit empty string (`''`) is honored as "use relative URLs" — the
  *      canonical signal that requests should go through a reverse proxy (the
  *      Vite dev-server proxy in development, an ingress in production).
- *   2. `VITE_MDK_API_URL` (bundler) or `MDK_API_URL` (Node).
- *   3. The deprecated `VITE_API_BASE_URL` / `API_BASE_URL`, which warn once.
+ *   2. `MDK_API_URL` on `process.env`.
+ *   3. The deprecated `API_BASE_URL`, which warns once.
  *   4. Hardcoded default (`http://localhost:3000`).
+ *
+ * `process.env` is the only environment consulted, which in practice means
+ * steps 2 and 3 are for Node — a script, a test, an SSR render. A browser
+ * bundle has no `process`, so they find nothing there and the app has to pass
+ * the override; see {@link API_BASE_URL_ENV} for reading `VITE_MDK_API_URL`
+ * and forwarding it.
  *
  * @category query
  */
@@ -107,12 +113,7 @@ export const resolveApiBaseUrl = (override?: string): string => {
 
   return (
     firstConfigured([
-      { value: readViteEnv(API_BASE_URL_ENV.vite) },
       { value: readNodeEnv(API_BASE_URL_ENV.node) },
-      {
-        value: readViteEnv(DEPRECATED_API_BASE_URL_ENV.vite),
-        name: DEPRECATED_API_BASE_URL_ENV.vite,
-      },
       {
         value: readNodeEnv(DEPRECATED_API_BASE_URL_ENV.node),
         name: DEPRECATED_API_BASE_URL_ENV.node,
@@ -162,7 +163,14 @@ export type CreateMdkQueryClientOptions = {
  * `getFetcher`. A session the Gateway ends (401) is cleared on the spot.
  *
  * ```ts
- * createMdkQueryClient({ apiBaseUrl, auth: gatewayRedirectAuth({ oauthBaseUrl }) })
+ * // Resolve once and hand the result to both. Their defaults are not the
+ * // same one — this function falls back to the environment and then to
+ * // http://localhost:3000, the provider to '', the page's own origin — so an
+ * // undefined apiBaseUrl would leave the app reading data from the Gateway
+ * // and signing in against itself.
+ * const baseUrl = resolveApiBaseUrl(apiBaseUrl)
+ * const auth = passwordAuth({ baseUrl })
+ * createMdkQueryClient({ apiBaseUrl: baseUrl, auth, fetcher: auth.fetcher })
  * ```
  *
  * @category query

@@ -10,11 +10,12 @@ import { charterVersionFor } from './charter.js'
  *
  * @typedef {object} ProviderConfig
  * @property {'qvac'} kind
- * @property {string} model                        e.g. `'qwen3-4b'`
+ * @property {string} model                        e.g. `'qwen3-4b'`, served in managed mode as `'QWEN3_4B_INST_Q4_K_M'`
  * @property {'external'|'managed'} [mode]         default `'external'` when `baseURL` is set, else `'managed'`
  * @property {string} [baseURL]                    required in external mode, e.g. `'http://127.0.0.1:11500/v1'`
  * @property {string} [apiKey]                     default `'qvac'`
- * @property {object} [modelConfig]                managed-mode serve overrides (`ctx_size`, `reasoning_budget`, …)
+ * @property {object} [modelConfig]                managed-mode serve overrides (`ctx_size`, `reasoning_budget`, `threads`, …)
+ * @property {number} [minTokensPerSecond]         `waitReady({ onWarning })` warns below this generation speed; default `10`
  */
 
 /**
@@ -62,7 +63,7 @@ import { charterVersionFor } from './charter.js'
  * @property {string} charterVersion            version stamp of the charter this agent runs
  * @property {boolean} strictToolGating         whether small-model tool gating is in force
  * @property {import('./session-store.js').MemorySessionStore} store
- * @property {(opts?: { timeoutMs?: number, onWait?: function }) => Promise<number>} waitReady
+ * @property {(opts?: { timeoutMs?: number, onWait?: function, onWarning?: function }) => Promise<number>} waitReady
  * @property {(opts?: CreateSessionOptions) => Promise<import('./session.js').Session>} createSession
  * @property {(id: string, opts: ResumeSessionOptions) => Promise<import('./session.js').Session|null>} resumeSession
  * @property {() => Promise<void>} close
@@ -94,13 +95,11 @@ import { charterVersionFor } from './charter.js'
  * @param {AgentConfig} [config]
  * @returns {Promise<Agent>}
  */
-export async function createAgent (config = {}) {
+export async function createAgent (config = {}, deps = {}) {
+  const { resolve = resolveProvider, connect = connectMcp } = deps
   if (!config.provider) throw new Error('createAgent: config.provider is required')
-  // Before the provider: a managed one spawns a model, which a typo in the credential should not wait on.
+  // Before the provider: a managed one spawns a model, which a typo in the credential or config should not wait on.
   const auth = config.mcp?.url ? mcpAuth(config.mcp) : null
-
-  const provider = await resolveProvider(config.provider)
-  const limits = config.limits ?? {}
   // `charter` is the named alias; `system` is kept as the back-compatible spelling. A caller that
   // supplies both gets `charter`, since it is the more specific name.
   const system = config.charter ?? config.system
@@ -112,16 +111,25 @@ export async function createAgent (config = {}) {
   if (!strictToolGating && capability === CAPABILITY.SMALL) {
     throw new Error(`createAgent: strictToolGating:false requires capability "mid" or higher, got "${capability}"`)
   }
+  const limits = config.limits ?? {}
   const charterVersion = config.charterVersion ?? charterVersionFor(system)
   const notCovered = config.notCovered
   const store = config.store ?? new MemorySessionStore()
+
+  const provider = await resolve(config.provider)
 
   let mcp = null
   let tools = []
   let skipped = []
   if (config.mcp?.url) {
-    mcp = await connectMcp(config.mcp.url, auth)
-    ;({ admitted: tools, skipped } = admitTools(await mcp.listTools(), { capability, strictToolGating }))
+    try {
+      mcp = await connect(config.mcp.url, auth)
+      ;({ admitted: tools, skipped } = admitTools(await mcp.listTools(), { capability, strictToolGating }))
+    } catch (err) {
+      await mcp?.close().catch(() => {})
+      await provider.close?.().catch(() => {})
+      throw err
+    }
   }
 
   /**
@@ -196,8 +204,11 @@ export async function createAgent (config = {}) {
      * in-memory one dies with the agent that holds it.
      */
     async close () {
-      await mcp?.close()
-      await provider.close?.()
+      try {
+        await mcp?.close()
+      } finally {
+        await provider.close?.()
+      }
     }
   }
 }

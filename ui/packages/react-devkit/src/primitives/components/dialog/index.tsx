@@ -12,9 +12,31 @@ import {
   type JSX,
 } from 'react'
 
+/**
+ * Modal dialog root: holds the open state for a `<DialogTrigger>` and a `<DialogContent>`.
+ * Controlled with `open` / `onOpenChange`, or uncontrolled with `defaultOpen`.
+ *
+ * @category dialogs
+ * @domain generic
+ * @tier agent-ready
+ */
 const Dialog = DialogPrimitive.Root
+/**
+ * Element that opens its `<Dialog>` when activated. Use `asChild` to render your own button.
+ *
+ * @category dialogs
+ * @domain generic
+ * @tier advanced
+ */
 const DialogTrigger = DialogPrimitive.Trigger
 const DialogPortal = DialogPrimitive.Portal
+/**
+ * Element that closes its `<Dialog>` when activated. Use `asChild` to render your own button.
+ *
+ * @category dialogs
+ * @domain generic
+ * @tier advanced
+ */
 const DialogClose = DialogPrimitive.Close
 
 export type DialogHeaderProps = {
@@ -100,7 +122,7 @@ const DialogHeader = ({
 DialogHeader.displayName = 'DialogHeader'
 
 /**
- * Prominent title text at the top of a `<Dialog>` summarising the modal's purpose.
+ * Prominent title text at the top of a `<Dialog>` summarizing the modal's purpose.
  * @category dialogs
  * @domain generic
  * @tier agent-ready

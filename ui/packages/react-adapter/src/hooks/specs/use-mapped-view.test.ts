@@ -14,6 +14,13 @@ describe('useMappedView', () => {
     expect(result.current).toEqual({ status: 'ready', data: [2, 4] })
   })
 
+  it('passes the stale mark through', () => {
+    const { result } = renderHook(() =>
+      useMappedView<number[], number[]>({ status: 'ready', data: [1, 2], stale: true }, double),
+    )
+    expect(result.current).toEqual({ status: 'ready', data: [2, 4], stale: true })
+  })
+
   it('passes loading and error through without calling map', () => {
     const map = vi.fn(double)
     const { result, rerender } = renderHook(
@@ -55,5 +62,23 @@ describe('useMappedView', () => {
     )
     rerender({ map: (values) => values.map((v) => v + 1) })
     expect(result.current).toEqual({ status: 'ready', data: [2, 3] })
+  })
+
+  it('does not map again when only the stale mark changes', () => {
+    const map = vi.fn(double)
+    const data = [1, 2]
+    const { result, rerender } = renderHook(
+      ({ view }: { view: QueryView<number[]> }) => useMappedView(view, map),
+      { initialProps: { view: { status: 'ready', data } as QueryView<number[]> } },
+    )
+    const mapped = result.current.status === 'ready' ? result.current.data : undefined
+
+    rerender({ view: { status: 'ready', data, stale: true } })
+    expect(result.current).toEqual({ status: 'ready', data: [2, 4], stale: true })
+    expect(result.current.status === 'ready' ? result.current.data : undefined).toBe(mapped)
+
+    rerender({ view: { status: 'ready', data } })
+    expect(result.current).toEqual({ status: 'ready', data: [2, 4] })
+    expect(map).toHaveBeenCalledTimes(1)
   })
 })

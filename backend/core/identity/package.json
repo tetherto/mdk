@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-identity",
-  "version": "0.15.0",
+  "version": "1.0.0",
   "description": "MDK identity: the token issuer (users, service accounts, rotating refresh tokens) and JWT verification for the Gateway, MCP server and Kernel",
   "main": "index.js",
   "keywords": [
@@ -37,7 +37,8 @@
   "files": [
     "index.js",
     "lib/",
-    "README.md"
+    "README.md",
+    "NOTICE"
   ],
   "exports": {
     ".": "./index.js",

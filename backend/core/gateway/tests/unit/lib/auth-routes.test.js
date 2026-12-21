@@ -2,12 +2,16 @@
 
 const test = require('brittle')
 const { createAuthRoutes } = require('../../../workers/lib/auth-routes')
+
+// These tests are about the routes, not the sign-in limit, which needs
+// @fastify/rate-limit registered (security.test.js covers it).
+const NO_LIMIT = { rateLimit: false }
 const { errorResponse } = require('../../../workers/lib/plugin-adapter')
 
 const TOKENS = { accessToken: 'a.b.c', expiresIn: 600, refreshToken: 'r', refreshExpiresIn: 3600 }
 
 function route (url, authority) {
-  return createAuthRoutes(authority).find((r) => r.url === url)
+  return createAuthRoutes(authority, NO_LIMIT).find((r) => r.url === url)
 }
 
 // A Fastify request/reply pair, as far as the handlers use them.
@@ -32,6 +36,15 @@ test('auth routes - the refresh cookie is Secure except over plain-HTTP loopback
   t.ok(/HttpOnly; SameSite=Strict; Path=\/auth/.test(await cookie({})))
 })
 
+test('auth routes - the sign-in routes document their limit only when it is on', (t) => {
+  for (const url of ['/auth/login', '/auth/token']) {
+    const on = createAuthRoutes({}).find((r) => r.url === url).schema.description
+    const off = createAuthRoutes({}, NO_LIMIT).find((r) => r.url === url).schema.description
+    t.ok(/authRateLimit\.maxPerAddress/.test(on), `${url}: the default limit is documented`)
+    t.absent(/authRateLimit|ERR_RATE_LIMITED/.test(off), `${url}: rateLimit: false documents no limit`)
+  }
+})
+
 test('auth routes - a refused refresh clears the cookie', async (t) => {
   const failing = (code) => ({ refresh: async () => { throw Object.assign(new Error(`${code}: x`), { code }) } })
   const reused = await call('/auth/refresh', failing('ERR_IDENTITY_REFRESH_REUSED'), { headers: { cookie: 'mdk_refresh=old' } })
@@ -44,7 +57,7 @@ test('auth routes - a refused refresh clears the cookie', async (t) => {
 // a summary, a description, a tag and its responses. Fastify treats those keys
 // as metadata.
 test('auth routes - each route describes itself for the generated reference', (t) => {
-  for (const r of createAuthRoutes({})) {
+  for (const r of createAuthRoutes({}, NO_LIMIT)) {
     t.is(typeof r.schema?.summary, 'string', `${r.url} summary`)
     t.ok(r.schema.summary.length > 0)
     t.is(typeof r.schema.description, 'string', `${r.url} description`)
@@ -59,7 +72,7 @@ test('auth routes - each route describes itself for the generated reference', (t
 test('auth routes - the descriptive metadata leaves registration unchanged', async (t) => {
   const fastify = require('fastify')()
   t.teardown(() => fastify.close())
-  for (const r of createAuthRoutes({ verify: async () => ({ kind: 'user', sub: 'u' }) })) fastify.route(r)
+  for (const r of createAuthRoutes({ verify: async () => ({ kind: 'user', sub: 'u' }) }, NO_LIMIT)) fastify.route(r)
   await fastify.ready()
   const me = await fastify.inject({ method: 'GET', url: '/auth/me', headers: { authorization: 'Bearer t' } })
   t.is(me.statusCode, 200)
@@ -98,7 +111,7 @@ const OK_AUTHORITY = {
 
 async function gateway (authority) {
   const fastify = require('fastify')()
-  for (const r of createAuthRoutes(authority)) fastify.route(r)
+  for (const r of createAuthRoutes(authority, NO_LIMIT)) fastify.route(r)
   fastify.setErrorHandler((err, req, reply) => {
     const body = errorResponse(err, req.log)
     reply.status(body.statusCode).send(body)
@@ -117,7 +130,7 @@ function raising (url, code) {
 }
 
 test('auth routes - every declared error code arrives with its declared status', async (t) => {
-  for (const r of createAuthRoutes({})) {
+  for (const r of createAuthRoutes({}, NO_LIMIT)) {
     for (const [status, response] of Object.entries(r.schema.responses)) {
       for (const { code } of response['x-mdk-errors'] || []) {
         const { authority, request } = raising(r.url, code)
@@ -132,7 +145,7 @@ test('auth routes - every declared error code arrives with its declared status',
 })
 
 test('auth routes - every declared status is produced, and none undeclared is', async (t) => {
-  for (const r of createAuthRoutes({})) {
+  for (const r of createAuthRoutes({}, NO_LIMIT)) {
     const produced = new Set()
     const ok = await gateway(OK_AUTHORITY)
     produced.add((await ok.inject({ method: r.method, url: r.url, ...GOOD_REQUEST[r.url] })).statusCode)
@@ -161,7 +174,7 @@ test('auth routes - the declared bearer token and refresh cookie are the inputs 
     logout: async ({ refreshToken }) => { seen.push(['logout', refreshToken]); return OK_AUTHORITY.logout() }
   }
   const fastify = await gateway(authority)
-  for (const r of createAuthRoutes({})) {
+  for (const r of createAuthRoutes({}, NO_LIMIT)) {
     const bearer = (r.schema.security || []).some(req => 'bearer' in req)
     const cookie = (r.schema.parameters || []).some(p => p.in === 'cookie' && p.name === 'mdk_refresh')
     const body = GOOD_REQUEST[r.url].payload
@@ -186,7 +199,7 @@ test('auth routes - the declared bearer token and refresh cookie are the inputs 
 
 // The generated Errors table reads each code's reason and fix from these declarations.
 test('auth routes - every declared error code has a reason and a fix', (t) => {
-  for (const r of createAuthRoutes({})) {
+  for (const r of createAuthRoutes({}, NO_LIMIT)) {
     for (const [status, response] of Object.entries(r.schema.responses || {})) {
       for (const e of response['x-mdk-errors'] || []) {
         t.ok(e.description, `${r.url} ${status} ${e.code} has a reason`)
@@ -266,7 +279,7 @@ test('auth routes - an issuer error without a code is read from its message', as
 // ISSUER_DOWN: a non-identity ERR_* code from a remote Kernel is passed on, as 503.
 test('auth routes - a non-identity ERR_* code is passed on with 503', async (t) => {
   const err = Object.assign(new Error('ERR_MDK_CLIENT_UNAVAILABLE: kernel unreachable'), { code: 'ERR_MDK_CLIENT_UNAVAILABLE' })
-  for (const r of createAuthRoutes({})) {
+  for (const r of createAuthRoutes({}, NO_LIMIT)) {
     if (r.url === '/auth/me') continue
     const fastify = await gateway({ ...OK_AUTHORITY, [AUTHORITY_METHOD[r.url]]: async () => { throw err } })
     const res = await fastify.inject({ method: r.method, url: r.url, ...GOOD_REQUEST[r.url] })

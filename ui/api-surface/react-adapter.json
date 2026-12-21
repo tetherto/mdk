@@ -176,6 +176,10 @@
         "kind": "function"
       },
       {
+        "name": "ToQueryViewOptions",
+        "kind": "type"
+      },
+      {
         "name": "useAuth",
         "kind": "hook"
       },
@@ -197,6 +201,10 @@
       },
       {
         "name": "useContextualModal",
+        "kind": "hook"
+      },
+      {
+        "name": "useDebouncedValue",
         "kind": "hook"
       },
       {
@@ -308,6 +316,10 @@
         "kind": "type"
       },
       {
+        "name": "usePageFor",
+        "kind": "hook"
+      },
+      {
         "name": "usePagination",
         "kind": "hook"
       },
@@ -353,6 +365,14 @@
       },
       {
         "name": "UseRefreshActionOptions",
+        "kind": "type"
+      },
+      {
+        "name": "useSearchParamOption",
+        "kind": "hook"
+      },
+      {
+        "name": "UseSearchParamOptionArgs",
         "kind": "type"
       },
       {
@@ -482,6 +502,10 @@
         "kind": "hook"
       },
       {
+        "name": "useDebouncedValue",
+        "kind": "hook"
+      },
+      {
         "name": "useDeviceResolution",
         "kind": "hook"
       },
@@ -578,6 +602,10 @@
         "kind": "type"
       },
       {
+        "name": "usePageFor",
+        "kind": "hook"
+      },
+      {
         "name": "usePagination",
         "kind": "hook"
       },
@@ -623,6 +651,14 @@
       },
       {
         "name": "UseRefreshActionOptions",
+        "kind": "type"
+      },
+      {
+        "name": "useSearchParamOption",
+        "kind": "hook"
+      },
+      {
+        "name": "UseSearchParamOptionArgs",
         "kind": "type"
       },
       {

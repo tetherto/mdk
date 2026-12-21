@@ -154,18 +154,126 @@ export function planAppGrant(dir: string, appName: string, permissions: unknown[
   return { ...base, action: 'conflict' };
 }
 
+/**
+ * Whether `now`, planned again from mdk.yaml as it is, still says what the
+ * operator reviewed in `reviewed`: the same action, request, and role in
+ * spec.rbac. A grant is planned, then shown and confirmed, and only written
+ * after that wait; an edit made meanwhile (a narrower role written in another
+ * terminal) must not be overwritten with the earlier plan.
+ */
+export function samePlan(reviewed: GrantPlan, now: GrantPlan): boolean {
+  return (
+    reviewed.action === now.action &&
+    reviewed.roleName === now.roleName &&
+    reviewed.serviceAccount === now.serviceAccount &&
+    reviewed.digest === now.digest &&
+    JSON.stringify(reviewed.requested) === JSON.stringify(now.requested) &&
+    JSON.stringify(reviewed.current) === JSON.stringify(now.current)
+  );
+}
+
+/**
+ * The refusal when mdk.yaml changed under a grant while it was being reviewed.
+ * `errors` are why planning a grant again failed (mdk.yaml no longer reads, say),
+ * so the operator is pointed at the real problem rather than only told to re-run.
+ */
+export function planChangedMessage(roles: string[], rerun: string, errors: string[] = []): string {
+  const named = roles.map((r) => `"${r}"`).join(', ');
+  const why = errors.length ? ` Planning the grant again failed: ${errors.join('; ')}. Fix that first.` : '';
+  return (
+    `mdk.yaml changed while the permissions were being reviewed (role${roles.length === 1 ? '' : 's'} ${named}); ` +
+    `nothing was written, so that edit is kept.${why} Re-run \`${rerun}\` to review the grant against mdk.yaml as it is now.`
+  );
+}
+
+/** `rules` as YAML, indented for a CLI message; `(nothing)` when there are none. */
+export function showRules(rules: RbacRule[] | undefined, indent = '      '): string {
+  return rules?.length
+    ? toYaml(rules).trimEnd().split('\n').map((l) => `${indent}${l}`).join('\n')
+    : `${indent}(nothing)`;
+}
+
+/**
+ * Kernel access an operator must accept explicitly before `mdk add app` grants
+ * it to a third-party app: rewriting the policy or the identities is a way to
+ * every other permission, `actions: delegate` lets the app vote as any user,
+ * `actions: vote` lets it vote on queued actions as itself (one more voter
+ * toward a multi-person approval), `devices: write` on a wildcard target
+ * commands the whole fleet or a whole device family, and `workers: delete` on
+ * a wildcard unregisters every Worker it matches. `wildcard` counts a rule only
+ * when it has no resourceNames, or one of them is that wide.
+ */
+const HIGH_RISK: ReadonlyArray<{ resource: string; verb: string; wildcard?: (name: unknown) => boolean }> = [
+  { resource: 'policy', verb: 'write' },
+  { resource: 'identities', verb: 'write' },
+  { resource: 'actions', verb: 'delegate' },
+  { resource: 'actions', verb: 'vote' },
+  { resource: 'devices', verb: 'write', wildcard: (name) => acrossBrands(name) },
+  { resource: 'workers', verb: 'delete', wildcard: (name) => typeof name === 'string' && name.includes('*') },
+];
+
+/**
+ * A device name pattern that reaches past one brand: a `*` in its family or
+ * brand segment, such as `*` or `miner/*`. Device names are
+ * family/brand/worker/device, so `miner/antminer/*` stays within one brand.
+ */
+const acrossBrands = (name: unknown): name is string =>
+  typeof name === 'string' && name.split('/').slice(0, 2).some((segment) => segment.includes('*'));
+
+const matches = (pattern: string, value: string): boolean =>
+  pattern === value ||
+  (pattern.includes('*') &&
+    new RegExp(`^${pattern.split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`).test(value));
+
+/**
+ * The high-risk grants in `rules` (an app's requested permissions), one line
+ * each, such as `policy: write` or `devices: write on miner/*`; `[]` when none.
+ * A `*` verb or resource pattern counts as naming every verb or resource it covers.
+ */
+export function highRiskGrants(rules: readonly RbacRule[] | null | undefined): string[] {
+  const found = new Set<string>();
+  for (const rule of rules ?? []) {
+    const resources = Array.isArray(rule?.resources) ? rule.resources : [];
+    const verbs = Array.isArray(rule?.verbs) ? rule.verbs : [];
+    for (const risk of HIGH_RISK) {
+      if (!resources.some((r) => typeof r === 'string' && matches(r, risk.resource))) continue;
+      if (!verbs.some((v) => v === '*' || v === risk.verb)) continue;
+      if (!risk.wildcard) {
+        found.add(`${risk.resource}: ${risk.verb}`);
+        continue;
+      }
+      const names = Array.isArray(rule.resourceNames) ? rule.resourceNames : undefined;
+      const wild = names === undefined ? ['*'] : names.filter(risk.wildcard);
+      for (const n of wild) found.add(`${risk.resource}: ${risk.verb} on ${n}`);
+    }
+  }
+  return [...found];
+}
+
+/**
+ * The refusal for a grant holding high-risk access the operator has not
+ * accepted: what the app requests, which of it is high-risk, and how to accept.
+ */
+export function highRiskMessage(plan: GrantPlan, reference: string, risky: string[], declined = false): string {
+  return [
+    declined
+      ? `Not granted: ${reference} requests high-risk Kernel access for role "${plan.roleName}" and it was declined; mdk.yaml was not changed.`
+      : `${reference} requests high-risk Kernel access for role "${plan.roleName}"; mdk.yaml was not changed.`,
+    `    ${reference} requests:`,
+    showRules(plan.requested?.rules),
+    `    high-risk: ${risky.join('; ')}`,
+    'Review what the app needs this for, then re-run with --accept-permissions to grant exactly what it requests.',
+  ].join('\n');
+}
+
 /** The refusal for a `conflict` plan: both rule sets, and the two ways forward. */
 export function conflictMessage(plan: GrantPlan, reference: string): string {
-  const show = (rules: RbacRule[] | undefined): string =>
-    rules?.length
-      ? toYaml(rules).trimEnd().split('\n').map((l) => `      ${l}`).join('\n')
-      : '      (nothing)';
   return [
     `${reference} now requests different Kernel access than role "${plan.roleName}" in spec.rbac grants; mdk.yaml was not changed.`,
     '    in mdk.yaml:',
-    show(plan.current?.rules),
+    showRules(plan.current?.rules),
     `    ${reference} requests:`,
-    show(plan.requested?.rules),
+    showRules(plan.requested?.rules),
     'Re-run with --accept-permissions to grant exactly what it requests (any narrowing you made is replaced),',
     'or with --keep-permissions to keep the role as it is.',
   ].join('\n');

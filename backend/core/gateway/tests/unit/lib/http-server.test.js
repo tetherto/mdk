@@ -225,6 +225,18 @@ test('HttpServer - the rate limit covers static files and the SPA 404 page', asy
   }
 })
 
+test('HttpServer - rateLimitNotFound: false leaves the SPA 404 page unlimited (the plugin is there for per-route limits only)', async (t) => {
+  const srv = new HttpServer({ port: 0, staticRootPath: uiDir(t), staticOn404File: 'index.html', rateLimitNotFound: false })
+  srv.addPlugin(require('@fastify/rate-limit'), { global: false })
+  srv.addRoute({ method: 'GET', url: '/limited', config: { rateLimit: { max: 1, timeWindow: '1 minute' } }, handler: async () => ({ ok: true }) })
+  const app = await srv.ready()
+  t.teardown(() => srv.close())
+
+  const codes = async (url) => { const out = []; for (let i = 0; i < 3; i++) out.push((await app.inject({ url, headers: HOST })).statusCode); return out }
+  t.alike(await codes('/spa/page'), [404, 404, 404])
+  t.alike(await codes('/limited'), [200, 429, 429])
+})
+
 test('HttpServer - an mdk status probe of / with the token logs nothing; other requests still log', async (t) => {
   const { createStatusProbeCheck, STATUS_PROBE_HEADER } = require('../../../workers/lib/logger')
   const TOKEN = 'a'.repeat(64)

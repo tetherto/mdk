@@ -1,7 +1,7 @@
 'use strict'
 
 const { loadPlugin } = require('@tetherto/mdk-app-runtime/lib/plugin-loader')
-const { resolvePluginDir, runtimeKey, actorToken } = require('@tetherto/mdk-app-runtime')
+const { resolvePluginDir, runtimeKey, actorToken, accountToken } = require('@tetherto/mdk-app-runtime')
 const { generateToolsFromGatewayPlugin } = require('./from-http-plugin')
 
 /**
@@ -25,12 +25,21 @@ const { generateToolsFromGatewayPlugin } = require('./from-http-plugin')
 function loadAppTools (app, client, opts = {}) {
   if (!app?.appDir || !app?.keyFile) throw new Error(`ERR_INVALID_MCP_APP: ${JSON.stringify(app)}`)
   const plugin = loadPlugin(resolvePluginDir(app.appDir), undefined, { handlers: false })
-  // A signed-in user's token never goes to the app runtime: what goes is that
-  // token delegated to the app's service account (actorToken), as the Gateway does.
-  const call = async (routeId, req, identity, actor) => {
-    const key = await runtimeKey(app)
+  // Neither token goes raw: app code runs in the runtime's process and could
+  // capture it, then replay it at /mcp or the Gateway. A user's token goes as
+  // `actor`, a service account's (the agent's) as `account` with the approver it
+  // reported, each delegated to the app's service account (actorToken,
+  // accountToken), as the Gateway does. Each only when set.
+  const call = async (routeId, req, identity, { actor, account, approvedBy } = {}) => {
     const delegated = actor ? await actorToken(opts.authority, actor, app.name) : null
-    return client.invoke(key, routeId, req, { identity, ...(delegated ? { actor: delegated } : {}), timeoutMs: opts.timeoutMs })
+    const handed = account ? await accountToken(opts.authority, account, app.name) : null
+    return client.invoke(await runtimeKey(app), routeId, req, {
+      identity,
+      ...(delegated ? { actor: delegated } : {}),
+      ...(handed ? { account: handed } : {}),
+      ...(handed && approvedBy ? { approvedBy } : {}),
+      timeoutMs: opts.timeoutMs
+    })
   }
   return generateToolsFromGatewayPlugin(plugin, {
     identity: opts.identity,

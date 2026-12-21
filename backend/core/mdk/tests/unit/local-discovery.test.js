@@ -171,6 +171,29 @@ test('callerKeyPair - persistent hyperdht-format keypair', (t) => {
   t.is(fs.statSync(path.join(dir, 'seed')).mode & 0o777, 0o600)
 })
 
+test('callerKeyPair - a process that loses the race to create the seed uses the winner', (t) => {
+  const dir = tmp(t)
+  const winner = Buffer.alloc(32, 7)
+  // Another process links its seed into place between this one's read and its own link.
+  const origLink = fs.linkSync
+  fs.linkSync = (from, to) => {
+    fs.writeFileSync(to, winner, { mode: 0o600 })
+    return origLink(from, to)
+  }
+  t.teardown(() => { fs.linkSync = origLink })
+
+  const kp = callerKeyPair(dir)
+  fs.linkSync = origLink
+  t.alike(kp.secretKey.subarray(0, 32), winner)
+  t.alike(fs.readdirSync(dir), ['seed'], 'its own temp seed is removed')
+})
+
+test('callerKeyPair - a seed of the wrong length throws', (t) => {
+  const dir = tmp(t)
+  fs.writeFileSync(path.join(dir, 'seed'), Buffer.alloc(5))
+  t.exception(() => callerKeyPair(dir), /ERR_CALLER_SEED_MALFORMED/)
+})
+
 const { publishWorkerKey, discoverWorkerKeys: discover } = require('../../lib/local-discovery')
 
 function keysTmp (t) {

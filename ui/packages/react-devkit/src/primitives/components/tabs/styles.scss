@@ -112,6 +112,8 @@
 
   &__content {
     color: var(--mdk-color-text-secondary);
-    margin-top: 0.5rem;
+    // Set `--mdk-tabs-content-margin-top` on the content or any ancestor to change the gap under
+    // the tab strip without a more specific selector.
+    margin-top: var(--mdk-tabs-content-margin-top, 0.5rem);
   }
 }

@@ -2,7 +2,7 @@
 title: Troubleshoot miner and container Workers
 description: Check a Worker's mock run under mdk run or a host script, and diagnose registration, port, missing-data, and device password problems.
 docs@tether_slug: guides/miners/troubleshooting
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
 ## TL;DR
@@ -10,15 +10,16 @@ lastReviewedAt: "0.15.0"
 - Most mock failures are a wrong port, a stale mock still holding it, or two Kernels sharing `~/.mdk`
 - A telemetry check that fails prints its error: [read a failed check](#read-a-failed-check) maps each one, route errors
   included, to its cause
-- To run examples side by side, give each its own `HOME` and `TMPDIR`: `HOME=/tmp/mdk-a TMPDIR=/tmp/mdk-a node avalon-dev.js`.
+- To run examples side by side, give each its own `HOME` and `TMPDIR`: `HOME=/tmp/mdk-a TMPDIR=/tmp/mdk-a node antspace-dev.js`.
   Two Kernels sharing `~/.mdk`, or two copies of one script sharing `TMPDIR`, fail with `File descriptor could not be locked`.
 
 ## Overview
 
 This page covers the mock runs in the [Antminer][run-antminer], [Whatsminer][run-whatsminer], [Avalon][run-avalon],
 [Antspace][run-antspace], and [Bitdeer][run-bitdeer] Worker guides. Each guide runs its Worker with `mdk run`, which starts
-the Worker's bundled mock with it. The Avalon, Antspace, and Bitdeer guides also show a host script that runs the Worker in
-your own Node.js process, with the mock started by `npm run mock`. A guide whose real device takes a password keeps it
+the Worker's bundled mock with it. The Antspace and Bitdeer guides also show a host script that runs the Worker in
+your own Node.js process, with the mock started from the Worker's own `mock/server.js`. The Antminer, Whatsminer, and Avalon
+guides host the Worker in a service of your own with [Test a new Worker][test-a-worker]'s scripts. A guide whose real device takes a password keeps it
 in the project's `.env`, and this page also covers a password that is missing or arrives cut short.
 
 ## Expected output
@@ -177,13 +178,16 @@ const checkKernelOpts = {
 
 // Read one device's live telemetry through the Kernel, retrying until the device
 // answers or timeoutMs passes, then print each single-value channel or its error.
-async function checkTelemetry (kernel, deviceId, { timeoutMs = 60000 } = {}) {
+// On a private HyperDHT, pass dht: the same { bootstrap, dhtHost } the Kernel uses.
+async function checkTelemetry (kernel, deviceId, { timeoutMs = 60000, dht = {} } = {}) {
   const caller = callerKeyPair(path.join(os.tmpdir(), 'mdk-dev', 'telemetry-check'))
   kernel.allowKey(caller.publicKey)
   const client = createMdkClient({
     kernelKey: kernel.getPublicKey(),
     kernelKeyPair: caller,
-    kernelCredential: { name: ACCOUNT, privateKey: credential.privateKeyPem }
+    kernelCredential: { name: ACCOUNT, privateKey: credential.privateKeyPem },
+    kernelBootstrap: dht.bootstrap,
+    kernelDhtHost: dht.dhtHost
   })
 
   // A channel the device could not answer holds { error }; the device has answered
@@ -225,9 +229,17 @@ const kernel = await getKernel({ ...checkKernelOpts })
 await checkTelemetry(kernel, '<device id>')
 ```
 
+When the script's Kernel runs on a [private HyperDHT][private-dht], pass the check the same settings, or its client looks for
+the Kernel on the public network and fails with `ERR_MDK_CLIENT_UNAVAILABLE: CHANNEL_CLOSED`:
+
+```js
+await checkTelemetry(kernel, '<device id>', { dht: { bootstrap, dhtHost } })
+```
+
 A device that answers prints one line per single-value channel. A check that gets no answer within a minute fails with
-`ERR_NO_TELEMETRY`, followed by [the last reading](#read-a-failed-check). A device that never answers at all, rather than
-refusing the connection, can end the check sooner with `ERR_MDK_CLIENT_UNAVAILABLE: CHANNEL_DESTROYED`.
+`ERR_NO_TELEMETRY`, followed by [the last reading](#read-a-failed-check). With a [`telemetryTimeoutMs`][device-read-limit]
+set near or past the client connection's lifetime, a device that never answers can end the check sooner with
+`ERR_MDK_CLIENT_UNAVAILABLE: CHANNEL_DESTROYED`.
 
 > [!NOTE]
 > The Kernel the check boots is a development Kernel, apart from yours. Remove `checkKernelOpts` from `getKernel` to go
@@ -240,10 +252,11 @@ The route answers with the error in its body; a script prints it.
 
 | Output | Cause |
 | ------ | ----- |
-| Each channel holds an error, such as `ERR_MINER_UNREACHABLE: connect ECONNREFUSED <host>:<port>` | The Worker cannot reach the device |
+| Each channel holds an error, such as `ERR_MINER_UNREACHABLE: connect ECONNREFUSED <host>:<port>`, `ERR_HTTP_CONNECTION: … ECONNREFUSED <host>:<port>` (Antminer), or `ERR_READ_FAILED` (Whatsminer) | The Worker cannot reach the device |
 | `ERR_DEVICE_NOT_FOUND` | No Worker declares that device ID |
 | `ERR_WORKER_NOT_ROUTABLE` | The Worker that owns the device has not connected since the Kernel started: it isn't running, was removed from `mdk.yaml`, or [failed to register](#worker-is-not-registered-with-the-kernel). Check `mdk status` and the `mdk run` output. |
-| `ERR_MDK_CLIENT_UNAVAILABLE: CHANNEL_DESTROYED: channel destroyed`, after about 10 seconds | The device did not answer before the request timed out: an unreachable host, or a firewall dropping the traffic. Check its address, then retry. |
+| Each channel holds `ERR_DEVICE_TIMEOUT: <device id>`, apart from any the plugin's own timeout answered first, such as `ERR_HTTP_TIMEOUT` | The device did not answer within the Worker's [`telemetryTimeoutMs`][device-read-limit]: an unreachable host, or a firewall dropping the traffic. Check its address, then retry. |
+| `ERR_MDK_CLIENT_UNAVAILABLE: CHANNEL_DESTROYED: channel destroyed`, after about 10 seconds | The Worker's [`telemetryTimeoutMs`][device-read-limit], from its contract or `mdk.yaml`, is set near or past the client connection's lifetime, and the device did not answer. Check its address, or lower `telemetryTimeoutMs` in `mdk.yaml`, then retry. |
 | `ERR_KERNEL_ACTION_FORBIDDEN: app:fleet may not read devices ...` | The app's role doesn't grant `devices: read`. Add the rule to `mdk-app.yaml`, run `mdk add app fleet --accept-permissions`, then `mdk rbac apply`. The running stack picks it up without a restart. |
 | `ERR_KERNEL_ACTION_FORBIDDEN` from a script | The policy the script's Kernel boots with does not let the account read devices |
 | `ERR_AUTH_FORBIDDEN: <user> may not get fleet/api/fleet/devices/:deviceId/telemetry` | The signed-in user has no role that may call the route. [Bind the user to a role that may call it][every-route-403]. |
@@ -256,13 +269,12 @@ The route answers with the error in its body; a script prints it.
 `mdk run` prints `! worker <name> not registered with the Kernel (<error>)` in place of the ready line, with a `warning` or hint
 that says what to check. `mdk status` then shows the Worker as `REGISTERED no` and ends with `! Health: degraded`. A host script
 from the guides stops with `Error: Worker not registered: <error>` and a stack trace, and exits `1`. The Kernel's
-[error table][kernel-errors] gives the fix for each code:
+[error table][kernel-errors] gives the cause and fix for each registration code. In this workflow, start with the step for the code in the error:
 
-- `ERR_CHANNEL_NOT_CONNECTED` or `ERR_WORKER_IDENTITY_UNAVAILABLE`: the Kernel could not reach the Worker; run the
-  [network checks](#network-checks)
-- `ERR_WORKER_DEVICE_CONFLICT`: another Worker ID already owns one of the device IDs, as when a host script's `workerId`
-  changes while its device stays the same. [Worker bindings][worker-bindings] covers releasing the old owner
-- `ERR_WORKER_CONTRACT_INVALID`: the Worker's `mdk-contract.json` fails validation; `mdk validate worker` names the problem
+- `ERR_WORKER_IDENTITY_UNAVAILABLE`: run the [network checks](#network-checks)
+- `ERR_WORKER_DEVICE_CONFLICT`: [release the old owner][worker-bindings], as when a host script's `workerId` changed while
+  its device stayed the same
+- `ERR_WORKER_CONTRACT_INVALID`: check that the Worker is still running, and that `mdk validate worker` passes
 
 ### Network checks
 
@@ -279,8 +291,10 @@ Check:
 
 - The machine has outbound network access.
 - Local security tooling, containers, or sandboxes are not blocking UDP/network-interface access.
-- A host script runs from the repository root.
-- Dependencies have been installed with `npm install` at the repository root.
+- A host script runs from the project `mdk onboard` made, where `@tetherto/mdk-core`, `@tetherto/mdk-worker` and the
+  Worker all load. The project declares only the CLI, and the first two load because npm installs them beside it. A
+  host script that stops with `MODULE_NOT_FOUND` for either needs them declared in the project:
+  `npm install @tetherto/mdk-core @tetherto/mdk-worker`.
 
 ## Worker is healthy but devices show no data
 
@@ -292,6 +306,7 @@ Check:
 
 - [Check one device reports telemetry](#check-a-device-reports-telemetry) and read each channel's error; an unreachable
   device surfaces there as `ERR_MINER_UNREACHABLE` or a connection error, not in the Worker state.
+- Read the device's `health` channel: `reachable: false` with `lastError` (`ERR_MINER_UNREACHABLE`, `ERR_DEVICE_TIMEOUT`) says the Worker cannot reach it.
 - Compare the device's `opts` with the keys the package's own example config sets, as
   [every reading fails][every-reading-fails] describes.
 - Confirm the device is reachable from the Worker host on its native port ([real miners](#real-miners)).
@@ -340,11 +355,14 @@ Mock runs and real miners use different sources for ports.
 Under `mdk run`, each device's `port` in `mdk.yaml` is the port its mock listens on, and the Worker reaches the mock there. For
 Antminer and Whatsminer, `mdk add worker` writes that port when it adds the Worker.
 
-A host script's mock listens on the port you pass to `npm run mock`, and the Worker reaches it through the `port` in that
-device's `config` in the script. The two must match: the [Avalon guide's host script][run-avalon] uses `4028` for both.
-Run `npm run mock` with no arguments to list every mock device and its types.
+A host script's mock listens on the port you give it, and the Worker reaches it through the `port` in that device's
+`config` in the script. The two must match: the [Avalon guide's own service][run-avalon-service] uses `4028` for both.
+The Avalon mock takes the port as `--port`; the guide names its `--type`, and `--help` on the mock's `server.js` lists its
+other options. The Antminer and Whatsminer guides start the plugin's own mock script (`scripts/run-mock.js` and
+`scripts/run-v3-mock.js`), which takes the port as its argument.
 
-The cross-worker manifest also records the expected mock type and default port for each variant: [workers manifest][workers-manifest].
+For Avalon, the cross-worker manifest also records the expected mock type and default port for each variant:
+[workers manifest][workers-manifest].
 
 ### Real miners
 
@@ -362,10 +380,10 @@ Before registering a real miner, confirm the miner is reachable from the machine
 ## Antminer or Whatsminer installs an unexpected dependency
 
 [`antminer-mdk-worker`][antminer-mdk-worker] and [`whatsminer-mdk-worker`][whatsminer-mdk-worker] are git dependencies, not
-versioned npm packages. `mdk add worker` writes the commit it installed into `package.json` as `github:<owner>/<repo>#<sha>`, and
-`package-lock.json` records the same commit, so `npm ci` reinstalls exactly that commit. The lockfile spells each entry
-`git+ssh://git@github.com/...`; that is npm's own form for a GitHub dependency, and the install still fetches over HTTPS, so no SSH
-key is needed. The same spelling appears in `npm warn skipping integrity check for git dependency ssh://git@github.com/...`, which
+versioned npm packages. `mdk add worker` and `mdk onboard` write the commit they installed into `package.json` as
+`github:<owner>/<repo>#<sha>`, and `package-lock.json` records the same commit, so `npm ci` reinstalls exactly that commit.
+The lockfile spells each entry `git+ssh://git@github.com/...`; that is npm's own form for a GitHub dependency, and the
+install still fetches over HTTPS, so no SSH key is needed. The same spelling appears in `npm warn skipping integrity check for git dependency ssh://git@github.com/...`, which
 npm prints when it adds the plugin, and again on `npm ci`: npm records an integrity hash for a git dependency but does not check it,
 and the commit pins it instead.
 
@@ -385,8 +403,8 @@ the plugin into your project. Inside the MDK repository, `npm ls crypto-js` from
 
 ## Clean up a mock port
 
-If a run exits with `EADDRINUSE` or says a port is already in use, find the process using that port. A second `npm run mock`
-on a taken port also prints `EADDRINUSE`, but npm still exits `0`, so read its output. Under `mdk run`, a busy mock port is moved
+If a run exits with `EADDRINUSE` or says a port is already in use, find the process using that port. A second mock
+on a taken port also stops with `EADDRINUSE`. Under `mdk run`, a busy mock port is moved
 for you, with a notice such as `mock port 14030 is in use — … moved to 14031`. `lsof` is not installed on every system, so add
 it first if needed:
 
@@ -405,7 +423,7 @@ Run `lsof` again to confirm the port is free before starting again.
 
 ## File lock or key file errors
 
-The host scripts call `getKernel()` with default local paths: the Kernel's store under `~/.mdk/store` and its key file at
+The Antspace and Bitdeer host scripts call `getKernel()` with default local paths: the Kernel's store under `~/.mdk/store` and its key file at
 `~/.mdk/.kernel-key`. Each script's Worker also keeps a store under the system temporary directory (`os.tmpdir()`). A second
 process using either store fails with `File descriptor could not be locked`, and a client can pick up the wrong Kernel key from
 the shared key file.
@@ -414,7 +432,7 @@ Stop stale example processes before starting another example. To run examples si
 directory and its own temporary directory:
 
 ```bash
-HOME=/tmp/mdk-a TMPDIR=/tmp/mdk-a node avalon-dev.js
+HOME=/tmp/mdk-a TMPDIR=/tmp/mdk-a node antspace-dev.js
 ```
 
 ## Worker exits with `ERR_WORKER_ALLOWED_KEYS_REQUIRED`
@@ -456,6 +474,12 @@ When asking for help on [Discord](https://discord.com/invite/tetherdev) or [GitH
 [run-avalon]: run-avalon-worker.md
 <!-- docs@tether.io: run-avalon → guides/miners/run-avalon-worker -->
 
+[run-avalon-service]: run-avalon-worker.md#23-optional-host-the-worker-in-your-own-service
+<!-- docs@tether.io: run-avalon-service → guides/miners/run-avalon-worker#23-optional-host-the-worker-in-your-own-service -->
+
+[test-a-worker]: ../workers/test-a-worker.md
+<!-- docs@tether.io: test-a-worker → guides/workers/test-a-worker -->
+
 [run-antspace]: ../containers/run-antspace-worker.md
 <!-- docs@tether.io: run-antspace → guides/containers/run-antspace-worker -->
 
@@ -469,23 +493,26 @@ When asking for help on [Discord](https://discord.com/invite/tetherdev) or [GitH
 <!-- docs@tether.io: external link — preserve URL -->
 
 [client-pull-snapshot]: ../../../backend/core/client/README.md#pullsnapshot-workers-metrics-from-to-granularity---promise-devices-snapshotts-errors-
-<!-- docs@tether.io: client-pull-snapshot → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md#pullsnapshot-workers-metrics-from-to-granularity---promise-devices-snapshotts-errors- -->
+<!-- docs@tether.io: client-pull-snapshot → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/client/README.md#pullsnapshot-workers-metrics-from-to-granularity---promise-devices-snapshotts-errors- -->
 
 
 [workers-manifest]: ../../../backend/workers/docs/workers-manifest.yaml
-<!-- docs@tether.io: workers-manifest → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/docs/workers-manifest.yaml -->
+<!-- docs@tether.io: workers-manifest → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/docs/workers-manifest.yaml -->
 
 [worker-health]: ../../concepts/control-plane.md#worker-health-is-not-device-liveness
-<!-- docs@tether.io: worker-health → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/control-plane.md#worker-health-is-not-device-liveness -->
+<!-- docs@tether.io: worker-health → https://github.com/tetherto/mdk/blob/v1.0.0/docs/concepts/control-plane.md#worker-health-is-not-device-liveness -->
 
 [every-reading-fails]: ../cli/run-your-worker.md#worker-is-ready-and-healthy-but-every-reading-fails
 <!-- docs@tether.io: every-reading-fails → guides/cli/run-your-worker#worker-is-ready-and-healthy-but-every-reading-fails -->
 
 [kernel-errors]: ../../../backend/core/kernel/README.md#errors
-<!-- docs@tether.io: kernel-errors → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#errors -->
+<!-- docs@tether.io: kernel-errors → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md#errors -->
 
 [worker-bindings]: ../../../backend/core/kernel/README.md#worker-bindings
-<!-- docs@tether.io: worker-bindings → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#worker-bindings -->
+<!-- docs@tether.io: worker-bindings → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md#worker-bindings -->
+
+[device-read-limit]: ../../../backend/core/mdk-worker/README.md#device-read-time-limit
+<!-- docs@tether.io: device-read-limit → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md#device-read-time-limit -->
 
 [private-dht]: ../deployment/private-dht.md
 <!-- docs@tether.io: private-dht → guides/deployment/private-dht -->

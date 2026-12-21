@@ -1,0 +1,1 @@
+{"name":"SelectItem","path":"src/primitives/components/select/index.tsx","description":"Single selectable option rendered inside `<SelectContent>` — pass `value` for the option key and children for the label","tier":"advanced","public":true,"category":"forms","domainContext":"generic","props":[]}

@@ -8,7 +8,7 @@
  * the first few events is 0. Device names are the demo worker's own synthetic
  * ids.
  *
- * `ts` was normalised at capture time to milliseconds from the start of the
+ * `ts` was normalized at capture time to milliseconds from the start of the
  * turn, so durations are stable across machines.
  */
 

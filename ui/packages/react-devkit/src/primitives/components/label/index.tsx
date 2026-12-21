@@ -7,7 +7,7 @@ type LabelRootProps = ComponentPropsWithoutRef<typeof LabelPrimitive.Root>
 type LabelProps = LabelRootProps & {
   // Key prop re-declared from the Radix root so it surfaces in the generated docs
   // (type reuses Radix's via indexed access — cannot drift).
-  /** Id of the input being labelled */
+  /** Id of the input being labeled */
   htmlFor?: LabelRootProps['htmlFor']
 }
 

@@ -1,30 +1,16 @@
 @use '../../styles/mixins' as *;
-$border-width: 0.5px;
+$border-width: $shell-hairline;
 $transition-duration: 0.3s;
 $sidebar-collapsed-width: 65px;
 $sidebar-expanded-width: 220px;
 // The corner cut's size; AppHeader starts its bottom line this far past the
 // sidebar (--mdk-app-header-line-inset).
 $corner-cut: 14px;
-// The diagonal, in a 15px box placed at `left: 100%; top: -1px` of the sidebar.
-// It runs between the pixel centres of the two 0.5px lines it joins, which were
-// measured in a browser rather than derived:
-//
-//   `left: 100%` resolves against the *padding* box, so the box starts at the
-//   sidebar's content edge and the border sits outside it, 219.5-220 at a 220px
-//   sidebar -- centre 219.75, which is x 0.25 here.
-//
-//   The box top is one pixel above the sidebar, so the header's bottom line
-//   (71.5-72 under a 72px header) is centred at y 0.75 here.
-//
-// The short straight ends overlap each line so the mitred joins close without a
-// notch. The stroke is a hair heavier than the lines, because an anti-aliased
-// diagonal spreads its ink over more pixels and reads lighter at the same
-// width -- a hair, not half: at 1.4 it was half again as thick as the lines and
-// the corner read as a seam rather than a turn.
-$corner-path: 'M0.25 15.5L0.25 15L14 0.75L15.5 0.75';
-$corner-line-1x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 15 15'%3E%3Cpath d='#{$corner-path}' fill='none' stroke='black' stroke-width='1.1'/%3E%3C/svg%3E");
-$corner-line-2x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 15 15'%3E%3Cpath d='#{$corner-path}' fill='none' stroke='black' stroke-width='1.05'/%3E%3C/svg%3E");
+// √2, rounded. A 45° cut's diagonal is the side times this.
+$sqrt-2: 1.41421;
+// How far the corner's fill reaches back over the sidebar: enough to cover the
+// border under the diagonal at every row of the cut.
+$corner-fill: $corner-cut + 2px;
 
 // The sidebar's geometry, for layouts that line up with it (AppHeader's bottom
 // line starts at the expanded width plus the corner cut).
@@ -51,8 +37,8 @@ $corner-line-2x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/sv
   background: var(--mdk-color-surface);
   border-right: $border-width solid var(--mdk-sidebar-border-color, var(--mdk-color-primary));
   transition:
-    width $transition-duration ease-in-out,
-    transform $transition-duration ease-in-out;
+    width $shell-sidebar-transition,
+    transform $shell-sidebar-transition;
 
   &::-webkit-scrollbar {
     display: none;
@@ -61,44 +47,64 @@ $corner-line-2x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/sv
   /* Corner cut: a 14px diagonal from the sidebar's right border up to the
    * AppHeader's bottom line, which starts 14px past the sidebar (one line with
    * a cut corner). Two pieces:
-   *   ::after  covers the top 14px of the sidebar's own border;
-   *   ::before draws the diagonal, a line masked out of the border colour.
-   * The diagonal is a real stroke rather than a rotated border: the straight
-   * 0.5px lines are drawn one device pixel wide, so the stroke is 1px at 1x and
-   * 0.5px at 2x, and it runs between those lines' pixel centres. */
-  &::after,
+   *
+   *   ::before  a skewed box whose left border is a surface fill: it hides the
+   *             sidebar's border under the cut and squares off the corner
+   *             behind the diagonal. Its right border is kept, transparent,
+   *             only for the half-pixel alignment below.
+   *   ::after   the diagonal itself: a 0.5px border rotated 45 degrees. A
+   *             rotation keeps the border's full width across the
+   *             line; the skewed box's border was 0.5px wide horizontally and
+   *             so only 0.35px across the slant, which drew the cut thinner
+   *             than the lines on either side of it.
+   *
+   * The skew is sampled at pixel centres, which lands the box half a device
+   * pixel short, and the translate puts that half pixel back. It has to be a
+   * percentage: the border's used width is the declared 0.5px snapped to one
+   * device pixel (1px at 1x, 0.5px at 2x, 0.333px at 3x), and only a
+   * percentage of the box resolves against that used width. The box is zero
+   * wide, so half of it is half the fill plus half a device pixel, and taking
+   * half the fill back off leaves the half pixel.
+   *
+   * Hidden in the phone layout, where the sidebar is an overlay with no
+   * header line to meet. */
   &::before {
     content: '';
     position: absolute;
+    top: 0;
+    left: calc(100% - #{$corner-fill});
     z-index: 1;
     display: none;
+    box-sizing: content-box;
+    width: 0;
+    height: $corner-cut;
+    border-right: $border-width solid transparent;
+    border-left: $corner-fill solid var(--mdk-color-surface);
+    transform: translateX(calc(50% - #{$corner-fill * 0.5})) skewX(-45deg);
+    transform-origin: 100% 100%;
     pointer-events: none;
 
-    @media (min-width: 768px) {
+    @media not all and (max-width: $shell-phone-breakpoint) {
       display: block;
     }
   }
 
   &::after {
-    top: 0;
-    right: -1px;
-    width: 2px;
-    // One pixel short of the cut: the diagonal's first row then sits beside the
-    // border's last visible pixel, so the line turns the corner without a notch.
-    height: $corner-cut - 1px;
-    background: var(--mdk-color-surface);
-  }
-
-  &::before {
-    top: -1px;
+    content: '';
+    position: absolute;
+    top: $corner-cut;
     left: 100%;
-    width: $corner-cut + 1px;
-    height: $corner-cut + 1px;
-    background-color: var(--mdk-sidebar-border-color, var(--mdk-color-primary));
-    mask: $corner-line-1x no-repeat 0 0 / 100% 100%;
+    z-index: 2;
+    display: none;
+    width: $corner-cut * $sqrt-2;
+    height: 0;
+    border-top: $border-width solid var(--mdk-sidebar-border-color, var(--mdk-color-primary));
+    transform: rotate(-45deg);
+    transform-origin: 0 0;
+    pointer-events: none;
 
-    @media (min-resolution: 2dppx) {
-      mask-image: $corner-line-2x;
+    @media not all and (max-width: $shell-phone-breakpoint) {
+      display: block;
     }
   }
 
@@ -130,6 +136,17 @@ $corner-line-2x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/sv
 
 .mdk-sidebar--expanded {
   width: $sidebar-expanded-width;
+}
+
+/* While the window resizes (app-header/use-shell-resize-guard.ts), a change of
+ * layout snaps: crossing the phone breakpoint does not slide the sidebar off
+ * screen or animate its width out to the phone menu's, and back. A collapse,
+ * an expand or opening the phone menu still animates. */
+:root.mdk-shell-resizing {
+  .mdk-sidebar,
+  .mdk-sidebar__header {
+    transition: none;
+  }
 }
 
 .mdk-sidebar--hidden {
@@ -169,6 +186,45 @@ $corner-line-2x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/sv
   inset: 0;
   z-index: 49;
   background: var(--mdk-sidebar-backdrop-bg, rgba(0, 0, 0, 0.5));
+}
+
+/* Phones: with an AppHeader to open it, the overlay is a
+ * full-width menu under the header's top row, opened and closed from the
+ * header's menu button, so the header stays in view and the sidebar's own
+ * arrow has nothing to do. An overlay on its own keeps the drawer above. */
+@media (max-width: $shell-phone-breakpoint) {
+  .mdk-sidebar--phone-menu,
+  .mdk-sidebar__backdrop--phone-menu {
+    top: $shell-phone-header-row;
+  }
+
+  .mdk-sidebar.mdk-sidebar--phone-menu {
+    /* !important: the devkit's styles sit in a cascade layer, which an app's
+     * own unlayered rules always beat, so a shell that widens the desktop
+     * sidebar (`.mdk-sidebar--expanded { width: … }`) would otherwise narrow
+     * the menu too. An important layered rule beats them; an app that wants a
+     * narrower menu sets `--mdk-sidebar-phone-menu-width`. */
+    width: var(--mdk-sidebar-phone-menu-width, 100%) !important;
+    /* From under the header row to the bottom of the screen, not a full
+     * screen's height pushed 4.5rem down. */
+    height: auto;
+    border-right: 0;
+    border-top: 1px solid var(--mdk-color-white-transparent);
+
+    .mdk-sidebar__toggle {
+      display: none;
+    }
+
+    /* The menu's list is what scrolls; at its ends the scroll stops there
+     * instead of moving the page behind. */
+    .mdk-sidebar__menu {
+      overscroll-behavior: contain;
+    }
+  }
+
+  .mdk-sidebar__backdrop--phone-menu {
+    background: transparent;
+  }
 }
 
 /* ─── Toggle Button ─────────────────────────────────────────────────────── */

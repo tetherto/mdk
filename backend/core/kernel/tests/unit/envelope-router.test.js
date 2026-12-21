@@ -331,6 +331,51 @@ test('envelope router - a refused batch is logged once per device', async (t) =>
   t.alike(calls.logged.map((l) => [l.envelope.action, l.envelope.deviceId]), [[ACTIONS.COMMAND_REQUEST, 'd1'], [ACTIONS.COMMAND_REQUEST, 'd2']])
 })
 
+test('envelope router - an app serving a service account logs the account via the app, and nothing else changes', async (t) => {
+  const { calls, deps } = createDeps()
+  const dispatched = []
+  deps.dispatcher.dispatch = async (_env, opts) => { dispatched.push(opts); return { status: 'QUEUED' } }
+  deps.dispatcher.dispatchBatch = async (_env, opts) => { dispatched.push(opts); return { status: 'QUEUED' } }
+  const writes = []
+  deps.authorizer = fakeAuthorizer({ sub: 'app:site', roles: ['app-site'], canWrite: (deviceId, actor) => { writes.push([deviceId, actor && actor.sub]); return true } })
+  const caller = { publicKey: CALLER_KEY }
+  const req = (action, payload, extra = {}) => build({ action, type: MESSAGE_TYPES.REQUEST, sender: 'x', payload, auth: 'app-token', account: 'operator-agent', ...extra })
+  const expected = { requesterId: 'operator-agent', roles: ['agent'], via: { requesterId: 'app:site', roles: ['app-site'] } }
+
+  await routeEnvelope(req(ACTIONS.COMMAND_REQUEST, { command: 'reboot' }, { deviceId: 'd', approvedBy: 'ops@example.com' }), deps, caller)
+  t.alike(dispatched[0], { ...expected, approvedBy: 'ops@example.com' })
+  await routeEnvelope(req(ACTIONS.COMMAND_REQUEST_BATCH, { command: 'reboot', deviceIds: ['d1', 'd2'] }, { approvedBy: 'ops@example.com' }), deps, caller)
+  t.alike(dispatched[1], { ...expected, approvedBy: 'ops@example.com' })
+  await routeEnvelope(req(ACTIONS.COMMAND_REQUEST, { command: 'reboot' }, { deviceId: 'd' }), deps, caller)
+  t.alike(dispatched[2], expected, 'no approver reported, none logged')
+
+  await routeEnvelope(build({ action: ACTIONS.COMMAND_REQUEST, type: MESSAGE_TYPES.REQUEST, sender: 'x', deviceId: 'd', payload: { command: 'reboot' }, auth: 'app-token', approvedBy: 'ops@example.com' }), deps, caller)
+  t.alike(dispatched[3], { requesterId: 'app:site', roles: ['app-site'] }, 'an approver without a verified account is dropped')
+
+  await routeEnvelope(req(ACTIONS.ACTION_VOTE, { id: 1, voter: 'someone-else', approve: true }), deps, caller)
+  t.is(calls.vote[0].voter, 'app:site', 'the app votes as itself, never as the account')
+  deps.actionManager.pushAction = async (payload, opts) => { calls.push.push(payload); opts.canWrite('d-1'); return { id: 1 } }
+  await routeEnvelope(req(ACTIONS.ACTION_PUSH, { query: { id: 'd-1' }, action: 'reboot', params: [], voter: 'v' }), deps, caller)
+  t.is(calls.push[0].voter, 'app:site')
+  t.alike(writes, [['d-1', null]], 'device writes are checked for the app alone')
+
+  const applied = []
+  deps.rbac = { async apply (rbac, meta) { applied.push(meta); return { changed: false, record: { version: 'v1', appliedAt: 'now' } } } }
+  await routeEnvelope(req(ACTIONS.RBAC_APPLY, { rbac: { roles: [] } }), deps, caller)
+  t.alike(applied, [{ source: 'apply', by: 'app:site' }], 'a policy change is the app\'s, never the account\'s')
+})
+
+test('envelope router - refused single and batch commands are logged as the account, via the app, with its approver', async (t) => {
+  const { calls, deps } = createDeps()
+  deps.authorizer = fakeAuthorizer({ allow: () => false })
+  const caller = { publicKey: CALLER_KEY }
+  const extra = { auth: 't', account: 'operator-agent', approvedBy: 'ops@example.com' }
+  await routeEnvelope(build({ action: ACTIONS.COMMAND_REQUEST, type: MESSAGE_TYPES.REQUEST, sender: 'x', deviceId: 'd', payload: { command: 'reboot' }, ...extra }), deps, caller)
+  await routeEnvelope(build({ action: ACTIONS.COMMAND_REQUEST_BATCH, type: MESSAGE_TYPES.REQUEST, sender: 'x', payload: { command: 'reboot', deviceIds: ['d1', 'd2'] }, ...extra }), deps, caller)
+  const requester = { requesterId: 'operator-agent', roles: ['agent'], via: { requesterId: 'app:test', roles: ['test'] }, approvedBy: 'ops@example.com' }
+  t.alike(calls.logged.map((l) => [l.envelope.deviceId, l.requester]), [['d', requester], ['d1', requester], ['d2', requester]])
+})
+
 test('envelope router - command.log needs commands: read', async (t) => {
   const { deps } = createDeps()
   const req = build({ action: ACTIONS.COMMAND_LOG, type: MESSAGE_TYPES.REQUEST, sender: 'x', payload: { limit: 5 } })

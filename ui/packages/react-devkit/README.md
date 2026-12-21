@@ -1,6 +1,6 @@
 # @tetherto/mdk-react-devkit
 
-The React UI layer of the MDK toolkit. It bundles the generic UI
+The React UI layer of the MDK App Toolkit. It bundles the generic UI
 primitives and the mining-domain components into a single package whose
 internal layout keeps the two layers clearly separated:
 
@@ -25,13 +25,19 @@ internal layout keeps the two layers clearly separated:
 ## Install
 
 ```bash
-npm install @tetherto/mdk-react-devkit
+npm install @tetherto/mdk-react-devkit @tetherto/mdk-react-adapter @tetherto/mdk-ui-foundation zustand @tanstack/react-query react-hook-form zod
 ```
 
 > [!IMPORTANT]
 > `react` and `react-dom` 19 are peer dependencies, as are `react-hook-form` `^7.55.0` and `zod` `^4.6.6`.
+> `zustand` and `@tanstack/react-query` are peers of `@tetherto/mdk-react-adapter`, so the app installs them for the adapter.
 > An app that writes its own form schemas also installs `@hookform/resolvers` itself. The devkit carries it as an internal
 > dependency for its own modals, so it is not installed into the app the way a peer is.
+
+> [!IMPORTANT]
+> `@tetherto/mdk-react-adapter` and `@tetherto/mdk-ui-foundation` are peers too, so install them beside the devkit. They
+> hold `MdkContext` and `authStore` at module scope: a second copy of either splits the session silently, and a
+> `dependency` is what would let a package manager install one.
 
 ## Usage
 
@@ -162,7 +168,7 @@ The devkit ships two charting engines, each for a different kind of data:
 | A time series: values over time, zoomable, with a time-range selector | `LineChart`, `LineChartCard`, `ThresholdLineChart` | `lightweight-charts` |
 | Categories or parts of a whole: per site, per period, shares | `BarChart`, `AreaChart`, `DoughnutChart`, `AverageDowntimeChart`, `OperationsEnergyCostChart` | Chart.js (`react-chartjs-2`) |
 | A single value against a range | `GaugeChart` | SVG, no chart engine |
-| A grid of cells coloured by value | `Heatmap` | DOM, no chart engine |
+| A grid of cells colored by value | `Heatmap` | DOM, no chart engine |
 
 Wrap any of them in `ChartContainer` for the title, legend, range selector and loading / empty states; `LineChartCard`
 already does. Both engines are code-split into async chunks that load when a chart first renders, so an app that uses only
@@ -193,3 +199,7 @@ npm run check:agent-ready      # contract gate (needs registry build)
 npm run typecheck
 npm run test
 ```
+
+## License
+
+This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details. Attribution notices are in the [NOTICE](NOTICE) file.

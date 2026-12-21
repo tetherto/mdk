@@ -1,9 +1,9 @@
 {
   "name": "@tetherto/mdk-ui-foundation",
   "type": "module",
-  "version": "0.15.0",
+  "version": "1.0.0",
   "private": false,
-  "description": "Framework-agnostic headless foundation for the MDK Devkit. Currently exposes Zustand vanilla stores and a TanStack QueryClient factory. No React.",
+  "description": "Framework-agnostic headless foundation for the MDK App Toolkit. Currently exposes Zustand vanilla stores and a TanStack QueryClient factory. No React.",
   "license": "Apache-2.0",
   "sideEffects": false,
   "exports": {
@@ -56,13 +56,16 @@
     "dist",
     "src",
     "!src/**/*.test.*",
-    "!src/**/specs"
+    "!src/**/specs",
+    "NOTICE"
   ],
   "scripts": {
     "build": "npm run build:ts && npm run resolve:dist && npm run build:stores && npm run check:node-esm",
     "check:node-esm": "node ../../scripts/check-node-esm.mjs .",
     "resolve:dist": "node ../../scripts/resolve-dist-specifiers.mjs .",
     "prepublishOnly": "npm run build",
+    "prepack": "node ../../../docs/scripts/pack-links.mjs rewrite",
+    "postpack": "node ../../../docs/scripts/pack-links.mjs restore",
     "build:ts": "rimraf dist tsconfig.build.tsbuildinfo && tsc -p tsconfig.build.json",
     "build:stores": "tsx scripts/generate-stores.mts",
     "clean": "rimraf dist node_modules .turbo",

@@ -24,7 +24,7 @@ import { missingDeviceOptKeysAsync, missingDeviceOptsWarning } from './worker-ex
 import { findCatalogApp, findCatalogWorker } from './catalog.js';
 import { mdkRbac } from './rbac.js';
 import { theme, tick, arrow } from './theme.js';
-import { appChildFile, writeAppChildFile } from './run-lock.js';
+import { APP_NOT_READY_PID, appChildFile, writeAppChildFile } from './run-lock.js';
 import {
   CLI_ACCOUNT,
   GATEWAY_ACCOUNT,
@@ -57,6 +57,16 @@ export interface KernelHandle {
   _cleanup: Array<() => unknown>;
   stop: () => Promise<void>;
   [key: string]: unknown;
+}
+
+/** The apps a started Gateway refused to serve, from its `status.refusedApps`. */
+export function refusedApps(gateway: GatewayHandle): { name: string; error: string }[] {
+  const status = gateway.status as { refusedApps?: unknown } | undefined;
+  const list = status?.refusedApps;
+  if (!Array.isArray(list)) return [];
+  return list.filter(
+    (r): r is { name: string; error: string } => !!r && typeof r.name === 'string' && typeof r.error === 'string',
+  );
 }
 
 /** Handle returned by `startGateway`. */
@@ -790,6 +800,13 @@ export async function runGateway(
   process.stderr.write(
     `${tick} ${theme.label('gateway')} listening on ${theme.value(`http://localhost:${spec.spec.gateway.port}`)}\n`,
   );
+  // An app whose route schema the Gateway refused is not served (its routes
+  // answer 404); say so here, not only in the Gateway's log.
+  for (const refused of refusedApps(gateway)) {
+    process.stderr.write(
+      `${theme.warn('!')} ${theme.label('gateway')} ${theme.warn(`is not serving app "${refused.name}"`)}: ${refused.error}\n`,
+    );
+  }
   return gateway;
 }
 
@@ -924,7 +941,7 @@ interface MockListener {
 /**
  * A running mock device server. Three shapes are in the wild and all are
  * accepted: the scaffolded/in-repo mocks (`{ server, ready, exit }`), the
- * partner-maintained Antminer and Whatsminer mocks (`{ server, ready, close }`)
+ * vendor-built Antminer and Whatsminer mocks (`{ server, ready, close }`)
  * and the Ocean mock (`{ app, stop }`, whose `exit()` ends the process).
  */
 interface MockServer {
@@ -1402,10 +1419,26 @@ const APP_RESTART_MAX_MS = 30_000;
 const APP_STABLE_MS = 60_000;
 const APP_STOP_GRACE_MS = 3000;
 
+export interface SuperviseAppOptions {
+  /**
+   * Report a child that never reached `ready` instead of rejecting, and keep
+   * retrying it on the restart backoff. For `mdk run`, where one app that
+   * cannot start — a missing config file of its own, say — used to take the
+   * Kernel, the workers and every other app down with it. The Gateway answers
+   * 503 on its routes meanwhile, and it joins the stack by itself once
+   * whatever it was waiting for is there.
+   *
+   * `mdk run app <name>` leaves this off: the operator asked for that app, so
+   * its failure is the command's failure.
+   */
+  tolerateStartFailure?: boolean;
+}
+
 /**
  * Runs one app runtime as a child process (`mdk run`). Resolves once the child
  * reports `ready`; rejects if it reports an `error`, exits first, or stays
- * silent past the startup timeout. An exit `stop()` did not ask for is
+ * silent past the startup timeout — unless `tolerateStartFailure`, which
+ * resolves with `started: false` instead. An exit `stop()` did not ask for is
  * restarted, with a delay that doubles while the app keeps crashing. `entry`
  * defaults to the runtime's `bin/run-app.js`.
  */
@@ -1415,7 +1448,8 @@ export async function superviseApp(
   kernel?: KernelHandle,
   entry = require.resolve('@tetherto/mdk-app-runtime/bin/run-app.js'),
   spec?: StackSpec,
-): Promise<{ stop: () => Promise<void> }> {
+  opts: SuperviseAppOptions = {},
+): Promise<{ stop: () => Promise<void>; started: boolean }> {
   const options = resolveAppOptions(projectDir, app, kernel, spec);
   mkdirSync(options.storeDir, { recursive: true });
   // Resolved now: a restart runs after the CLI has chdir'd into the Gateway's state root.
@@ -1502,10 +1536,29 @@ export async function superviseApp(
   };
 
   log(`${theme.muted('Starting app')} ${arrow} ${theme.value(app.name)}`);
-  await launch();
-  log(`${tick} ${theme.label('app')} ${theme.value(app.name)} ready`);
+  // Until a runtime answers ready, the child file names no process (pid 0), so
+  // `mdk status` does not count the supervisor holding the lock as the app.
+  writeAppChildFile(cwd, app.name, APP_NOT_READY_PID);
+  let started = true;
+  try {
+    await launch();
+    log(`${tick} ${theme.label('app')} ${theme.value(app.name)} ready`);
+  } catch (error) {
+    if (opts.tolerateStartFailure !== true) throw error;
+    started = false;
+    // A key file an earlier run left behind would have the Gateway dial a
+    // runtime that is not there and wait out appTimeoutMs for a 502; with none
+    // it answers 503 at once (runtimeKey in @tetherto/mdk-app-runtime).
+    rmSync(appKeyFile(projectDir, app.name), { force: true });
+    log(
+      `${theme.warn('!')} app ${theme.value(app.name)} did not start: ${error instanceof Error ? error.message : String(error)}\n` +
+        `  the rest of the stack runs; its routes answer 503 until it does. Retrying in ${Math.round(restartDelay / 1000)}s`,
+    );
+    scheduleRestart();
+  }
 
   return {
+    started,
     stop: async () => {
       stopped = true;
       clearTimeout(restartTimer);

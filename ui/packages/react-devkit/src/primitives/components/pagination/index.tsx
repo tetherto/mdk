@@ -6,7 +6,7 @@ import {
 } from '@radix-ui/react-icons'
 
 import type { ComponentSize } from '../../types'
-import { cn } from '../../utils'
+import { cn, formatNumber } from '../../utils'
 import { Button } from '../button'
 import {
   Select,
@@ -186,7 +186,7 @@ export const Pagination = forwardRef<HTMLDivElement, PaginationProps>(
 
       return (
         <div className="mdk-pagination__total">
-          Showing {rangeStart}-{rangeEnd} of {total}
+          Showing {formatNumber(rangeStart)}-{formatNumber(rangeEnd)} of {formatNumber(total)}
         </div>
       )
     }

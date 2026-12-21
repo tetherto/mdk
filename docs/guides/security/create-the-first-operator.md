@@ -2,7 +2,7 @@
 title: Create the first operator and sign in
 description: "[⏱️ ~5 min] Create the first user with `mdk user add --admin`, then sign in at the dashboard, over HTTP, or with `mdk login`"
 docs@tether_slug: guides/security/create-the-first-operator
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
 ## TL;DR
@@ -194,7 +194,7 @@ sign in again with `mdk login`.
 <!-- docs@tether.io: cli-create-dashboard → reference/command-line/cli#mdk-create-dashboard-name -->
 
 [gateway-security]: ../../../backend/core/gateway/README.md#security-model
-<!-- docs@tether.io: gateway-security → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md#security-model -->
+<!-- docs@tether.io: gateway-security → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md#security-model -->
 
 [first-app]: ../../tutorials/build-your-first-app.md
 <!-- docs@tether.io: first-app → tutorials/build-your-first-app -->

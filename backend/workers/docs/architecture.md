@@ -44,7 +44,7 @@ handler.
 
 > [!CAUTION]
 > The module-exporting shape (`plugin/index.js` with `connect()` on `WorkerRuntime` v1)
-> and its injected `services` built-ins (`registerThing`, logs, comments, …) are the deprecated
+> and its injected `services` built-ins (`registerThing`, logs, comments, …) are the superseded
 > [store services surface](../../core/mdk-worker/README.md#store-services). No first-party Worker ships it. A new Worker
 > is a [directory-loaded package on `WorkerRuntimeV2`](../../../docs/guides/workers/build-a-worker.md) instead.
 

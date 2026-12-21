@@ -15,6 +15,7 @@
       "usageLabel": "mdk-contract.json",
       "conformant": true,
       "strictConformant": false,
+      "semanticConformant": true,
       "confirmed": true
     },
     {
@@ -30,6 +31,7 @@
       "usageLabel": "mdk-contract.json",
       "conformant": true,
       "strictConformant": false,
+      "semanticConformant": true,
       "confirmed": true
     },
     {
@@ -47,6 +49,7 @@
       "usageLabel": "mdk-contract.json",
       "conformant": true,
       "strictConformant": false,
+      "semanticConformant": true,
       "confirmed": true
     },
     {
@@ -66,6 +69,7 @@
       "usageLabel": "mdk-contract.json",
       "conformant": true,
       "strictConformant": false,
+      "semanticConformant": true,
       "confirmed": true
     },
     {
@@ -81,6 +85,7 @@
       "usageLabel": "mdk-contract.json",
       "conformant": true,
       "strictConformant": false,
+      "semanticConformant": true,
       "confirmed": true
     },
     {
@@ -98,6 +103,7 @@
       "usageLabel": "mdk-contract.json",
       "conformant": true,
       "strictConformant": false,
+      "semanticConformant": true,
       "confirmed": true
     },
     {
@@ -115,6 +121,7 @@
       "usageLabel": "mdk-contract.json",
       "conformant": true,
       "strictConformant": false,
+      "semanticConformant": true,
       "confirmed": true
     },
     {
@@ -132,6 +139,7 @@
       "usageLabel": "mdk-contract.json",
       "conformant": true,
       "strictConformant": false,
+      "semanticConformant": true,
       "confirmed": true
     },
     {
@@ -149,6 +157,7 @@
       "usageLabel": "mdk-contract.json",
       "conformant": true,
       "strictConformant": false,
+      "semanticConformant": true,
       "confirmed": true
     },
     {
@@ -166,6 +175,7 @@
       "usageLabel": "mdk-contract.json",
       "conformant": true,
       "strictConformant": false,
+      "semanticConformant": true,
       "confirmed": true
     },
     {
@@ -184,6 +194,7 @@
       "usageLabel": "USAGE.md",
       "conformant": true,
       "strictConformant": true,
+      "semanticConformant": true,
       "confirmed": true
     },
     {
@@ -204,6 +215,7 @@
       "usageLabel": "USAGE.md",
       "conformant": true,
       "strictConformant": true,
+      "semanticConformant": true,
       "confirmed": true
     },
     {
@@ -221,6 +233,7 @@
       "usageLabel": "USAGE.md",
       "conformant": true,
       "strictConformant": true,
+      "semanticConformant": true,
       "confirmed": true
     },
     {
@@ -238,6 +251,7 @@
       "usageLabel": "USAGE.md",
       "conformant": true,
       "strictConformant": true,
+      "semanticConformant": true,
       "confirmed": true
     },
     {
@@ -259,6 +273,7 @@
       "usageLabel": "USAGE.md",
       "conformant": true,
       "strictConformant": true,
+      "semanticConformant": true,
       "confirmed": true
     },
     {
@@ -276,6 +291,7 @@
       "usageLabel": "USAGE.md",
       "conformant": true,
       "strictConformant": true,
+      "semanticConformant": true,
       "confirmed": true
     },
     {
@@ -294,6 +310,7 @@
       "usageLabel": "USAGE.md",
       "conformant": true,
       "strictConformant": true,
+      "semanticConformant": true,
       "confirmed": true
     },
     {
@@ -311,8 +328,10 @@
       "usageLabel": "USAGE.md",
       "conformant": true,
       "strictConformant": true,
+      "semanticConformant": true,
       "confirmed": true
     }
   ],
-  "conformanceGaps": []
+  "conformanceGaps": [],
+  "semanticGaps": []
 }

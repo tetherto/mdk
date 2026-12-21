@@ -19,7 +19,7 @@ async function setup (t) {
     }
   }
   const source = new ServiceAccountTokenSource({ name: 'app:ops-center', privateKey: cred.privateKeyPem, request, now })
-  return { iss, now, cred, calls, source }
+  return { iss, now, cred, calls, request, source }
 }
 
 test('signs in once, reuses the token, and refreshes before expiry', async (t) => {
@@ -51,6 +51,18 @@ test('a revoked session falls back to a new assertion', async (t) => {
   source.reset()
   await source.getToken()
   t.is(calls.at(-1), 'auth.token')
+})
+
+test('a key function is read at every sign-in, so a rotated key needs no restart', async (t) => {
+  const { iss, now, cred, request } = await setup(t)
+  let pem = cred.privateKeyPem
+  const source = new ServiceAccountTokenSource({ name: 'app:ops-center', privateKey: () => pem, request, now })
+  await source.getToken()
+  const rotated = generateCredential()
+  await iss.upsertServiceAccount({ name: 'app:ops-center', publicKey: rotated.publicKey })
+  pem = rotated.privateKeyPem
+  source.reset()
+  t.is(iss.verify(await source.getToken()).sub, 'app:ops-center')
 })
 
 test('a refusal surfaces with its code', async (t) => {

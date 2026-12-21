@@ -95,6 +95,7 @@ export { SiteOverviewIcon } from './site-overview-icon'
 export { SleepStatusIcon } from './sleep-status-icon'
 
 export { SnowyIcon } from './snowy-icon'
+export { SuccessCircleIcon } from './success-circle-icon'
 export { SunnyIcon } from './sunny-icon'
 export { TemperatureAlarmIcon } from './temperature-alarm-icon'
 export { TemperatureCelsiusIcon } from './temperature-celsius-icon'

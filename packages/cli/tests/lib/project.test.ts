@@ -257,6 +257,7 @@ describe('ensureProjectGitignore', () => {
     expect(ensureProjectGitignore(dir)).toBe('created');
     const content = readFileSync(join(dir, '.gitignore'), 'utf8');
     expect(content).toContain('.mdk/');
+    expect(content).toContain('mdk.yaml.*.bak');
   });
 
   it('appends the MDK block to an existing .gitignore without it', () => {
@@ -268,17 +269,24 @@ describe('ensureProjectGitignore', () => {
     expect(content).toContain('.mdk/');
   });
 
-  it('leaves a .gitignore that already has the MDK block and .env untouched', () => {
+  it('leaves a .gitignore that already has the MDK block, .env and the backups untouched', () => {
     const dir = makeTmpDir();
-    writeFileSync(join(dir, '.gitignore'), '.mdk/\n.env\n', 'utf8');
+    writeFileSync(join(dir, '.gitignore'), '.mdk/\n/.env\nmdk.yaml.*.bak\n', 'utf8');
     expect(ensureProjectGitignore(dir)).toBe('present');
   });
 
-  it('adds .env to an MDK .gitignore that lacks it (it holds setup secrets)', () => {
+  it('adds .env (it holds setup secrets) and the mdk.yaml backups to an MDK .gitignore that lacks them', () => {
     const dir = makeTmpDir();
     writeFileSync(join(dir, '.gitignore'), '.mdk/', 'utf8');
     expect(ensureProjectGitignore(dir)).toBe('updated');
-    expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toBe('.mdk/\n.env\n');
+    expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toBe('.mdk/\n.env\nmdk.yaml.*.bak\n');
+  });
+
+  it('adds only the missing line to an MDK .gitignore that already ignores .env', () => {
+    const dir = makeTmpDir();
+    writeFileSync(join(dir, '.gitignore'), '.mdk/\n.env\n', 'utf8');
+    expect(ensureProjectGitignore(dir)).toBe('updated');
+    expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toBe('.mdk/\n.env\nmdk.yaml.*.bak\n');
   });
 });
 
@@ -309,6 +317,38 @@ describe('ensureProjectReadme', () => {
     expect(content).toContain('mdk user add <name> --admin');
     expect(content).toMatch(/second terminal/);
     expect(content).toMatch(/sign in/i);
+  });
+
+  it('says the clone links are relative to the project and how to restore them', () => {
+    const dir = makeTmpDir();
+    ensureProjectReadme(dir, {
+      stackName: 'my-stack',
+      workerNames: ['avalon-a', 'satec-a'],
+      cloneWorkers: {
+        repoUrl: 'https://github.com/tetherto/mdk',
+        cloneDir: '~/.mdk/src/mdk',
+        repoPaths: ['backend/workers/miners/avalon', 'backend/workers/power-meter/satec'],
+      },
+    });
+    const content = readFileSync(join(dir, 'README.md'), 'utf8');
+    expect(content).toMatch(/relative to this\s+folder/);
+    expect(content).toContain('git clone --depth 1 https://github.com/tetherto/mdk ~/.mdk/src/mdk');
+    expect(content).toContain(
+      '(cd ~/.mdk/src/mdk && npm install --ignore-scripts -w backend/workers/miners/avalon -w backend/workers/power-meter/satec)',
+    );
+    expect(content).toContain(
+      'npm install --ignore-scripts ~/.mdk/src/mdk/backend/workers/miners/avalon ~/.mdk/src/mdk/backend/workers/power-meter/satec',
+    );
+  });
+
+  it('has no catalog-worker section when nothing was linked from the clone', () => {
+    const dir = makeTmpDir();
+    ensureProjectReadme(dir, {
+      stackName: 'my-stack',
+      workerNames: [],
+      cloneWorkers: { repoUrl: 'https://github.com/tetherto/mdk', cloneDir: '~/.mdk/src/mdk', repoPaths: [] },
+    });
+    expect(readFileSync(join(dir, 'README.md'), 'utf8')).not.toContain('## Catalog workers');
   });
 
   it('lists each worker in the per-component commands, or a placeholder with none', () => {

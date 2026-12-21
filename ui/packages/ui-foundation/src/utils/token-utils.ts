@@ -1,14 +1,27 @@
 /** A role name: lowercase letters, underscore, or the `*` wildcard. */
 const ROLE_SEGMENT = /^[a-z_*]+$/
 
-/** The colon-delimited segment that introduces the role list. */
-const ROLES_MARKER = 'roles'
+/**
+ * Does this colon-delimited segment introduce the role list?
+ *
+ * Either `roles` on its own, or `<id>-roles` — which is the one the Gateway
+ * actually writes, since it appends `-roles:…` to the segment holding the uuid
+ * and the user id rather than starting a segment of its own.
+ *
+ * The hyphen is required, so a segment that merely *ends* in the word —
+ * `user_roles`, `myroles` — is not a marker and yields no roles.
+ */
+const isRolesMarker = (segment: string): boolean =>
+  segment === 'roles' || segment.endsWith('-roles')
 
 /**
- * Extract roles from an authentication token.
+ * Extract roles from a legacy mining Gateway session token.
  *
- * Token format: `"prefix:roles:role1:role2:role3"`.
- * Allowed role characters: lowercase letters (a-z), underscore (_), asterisk (*).
+ * The token the Gateway issues is
+ * `` `${pfx}:${scope}:${uuid}-${userId}-roles:${roles.join(':')}` `` — so the
+ * marker arrives glued to the user id by a hyphen, not as a segment of its own,
+ * and a token carrying no roles has no marker at all. Allowed role characters:
+ * lowercase letters (a-z), underscore (_), asterisk (*).
  *
  * **These roles are a hint, never an authorization decision.** The token is not
  * verified here — there is no signature check and no `exp` check, because the
@@ -16,12 +29,12 @@ const ROLES_MARKER = 'roles'
  * *offer* (which nav entries, which buttons); the Gateway decides what is
  * *allowed*. A UI that gates on this alone gates on nothing.
  *
- * `roles` has to be a whole segment. An earlier version matched the substring
- * `roles:` anywhere in the token, so a token whose id happened to end in
- * `roles` — `user_roles:admin` — yielded `['admin']`, and `gatewayRedirectAuth`
- * would then ask the Gateway to re-issue against that invented list. Segment
- * matching also stops a partial capture: `roles:admin:x9y` is `['admin']` now,
- * not `['admin', 'x']`.
+ * The marker has to be a whole segment, `roles` or `<id>-roles`. Matching the
+ * substring `roles:` anywhere would let a token whose id merely ended in the
+ * word — `user_roles:admin` — yield `['admin']`, and `gatewayRedirectAuth` would
+ * then ask the Gateway to re-issue against that invented list. Segment matching
+ * also stops a partial capture: `roles:admin:x9y` is `['admin']`, not
+ * `['admin', 'x']`.
  *
  * Parsing stops at the first segment that is not role-shaped, so trailing
  * token material never becomes a role.
@@ -31,24 +44,20 @@ const ROLES_MARKER = 'roles'
  *
  * @example
  * ```ts
- * // Multiple roles
- * getRolesFromAuthToken('session:abc:roles:admin:moderator:viewer')
- * // ['admin', 'moderator', 'viewer']
+ * // A token as the Gateway issues it (uuid shortened here)
+ * getRolesFromAuthToken('pub:api:c2f05f66-…-4b2f-2-roles:site_manager:field_operator')
+ * // ['site_manager', 'field_operator']
  *
- * // Single role with underscore
- * getRolesFromAuthToken('user:123:roles:super_admin')
- * // ['super_admin']
- *
- * // Wildcard role
- * getRolesFromAuthToken('token:xyz:roles:*')
+ * // Superadmin wildcard
+ * getRolesFromAuthToken('pub:api:c2f05f66-…-4b2f-1-roles:*')
  * // ['*']
  *
- * // No roles
- * getRolesFromAuthToken('user:123:roles:')
+ * // A token issued with no roles carries no marker
+ * getRolesFromAuthToken('pub:api:c2f05f66-…-4b2f-2')
  * // []
  *
- * // Invalid token
- * getRolesFromAuthToken('no-roles-here')
+ * // An id that merely ends in the word is not a marker
+ * getRolesFromAuthToken('user_roles:admin')
  * // []
  * ```
  */
@@ -59,7 +68,7 @@ export const getRolesFromAuthToken = (authToken?: string): string[] => {
   }
 
   const segments = authToken.split(':')
-  const marker = segments.indexOf(ROLES_MARKER)
+  const marker = segments.findIndex(isRolesMarker)
   if (marker === -1) {
     return []
   }

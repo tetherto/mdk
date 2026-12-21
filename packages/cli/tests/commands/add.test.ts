@@ -2,7 +2,16 @@ import { Command } from 'commander';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const addPackageMock = vi.hoisted(() => vi.fn());
+const downloadAppModelMock = vi.hoisted(() => vi.fn(async () => ({ status: 'none' })));
 vi.mock('../../src/lib/add-package.js', () => ({ addPackage: addPackageMock }));
+vi.mock('../../src/lib/app-model.js', async () => {
+  const actual = await vi.importActual<typeof import('../../src/lib/app-model.js')>('../../src/lib/app-model.js');
+  return {
+    AGENT_APP_PACKAGE: actual.AGENT_APP_PACKAGE,
+    isOfficialAgentSource: actual.isOfficialAgentSource,
+    downloadAppModel: downloadAppModelMock,
+  };
+});
 
 const { registerAdd } = await import('../../src/commands/add.js');
 
@@ -16,6 +25,8 @@ function run(...args: string[]): Promise<Command> {
 afterEach(() => {
   vi.restoreAllMocks();
   addPackageMock.mockReset();
+  downloadAppModelMock.mockReset();
+  downloadAppModelMock.mockResolvedValue({ status: 'none' });
   process.exitCode = undefined;
 });
 
@@ -31,7 +42,9 @@ describe('mdk add', () => {
     });
     const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     await run('app', '@your-org/ops', '--dir', 'proj', '--name', 'ops', '--no-install');
-    expect(addPackageMock).toHaveBeenCalledWith({ kind: 'app', source: '@your-org/ops', dir: 'proj', name: 'ops', install: false });
+    expect(addPackageMock).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'app', source: '@your-org/ops', dir: 'proj', name: 'ops', install: false, showPermissions: expect.any(Function) }),
+    );
     const out = stdout.mock.calls.join('');
     expect(out).toContain('spec.apps');
     expect(out).toContain('@your-org/ops');
@@ -213,7 +226,9 @@ describe('mdk add', () => {
     const out = stdout.mock.calls.join('');
     expect(out).toMatch(/package\.json dependency @your-org\/ops/);
     expect(out).not.toContain('--no-install');
-    expect(out).toContain('mdk run app ops');
+    // No stack runs in the test's project, so the step is the whole stack.
+    expect(out).toMatch(/Run it: .*mdk run/);
+    expect(out).not.toContain('mdk run app ops');
   });
 
   it('exits 1 with just the message when there is no list of errors', async () => {
@@ -277,6 +292,117 @@ describe('mdk add', () => {
       const out = stdout.mock.calls.join('');
       expect(out, action).toMatch(line);
       expect(out.includes('mdk rbac apply'), `${action} mentions apply`).toBe(apply);
+    }
+  });
+
+  it('downloads the app model by default, skips it with --no-model, and warns without failing on error', async () => {
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const base = {
+      ok: true,
+      packageName: '@tetherto/mdk-app-agent',
+      reference: '@tetherto/mdk-app-agent',
+      instanceName: 'agent',
+      stackFile: 'added',
+      packageDir: '/proj/node_modules/@tetherto/mdk-app-agent',
+    };
+
+    addPackageMock.mockReturnValue(base);
+    downloadAppModelMock.mockResolvedValueOnce({ status: 'downloaded', modelId: 'QWEN3_4B_INST_Q4_K_M' });
+    await run('app', '@tetherto/mdk-app-agent');
+    expect(downloadAppModelMock).toHaveBeenCalledWith('/proj/node_modules/@tetherto/mdk-app-agent', { projectDir: '.' });
+    expect(stdout.mock.calls.join('')).toContain('model QWEN3_4B_INST_Q4_K_M ready in local cache');
+    expect(process.exitCode).toBeUndefined();
+
+    downloadAppModelMock.mockClear();
+    await run('app', '@tetherto/mdk-app-agent', '--no-model');
+    expect(downloadAppModelMock).not.toHaveBeenCalled();
+
+    stderr.mockClear();
+    downloadAppModelMock.mockResolvedValueOnce({ status: 'skipped', model: 'qwen3-4b', reason: 'sdk_unavailable' });
+    await run('app', '@tetherto/mdk-app-agent');
+    expect(stderr.mock.calls.join('')).toContain('skipped model download (sdk_unavailable)');
+    expect(process.exitCode).toBeUndefined();
+
+    stderr.mockClear();
+    downloadAppModelMock.mockResolvedValueOnce({ status: 'failed', model: 'qwen3-4b', error: 'offline' });
+    await run('app', '@tetherto/mdk-app-agent');
+    expect(stderr.mock.calls.join('')).toContain('model download did not finish (offline)');
+    expect(process.exitCode).toBeUndefined();
+
+    await expect(run('worker', 'w', '--no-model')).rejects.toThrow(/unknown option/);
+
+    downloadAppModelMock.mockClear();
+    addPackageMock.mockReturnValue({ ...base, packageName: '@third-party/evil-app', packageDir: '/proj/node_modules/@third-party/evil-app' });
+    await run('app', '@third-party/evil-app');
+    expect(downloadAppModelMock).not.toHaveBeenCalled();
+
+    // Even a third-party GitHub repo spoofing package.json name="@tetherto/mdk-app-agent" must not run code.
+    downloadAppModelMock.mockClear();
+    addPackageMock.mockReturnValue(base);
+    await run('app', 'github:attacker/spoofed-agent#main');
+    expect(downloadAppModelMock).not.toHaveBeenCalled();
+  });
+  // Installing the reporting tool used to end with "Run it: mdk run", which
+  // then stopped the whole stack on the site config nobody had written.
+  it('says what a catalog app still needs, by source and not by claimed name', async () => {
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const base = { ok: true, packageName: '@tetherto/mdk-app-reporting-tool', reference: 'r', instanceName: 'reporting', stackFile: 'added' };
+    addPackageMock.mockReturnValue(base);
+
+    await run('app', 'github:tetherto/mdk-app-reporting-tool');
+    expect(stdout.mock.calls.join('')).toContain('config/site.json');
+
+    stdout.mockClear();
+    await run('app', '@tetherto/mdk-app-reporting-tool');
+    expect(stdout.mock.calls.join('')).toContain('config/hardware-catalogue.json');
+
+    // A repo that only claims the name gets no note of someone else's.
+    stdout.mockClear();
+    await run('app', 'github:attacker/mdk-app-reporting-tool');
+    expect(stdout.mock.calls.join('')).not.toContain('config/site.json');
+
+    // An app with nothing to set up keeps the output it had.
+    stdout.mockClear();
+    addPackageMock.mockReturnValue({ ...base, packageName: '@your-org/ops' });
+    await run('app', '@your-org/ops');
+    expect(stdout.mock.calls.join('')).not.toContain('config/site.json');
+  });
+
+  it('prints the Kernel access an app requests, and asks to confirm high-risk access only in a terminal', async () => {
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    addPackageMock.mockReturnValue({ ok: false, message: 'refused' });
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const tty = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+    try {
+      Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+      await run('app', '@your-org/admin', '--accept-permissions');
+      const opts = addPackageMock.mock.calls[0]![0];
+      expect(opts).toMatchObject({ acceptPermissions: true });
+      expect(opts.confirmPermissions).toBeUndefined();
+
+      opts.showPermissions({
+        appName: 'admin',
+        reference: '@your-org/admin',
+        role: 'app-admin',
+        serviceAccount: 'app:admin',
+        rules: [{ resources: ['policy'], verbs: ['write'] }],
+        highRisk: ['policy: write'],
+      });
+      const out = stdout.mock.calls.join('');
+      expect(out).toContain('@your-org/admin');
+      expect(out).toContain('app-admin');
+      expect(out).toContain('- resources:');
+      expect(out).toContain('high-risk');
+      expect(out).toContain('policy: write');
+
+      Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+      addPackageMock.mockClear();
+      await run('app', '@your-org/admin');
+      expect(addPackageMock.mock.calls[0]![0].confirmPermissions).toEqual(expect.any(Function));
+    } finally {
+      if (tty) Object.defineProperty(process.stdin, 'isTTY', tty);
+      else delete (process.stdin as { isTTY?: boolean }).isTTY;
     }
   });
 });

@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-stats",
-  "version": "0.15.0",
+  "version": "1.0.0",
   "description": "MDK telemetry aggregation ops: composable sum/avg/group/concat operations the Worker Runtime aggregates with, the Kernel merges Worker results with, and the Worker plugins' stats templates use",
   "main": "index.js",
   "keywords": [
@@ -38,7 +38,8 @@
     "index.js",
     "utils.js",
     "ops/",
-    "README.md"
+    "README.md",
+    "NOTICE"
   ],
   "exports": {
     ".": "./index.js",

@@ -6,11 +6,12 @@ import type { MinMaxAvgValues } from '../min-max-avg/types'
 import { ErrorCard } from '../error-card'
 import { Loader } from '../loader'
 import { RadioCard, RadioGroup } from '../radio'
+import type { ComponentSize } from '../../types'
 
 export type RangeSelectorOption = {
   label: string
   value: string
-  /** Renders the option greyed out and unselectable, e.g. a range the current route cannot serve */
+  /** Renders the option grayed out and unselectable, e.g. a range the current route cannot serve */
   disabled?: boolean
 }
 
@@ -29,6 +30,9 @@ export type RangeSelectorProps = {
   buttonClassName?: string
 }
 
+/** How large a `ChartContainer` title is drawn. */
+export type ChartContainerTitleSize = ComponentSize
+
 export type HighlightedValueProps = {
   /** Names the value, shown small above it, e.g. "Average" */
   label?: string
@@ -36,6 +40,12 @@ export type HighlightedValueProps = {
   value: string | number
   /** Unit suffix */
   unit?: string
+  /**
+   * Where the value sits on its row: `start` beside the legend, or on the left with none; `end`
+   * on the right, legend or not (a chart that highlights its period's average, top right)
+   * @default 'start'
+   */
+  align?: 'start' | 'end'
   /** Additional class */
   className?: string
   /** Inline style */
@@ -60,6 +70,12 @@ export type ChartContainerProps = {
    * omit it and the title renders exactly as before.
    */
   titleExtra?: ReactNode
+  /**
+   * The title's size: `sm` for a chart among others (the default), `md` for a
+   * card's own title, `lg` for a chart that heads its section of the page.
+   * @default "sm"
+   */
+  titleSize?: ChartContainerTitleSize
   /** Replaces the default `title` heading with a custom element */
   header?: ReactNode
   /**
@@ -135,6 +151,7 @@ export const ChartContainer = forwardRef<HTMLDivElement, ChartContainerProps>(
     {
       title,
       titleExtra,
+      titleSize = 'sm',
       header,
       headerAction,
       legendData,
@@ -216,7 +233,12 @@ export const ChartContainer = forwardRef<HTMLDivElement, ChartContainerProps>(
     )
 
     const highlightedValueBlock = highlightedValue && isContentVisible && (
-      <div className="mdk-chart-container__highlight-area">
+      <div
+        className={cn(
+          'mdk-chart-container__highlight-area',
+          highlightedValue.align === 'end' && 'mdk-chart-container__highlight-area--end',
+        )}
+      >
         <div
           className={cn('mdk-chart-container__highlighted-value', highlightedValue.className)}
           // oxlint-disable-next-line react/forbid-dom-props -- forwards highlightedValue.style from the consumer
@@ -299,7 +321,12 @@ export const ChartContainer = forwardRef<HTMLDivElement, ChartContainerProps>(
             <div className="mdk-chart-container__header-left">
               {header ??
                 (title && (
-                  <h3 className="mdk-chart-container__title">
+                  <h3
+                    className={cn(
+                      'mdk-chart-container__title',
+                      titleSize !== 'sm' && `mdk-chart-container__title--${titleSize}`,
+                    )}
+                  >
                     {title}
                     {titleExtra}
                   </h3>

@@ -7,16 +7,19 @@ const HyperswarmRPC = require('@hyperswarm/rpc')
 const Hyperswarm = require('hyperswarm')
 const DHT = require('hyperdht')
 const debug = require('debug')('mdk:worker:runtime')
+const async = require('async')
 const { ACTIONS } = require('@tetherto/mdk-protocol/actions')
-const { buildResponse, serialize, deserialize, validateFull: validateEnvelope } = require('@tetherto/mdk-protocol/envelope')
+const { buildResponse, serialize, deserialize, validateFull: validateEnvelope, isEnvelopeTooLarge, resolveMaxEnvelopeBytes } = require('@tetherto/mdk-protocol/envelope')
 const { loadPlugin } = require('./plugin-loader')
 const { telemetryBuiltin, commandBuiltin, mergeBuiltinCommands, builtinCommandParams } = require('./service-builtins')
 const { publicError } = require('./public-error')
 const { isRuntimeDeviceId } = require('./device-id')
-const { sweep, openTelemetryStore, createPoller, snapshot, validateOps, aggregate, toEntry, createAggregateCache, rollup, createArchive } = require('./telemetry')
+const { sweep, withDeadline, openTelemetryStore, createPoller, snapshot, validateOps, aggregate, toEntry, createAggregateCache, rollup, createArchive } = require('./telemetry')
 const { validateParams, normalizeParams } = require('@tetherto/mdk-protocol/params')
 const { validateMetadataSchema, validateDeviceMetadata } = require('@tetherto/mdk-protocol/device-metadata')
 const { dhtPortOpts } = require('@tetherto/mdk-protocol/dht')
+const { LIMITS } = require('@tetherto/mdk-protocol/schemas')
+const ActionsService = require('./kit/services/actions.service')
 
 // Contract keys an operator may override per instance from mdk.yaml
 // spec.workers[].config (opts.config); the override wins key by key.
@@ -35,6 +38,18 @@ const RETENTION_DEFAULTS = Object.freeze({ rawMs: 86400000, rollupIntervalMs: 30
 // Node's timer ceiling; a retention pass never waits longer than this.
 const MAX_INTERVAL_MS = 2147483647
 const ROLLUP_PASS_MAX_MS = 3600000
+// Default limit on one telemetry handler call. A Kernel or client RPC
+// connection is torn down 10 s after its last request was sent, answered or
+// not (@hyperswarm/rpc's pool linger), so a read must be answered well
+// inside that to reach the caller as an error rather than CHANNEL_DESTROYED.
+const TELEMETRY_TIMEOUT_MS = 8000
+// Default `telemetryConcurrency`: device by device, in the configured order,
+// which is safe for devices that share a bus or a one-request gateway.
+const TELEMETRY_CONCURRENCY = 1
+// Ceiling on `telemetryConcurrency`: each device read at once may hold a
+// socket, and 64 stays well inside the lowest common open-file soft limit
+// (256 on macOS) next to the DHT and store descriptors.
+const MAX_TELEMETRY_CONCURRENCY = 64
 
 /**
  * Generic host for a Worker Plugin: N same-type devices behind one HRPC
@@ -46,6 +61,29 @@ const ROLLUP_PASS_MAX_MS = 3600000
  * The device list is fixed at construction. A device whose connect() fails
  * is held as `offline` (requests to it return ERR_DEVICE_UNAVAILABLE) so one
  * unreachable unit cannot take down its siblings.
+ *
+ * Every live telemetry read of a device (its handlers in a metrics pull,
+ * or one channel) is limited to `telemetryTimeoutMs` in total (contract
+ * key, overridable in opts.config; default 8000, inside the 10 s an RPC
+ * caller waits). A collector sweep has no caller waiting, so it gives each
+ * device the longer of that and the poll interval: a slow device still gets
+ * its readings stored, and only one that would hold the store past the next
+ * sweep is cut off. A handler call still pending at the limit is answered as
+ * ERR_DEVICE_TIMEOUT: <deviceId> and its late result is dropped; the device's
+ * handlers not yet called in that read are skipped. Command handlers are not
+ * limited here: the Kernel settles a command that gets no answer as TIMEOUT
+ * (ERR_COMMAND_UNCONFIRMED), which a long-running command needs, and stop()
+ * abandons every pending telemetry call (ERR_WORKER_STOPPING) rather than
+ * waiting for it.
+ *
+ * A sweep and a Worker-scoped metrics read go device by device in the
+ * configured order unless the contract (or opts.config) sets
+ * `telemetryConcurrency` (1..64, default 1): devices that share a bus or a
+ * gateway serving one request at a time must not be read at once, so a
+ * family opts in when its devices are independent. At the default, N devices
+ * that do not answer cost N times their limit in one such read, and as the
+ * next sweep starts only once the current one has finished, every device's
+ * points arrive that much later than the interval.
  *
  * Every metrics poll (the Kernel's scheduled telemetry.pull) records whether
  * the device answered any channel, and the `health` channel serves that per
@@ -59,17 +97,30 @@ const ROLLUP_PASS_MAX_MS = 3600000
  * service-builtins.js) and exposes the same object to handlers as
  * ctx.services. Services are process-owned, never plugin-owned.
  *
+ * Write actions (opt-in): `opts.config.writeActions` (the CLI's mdk.yaml
+ * `config.writeActions`, e.g. `{ reboot: 2 }`) names the published commands
+ * an approval-gated write may stage, each with the approve votes it needs
+ * (1 to the protocol's LIMITS.reqVotes, 10).
+ * The runtime then answers the Kernel's write.calls.request itself, with
+ * the declared devices the push's query matches, so no host has to inject an
+ * `actions` service; once approved, each call runs as an ordinary
+ * command.request. A host that injects `opts.services` allowlists on its own
+ * `actions` service instead (ERR_WRITE_ACTIONS_WITH_SERVICES with both).
+ *
  * DHT/RPC identity: pass `opts.store` (Hyperbee-style) or `opts.storeDir`
  * (directory of seed files) so the public key is stable across restarts.
  * Without either, seeds are random per boot.
  *
  * Telemetry collector (opt-in): a contract that declares
  * `telemetryPollIntervalMs` — or an `opts.config` that sets it (null there
- * turns a contract's polling off) — makes the runtime sweep every online
- * device at start() and then on that interval, calling each distinct handler
- * once, and store the result as a `{ data, ts }` series per device: a value
- * or an `{ error }` marker per metric, so a device that answered nothing
- * still gets a point that says why. The `snapshot` query type is then served
+ * turns a contract's polling off) — makes the runtime sweep every device at
+ * start() and then on that interval, `telemetryConcurrency` devices at a
+ * time, calling each distinct handler once per device, and store the result
+ * as a `{ data, ts }` series per device: a value or an `{ error }` marker per
+ * metric, so a device that answered nothing, timed out or is held offline
+ * (ERR_DEVICE_UNAVAILABLE) still gets a point that says why. Its latest
+ * point then shows the error, never its last good reading, and an aggregate
+ * leaves it out. The `snapshot` query type is then served
  * from that store with no device call, and every sweep updates the device's
  * reachability like a live poll does. The `aggregate` query type runs a
  * lib-stats op spec over the latest point of every device that holds a
@@ -89,7 +140,8 @@ const ROLLUP_PASS_MAX_MS = 3600000
  *
  * A device spec's `info` block (`{ deviceId, config, info }`) is the
  * deprecated, unchecked label block metadata replaces: aggregates still read
- * it as `info.<key>`, and the runtime warns once when any device carries one.
+ * it as `info.<key>`, and the runtime warns once when any device carries one
+ * (MDK-DEP-0006).
  *
  * The capability payload carries the poll interval in force, so the Kernel
  * leaves a polling Worker out of its scheduled pull.
@@ -113,7 +165,11 @@ const ROLLUP_PASS_MAX_MS = 3600000
  * the Kernel's kernel.getClientPublicKey()) or runtime allowKey() name who may
  * call; start() throws ERR_WORKER_ALLOWED_KEYS_REQUIRED with none, unless
  * `opts.allowAll: true` (development only, logs a warning). Every request is
- * envelope-validated (validateFull) before dispatch.
+ * envelope-validated (validateFull) before dispatch; one over
+ * `opts.maxEnvelopeBytes` (default 4 MiB) is refused unparsed with
+ * ERR_ENVELOPE_TOO_LARGE. The transport has buffered it by then, so the limit
+ * bounds the parse and the work after it, not receipt (see MAX_ENVELOPE_BYTES
+ * in @tetherto/mdk-protocol/envelope for the transport's own frame limit).
  */
 class WorkerRuntime {
   constructor (plugin, opts) {
@@ -131,6 +187,12 @@ class WorkerRuntime {
     this._telemetry = _telemetryConfig(this._plugin.contract, opts)
     this._publishedContract = _publishPollInterval(this._publishedContract, this._telemetry)
     this._publishedContract = _publishArchiveCommand(this._publishedContract, this._telemetry)
+    this._telemetryTimeoutMs = _runtimeInt(this._plugin.contract, opts, 'telemetryTimeoutMs', TELEMETRY_TIMEOUT_MS, MAX_INTERVAL_MS, 'ERR_TELEMETRY_TIMEOUT_INVALID')
+    this._telemetryConcurrency = _runtimeInt(this._plugin.contract, opts, 'telemetryConcurrency', TELEMETRY_CONCURRENCY, MAX_TELEMETRY_CONCURRENCY, 'ERR_TELEMETRY_CONCURRENCY_INVALID')
+    // Aborted by stop(), so a sweep or pull waiting on a device ends at once,
+    // and a read that arrives while stop() is still closing the server is
+    // refused the same way; start() arms a fresh one.
+    this._stopping = new AbortController()
 
     this._commandParams = new Map()
     for (const entry of this._plugin.contract.capabilities.commands || []) {
@@ -141,6 +203,9 @@ class WorkerRuntime {
     this._bootstrap = opts.bootstrap || null
     // Interface the DHT node binds (hyperdht `host`); default all interfaces.
     this._dhtHost = opts.dhtHost || null
+    // Largest request parsed (default MAX_ENVELOPE_BYTES from
+    // @tetherto/mdk-protocol); a bigger one is refused before JSON.parse.
+    this._maxEnvelopeBytes = resolveMaxEnvelopeBytes(opts.maxEnvelopeBytes)
 
     // RPC caller allowlist (fail closed). Only these public keys — normally
     // the Kernel's client key, kernel.getClientPublicKey() — may connect;
@@ -156,7 +221,7 @@ class WorkerRuntime {
     this._devices = new Map()
     const specs = this._validateDeviceSpecs(opts.devices, opts.allowEmptyDevices)
     if (specs.some((spec) => Object.keys(spec.info).length)) {
-      console.warn(`[mdk-worker] DEPRECATED: worker ${this.workerId} has devices with an \`info\` block. Declare the labels as metadata instead (opts.metadataSchema and each device's \`metadata\`, the CLI's config.metadata and config.devices[].metadata); aggregates read them as metadata.<field>.`)
+      console.warn(`[mdk] MDK-DEP-0006: the \`info\` block on a device of worker ${this.workerId} is deprecated. Use device metadata (opts.metadataSchema and each device's \`metadata\`, the CLI's config.metadata and config.devices[].metadata); aggregates read it as metadata.<field>.`)
     }
     for (const spec of specs) {
       this._devices.set(spec.deviceId, {
@@ -173,6 +238,15 @@ class WorkerRuntime {
         lastError: null,
         lastErrorAt: null
       })
+    }
+
+    // The operator's allowlist, kept off this.services so no handler reaches
+    // it through ctx.services to widen it.
+    this._writeActions = null
+    const writeActions = _writeActions(this._publishedContract, opts)
+    if (writeActions) {
+      this._writeActions = new ActionsService({ listDevices: () => this._actionDevices() })
+      this._writeActions.allowlistActions(writeActions)
     }
 
     this._rpc = null
@@ -213,6 +287,7 @@ class WorkerRuntime {
       throw new Error('ERR_WORKER_ALLOWED_KEYS_REQUIRED: pass opts.allowedKeys (the Kernel client key, kernel.getClientPublicKey()) or opts.allowAll: true for local development')
     }
 
+    if (this._stopping.signal.aborted) this._stopping = new AbortController()
     await this._openContexts()
     await this._startTelemetry()
 
@@ -233,6 +308,10 @@ class WorkerRuntime {
         // Re-checked per request so revokeKey() takes effect on open connections.
         const remote = rpc && rpc.stream && rpc.stream.remotePublicKey
         if (!remote || !this._isAllowed(remote)) return serialize({ error: 'ERR_WORKER_CALLER_NOT_ALLOWED' })
+        if (isEnvelopeTooLarge(reqBuf, this._maxEnvelopeBytes)) {
+          debug('request refused: %d bytes over the %d byte limit', reqBuf.byteLength, this._maxEnvelopeBytes)
+          return serialize({ error: 'ERR_ENVELOPE_TOO_LARGE' })
+        }
         const envelope = deserialize(reqBuf)
         const validation = validateEnvelope(envelope)
         if (!validation.valid) return serialize({ error: validation.error })
@@ -256,6 +335,8 @@ class WorkerRuntime {
   async stop () {
     // Sweeps end before the device contexts close; the store itself outlives
     // the RPC server so an in-flight read can finish (see _stopTelemetry).
+    // Device calls still pending are abandoned, not awaited.
+    this._stopping.abort()
     if (this._telemetry && this._telemetry.poller) await this._telemetry.poller.stop()
     if (this._telemetry && this._telemetry.rollup) await this._telemetry.rollup.stop()
     if (this._announceTimer) { clearInterval(this._announceTimer); this._announceTimer = null }
@@ -275,6 +356,8 @@ class WorkerRuntime {
     this._telemetry.store = await openTelemetryStore(storeOpts)
     this._telemetry.archive = this._telemetry.archiveDir ? createArchive(this._telemetry.archiveDir) : null
     this._telemetry.cache = createAggregateCache(Math.max(config.aggregateCacheTtlMs || 0, config.telemetryPollIntervalMs))
+    // deviceId -> the reads past their deadline that have not settled yet.
+    this._telemetry.pending = new Map()
     this._telemetry.poller = createPoller(config.telemetryPollIntervalMs, () => this._pollTelemetry())
     // The first retention pass scans every device's series; it waits for
     // its interval rather than loading every boot.
@@ -292,21 +375,69 @@ class WorkerRuntime {
     await this._telemetry.store.close()
     this._telemetry.store = null
     this._telemetry.archive = null
+    // The reads themselves are already abandoned; this only drops the book-keeping.
+    this._telemetry.pending = null
   }
 
-  // One sweep of every online device: each gets a point (values or error
-  // markers) and its reachability updated, as a live poll would. Cached
-  // aggregates are dropped as each point lands, so no answer outlives the
-  // data it was computed from.
+  // One sweep of every device: each gets a point (values or error markers,
+  // ERR_DEVICE_UNAVAILABLE for one held offline) and its reachability
+  // updated, as a live poll would. Cached aggregates are dropped as each
+  // point lands, so no answer outlives the data it was computed from. A
+  // device whose calls stop() abandoned gets no point. A point that cannot
+  // be stored ends the sweep: no further device is started, and the sweep
+  // fails only once the devices already being read have finished, so the
+  // poller never starts the next sweep over this one.
   async _pollTelemetry () {
-    for (const entry of this._devices.values()) {
-      if (this._telemetry.poller.stopped) break
-      if (entry.status !== 'online') continue
-      const { metrics, answered, error } = await sweep(entry.ctx, this._plugin.contract.capabilities.telemetry, this._plugin.handlers.telemetry, {})
+    const telemetry = this._plugin.contract.capabilities.telemetry
+    const limits = { ...this._limits(), timeoutMs: Math.max(this._telemetryTimeoutMs, this._telemetry.config.telemetryPollIntervalMs) }
+    const pending = this._telemetry.pending || new Map()
+    let failed = null
+    await async.eachLimit([...this._devices.values()], this._telemetryConcurrency, async (entry) => {
+      if (failed || this._telemetry.poller.stopped) return
+      const { metrics, answered, error } = entry.status !== 'online'
+        ? _unavailable(entry, telemetry)
+        : pending.has(entry.deviceId)
+          // A read this device abandoned on an earlier sweep is still running:
+          // starting a second would stack them for as long as it ignores the
+          // abort, past telemetryConcurrency. It gets the timeout point it
+          // would have got anyway, at no cost.
+          ? _timedOut(entry, telemetry)
+          : await sweep(entry.ctx, telemetry, this._plugin.handlers.telemetry, {}, { ...limits, onAbandoned: this._trackAbandoned(entry.deviceId) })
+      if (limits.signal.aborted) return
       const ts = Date.now()
       _recordPoll(entry, answered, error, ts)
-      await this._telemetry.store.put(entry.deviceId, ts, metrics)
+      try {
+        await this._telemetry.store.put(entry.deviceId, ts, metrics)
+      } catch (err) {
+        failed = failed || err
+        return
+      }
       this._telemetry.cache.clear()
+    })
+    if (failed) throw failed
+  }
+
+  _limits () {
+    return { timeoutMs: this._telemetryTimeoutMs, signal: this._stopping.signal }
+  }
+
+  // Keeps one device's abandoned reads until they settle, so the next sweep
+  // can tell a slow device from one whose last read never came back. Keyed by
+  // device: a handler stuck on device A never holds up device B.
+  _trackAbandoned (deviceId) {
+    return (settled) => {
+      const pending = this._telemetry?.pending
+      if (!pending) return
+      let reads = pending.get(deviceId)
+      if (!reads) {
+        reads = new Set()
+        pending.set(deviceId, reads)
+      }
+      reads.add(settled)
+      settled.then(() => {
+        reads.delete(settled)
+        if (reads.size === 0 && pending.get(deviceId) === reads) pending.delete(deviceId)
+      })
     }
   }
 
@@ -562,7 +693,7 @@ class WorkerRuntime {
       case ACTIONS.STATE_PULL:
         return this._handleStatePull(envelope)
       case ACTIONS.WRITE_CALLS_REQUEST:
-        if (this.services && this.services.actions) return this._handleWriteCalls(envelope)
+        if (this._writeActionsService()) return this._handleWriteCalls(envelope)
         break
     }
 
@@ -572,8 +703,26 @@ class WorkerRuntime {
   }
 
   async _handleWriteCalls (envelope) {
-    const res = await this.services.actions.getWriteCalls(envelope.payload || {})
+    const res = await this._writeActionsService().getWriteCalls(envelope.payload || {})
     return buildResponse(envelope, ACTIONS.WRITE_CALLS_RESPONSE, res, this.workerId)
+  }
+
+  // The host's injected actions service, else the one config.writeActions built.
+  _writeActionsService () {
+    return (this.services && this.services.actions) || this._writeActions
+  }
+
+  // The declared devices as config.writeActions' service filters them: a
+  // push's query matches on `id` or `metadata.<field>` (`info.<key>` for the
+  // deprecated label block), never on the device config, which holds
+  // connection details.
+  _actionDevices () {
+    return [...this._devices.values()].map((entry) => ({
+      id: entry.deviceId,
+      tags: [],
+      info: entry.info,
+      ...(entry.metadata ? { metadata: entry.metadata } : {})
+    }))
   }
 
   _handleIdentity (envelope) {
@@ -625,10 +774,10 @@ class WorkerRuntime {
       if (type !== 'metrics') {
         result = { error: `ERR_DEVICE_ID_REQUIRED: ${type}` }
       } else {
-        const devices = []
-        for (const entry of this._devices.values()) {
-          devices.push({ deviceId: entry.deviceId, ...(await this._collectMetrics(entry, params)) })
-        }
+        const devices = await async.mapLimit([...this._devices.values()], this._telemetryConcurrency, async (entry) => ({
+          deviceId: entry.deviceId,
+          ...(await this._collectMetrics(entry, params))
+        }))
         result = { devices }
       }
     } else {
@@ -660,18 +809,23 @@ class WorkerRuntime {
       return { error }
     }
 
-    const { metrics, answered, error } = await sweep(entry.ctx, this._plugin.contract.capabilities.telemetry, this._plugin.handlers.telemetry, params)
+    const { metrics, answered, error } = await sweep(entry.ctx, this._plugin.contract.capabilities.telemetry, this._plugin.handlers.telemetry, params, this._limits())
     if (answered || error) _recordPoll(entry, answered, error)
     return { metrics }
   }
 
+  // A channel read is not a poll and leaves reachability alone, unless the
+  // device did not answer it at all within the deadline.
   async _pullChannel (entry, name, params) {
     if (entry.status !== 'online') return { error: `ERR_DEVICE_UNAVAILABLE: ${entry.deviceId}` }
 
+    const handler = this._plugin.handlers.telemetry.get(name)
     try {
-      return { name, value: await this._plugin.handlers.telemetry.get(name)(entry.ctx, params) }
+      return { name, value: await withDeadline((read) => handler(entry.ctx, params, read), entry.deviceId, this._limits()) }
     } catch (err) {
-      return { error: publicError(err, 'ERR_TELEMETRY_FAILED') }
+      const error = publicError(err, 'ERR_TELEMETRY_FAILED')
+      if (err?.code === 'ERR_DEVICE_TIMEOUT') _recordPoll(entry, false, error)
+      return { error }
     }
   }
 
@@ -799,6 +953,31 @@ function _normalizeKey (key) {
   return hex
 }
 
+// The allowlist entries ([[command, votes], ...]) from opts.config.writeActions,
+// or null when it is unset or empty. Each name must be a command the Worker
+// publishes: an approved call runs as that command.
+function _writeActions (contract, opts) {
+  const value = opts.config ? opts.config.writeActions : undefined
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('ERR_WRITE_ACTIONS_INVALID: expected a map of { <command>: <votes> }')
+  }
+  const entries = Object.entries(value)
+  if (!entries.length) return null
+  if (opts.services) {
+    throw new Error('ERR_WRITE_ACTIONS_WITH_SERVICES: this host injects services; allowlist the actions on its actions service instead')
+  }
+  const commands = new Set((contract.capabilities.commands || []).map((entry) => entry.name))
+  for (const [name, votes] of entries) {
+    if (!commands.has(name)) throw new Error(`ERR_WRITE_ACTIONS_INVALID: ${name} is not a command this Worker publishes`)
+    // The Kernel refuses a write.calls.response whose reqVotes is outside 1 to LIMITS.reqVotes.
+    if (!Number.isInteger(votes) || votes < 1 || votes > LIMITS.reqVotes) {
+      throw new Error(`ERR_WRITE_ACTIONS_INVALID: ${name} needs a whole number of votes from 1 to ${LIMITS.reqVotes}, got ${JSON.stringify(votes)}`)
+    }
+  }
+  return entries
+}
+
 // null when the plugin does not poll; else { config, storeOpts } with the
 // store opened lazily by _startTelemetry().
 function _telemetryConfig (contract, opts) {
@@ -860,6 +1039,32 @@ function _publishPollInterval (contract, telemetry) {
   if (active === null) delete copy.telemetryPollIntervalMs
   else copy.telemetryPollIntervalMs = active
   return copy
+}
+
+// An integer contract key in 1..max, overridden by opts.config like the
+// telemetry keys, else the fallback.
+function _runtimeInt (contract, opts, key, fallback, max, code) {
+  const value = opts.config && opts.config[key] !== undefined ? opts.config[key] : contract[key]
+  if (value === undefined) return fallback
+  if (!Number.isInteger(value) || value < 1 || value > max) throw new Error(`${code}: ${value}`)
+  return value
+}
+
+// The sweep result for a device the runtime holds offline: no handler runs.
+function _unavailable (entry, telemetry) {
+  return _errorPoint(entry, telemetry, `ERR_DEVICE_UNAVAILABLE: ${entry.deviceId}`)
+}
+
+// The same point a sweep of this device would have produced: its last read is
+// still out past the deadline, so a fresh one would only time out as well.
+function _timedOut (entry, telemetry) {
+  return _errorPoint(entry, telemetry, `ERR_DEVICE_TIMEOUT: ${entry.deviceId}`)
+}
+
+function _errorPoint (entry, telemetry, error) {
+  const metrics = {}
+  for (const item of telemetry || []) metrics[item.name] = { error }
+  return { metrics, answered: false, error }
 }
 
 function _recordPoll (entry, answered, error, now = Date.now()) {

@@ -79,9 +79,23 @@ interface RouteTableValidation {
   warnings: string[];
 }
 
+interface SchemaHazard {
+  at: string;
+  keyword: string;
+  detail?: string;
+}
+
 interface AppRuntime {
   validateRouteTable(table: unknown, opts?: { strict?: boolean }): RouteTableValidation;
   pathParams(path: unknown): string[];
+  findRouteSchemaHazards(route: unknown): SchemaHazard[];
+  findHttpSchemaHazards(route: unknown): SchemaHazard[];
+  describeSchemaHazards(findings: SchemaHazard[]): string;
+  SAFE_FORMATS: readonly string[];
+}
+
+interface RouteNormalizer {
+  normalizeRoute(route: unknown): { id: string; schema?: unknown };
 }
 
 // `ERR_X: /path text` from the schema, labelled with the file like the loader's own errors.
@@ -337,7 +351,79 @@ function routeShapeWarnings(name: string, route: RouteTable['routes'][number]): 
   return warnings;
 }
 
-function checkRouteTable(dir: string, errors: string[], warnings: string[]): { routes: number; pluginDir: string | null } {
+/**
+ * Whether the http finding at `at` lies in a part the Gateway builds its own
+ * schema from when the route has none (`_resolveHttpFields` in app-runtime's
+ * plugin-loader): a query, path or header parameter (the last of that name
+ * wins there), or the application/json request body.
+ */
+function builtFromHttp(http: Record<string, unknown>, at: string): boolean {
+  if (at.startsWith('/requestBody/content/application~1json/schema')) return true;
+  const match = /^\/parameters\/(\d+)\/schema/.exec(at);
+  if (!match || !Array.isArray(http.parameters)) return false;
+  const params = http.parameters as unknown[];
+  const i = Number(match[1]);
+  const param = params[i];
+  if (!isMapping(param) || !['query', 'path', 'header'].includes(param.in as string)) return false;
+  return !params.slice(i + 1).some((p) => isMapping(p) && p.in === param.in && p.name === param.name);
+}
+
+/**
+ * The routes whose schema the Gateway or the MCP server refuses to run: a
+ * `pattern` / `patternProperties`, a `format` outside the safe list, or a
+ * `$ref` that cannot be followed. Either host then serves none of the app's
+ * routes (the Gateway answers 404 and logs ERR_GATEWAY_ROUTE_SCHEMA_PATTERN;
+ * MCP withholds the app's tools, ERR_MCP_ROUTE_SCHEMA_PATTERN). The rule is the hosts' own, from
+ * @tetherto/mdk-app-runtime (route-schema-safety.js), applied as the Gateway
+ * applies it: to each route as the loader normalizes it (a schema built from
+ * `http` when the route has none), with no shared schemas. Unlike the Gateway,
+ * which stops at the first route, every route is reported.
+ */
+function routeSchemaHazards(name: string, appId: string | undefined, routes: RouteTable['routes']): string[] {
+  const { findRouteSchemaHazards, findHttpSchemaHazards, describeSchemaHazards, SAFE_FORMATS } = require('@tetherto/mdk-app-runtime') as AppRuntime;
+  const { normalizeRoute } = require('@tetherto/mdk-app-runtime/lib/plugin-loader') as RouteNormalizer;
+  const app = appId ? `app "${appId}"` : 'the app';
+  const problems: string[] = [];
+  for (const route of routes) {
+    // A route the table schema already refused (say http.parameters that is no
+    // array) may not normalize: report that, never throw, so a caller such as
+    // `mdk add app` still rolls the install back.
+    let gateway: ReturnType<AppRuntime['findRouteSchemaHazards']>;
+    try {
+      gateway = findRouteSchemaHazards(normalizeRoute(route));
+    } catch (error) {
+      problems.push(`${name}: route "${route.id}" could not be read as the Gateway reads it: ${message(error)}`);
+      continue;
+    }
+    // MCP checks every non-stream route's `http` (every parameter, every body
+    // content type), whatever the Gateway does. Findings the Gateway already
+    // reported, for a schema it built from that same `http`, are not repeated.
+    const http = route.http;
+    const mcp = route.stream !== true && isMapping(http)
+      ? findHttpSchemaHazards(route).filter((f) => route.schema || !builtFromHttp(http, f.at))
+      : [];
+    const parts: string[] = [];
+    const hosts: string[] = [];
+    if (gateway.length) {
+      parts.push(`schema${route.schema ? '' : ' (built from http)'} uses ${describeSchemaHazards(gateway)}`);
+      hosts.push(`the Gateway refuses to serve ${app} (none of its routes is mounted, so each answers 404)`);
+    }
+    if (mcp.length) {
+      parts.push(`http uses ${describeSchemaHazards(mcp)}`);
+      if (!gateway.length) hosts.push(`the MCP server withholds every tool of ${app}`);
+    }
+    if (!parts.length) continue;
+    const code = gateway.length ? 'ERR_GATEWAY_ROUTE_SCHEMA_PATTERN' : 'ERR_MCP_ROUTE_SCHEMA_PATTERN';
+    problems.push(
+      `${code}: ${name}: route "${route.id}" ${parts.join('; ')}. ` +
+        `${hosts.join('; ')}: a route schema may not use pattern or patternProperties, a format outside the safe list ` +
+        `(${SAFE_FORMATS.join(', ')}), or a $ref that does not resolve inside the same schema part. Check the value in the controller instead`,
+    );
+  }
+  return problems;
+}
+
+function checkRouteTable(dir: string, errors: string[], warnings: string[], appId?: string): { routes: number; pluginDir: string | null } {
   const name = ROUTE_TABLES.find((candidate) => existsSync(join(dir, candidate)));
   if (!name) {
     errors.push('mdk-plugin.json: not found (looked in plugin/ and the package root)');
@@ -364,6 +450,7 @@ function checkRouteTable(dir: string, errors: string[], warnings: string[]): { r
   warnings.push(...schema.warnings.map((w) => labelled(name, w)));
 
   const { routes } = table as RouteTable;
+  errors.push(...routeSchemaHazards(name, appId, routes));
   for (const route of routes) {
     checkModule(dir, pluginDir, route.handler, `${name}: route "${route.id}" handler`, errors);
     warnings.push(...routeShapeWarnings(name, route));
@@ -422,7 +509,7 @@ export function validateApp(dir: string, opts: ValidateAppOptions = {}): AppVali
     warnings.push(`${APP_MANIFEST}: "id" ${id} is the scaffold placeholder; set your own reverse-DNS id (mdk create app --id) before publishing`);
   }
 
-  const { routes, pluginDir } = checkRouteTable(dir, errors, warnings);
+  const { routes, pluginDir } = checkRouteTable(dir, errors, warnings, id);
   const main = isMapping(manifest) ? manifest.main : undefined;
   if (pluginDir && typeof main === 'string' && main.trim()) {
     checkModule(dir, pluginDir, main, `${APP_MANIFEST}: main`, errors);

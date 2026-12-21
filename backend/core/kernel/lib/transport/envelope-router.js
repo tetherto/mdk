@@ -40,7 +40,11 @@ function _withVoter (payload, auth) {
  * spec.rbac), and the token's identity replaces self-asserted identity
  * (requester, non-delegate voter). With an `envelope.actor` token (an app
  * acting for the operator its Gateway route authenticated) both must be
- * allowed, and the operator is the requester and voter, recorded `via` the app. Without a caller (in-process calls) every
+ * allowed, and the operator is the requester and voter, recorded `via` the app.
+ * With an `envelope.account` token (an app serving a service account's
+ * request, such as an agent's MCP call) the account is the requester in the
+ * write-command log, `via` the app, with the `approvedBy` it reported; it is
+ * never a voter or authorized as one. Without a caller (in-process calls) every
  * action is allowed. A caller with no authorizer to check it is refused.
  *
  * @param {object} envelope
@@ -64,12 +68,14 @@ async function routeEnvelope (envelope, deps, caller) {
     if (!deps.authorizer) return { error: 'ERR_KERNEL_NO_AUTHORIZER' }
     const decision = await deps.authorizer.authorize(envelope, caller)
     // Who asked, for the write-command log: the token's subject (else the
-    // transport key) and the roles spec.rbac binds to it; with an operator,
-    // the operator, via the app that acted for them.
+    // transport key) and the roles spec.rbac binds to it; with an operator or
+    // a service account, that identity, via the app that served them. An
+    // approver is recorded only as a verified account reported it.
     const callerId = decision.sub || caller.publicKey
-    requester = decision.actorSub
-      ? { requesterId: decision.actorSub, roles: decision.actorRoles || [], via: { requesterId: callerId, roles: decision.roles || [] } }
-      : { requesterId: callerId, roles: decision.roles || [] }
+    const via = { requesterId: callerId, roles: decision.roles || [] }
+    if (decision.actorSub) requester = { requesterId: decision.actorSub, roles: decision.actorRoles || [], via }
+    else if (decision.accountSub) requester = { requesterId: decision.accountSub, roles: decision.accountRoles || [], via, ...(envelope.approvedBy ? { approvedBy: envelope.approvedBy } : {}) }
+    else requester = { requesterId: callerId, roles: decision.roles || [] }
     if (!decision.allowed) {
       // Every command.request attempt is logged, refused ones included.
       if (envelope.action === ACTIONS.COMMAND_REQUEST) await deps.dispatcher.recordAttempt(envelope, requester, { error: decision.error })
@@ -204,8 +210,9 @@ async function _routeIdentity (envelope, identity, caller) {
       case ACTIONS.AUTH_JWKS:
         return identity.jwks()
       case ACTIONS.AUTH_DELEGATE:
-        // Possession of the operator's token is the authority: what comes back
-        // is narrower (one app, as actor only, short-lived), so no caller token.
+        // Possession of the user's or service account's token is the authority:
+        // what comes back is narrower (one app, as its actor or account only,
+        // short-lived), so no caller token.
         return await identity.delegate({ token: p.token, to: p.to })
       case ACTIONS.IDENTITY_USER_LIST:
         return { users: await identity.listUsers() }

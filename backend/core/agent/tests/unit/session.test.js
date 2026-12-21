@@ -584,3 +584,19 @@ test('a second turn sees the first turn tool step', async (t) => {
   const toolCalls = session.messages.filter((m) => m.role === 'assistant' && m.content === call)
   t.is(toolCalls.length, 2, 'both turns are on record as having called the tool')
 })
+
+// The server keeps one KV cache per key. Both turn types ask for a model handle, and a handle
+// without the session's id falls back to the automatic cache, which misses after every tool result.
+test('both turn types ask for the model under the session\'s own cache key', async (t) => {
+  const keys = []
+  const provider = { model: ({ cacheKey } = {}) => { keys.push(cacheKey); return answeringModel('{"tool":"summarize_site","args":{}}', '15 miners are up.') } }
+
+  const plain = new Session({ provider })
+  await drain(plain, 'hi')
+  const tooled = new Session({ provider, tools: TOOLS, mcp: MCP })
+  await drain(tooled, 'how is the site')
+
+  t.is(keys[0], plain.id, 'plain chat')
+  t.ok(keys.length > 1 && keys.slice(1).every((k) => k === tooled.id), 'and every step of a tool turn')
+  t.not(plain.id, tooled.id, 'two sessions, two caches')
+})

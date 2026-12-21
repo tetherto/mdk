@@ -88,7 +88,7 @@ const renderBreadcrumbItem = (
  * current view. Each item can be a link (`href` or `onClick`) or plain text;
  * the last item is rendered as the current page. Pass `showBack` to prepend a
  * "back" affordance for mobile/touch layouts. The separator between items is
- * customisable via `separator` (defaults to `/`).
+ * customizable via `separator` (defaults to `/`).
  *
  * @category navigation
  * @domain generic

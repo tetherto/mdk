@@ -162,6 +162,122 @@ test('a comment that names this repository but does not parse as a routing comme
   assert.equal(r.routingComments, 2)
 })
 
+test('a site-path routing comment resolves through the target page\'s docs@tether_slug, fragment included', () => {
+  const r = run({
+    'docs/concepts/about.md': [
+      '---',
+      'docs@tether_slug: concepts/',
+      '---',
+      '[licensing]: ../../LICENSE',
+      '<!-- docs@tether.io: licensing → support/community/contributing#licensing -->',
+      '[contrib]: ../../CONTRIBUTING.md',
+      '<!-- docs@tether.io: contrib → support/community/contributing#pull-requests -->',
+      '[self]: ./about.md',
+      '<!-- docs@tether.io: self → concepts/ -->',
+      '<!-- docs@tether.io: external link — preserve URL -->'
+    ].join('\n'),
+    'CONTRIBUTING.md': '---\ntitle: Contributing\ndocs@tether_slug: support/community/contributing\n---\n\n## Pull requests\n'
+  }, { tracked: ['LICENSE'] })
+  assert.deepEqual(r.failures, [
+    'docs/concepts/about.md -> support/community/contributing#licensing (site routing comment, line 5)'
+  ])
+  assert.deepEqual(r.siteOnly, [])
+})
+
+test('a slug ending in /index publishes at its folder\'s path', () => {
+  const r = run({
+    'docs/arch.md': '---\ndocs@tether_slug: concepts/architecture/index\n---\n## The stack\n',
+    'docs/a.md': '[s]: ./arch.md\n<!-- docs@tether.io: s → concepts/architecture#the-stack -->\n[n]: ./arch.md\n<!-- docs@tether.io: n → concepts/architecture#nope -->'
+  })
+  assert.deepEqual(r.failures, ['docs/a.md -> concepts/architecture#nope (site routing comment, line 4)'])
+  assert.deepEqual(r.siteOnly, [])
+})
+
+test('a site page\'s anchors include those of a page published under its path, which the docs site includes into it', () => {
+  const r = run({
+    'docs/bench.md': '---\ndocs@tether_slug: guides/bench\n---\n## Run\n\n[r]: ../README.md\n<!-- docs@tether.io: r → guides/bench#quickstart -->\n[n]: ../README.md\n<!-- docs@tether.io: n → guides/bench#nope -->',
+    'README.md': '---\ndocs@tether_slug: guides/bench/readme\n---\n## Quickstart\n'
+  })
+  assert.deepEqual(r.failures, ['docs/bench.md -> guides/bench#nope (site routing comment, line 9)'])
+})
+
+test('a site routing comment that does not parse fails as malformed; other port signals and routes elsewhere pass', () => {
+  const r = run({
+    'docs/a.md': [
+      '[x]: ./a.md', '<!-- docs@tether.io: x -> guides/deployment#nope -->',
+      '[y]: ./a.md', '<!-- docs@tether.io: two words → guides/deployment -->',
+      '[z]: ./a.md', '<!-- docs@tether.io: no parity link -->',
+      '[e]: https://example.com', '<!-- docs@tether.io: external link — preserve URL -->',
+      '[d]: https://github.com/tetherto/mdk-app-demo', '<!-- docs@tether.io: d → https://github.com/tetherto/mdk-app-demo/blob/main/README.md -->'
+    ].join('\n')
+  })
+  assert.deepEqual(r.failures, [
+    'docs/a.md -> <!-- docs@tether.io: x -> guides/deployment#nope --> (malformed site routing comment, line 2)',
+    'docs/a.md -> <!-- docs@tether.io: two words → guides/deployment --> (malformed site routing comment, line 4)'
+  ])
+  assert.deepEqual(r.siteOnly, [])
+})
+
+test('the docs@tether.io key is read in any case, as the port reads it, in every form', () => {
+  const r = run({
+    'docs/a.md': [
+      '[x]: ./a.md', '<!-- Docs@Tether.io: x → guides/x -->',
+      '[y]: ./a.md', `<!-- Docs@Tether.io: y → ${PUBLIC}nope.md -->`,
+      '[z]: ./a.md', '<!-- DOCS@TETHER.IO: z -> guides/x -->'
+    ].join('\n')
+  })
+  assert.deepEqual(r.failures, [
+    'docs/a.md -> nope.md (routing comment, line 4)',
+    'docs/a.md -> <!-- DOCS@TETHER.IO: z -> guides/x --> (malformed site routing comment, line 6)'
+  ])
+  assert.deepEqual(r.siteOnly, ['guides/x'])
+})
+
+test('a routing comment shown in inline code is a sample, of either form', () => {
+  const r = run({
+    'docs/a.md': `Write \`<!-- docs@tether.io: x → ../guide.md -->\` or \`<!-- docs@tether.io: y → ${PUBLIC}nope.md -->\` under it.`
+  })
+  assert.deepEqual(r.failures, [])
+  assert.deepEqual(r.siteOnly, [])
+  assert.equal(r.routingComments, 0)
+})
+
+test('a repository path in a site routing comment fails rather than being listed as the docs site\'s', () => {
+  const r = run({
+    'docs/a.md': '[x]: ./b.md\n<!-- docs@tether.io: x → ../guides/a -->\n[y]: ./b.md\n<!-- docs@tether.io: y → concepts/about.md#h -->',
+    'docs/b.md': '# B\n'
+  })
+  assert.deepEqual(r.failures, [
+    'docs/a.md -> ../guides/a (site routing comment, line 2; a repository path, not a site path)',
+    'docs/a.md -> concepts/about.md#h (site routing comment, line 4; a repository path, not a site path)'
+  ])
+  assert.deepEqual(r.siteOnly, [])
+})
+
+test('only a slug in the frontmatter counts: a sample in the body does not register a page', () => {
+  const r = run({
+    'docs/a.md': '---\ntitle: A\n---\n\n```yaml\ndocs@tether_slug: sample/x\n```\n\n---\n[x]: ./a.md\n<!-- docs@tether.io: x → sample/x -->'
+  })
+  assert.deepEqual(r.siteOnly, ['sample/x'])
+})
+
+test('two pages with the same slug fail, since the site publishes only one of them', () => {
+  const r = run({
+    'docs/a.md': '---\ndocs@tether_slug: guides/x/\n---\n',
+    'docs/b.md': '---\ndocs@tether_slug: guides/x\n---\n'
+  })
+  assert.deepEqual(r.failures, ['docs/b.md -> guides/x (docs@tether_slug, also docs/a.md)'])
+})
+
+test('a site path no page here carries is listed once in siteOnly, never failed: the docs site may own it', () => {
+  const r = run({
+    'docs/a.md': '[x]: ./b.md\n<!-- docs@tether.io: x → reference/ui#hooks -->\n[y]: ./b.md\n<!-- docs@tether.io: y → reference/ui -->',
+    'docs/b.md': '# B\n'
+  })
+  assert.deepEqual(r.failures, [])
+  assert.deepEqual(r.siteOnly, ['reference/ui'])
+})
+
 test('a ref containing a slash fails with a hint naming the path it was probably meant to be', () => {
   const r = run({
     'docs/g.md': '[b]: ../backend/README.md\n<!-- docs@tether.io: b → https://github.com/tetherto/mdk/blob/release/0.14.0/backend/README.md -->',

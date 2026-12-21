@@ -29,7 +29,7 @@ describe('ContainerCard', () => {
     expect(screen.getByText('Container 1')).toBeInTheDocument()
     expect(screen.getByText('Whatsminer M56S')).toBeInTheDocument()
     expect(screen.getByText('1,248 kW')).toBeInTheDocument()
-    expect(screen.getByText('31.90 W/TH')).toBeInTheDocument()
+    expect(screen.getByText('31.90 W/TH/s')).toBeInTheDocument()
     expect(screen.getByText('39.12 PH/s')).toBeInTheDocument()
   })
 
@@ -118,7 +118,7 @@ describe('ContainerCard', () => {
 
     expect(screen.getByText('Rack 1')).toBeInTheDocument()
     expect(screen.getByText('Rack 2')).toBeInTheDocument()
-    // A rack with no hashrate shows the fallback, not a misleading 0.00 W/TH.
+    // A rack with no hashrate shows the fallback, not a misleading 0.00 W/TH/s.
     expect(screen.getAllByText('-').length).toBeGreaterThan(0)
   })
 })

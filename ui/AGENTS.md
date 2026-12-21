@@ -37,7 +37,7 @@ exports, so no tooling sits between you and the data.
 | Package                       | Artifact                | Subpath import                                | What it describes                                                  |
 | ----------------------------- | ----------------------- | --------------------------------------------- | ------------------------------------------------------------------ |
 | `@tetherto/mdk-react-devkit`  | `dist/registry.json`    | `@tetherto/mdk-react-devkit/registry.json`    | Every public component + hook with props, JSDoc, tier, indexes.    |
-| `@tetherto/mdk-react-adapter` | `dist/hooks.json`       | `@tetherto/mdk-react-adapter/hooks.json`      | React hooks (store / utility / permission / ui / external) + provider. |
+| `@tetherto/mdk-react-adapter` | `dist/hooks.json`       | `@tetherto/mdk-react-adapter/hooks.json`      | React hooks (store / utility / permission / auth / dashboard / apps / data / external) + provider. |
 | `@tetherto/mdk-ui-foundation` | `dist/stores.json`      | `@tetherto/mdk-ui-foundation/stores.json`     | Zustand stores (state + actions) and TanStack Query helpers.       |
 
 All manifests are regenerated on every `npm run build` and are checked
@@ -90,7 +90,7 @@ If you spot a component calling `useQuery` directly, a page building
 `LineChartCardData` inline, or a tag/aggregate-field string
 (`t-miner`, `site_power_w`, `power_w_sum_aggr`) outside the data
 layer, **stop and refactor** — or, if you can't fix it in the current
-change, file a GitHub issue labelled `techdebt` (the file + why it
+change, file a GitHub issue labeled `techdebt` (the file + why it
 violates), per [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md#tracking-tech-debt).
 
 The full red-flags list, the retired `ConsumptionLineChart` /

@@ -5,7 +5,7 @@ import { HEATMAP_METRIC_SPECS, heatTicksOf } from '../../../utils/container-heat
 import './styles.scss'
 
 export type HeatScaleLegendProps = {
-  /** Which reading the grid is coloured by; names the scale. */
+  /** Which reading the grid is colored by; names the scale. */
   metric: HeatmapMetric
   /** The container's spread, from `heatScaleOf`. */
   scale: HeatScale
@@ -14,13 +14,13 @@ export type HeatScaleLegendProps = {
 }
 
 /**
- * The colour scale under a heatmap grid: what is being measured, the keys for
+ * The color scale under a heatmap grid: what is being measured, the keys for
  * a miner with no reading and an empty socket, the ramp from coolest to
  * hottest, and the container's own coolest, median and hottest readings under
  * its ends and middle.
  *
  * Distinct from the generic `HeatmapLegend` primitive, which paints a bar from
- * whatever colours it is handed: this one knows the mining scale — that it is
+ * whatever colors it is handed: this one knows the mining scale — that it is
  * anchored on the median, and that a socket can be vacant or silent, which no
  * point on a ramp can say.
  *

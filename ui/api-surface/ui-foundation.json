@@ -164,6 +164,14 @@
         "kind": "function"
       },
       {
+        "name": "bucketCount",
+        "kind": "function"
+      },
+      {
+        "name": "bucketStarts",
+        "kind": "function"
+      },
+      {
         "name": "buildAppPagePath",
         "kind": "function"
       },
@@ -396,8 +404,24 @@
         "kind": "type"
       },
       {
+        "name": "downloadBlob",
+        "kind": "function"
+      },
+      {
         "name": "downloadCsv",
         "kind": "function"
+      },
+      {
+        "name": "downloadCsvColumns",
+        "kind": "function"
+      },
+      {
+        "name": "downloadFile",
+        "kind": "function"
+      },
+      {
+        "name": "DownloadFileOptions",
+        "kind": "type"
       },
       {
         "name": "downloadJson",
@@ -424,12 +448,24 @@
         "kind": "function"
       },
       {
+        "name": "fetchAllPages",
+        "kind": "function"
+      },
+      {
+        "name": "FetchAllPagesOptions",
+        "kind": "type"
+      },
+      {
         "name": "fetchAppManifest",
         "kind": "function"
       },
       {
         "name": "Fetcher",
         "kind": "type"
+      },
+      {
+        "name": "fileNameFromContentDisposition",
+        "kind": "function"
       },
       {
         "name": "filterUsers",
@@ -744,6 +780,10 @@
         "kind": "const"
       },
       {
+        "name": "PageOf",
+        "kind": "type"
+      },
+      {
         "name": "parseSettingsFile",
         "kind": "function"
       },
@@ -818,6 +858,10 @@
       {
         "name": "Rack",
         "kind": "type"
+      },
+      {
+        "name": "recentBucketStarts",
+        "kind": "function"
       },
       {
         "name": "removeContainerPrefix",
@@ -901,6 +945,10 @@
       },
       {
         "name": "subscribeToActiveAuthStore",
+        "kind": "function"
+      },
+      {
+        "name": "subscribeToSessionEpoch",
         "kind": "function"
       },
       {
@@ -1165,6 +1213,14 @@
       },
       {
         "name": "DescribeRequestErrorOptions",
+        "kind": "type"
+      },
+      {
+        "name": "downloadFile",
+        "kind": "function"
+      },
+      {
+        "name": "DownloadFileOptions",
         "kind": "type"
       },
       {

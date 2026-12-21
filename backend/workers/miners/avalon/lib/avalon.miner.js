@@ -26,12 +26,10 @@ class AvalonMiner extends Miner {
     this.rpc = socketer.rpc({
       tcpOpts: {
         host: this.opts.address,
-        port: this.opts.port,
-        encoding: 'utf-8'
+        port: this.opts.port
       },
-      readStrategy: socketer.readStrategy,
-      json: false,
       timeout: this.opts.timeout,
+      connectTimeout: this.opts.connectTimeout,
       delay: this.conf.delay || 50
     })
 

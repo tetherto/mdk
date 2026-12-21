@@ -77,6 +77,19 @@ test('getStatus - rejects with ERR_MDK_STATUS_TIMEOUT when the request hangs', a
   await t.exception(() => client.getStatus({ timeoutMs: 20, retries: 1 }), /ERR_MDK_STATUS_TIMEOUT/)
 })
 
+test('getStatus - a final timeout carries the failure of an attempt it gave up on', async (t) => {
+  const closed = Object.assign(new Error('CHANNEL_CLOSED: channel closed: the Kernel is not running'), { code: 'CHANNEL_CLOSED' })
+  // Sign-in fails just after each attempt stops waiting for it, as against a Kernel that refuses the caller's key.
+  const source = { getToken: () => new Promise((resolve, reject) => setTimeout(() => reject(closed), 30)), reset () {} }
+  const client = createRawMdkClient({ transport: fakeTransport(() => ({ workers: [] })), tokenSource: source })
+  await client.connect()
+
+  const err = await client.getStatus({ timeoutMs: 20, retries: 2, retryDelayMs: 20 }).catch((e) => e)
+  t.is(err.code, 'ERR_MDK_REQUEST_TIMEOUT')
+  t.ok(err.message.endsWith(closed.message), err.message)
+  t.is(err.cause, closed)
+})
+
 test('getStatus - exhausts retries and throws the last error', async (t) => {
   const transport = fakeTransport(() => { throw new Error('ERR_HRPC_NOT_CONNECTED') })
   const client = createRawMdkClient({ transport })

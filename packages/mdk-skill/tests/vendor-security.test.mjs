@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { METHODS, HELPERS, RESOURCE_VERBS, ADMIN_RESOURCES, isWriteMethod, isAdminMethod } from '../src/skills/mdk-app-rbac/scripts/derive-permissions.mjs'
 
 const WORKER_SCAN = fileURLToPath(new URL('../src/skills/mdk-worker-security/scripts/scan-worker.mjs', import.meta.url))
 const APP_SCAN = fileURLToPath(new URL('../src/skills/mdk-app-security/scripts/scan-app.mjs', import.meta.url))
@@ -143,5 +144,79 @@ describe('scan-app', () => {
     assert.ok(has(res, 'ui-cdn', 'medium', /without SRI/))
     assert.ok(has(res, 'docs-pin', 'low'))
     assert.ok(has(res, 'files-allowlist', 'medium'))
+  })
+
+  it('covers every Kernel client method in derive-permissions.mjs and flags read-only write routes', () => {
+    const methodNames = [...Object.keys(METHODS), ...Object.keys(HELPERS)]
+    const files = {
+      'package.json': { name: '@demo/mdk-app-methods', version: '1.0.0', files: ['mdk-app.yaml', 'mdk-plugin.json', 'controllers/'] },
+      'mdk-app.yaml': 'id: com.demo.methods\nversion: 1.0.0\npermissions: []\n',
+      'mdk-plugin.json': {
+        name: '@demo/mdk-app-methods',
+        version: '1.0.0',
+        routes: methodNames.map((m) => ({
+          id: `m.${m}`,
+          handler: `./controllers/${m}.js`,
+          auth: true,
+          safety: 'read-only',
+          http: { method: 'GET', path: `/api/m/${m}` }
+        }))
+      }
+    }
+    for (const m of methodNames) {
+      files[`controllers/${m}.js`] = `'use strict'\nmodule.exports = async (req) => req.mdk.${m}()\n`
+    }
+    const appDir = path.join(dir, 'all-methods')
+    write(appDir, files)
+
+    const res = scan(APP_SCAN, [appDir])
+    // Every Kernel resource must be explicitly classified as admin or non-admin so
+    // adding a new resource to derive-permissions.mjs fails loudly here.
+    const NON_ADMIN_RESOURCES = new Set(['devices', 'workers', 'commands', 'actions'])
+    for (const resource of Object.keys(RESOURCE_VERBS)) {
+      assert.ok(ADMIN_RESOURCES.includes(resource) !== NON_ADMIN_RESOURCES.has(resource), `resource "${resource}" must be classified as admin or non-admin`)
+    }
+
+    for (const [m, spec] of Object.entries(METHODS)) {
+      const route = res.routes.find((r) => r.id === `m.${m}`)
+      assert.ok(route?.methods?.[m], `scanner missed Kernel method ${m}`)
+      const routeFindings = res.findings.filter((f) => f.where && f.where.includes(`(m.${m})`))
+      if (isWriteMethod(spec)) {
+        assert.ok(routeFindings.some((f) => f.check === 'route-safety' && f.sev === 'high' && f.msg.includes(m)), `expected high route-safety for ${m}`)
+        assert.ok(routeFindings.some((f) => f.check === 'route-method' && f.sev === 'medium' && f.msg.includes(m)), `expected medium route-method for ${m}`)
+      } else {
+        assert.ok(!routeFindings.some((f) => f.check === 'route-safety'), `unexpected route-safety for read method ${m}`)
+        assert.ok(!routeFindings.some((f) => f.check === 'route-method'), `unexpected route-method for read method ${m}`)
+      }
+      if (isAdminMethod(spec)) {
+        assert.ok(routeFindings.some((f) => f.check === 'route-admin' && f.sev === 'medium' && f.msg.includes(m)), `expected medium route-admin for ${m}`)
+      } else {
+        assert.ok(!routeFindings.some((f) => f.check === 'route-admin'), `unexpected route-admin for non-admin method ${m}`)
+      }
+    }
+    for (const h of Object.keys(HELPERS)) {
+      const route = res.routes.find((r) => r.id === `m.${h}`)
+      assert.ok(route?.methods?.[h], `scanner missed Kernel helper ${h}`)
+      const routeFindings = res.findings.filter((f) => f.where && f.where.includes(`(m.${h})`))
+      assert.ok(!routeFindings.some((f) => f.check === 'route-safety' || f.check === 'route-method' || f.check === 'route-admin'), `unexpected write/admin finding for helper ${h}`)
+    }
+  })
+
+  it('still prints --help and exits 2 with ERR_ENV when sibling mdk-app-rbac is missing or incompatible', () => {
+    const standalone = path.join(dir, 'standalone-sec', 'mdk-app-security', 'scripts', 'scan-app.mjs')
+    fs.mkdirSync(path.dirname(standalone), { recursive: true })
+    fs.copyFileSync(APP_SCAN, standalone)
+    const help = spawnSync(process.execPath, [standalone, '--help'], { encoding: 'utf8' })
+    assert.equal(help.status, 0, help.stderr)
+    const missing = spawnSync(process.execPath, [standalone, path.join(dir, 'app')], { encoding: 'utf8' })
+    assert.equal(missing.status, 2)
+    assert.match(missing.stderr, /ERR_ENV: sibling mdk-app-rbac/)
+
+    const badSibling = path.join(dir, 'standalone-sec', 'mdk-app-rbac', 'scripts', 'derive-permissions.mjs')
+    fs.mkdirSync(path.dirname(badSibling), { recursive: true })
+    fs.writeFileSync(badSibling, 'export const METHODS = null\n')
+    const incompatible = spawnSync(process.execPath, [standalone, path.join(dir, 'app')], { encoding: 'utf8' })
+    assert.equal(incompatible.status, 2)
+    assert.match(incompatible.stderr, /ERR_ENV: sibling .* missing expected exports/)
   })
 })

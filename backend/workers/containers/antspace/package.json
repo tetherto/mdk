@@ -1,6 +1,6 @@
 {
   "name": "@tetherto/mdk-worker-antspace",
-  "version": "0.15.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Container Antspace",
   "keywords": [
@@ -23,8 +23,8 @@
   },
   "dependencies": {
     "async": "3.2.6",
-    "@tetherto/mdk-worker": "^0.15.0",
-    "@tetherto/mdk-worker-mock": "^0.15.0"
+    "@tetherto/mdk-worker": "^1.0.0",
+    "@tetherto/mdk-worker-mock": "^1.0.0"
   },
   "devDependencies": {
     "brittle": "3.18.0",

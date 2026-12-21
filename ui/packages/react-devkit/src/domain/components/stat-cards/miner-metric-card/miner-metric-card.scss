@@ -3,6 +3,7 @@
 .mdk-miner-metric-card {
   padding: 10px;
   position: relative;
+  font-family: var(--font-mono);
   border: 1px solid var(--mdk-border-default-color);
 
   &__title {

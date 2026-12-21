@@ -12,9 +12,9 @@ let sigtermListenersDuringUninstall = 0;
 const uninstallMock = vi.hoisted(() =>
   vi.fn((dir: string, name: string) => {
     const lock = join(dir, '.mdk', 'run', 'app-ops.pid');
-    opsLockDuringUninstall = existsSync(lock) ? readFileSync(lock, 'utf8') : undefined;
+    opsLockDuringUninstall = existsSync(lock) ? readFileSync(lock, 'utf8').split('\n')[0] : undefined;
     const edit = join(dir, '.mdk', 'run', 'edit.pid');
-    editLockDuringUninstall = existsSync(edit) ? readFileSync(edit, 'utf8') : undefined;
+    editLockDuringUninstall = existsSync(edit) ? readFileSync(edit, 'utf8').split('\n')[0] : undefined;
     sigtermListenersDuringUninstall = process.listenerCount('SIGTERM');
     const file = join(dir, 'package.json');
     const pkg = JSON.parse(readFileSync(file, 'utf8'));

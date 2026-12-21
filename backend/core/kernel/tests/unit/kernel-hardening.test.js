@@ -49,12 +49,48 @@ test('kernel-manager - refuses a store path that is not a directory', async (t) 
   await t.exception(() => kernel.init(), /ERR_KERNEL_STORE_DIR_INVALID|EEXIST/)
 })
 
-test('testing helpers - refuse to grant full access when NODE_ENV is production', async (t) => {
+// Restores NODE_ENV and MDK_ALLOW_TESTING as they were before the test, however many times setEnv ran.
+function envScope (t) {
+  const keys = ['NODE_ENV', 'MDK_ALLOW_TESTING']
+  const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
+  const set = (vars) => {
+    for (const [key, value] of Object.entries(vars)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+  t.teardown(() => set(saved))
+  return set
+}
+
+test('testing helpers - refuse to grant full access when NODE_ENV is production, even with the opt-in', async (t) => {
   const testing = require('../../lib/testing')
-  const previous = process.env.NODE_ENV
-  process.env.NODE_ENV = 'production'
-  t.teardown(() => { process.env.NODE_ENV = previous })
+  envScope(t)({ NODE_ENV: 'production', MDK_ALLOW_TESTING: '1' })
   await t.exception(() => testing.grantTestAdmin({}), /ERR_KERNEL_TESTING_IN_PRODUCTION: grantTestAdmin/)
   await t.exception(() => testing.grantTestToken({}), /ERR_KERNEL_TESTING_IN_PRODUCTION: grantTestAdmin/)
   await t.exception(() => testing.createTestAuth(), /ERR_KERNEL_TESTING_IN_PRODUCTION: createTestAuth/)
+  await t.exception(() => testing.mintToken({}, {}), /ERR_KERNEL_TESTING_IN_PRODUCTION: mintToken/)
+})
+
+test('testing helpers - refuse outside NODE_ENV=test unless MDK_ALLOW_TESTING=1', async (t) => {
+  const testing = require('../../lib/testing')
+  const setEnv = envScope(t)
+  t.is(testing.OPT_IN_ENV, 'MDK_ALLOW_TESTING')
+  for (const nodeEnv of [undefined, '', 'development', 'staging']) {
+    setEnv({ NODE_ENV: nodeEnv, MDK_ALLOW_TESTING: undefined })
+    await t.exception(() => testing.grantTestAdmin({}), /ERR_KERNEL_TESTING_DISABLED: grantTestAdmin .*NODE_ENV=test.*MDK_ALLOW_TESTING=1/, `NODE_ENV ${nodeEnv}`)
+    await t.exception(() => testing.grantTestToken({}), /ERR_KERNEL_TESTING_DISABLED: grantTestAdmin/)
+    await t.exception(() => testing.createTestAuth(), /ERR_KERNEL_TESTING_DISABLED: createTestAuth/)
+    await t.exception(() => testing.mintToken({}, {}), /ERR_KERNEL_TESTING_DISABLED: mintToken/)
+  }
+  setEnv({ NODE_ENV: 'development', MDK_ALLOW_TESTING: 'true' })
+  await t.exception(() => testing.createTestAuth(), /ERR_KERNEL_TESTING_DISABLED/, 'only the value 1 opts in')
+
+  setEnv({ NODE_ENV: undefined, MDK_ALLOW_TESTING: '1' })
+  const auth = await testing.createTestAuth()
+  t.teardown(() => auth.close())
+  t.ok(await auth.token(), 'MDK_ALLOW_TESTING=1 opts in outside a test runner')
+
+  setEnv({ NODE_ENV: 'test', MDK_ALLOW_TESTING: undefined })
+  t.ok(await auth.token(), 'NODE_ENV=test allows the helpers')
 })

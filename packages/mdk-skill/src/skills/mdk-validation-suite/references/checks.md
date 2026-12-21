@@ -30,9 +30,11 @@ CI runs `actions/dependency-review-action` on pull requests. It needs GitHub, so
 - `npm run check:deps` and `npm run check:lockfiles` (exact pins, one spec per dependency, every package covered by a lockfile)
 - Lockfile diff of the root and `ui/` lockfiles against `--baseline` (default: last `v*` tag before HEAD): added, removed,
   changed, and **downgraded** packages. A runtime package moving down a version can roll back a published fix
-- Licences of production deps against the publish-security allowlist (`Apache-2.0`, `MIT`, `ISC`, `BSD-2-Clause`,
+- Licenses of production deps against the publish-security allowlist (`Apache-2.0`, `MIT`, `ISC`, `BSD-2-Clause`,
   `BSD-3-Clause`, `0BSD`, `BlueOak-1.0.0`, `CC0-1.0`, `Python-2.0`, `Unlicense`). SPDX expressions are evaluated: every
   `AND` branch must be allowed, one `OR` branch is enough, so `MIT AND GPL-3.0-only` is flagged
+- Scoped licence exceptions (`LICENSE_SCOPED_EXCEPTIONS` in `scripts/lib.mjs`): `OFL-1.1` is accepted for `@fontsource/*` and
+  `@fontsource-variable/*` only, and listed as accepted rather than flagged. OFL-1.1 on any other package is still flagged
 - Lockfile entries resolved outside `registry.npmjs.org`, with whether a git source is pinned to a 40-char commit SHA
 - Production packages that declare an install script
 - `uses:` in `.github/workflows` and `.github/actions` not pinned to a commit SHA
@@ -40,9 +42,10 @@ CI runs `actions/dependency-review-action` on pull requests. It needs GitHub, so
 
 Known observations that need a hand check, not a fix:
 
-- `UNKNOWN` licence on a package that uses the legacy `licenses` array (for example `base-64@0.1.0`, MIT) or on the repo's own
-  workspace overrides (`mdk-crypto-lib`)
-- `OFL-1.1` on a webfont (`@fontsource-variable/*`): normal for fonts; note it as an exception
+- `UNKNOWN` licence on a package that uses the legacy `licenses` array (for example `base-64@0.1.0`, MIT). The empty `{}`
+  placeholder npm writes for a `file:` override link target is not a package and is not counted
+- `OFL-1.1` on a webfont outside `@fontsource/*` / `@fontsource-variable/*`: normal for fonts; confirm the package is a font,
+  then add its scope to `LICENSE_SCOPED_EXCEPTIONS`
 - Vendor Workers in `examples/mvp-site` come from git; each must be pinned to a full commit SHA
 
 ## tests: unit and integration tests

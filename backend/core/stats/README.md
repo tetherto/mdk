@@ -118,3 +118,7 @@ Every operation module exports `calc`, called once per entry. An op that folds a
 | `ERR_STATS_KEYPATH_INVALID`   | A keypath is empty, longer than the cap, starts with `.`, or is not `a.b[0].c` syntax | Pass plain segments and numeric indexes |
 | `ERR_STATS_OP_NOT_MERGEABLE`  | `mergeStats` is asked to fold an op with no `merge` (`alerts_aggr`, `alerts_group_cnt`) | Fold those ops in a single `applyStats` pass, or leave them out of a merged spec |
 | `ERR_STATS_OP_UNKNOWN`        | A spec names an op that is not in the registry | Use a registered op name |
+
+## License
+
+This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details. Attribution notices are in the [NOTICE](NOTICE) file.

@@ -121,7 +121,7 @@ regression test). In a [`backend/core/mcp`](../../mcp/README.md) plugin manifest
 | `enabled` | Literal `true` to opt in | Tools without it are never shown to the model |
 | `answers` | One line: the question this tool owns | The routing headline |
 | `useWhen` | 2–6 real operator phrasings | The routing index — the model matches words, its actual strength |
-| `notFor` | Optional pointers to sibling tools | Disambiguation between neighbours |
+| `notFor` | Optional pointers to sibling tools | Disambiguation between neighbors |
 | `outOfScope` | Optional: things **no** tool here answers | Merged into the shared coverage block — see below |
 | `returns` | What the result contains | Sets the model's expectation |
 | `minCapability` | Required: `small`, `mid` or `large` — never defaulted | An undeclared floor would fall through to the weakest model, exactly where misrouting happens |
@@ -140,7 +140,7 @@ recognized as declaring a write).
 ## Coverage — the boundary, not just the index
 
 `useWhen` is a positive index: it tells the model where to route. On its own it gives the model
-nothing to route *away* from, so **declining becomes the one behaviour the prompt cannot
+nothing to route *away* from, so **declining becomes the one behavior the prompt cannot
 express** — and each tool absorbs the questions that sound like its topic but that it cannot
 answer. Measured on 259 questions, this was the single largest failure class: every tool scored
 86–100%, while questions that no tool covers scored **60%**. The misroutes were not concentrated
@@ -279,7 +279,7 @@ filter, count, or classify. If the operator asked "how many", the tool returns t
 speak word for word.
 
 **4. Declare the metadata**: `answers`, 2–6 real `useWhen` phrasings, `notFor` pointing at
-neighbouring tools, `returns`, `minCapability`, and `annotations.readOnlyHint`.
+neighboring tools, `returns`, `minCapability`, and `annotations.readOnlyHint`.
 
 **5. Add battery cases** in [`eval/battery.json`](../eval/battery.json) — at least two phrasings
 per tool, plus one that must *not* route to it. Express the expected answer against the probed
@@ -318,7 +318,7 @@ Each case is scored on four independent checks, because they fail independently:
 
 | Check | Question | Typical cause when it fails |
 |---|---|---|
-| `route` | did the model pick this tool for these words? | `useWhen` misses the operator's phrasing, or a neighbour overlaps |
+| `route` | did the model pick this tool for these words? | `useWhen` misses the operator's phrasing, or a neighbor overlaps |
 | `answer` | did it relay the right value? | the tool made the model compute, or `summary` buried the number |
 | `contract` | did the result match the verb's shape? | the handler; caught on every tool call in the run |
 | `approval` | was a write gated before running? | `readOnlyHint` not declared `false` (or `destructiveHint: true`) |
@@ -355,7 +355,7 @@ after, and revert what does not pay.
 
 Note also what the first three have in common and the last two do not: the kept changes state a
 rule that is true of the whole tool set, while the dropped ones adjusted one tool's wording to
-win one question class. Fixes that generalise tend to survive measurement; fixes aimed at a
+win one question class. Fixes that generalize tend to survive measurement; fixes aimed at a
 symptom tend not to.
 
 ## Compliance checklist

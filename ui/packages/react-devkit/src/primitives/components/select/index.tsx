@@ -42,6 +42,12 @@ type SelectContextValue = Partial<{
 
 const SelectContext = createContext<SelectContextValue>({})
 
+/**
+ * The value `<SelectClearItem>` carries inside Radix, whose items cannot have an empty value.
+ * `Select` never reports it: picking that item reports `''`.
+ */
+const CLEAR_ITEM_VALUE = '__mdk-select-clear__'
+
 type SelectRootProps = ComponentPropsWithoutRef<typeof SelectPrimitive.Root>
 export type SelectProps = SelectRootProps & {
   // Key controlled-state props re-declared from the Radix root so they surface in
@@ -70,7 +76,7 @@ const SelectGroup = SelectPrimitive.Group
  * its hover title. The class sits on a wrapper because Radix's Value drops any `className`.
  * @category forms
  * @domain generic
- * @tier internal
+ * @tier advanced
  */
 const SelectValue = forwardRef<
   ComponentRef<typeof SelectPrimitive.Value>,
@@ -95,18 +101,25 @@ const Select = (allProps: SelectProps) => {
   const [internalValue, setInternalValue] = useState<string | undefined>(defaultValue)
   const isControlled = 'value' in allProps
   const currentValue = isControlled ? value : internalValue
-  /** Radix treats `value={undefined}` as uncontrolled (`prop === undefined`); use '' for controlled “no value”. */
-  const resolvedValue = isControlled ? currentValue : internalValue
-  const radixValue = isControlled ? (resolvedValue ?? '') : internalValue
-
-  const handleValueChange = (next: string) => {
-    if (!isControlled) setInternalValue(next)
-    onValueChange?.(next)
-  }
+  /**
+   * Radix treats `value={undefined}` as uncontrolled (`prop === undefined`) and then shows the last
+   * value it held itself, so "no value" is always passed as ''. That also holds when this select is
+   * uncontrolled: its value lives in `internalValue`, and a cleared one must not bring Radix's back.
+   */
+  const radixValue = currentValue ?? ''
 
   const handleClear = () => {
     if (!isControlled) setInternalValue(undefined)
     onValueChange?.('')
+  }
+
+  const handleValueChange = (next: string) => {
+    if (next === CLEAR_ITEM_VALUE) {
+      handleClear()
+      return
+    }
+    if (!isControlled) setInternalValue(next)
+    onValueChange?.(next)
   }
 
   return (
@@ -182,7 +195,7 @@ const useCutValueTitle = (
  * SelectTrigger - The button that toggles the select dropdown
  * @category forms
  * @domain generic
- * @tier internal
+ * @tier advanced
  */
 const SelectTrigger = forwardRef<ComponentRef<typeof SelectPrimitive.Trigger>, SelectTriggerProps>(
   (
@@ -250,7 +263,7 @@ SelectTrigger.displayName = SelectPrimitive.Trigger.displayName
  * Floating dropdown panel inside `<Select>` that hosts the list of `<SelectItem>`s.
  * @category forms
  * @domain generic
- * @tier internal
+ * @tier advanced
  */
 const SelectContent = forwardRef<
   ComponentRef<typeof SelectPrimitive.Content>,
@@ -300,7 +313,7 @@ SelectLabel.displayName = SelectPrimitive.Label.displayName
  * Single selectable option rendered inside `<SelectContent>` — pass `value` for the option key and children for the label.
  * @category forms
  * @domain generic
- * @tier internal
+ * @tier advanced
  */
 const SelectItem = forwardRef<
   ComponentRef<typeof SelectPrimitive.Item>,
@@ -314,6 +327,29 @@ const SelectItem = forwardRef<
   </SelectPrimitive.Item>
 ))
 SelectItem.displayName = SelectPrimitive.Item.displayName
+
+/**
+ * An option that clears the selection, for an "All" or "None" entry at the top of a filter:
+ * picking it reports `''` through `onValueChange` and the trigger goes back to its placeholder.
+ * It needs no `value`, and never shows the selected tick.
+ * @category forms
+ * @domain generic
+ * @tier advanced
+ */
+const SelectClearItem = forwardRef<
+  ComponentRef<typeof SelectPrimitive.Item>,
+  Omit<ComponentPropsWithoutRef<typeof SelectPrimitive.Item>, 'value'>
+>(({ className, children, ...props }, ref) => (
+  <SelectPrimitive.Item
+    ref={ref}
+    className={cn('mdk-select__item', className)}
+    {...props}
+    value={CLEAR_ITEM_VALUE}
+  >
+    <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+  </SelectPrimitive.Item>
+))
+SelectClearItem.displayName = 'SelectClearItem'
 
 /**
  * SelectSeparator - Visual separator between items
@@ -335,6 +371,7 @@ SelectSeparator.displayName = SelectPrimitive.Separator.displayName
 
 export {
   Select,
+  SelectClearItem,
   SelectContent,
   SelectGroup,
   SelectItem,

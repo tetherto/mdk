@@ -92,6 +92,7 @@ test('strict subset validator agrees with ajv on synthetic non-conforming contra
     ['unit outside the vocabulary', (c) => { c.capabilities.telemetry[0].unit = 'THs' }],
     ['unit with a non-string value', (c) => { c.capabilities.telemetry[0].unit = 5 }],
     ['unknown contractVersion', (c) => { c.contractVersion = '9' }],
+    ['telemetryConcurrency above maximum', (c) => { c.telemetryConcurrency = 65 }],
     ['verify readback window below minimum', (c) => {
       c.capabilities.commands[0].verify = { telemetry: c.capabilities.telemetry[0].name, param: 'x', withinMs: 0 }
     }]

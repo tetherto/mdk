@@ -1,0 +1,105 @@
+# Docs and repo-script checks, kept out of ci.yml so the same file can run in both this repo and the
+# public mdk repo (RELEASING.md lists the .github/ files the promotion copies). Neither job depends on
+# ci.yml's changed-area detection: a docs-only PR skips every domain suite there, and the root scripts
+# (docs/scripts/, scripts/) aren't owned by any single domain.
+name: Docs CI
+
+on:
+  push:
+    branches: [main, develop, staging, "release/**"]
+  pull_request:
+    branches: [main, develop, staging, "release/**"]
+    types: [opened, reopened, synchronize]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-markdown:
+    name: 📝 Lint Markdown
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Lints the files a PR changes, so it only runs on pull requests.
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history so the PR base commit is available to diff against.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Plain setup-node, not this repo's composite action: the release promotion copies this
+      # workflow to the public repo, which doesn't have .github/actions/setup-node-version.
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # Only the markdownlint-cli2 binary is needed here, so skip lifecycle
+      # scripts rather than doing a full workspace build.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Lint changed markdown
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: npm run lint:md:pr
+
+  test-scripts:
+    name: 🧪 Test root scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Plain setup-node, not this repo's composite action: the release promotion copies this
+      # workflow to the public repo, which doesn't have .github/actions/setup-node-version.
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # test/**/*.test.mjs runs on Node's built-in test runner. Its package imports are root
+      # devDependencies (js-yaml, for test/node-cache-lockfile-guard.test.mjs), so this install
+      # is required; none needs a lifecycle script, so they are skipped. js-yaml is pinned to
+      # the exact version the root `overrides` sets: npm refuses a direct dependency whose
+      # range differs from its override (EOVERRIDE).
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Run root script tests
+        run: npm run test:scripts
+
+  no-eval-in-public:
+    name: 🔒 No coding-agent eval
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Public repo only: the coding-agent eval lives here on purpose, but it holds the answer keys,
+    # so the public repo must never carry it (RELEASING.md, Promote). This fails the release PR
+    # there if the promotion brings it in.
+    if: github.repository == 'tetherto/mdk'
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fail if coding-agent eval files are present
+        run: |
+          if git ls-files | grep coding-agent-eval; then
+            echo "::error::The coding-agent eval (test/coding-agent-eval/, skills/coding-agent-eval/) must not be in the public repo. Remove it from the promotion."
+            exit 1
+          fi

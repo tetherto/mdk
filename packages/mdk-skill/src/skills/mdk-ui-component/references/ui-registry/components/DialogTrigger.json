@@ -1,0 +1,1 @@
+{"name":"DialogTrigger","path":"src/primitives/components/dialog/index.tsx","description":"Element that opens its `<Dialog>` when activated. Use `asChild` to render your own button","tier":"advanced","public":true,"category":"dialogs","domainContext":"generic","props":[]}

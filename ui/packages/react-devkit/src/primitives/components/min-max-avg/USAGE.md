@@ -1,6 +1,6 @@
 # `MinMaxAvg`
 
-Displays Min, Max, and Avg labels with MDK chart footer styling (orange labels, grey values).
+Displays Min, Max, and Avg labels with MDK chart footer styling (orange labels, gray values).
 
 <!-- BEGIN GENERATED: props — do not edit; npm run generate:usage-proptables (source: component JSDoc/types via registry.json) -->
 ## Props

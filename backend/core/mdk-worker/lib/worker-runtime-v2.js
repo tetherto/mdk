@@ -48,7 +48,7 @@ class WorkerRuntimeV2 extends WorkerRuntime {
       contract: contract.contract,
       dir,
       connect: _noConnect,
-      loadHandler: (file, { section, name }) => (ctx, params) => host.runtime._invoke(section, name, ctx, params)
+      loadHandler: (file, { section, name }) => (ctx, params, read) => host.runtime._invoke(section, name, ctx, params, read)
     }, opts)
     host.runtime = this
 
@@ -82,11 +82,11 @@ class WorkerRuntimeV2 extends WorkerRuntime {
     }
   }
 
-  _invoke (section, name, ctx, params) {
+  _invoke (section, name, ctx, params, read) {
     const deviceId = ctx ? ctx.deviceId : null
     const entry = this._devices.get(deviceId)
     if (!entry || !entry.instance) throw new Error(`ERR_DEVICE_INSTANCE_MISSING: ${deviceId}`)
-    return entry.instance[section].get(name)(params)
+    return entry.instance[section].get(name)(params, read)
   }
 }
 

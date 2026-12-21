@@ -1,11 +1,9 @@
 {
-  "generatedAt": "2026-10-06T14:08:26.820Z",
+  "generatedAt": "2026-12-14T13:49:36.272Z",
   "description": "USAGE.md files that still carry a prop-style table or Props heading. These are intentional: either the component is not emitted to the registry (USAGE is its only reference), or the table is supplementary content the generated props reference does not capture (object-prop shapes, allowed values, ref methods, passthrough props) and is fronted by a source-of-truth note. Prop facts the registry already covers must NOT reappear here. Only `--update-baseline` writes this file; PRs that grow it MUST fail CI.",
   "violations": [
-    "src/domain/components/alarm/USAGE.md",
     "src/domain/components/auth/sign-in-google-button/USAGE.md",
     "src/domain/components/info-container/USAGE.md",
-    "src/primitives/components/data-table/USAGE.md",
     "src/primitives/components/dropdown-menu/USAGE.md",
     "src/primitives/components/error-boundary/USAGE.md",
     "src/primitives/components/icons/USAGE.md",

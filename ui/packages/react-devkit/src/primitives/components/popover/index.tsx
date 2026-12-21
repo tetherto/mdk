@@ -29,7 +29,7 @@ const Popover = PopoverPrimitive.Root
  * Popover Trigger - Element that triggers the popover
  * @category overlays
  * @domain generic
- * @tier internal
+ * @tier advanced
  */
 const PopoverTrigger = PopoverPrimitive.Trigger
 
@@ -82,7 +82,7 @@ PopoverArrow.displayName = 'PopoverArrow'
  * ```
  * @category overlays
  * @domain generic
- * @tier internal
+ * @tier advanced
  */
 const PopoverContent = forwardRef<
   ComponentRef<typeof PopoverPrimitive.Content>,

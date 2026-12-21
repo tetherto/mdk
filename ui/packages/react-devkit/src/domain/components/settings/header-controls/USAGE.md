@@ -1,6 +1,6 @@
 # `HeaderControlsSettings`
 
-Settings panel for configuring the global application header, including which controls are visible, sticky behaviour, and theme defaults.
+Settings panel for configuring the global application header, including which controls are visible, sticky behavior, and theme defaults.
 
 <!-- BEGIN GENERATED: props — do not edit; npm run generate:usage-proptables (source: component JSDoc/types via registry.json) -->
 ## Props

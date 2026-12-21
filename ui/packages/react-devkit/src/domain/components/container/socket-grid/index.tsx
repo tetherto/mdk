@@ -17,7 +17,7 @@ import './styles.scss'
 
 /**
  * What one view shows on a socket tile: the lines above the position label,
- * and a heatmap colour where the tile is coloured by a reading rather than by
+ * and a heatmap color where the tile is colored by a reading rather than by
  * its miner's status.
  *
  * A face rather than a single value because the tabs show different numbers of
@@ -81,6 +81,7 @@ type SocketTileProps<TMiner extends ContainerMiner> = {
   face: SocketFace | undefined
   selected: boolean
   onSelect: (miner: TMiner) => void
+  onSelectEmpty: ((socket: LayoutSocket<TMiner>) => void) | undefined
 }
 
 const SocketTile = <TMiner extends ContainerMiner>({
@@ -88,14 +89,37 @@ const SocketTile = <TMiner extends ContainerMiner>({
   face,
   selected,
   onSelect,
+  onSelectEmpty,
 }: SocketTileProps<TMiner>) => {
   const label = describeSocket(socket, face)
   const position = <span className="mdk-socket__position">{socket.position}</span>
   const { miner } = socket
 
-  // An empty socket is not a button: there is nothing to select, and a
-  // keyboard user tabbing a whole rack of them would reach nothing.
   if (miner === null) {
+    const lines = face === undefined ? null : <SocketLines lines={face.lines} />
+
+    // Pickable only when the consumer has something to show for an empty
+    // socket. Then it is a button like any other, so it is in the tab order
+    // and says whether it is picked.
+    if (onSelectEmpty !== undefined) {
+      return (
+        <button
+          type="button"
+          className="mdk-socket"
+          data-state={socket.state}
+          data-power={socket.power}
+          aria-label={label}
+          aria-pressed={selected}
+          onClick={() => onSelectEmpty(socket)}
+        >
+          {lines}
+          {position}
+        </button>
+      )
+    }
+
+    // Otherwise it is not a button: there is nothing to select, and a
+    // keyboard user tabbing a whole rack of them would reach nothing.
     return (
       <div
         className="mdk-socket"
@@ -104,7 +128,7 @@ const SocketTile = <TMiner extends ContainerMiner>({
         role="img"
         aria-label={label}
       >
-        {face === undefined ? null : <SocketLines lines={face.lines} />}
+        {lines}
         {position}
       </div>
     )
@@ -146,13 +170,26 @@ export type SocketGridProps<TMiner extends ContainerMiner = ContainerMiner> = {
   isSelected: (miner: TMiner) => boolean
   /** Called with the miner of the socket that was clicked. */
   onSelect: (miner: TMiner) => void
+  /**
+   * Called with an empty socket when it is clicked. Given one, an empty socket
+   * is a button like a filled one: in the tab order, `aria-pressed`, and drawn
+   * with the same selected border. Omitted, an empty socket is a
+   * non-interactive `role="img"` tile, which is what a view that only commands
+   * miners (power adjustment) wants.
+   */
+  onSelectEmpty?: (socket: LayoutSocket<TMiner>) => void
+  /**
+   * Whether an empty socket is picked. Read only with `onSelectEmpty`.
+   * @default () => false
+   */
+  isEmptySelected?: (socket: LayoutSocket<TMiner>) => boolean
   /** Additional class names. */
   className?: string
 }
 
 type SocketListProps<TMiner extends ContainerMiner> = Pick<
   SocketGridProps<TMiner>,
-  'faceOf' | 'isSelected' | 'onSelect'
+  'faceOf' | 'isSelected' | 'onSelect' | 'onSelectEmpty' | 'isEmptySelected'
 > & { sockets: LayoutSocket<TMiner>[] }
 
 const SocketList = <TMiner extends ContainerMiner>({
@@ -160,6 +197,8 @@ const SocketList = <TMiner extends ContainerMiner>({
   faceOf,
   isSelected,
   onSelect,
+  onSelectEmpty,
+  isEmptySelected,
 }: SocketListProps<TMiner>) => (
   <div className="mdk-socket-grid__sockets">
     {sockets.map((socket) => (
@@ -167,8 +206,13 @@ const SocketList = <TMiner extends ContainerMiner>({
         key={socket.position}
         socket={socket}
         face={faceOf(socket)}
-        selected={socket.miner !== null && isSelected(socket.miner)}
+        selected={
+          socket.miner === null
+            ? onSelectEmpty !== undefined && isEmptySelected?.(socket) === true
+            : isSelected(socket.miner)
+        }
         onSelect={onSelect}
+        onSelectEmpty={onSelectEmpty}
       />
     ))}
   </div>
@@ -186,9 +230,10 @@ const RackColumn = <TMiner extends ContainerMiner>({
 
 /**
  * The container's sockets: a column per rack, or one list in position order.
- * A tile is tinted by its miner's status, or by a heatmap colour where the
+ * A tile is tinted by its miner's status, or by a heatmap color where the
  * view supplies one, and carries the socket's power state on its position
- * label. A socket holding a miner is a button that selects it.
+ * label. A socket holding a miner is a button that selects it; an empty one
+ * is too when the consumer passes `onSelectEmpty`.
  *
  * One grid serves the layout, power adjustment and heatmap views: `faceOf`
  * swaps what the tiles say, so the three cannot drift apart.

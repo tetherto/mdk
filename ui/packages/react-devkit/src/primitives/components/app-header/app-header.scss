@@ -23,31 +23,45 @@
     padding: 0 1rem;
     background: var(--mdk-color-surface, #0a0a09);
     color: var(--mdk-color-text-primary, #f5f5f0);
-    /* Sits above the sidebar (z-index 10) so the sidebar's top-right
-     * notch ::after tucks under the header's bottom line, forming
-     * the continuous L-shape from the sidebar edge to the header. */
+    /* Sits above the sidebar (z-index 10) so the top of the sidebar's corner
+     * cut (its ::before) tucks under the header's bottom line, forming the
+     * continuous line from the sidebar edge to the header. */
     position: relative;
     z-index: 11;
 
-    /* The bottom line. Drawn as a pseudo-element rather than a border so
-     * it can start after the logo slot: the brand lockup sits on the
-     * plain surface and the line begins where the sidebar's corner cut
-     * ends. Without a logo it spans the full width. */
+    /* The bottom line. Drawn on a pseudo-element rather than as the header's
+     * own border so it can start after the logo slot: the brand lockup sits on
+     * the plain surface and the line begins where the sidebar's corner cut
+     * ends. Without a logo it spans the full width.
+     *
+     * The line is the pseudo-element's border, not a 0.5px-high background: a
+     * hairline border is one device pixel at every pixel ratio, the same as the
+     * sidebar's border it continues, where a half-pixel box rounds away to
+     * nothing in Firefox at 1x. */
     &::after {
       content: '';
       position: absolute;
       right: 0;
       bottom: 0;
       left: 0;
-      height: 0.5px;
-      background: var(--mdk-color-primary, #f7931a);
+      height: 0;
+      border-bottom: $shell-hairline solid var(--mdk-color-primary, #f7931a);
+      /* The start moves with the sidebar's width as it collapses and expands,
+       * so the line stays on the corner cut for the length of the animation. */
+      transition: left $shell-sidebar-transition;
       pointer-events: none;
+    }
+
+    /* While the window resizes (use-shell-resize-guard.ts) the line jumps to
+     * its new start with the sidebar instead of sliding across. */
+    :root.mdk-shell-resizing &::after {
+      transition: none;
     }
 
     &--with-logo::after {
       /* The sidebar's width plus its corner cut, so the line picks up exactly
-       * where the cut's diagonal reaches the header. A shell moves the start
-       * with `--mdk-app-header-line-inset` (e.g. for a collapsed sidebar). */
+       * where the cut's diagonal reaches the header. A shell with its own
+       * geometry moves the start with `--mdk-app-header-line-inset`. */
       left: var(
         --mdk-app-header-line-inset,
         calc(
@@ -55,6 +69,31 @@
             var(--mdk-sidebar-corner-cut, 14px)
         )
       );
+    }
+
+    /* A collapsed sidebar takes its corner cut in with it, and the line
+     * follows: left at the expanded inset it would stop short of the cut and
+     * leave a gap under the logo.
+     *
+     * Only for the sidebar this header sits above: one that comes after the
+     * header, or after an element wrapping the header, among its siblings or
+     * inside one of them, as in a shell that stacks the header over a row
+     * holding the sidebar. A collapsed sidebar elsewhere in the document
+     * (another layout on the same page) leaves the line alone, and so does a
+     * hidden or overlay sidebar, which has no corner to meet.
+     *
+     * The exact complement of the phone block below, where the line already
+     * spans the full width. */
+    @media not all and (max-width: $shell-phone-breakpoint) {
+      $collapsed: '.mdk-sidebar:not(.mdk-sidebar--expanded):not(.mdk-sidebar--hidden):not(.mdk-sidebar--overlay)';
+
+      &--with-logo:has(~ #{$collapsed}, ~ * #{$collapsed})::after,
+      :has(~ #{$collapsed}, ~ * #{$collapsed}) &--with-logo::after {
+        left: var(
+          --mdk-app-header-line-inset,
+          calc(var(--mdk-sidebar-collapsed-width, 65px) + var(--mdk-sidebar-corner-cut, 14px))
+        );
+      }
     }
 
     &--sticky {
@@ -66,17 +105,22 @@
     &__logo {
       display: flex;
       align-items: center;
-      /* At least the sidebar's expanded width, so the leading
-       * HeaderStatDividerIcon in the stats bar starts at the sidebar's
-       * right edge; a wider brand (the lockup plus an app name) grows
-       * the slot, and shrinks it back when the header runs out of room,
-       * so the actions always stay on screen and a long name ellipsises.
-       * The brand starts 30px in. */
-      min-width: var(--mdk-shell-sidebar-width, var(--mdk-sidebar-expanded-width, 220px));
+      /* Sized so the stats bar's leading HeaderStatDividerIcon, which starts
+       * where this slot ends, puts the foot of its lower leg on the header
+       * line's start: the sidebar's width plus its corner cut, less the
+       * header's own left padding. The foot is the divider's bottom-left
+       * corner, so the divider and the corner cut make one unbroken diagonal. A wider
+       * brand (the lockup plus an app name) grows the slot, and gives the room
+       * back first when the header runs short (its large flex-shrink), so a
+       * long name ellipsises before the stats are cut. The brand starts 30px in. */
+      min-width: calc(
+        var(--mdk-shell-sidebar-width, var(--mdk-sidebar-expanded-width, 220px)) +
+          var(--mdk-sidebar-corner-cut, 14px) - 1rem
+      );
       box-sizing: border-box;
       padding: 0 0.75rem 0 0.875rem;
       color: var(--mdk-color-primary);
-      flex: 0 1 auto;
+      flex: 0 1000 auto;
     }
 
     &__start {
@@ -89,11 +133,11 @@
     &__main {
       display: flex;
       align-items: center;
-      /* flex-basis 0 + min-width 0 + overflow hidden together force
-       * the middle slot to shrink to its share of the row instead of
-       * its content's intrinsic width. HeaderStatsBar handles the
+      /* Starts from its content's width, so the brand shrinks before the
+       * stats do; min-width 0 + overflow hidden still let it shrink below
+       * that once the brand is at its minimum. HeaderStatsBar handles the
        * overflow with its own overflow-x: auto inside this slot. */
-      flex: 1 1 0;
+      flex: 1 1 auto;
       min-width: 0;
       overflow: hidden;
       padding: 0 0.5rem 0 0;
@@ -107,21 +151,95 @@
       padding-left: 1rem;
     }
 
-    @media (max-width: 768px) {
-      padding-inline: 0.5rem;
+    /* Phones: the top row keeps the brand, the start slot and the actions; the
+     * middle slot (the stats strip) drops to a full-width row of its own
+     * underneath, where it scrolls sideways instead of hiding behind the
+     * actions. The sidebar is an overlay here, so there is no corner for the
+     * line to meet: the lines run edge to edge, in the quiet divider colour
+     * rather than the desktop's orange frame line. */
+    /* The phone menu button: hidden until the phone layout below shows it. */
+    &__menu {
+      display: none;
+      place-items: center;
+      width: 2.5rem;
+      height: 2.5rem;
+      margin-left: 0.5rem;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      /* White at 70%. */
+      color: color-mix(in srgb, var(--mdk-color-white) 70%, transparent);
+      cursor: pointer;
 
-      /* The logo slot is hidden here, so the line spans the full width. */
+      &:focus-visible {
+        outline: 2px solid var(--mdk-color-primary);
+        outline-offset: 2px;
+      }
+    }
+
+    @media (max-width: $shell-phone-breakpoint) {
+      flex-wrap: wrap;
+      padding-inline: 0;
+
+      &::after,
       &--with-logo::after {
         left: 0;
+        border-bottom: 1px solid var(--mdk-color-white-transparent);
       }
 
+      &__logo,
+      &__start,
+      &__actions {
+        min-height: $shell-phone-header-row;
+      }
+
+      /* The menu button (`menu`) leads the row. */
+      &__menu {
+        display: inline-grid;
+        order: -2;
+        flex: none;
+      }
+
+      /* The start slot (a menu button, typically) leads the row, ahead of the
+       * brand, as phone menus do. */
+      &__start {
+        order: -1;
+        padding: 0 0 0 0.5rem;
+      }
+
+      /* Takes what the actions leave, and clips a brand wider than that, so
+       * the actions never wrap under it. */
       &__logo {
-        display: none;
+        flex: 1 1 0;
+        min-width: 0;
+        overflow: hidden;
+        padding: 0 0.5rem;
       }
 
       &__actions {
         gap: 0.5rem;
-        padding-left: 0.5rem;
+        margin-left: auto;
+        padding: 0 0.625rem 0 0.5rem;
+      }
+
+      &__main {
+        order: 1;
+        flex: 1 0 100%;
+        padding: 0.625rem 1rem;
+        border-top: 1px solid var(--mdk-color-white-transparent);
+
+        &:empty {
+          display: none;
+        }
+
+        /* With no brand, start slot or actions there is no top row to sit
+         * under: the middle fills the bar as it does on desktop, with no
+         * separator line and no empty strip above it. */
+        &:only-child {
+          align-self: stretch;
+          padding: 0 1rem;
+          border-top: 0;
+        }
       }
     }
   }

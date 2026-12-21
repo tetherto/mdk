@@ -7,6 +7,7 @@ export const theme = {
   label: (s: string) => pc.bold(pc.white(s)),
   ok: (s: string) => pc.green(s),
   warn: (s: string) => pc.yellow(s),
+  error: (s: string) => pc.red(s),
   muted: (s: string) => pc.dim(s),
   key: (s: string) => pc.cyan(s),
   value: (s: string) => pc.white(s),

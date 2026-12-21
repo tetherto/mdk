@@ -7,6 +7,13 @@ export const LICENSE_ALLOWLIST = [
   'Apache-2.0', 'MIT', 'ISC', 'BSD-2-Clause', 'BSD-3-Clause', '0BSD', 'BlueOak-1.0.0', 'CC0-1.0', 'Python-2.0', 'Unlicense'
 ]
 
+// Licences accepted only for packages under these scopes. Font licences belong to fonts:
+// OFL-1.1 lets a webfont be bundled and redistributed with any software, but it is not a
+// code licence, so a code package under it is still flagged.
+export const LICENSE_SCOPED_EXCEPTIONS = [
+  { scopes: ['@fontsource/', '@fontsource-variable/'], licenses: ['OFL-1.1'], reason: 'webfont' }
+]
+
 export const REGISTRY = 'https://registry.npmjs.org/'
 
 const SEVERITIES = ['critical', 'high', 'moderate', 'low', 'info']
@@ -167,8 +174,13 @@ export function auditLabel (summary) {
 
 function lockEntries (lock) {
   const out = []
-  for (const [key, v] of Object.entries(lock?.packages || {})) {
+  const packages = lock?.packages || {}
+  // A `file:` override inside a dependency can leave npm writing the link's target as an
+  // empty `{}` entry at a path that exists nowhere. It describes no package: skip it.
+  const linkTargets = new Set(Object.values(packages).filter((v) => v?.link).map((v) => v.resolved))
+  for (const [key, v] of Object.entries(packages)) {
     if (!key.includes('node_modules/') || v.link) continue
+    if (linkTargets.has(key) && Object.keys(v).length === 0) continue
     out.push({ key, name: key.replace(/.*node_modules\//, ''), ...v })
   }
   return out
@@ -226,20 +238,29 @@ export function licenseAllowed (expression, allowed = new Set(LICENSE_ALLOWLIST)
   return !malformed && i === tokens.length && result
 }
 
-/** Production-dependency licences against the allowlist. */
-export function licenseTally (lock, allow = LICENSE_ALLOWLIST) {
+/**
+ * Production-dependency licences against the allowlist. A licence outside it is accepted,
+ * and listed under `exceptions`, when the package's scope has a matching scoped exception.
+ */
+export function licenseTally (lock, allow = LICENSE_ALLOWLIST, scoped = LICENSE_SCOPED_EXCEPTIONS) {
   const allowed = new Set(allow)
   const counts = {}
   const outside = []
+  const exceptions = []
   let packages = 0
   for (const e of lockEntries(lock)) {
     if (!isProduction(e)) continue
     packages++
     const license = typeof e.license === 'string' ? e.license : 'UNKNOWN'
     counts[license] = (counts[license] || 0) + 1
-    if (!licenseAllowed(license, allowed)) outside.push(`${e.name}${e.version ? `@${e.version}` : ''} (${license})`)
+    if (licenseAllowed(license, allowed)) continue
+    const label = `${e.name}${e.version ? `@${e.version}` : ''} (${license})`
+    const rule = scoped.find((x) => x.scopes.some((p) => String(e.name).startsWith(p)) &&
+      licenseAllowed(license, new Set([...allowed, ...x.licenses])))
+    if (rule) exceptions.push(`${label}, ${rule.reason}`)
+    else outside.push(label)
   }
-  return { packages, counts, outside: [...new Set(outside)].sort() }
+  return { packages, counts, outside: [...new Set(outside)].sort(), exceptions: [...new Set(exceptions)].sort() }
 }
 
 /** Lockfile entries resolved from somewhere other than the npm registry (git, tarball URLs, other registries). */
@@ -645,6 +666,7 @@ function renderReview (review) {
       ...(review.baseline ? [`git show ${review.baseline}:<lockfile>   # diffed against the working tree (added / removed / changed / downgraded)`] : []),
       '# licences of production deps from each lockfile, against the publish-security allowlist:',
       `#   ${LICENSE_ALLOWLIST.join(';')}`,
+      ...LICENSE_SCOPED_EXCEPTIONS.map((x) => `#   plus ${x.licenses.join(';')} for ${x.scopes.map((p) => `${p}*`).join(', ')} only (${x.reason})`),
       '# lockfile entries resolved outside registry.npmjs.org; production packages with install scripts',
       '# .github/workflows and .github/actions: `uses:` not pinned to a 40-char SHA'
     ]),
@@ -680,6 +702,7 @@ function renderReview (review) {
       const top = Object.entries(l.counts).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ')
       lines.push(`  - \`${l.lockfile}\`: ${l.packages} packages: ${top}`)
       if (l.outside.length) lines.push(`    - Outside the allowlist, check by hand: ${l.outside.map((x) => `\`${x}\``).join(', ')}`)
+      if (l.exceptions?.length) lines.push(`    - Accepted by a scoped exception: ${l.exceptions.map((x) => `\`${x}\``).join(', ')}`)
     }
   }
   lines.push('- **Supply chain**')
@@ -932,8 +955,10 @@ function atAGlance (results, blueprint, statuses) {
   if (results.review) {
     const added = (results.review.lockDiffs || []).flatMap((d) => d.diff?.added || []).filter((a) => a.production).length
     const outside = (results.review.licenses || []).reduce((n, l) => n + l.outside.length, 0)
+    const excepted = (results.review.licenses || []).reduce((n, l) => n + (l.exceptions?.length || 0), 0)
     lines.push(`- Dependency review: ${word('dependencyReview')} ${added} new runtime dependenc${added === 1 ? 'y' : 'ies'} since \`${results.review.baseline ?? '?'}\`, ` +
-      `${outside} licence(s) outside the allowlist, ${(results.review.unpinnedActions || []).length} unpinned action ref(s)`)
+      `${outside} licence(s) outside the allowlist${excepted ? `, ${excepted} accepted by a scoped exception` : ''}, ` +
+      `${(results.review.unpinnedActions || []).length} unpinned action ref(s)`)
   } else lines.push('- Dependency review: **NOT RUN**')
   const ws = (results.tests?.workspaces || []).filter((w) => !w.superseded)
   if (ws.length) {

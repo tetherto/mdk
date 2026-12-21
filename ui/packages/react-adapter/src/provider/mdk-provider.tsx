@@ -39,8 +39,20 @@ const getDefaultAuth = (): AuthProvider => (defaultAuth ??= bearerTokenAuth())
 
 export type MdkProviderProps = {
   /**
-   * Gateway base URL. Defaults to `VITE_MDK_API_URL`, then
+   * Gateway base URL. Defaults to `MDK_API_URL` on `process.env`, then
    * `http://localhost:3000`; pass `''` for relative URLs behind a proxy.
+   *
+   * A browser bundle has no `process`, so that fallback is a Node one (tests,
+   * SSR) and an app in the browser passes the value here. To drive it from the
+   * environment, read it in your own source and forward it:
+   *
+   * ```tsx
+   * <MdkProvider apiBaseUrl={import.meta.env.VITE_MDK_API_URL}>…</MdkProvider>
+   * ```
+   *
+   * MDK reads `process.env` rather than `import.meta.env` because the same
+   * `dist/` is loaded outside a bundler too, where `import.meta.env` is
+   * `undefined` and a bare read throws.
    */
   apiBaseUrl?: string
   /**

@@ -1,6 +1,6 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, renameSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import { parse } from 'yaml';
+import { parse, stringify } from 'yaml';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanupTmpDirs, makeTmpDir } from '../helpers.js';
 
@@ -67,6 +67,7 @@ const ADD_ARGS = ['--ignore-scripts', '--save-exact'];
 
 const { createApp } = await import('../../src/lib/app-scaffold.js');
 const { addPackage } = await import('../../src/lib/add-package.js');
+const { acquireEditLock } = await import('../../src/lib/run-lock.js');
 
 const TEMPLATE_WORKER = resolve(__dirname, '..', '..', 'templates', 'worker');
 
@@ -150,11 +151,11 @@ afterEach(() => {
 });
 
 describe('addPackage (app)', () => {
-  it('installs from npm, updates package.json and registers the app in mdk.yaml', () => {
+  it('installs from npm, updates package.json and registers the app in mdk.yaml', async () => {
     const dir = project();
     publishApp('@your-org/mdk-app-ops-center', 'your-org', 'mdk-app-ops-center');
 
-    const result = addPackage({ kind: 'app', source: '@your-org/mdk-app-ops-center', dir });
+    const result = (await addPackage({ kind: 'app', source: '@your-org/mdk-app-ops-center', dir }));
     expect(result).toMatchObject({ ok: true, instanceName: 'ops-center', stackFile: 'added', reference: '@your-org/mdk-app-ops-center' });
     expect(installPackagesMock).toHaveBeenCalledWith(dir, ['@your-org/mdk-app-ops-center'], true, ADD_ARGS);
 
@@ -162,20 +163,20 @@ describe('addPackage (app)', () => {
     expect(yamlOf(dir).spec.apps).toEqual([{ name: 'ops-center', package: '@your-org/mdk-app-ops-center', config: {}, ...granted('ops-center') }]);
   });
 
-  it('learns the package name of a GitHub install from package.json', () => {
+  it('learns the package name of a GitHub install from package.json', async () => {
     const dir = project();
     const name = publishApp('github:me/my-app#main', 'me', 'my-app');
-    const result = addPackage({ kind: 'app', source: 'https://github.com/me/my-app.git#main', dir, name: 'Site View' });
+    const result = (await addPackage({ kind: 'app', source: 'https://github.com/me/my-app.git#main', dir, name: 'Site View' }));
     expect(result).toMatchObject({ ok: true, packageName: name, instanceName: 'site-view' });
     expect(yamlOf(dir).spec.apps[0]).toMatchObject({ name: 'site-view', package: name });
   });
 
-  it('records the commit a GitHub install resolved to, in package.json and the lockfile', () => {
+  it('records the commit a GitHub install resolved to, in package.json and the lockfile', async () => {
     const dir = project();
     const sha = '99738ac6b1d6343bf347a6c578f6e64bf74cf879';
     const name = publishApp('github:me/my-app', 'me', 'my-app');
     registry.set('github:me/my-app', { ...registry.get('github:me/my-app')!, resolved: `git+ssh://git@github.com/me/my-app.git#${sha}` });
-    expect(addPackage({ kind: 'app', source: 'github:me/my-app', dir })).toMatchObject({ ok: true, packageName: name, commit: sha });
+    expect((await addPackage({ kind: 'app', source: 'github:me/my-app', dir }))).toMatchObject({ ok: true, packageName: name, commit: sha });
     expect(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).dependencies[name]).toBe(`github:me/my-app#${sha}`);
     const lockText = readFileSync(join(dir, 'package-lock.json'), 'utf8');
     expect(JSON.parse(lockText).packages[''].dependencies[name]).toBe(`github:me/my-app#${sha}`);
@@ -184,39 +185,39 @@ describe('addPackage (app)', () => {
     expect(lockText.endsWith('}\n')).toBe(true);
   });
 
-  it('mounts the agent at the root, where the UI calls it', () => {
+  it('mounts the agent at the root, where the UI calls it', async () => {
     const dir = project();
     publishApp('@tetherto/mdk-app-agent', 'tetherto', 'mdk-app-agent');
-    expect(addPackage({ kind: 'app', source: '@tetherto/mdk-app-agent', dir })).toMatchObject({ ok: true, instanceName: 'agent' });
+    expect((await addPackage({ kind: 'app', source: '@tetherto/mdk-app-agent', dir }))).toMatchObject({ ok: true, instanceName: 'agent' });
     expect(yamlOf(dir).spec.apps).toEqual([{ name: 'agent', package: '@tetherto/mdk-app-agent', config: {}, mount: '/', ...granted('agent') }]);
   });
 
-  it('adds the same package again under another --name as a second app', () => {
+  it('adds the same package again under another --name as a second app', async () => {
     const dir = project();
     publishApp('@your-org/ops-center');
-    addPackage({ kind: 'app', source: '@your-org/ops-center', dir });
-    const again = addPackage({ kind: 'app', source: '@your-org/ops-center', dir, name: 'ops2' });
+    (await addPackage({ kind: 'app', source: '@your-org/ops-center', dir }));
+    const again = (await addPackage({ kind: 'app', source: '@your-org/ops-center', dir, name: 'ops2' }));
     expect(again).toMatchObject({ ok: true, instanceName: 'ops2', stackFile: 'added' });
     expect(yamlOf(dir).spec.apps.map((a: { name: string }) => a.name)).toEqual(['ops-center', 'ops2']);
   });
 
-  it('is a no-op the second time', () => {
+  it('is a no-op the second time', async () => {
     const dir = project();
     publishApp('@your-org/ops-center');
-    addPackage({ kind: 'app', source: '@your-org/ops-center', dir });
-    const again = addPackage({ kind: 'app', source: '@your-org/ops-center', dir });
+    (await addPackage({ kind: 'app', source: '@your-org/ops-center', dir }));
+    const again = (await addPackage({ kind: 'app', source: '@your-org/ops-center', dir }));
     expect(again.stackFile).toBe('exists');
     expect(yamlOf(dir).spec.apps).toHaveLength(1);
   });
 
-  it('leaves mdk.yaml alone when the package is not a valid app', () => {
+  it('leaves mdk.yaml alone when the package is not a valid app', async () => {
     const dir = project();
     const bad = makeTmpDir();
     writeFileSync(join(bad, 'package.json'), JSON.stringify({ name: 'not-an-app', version: '1.0.0' }));
     registry.set('not-an-app', { name: 'not-an-app', dir: bad });
     const before = readFileSync(join(dir, 'mdk.yaml'), 'utf8');
 
-    const result = addPackage({ kind: 'app', source: 'not-an-app', dir });
+    const result = (await addPackage({ kind: 'app', source: 'not-an-app', dir }));
     expect(result.ok).toBe(false);
     expect(result.errors).toContain('mdk-app.yaml: not found');
     expect(result.message).toMatch(/package\.json was restored/);
@@ -226,63 +227,63 @@ describe('addPackage (app)', () => {
     expect(installDepsMock).toHaveBeenCalledWith(dir, true, ['--ignore-scripts']);
   });
 
-  it('a refused package does not replace the version an app already runs', () => {
+  it('a refused package does not replace the version an app already runs', async () => {
     const dir = project();
     const name = publishApp('github:me/my-app#main', 'me', 'my-app');
-    expect(addPackage({ kind: 'app', source: 'me/my-app#main', dir }).ok).toBe(true);
+    expect((await addPackage({ kind: 'app', source: 'me/my-app#main', dir })).ok).toBe(true);
 
     const broken = makeTmpDir();
     cpSync(registry.get('github:me/my-app#main')!.dir, broken, { recursive: true });
     writeFileSync(join(broken, 'mdk-app.yaml'), 'id: Not_Reverse_DNS\nversion: 0.1.0\ndisplayName: x\n');
     registry.set('github:me/my-app#broken', { name, dir: broken });
 
-    const result = addPackage({ kind: 'app', source: 'me/my-app#broken', dir });
+    const result = (await addPackage({ kind: 'app', source: 'me/my-app#broken', dir }));
     expect(result.ok).toBe(false);
     expect(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).dependencies[name]).toBe('github:me/my-app#main');
     expect(readFileSync(join(dir, 'node_modules', name, 'mdk-app.yaml'), 'utf8')).not.toMatch(/Not_Reverse_DNS/);
   });
 
-  it('fails clearly without a project, with a bad source, on an npm failure and with --no-install on GitHub', () => {
-    expect(addPackage({ kind: 'app', source: 'x', dir: makeTmpDir() }).message).toMatch(/No mdk\.yaml/);
+  it('fails clearly without a project, with a bad source, on an npm failure and with --no-install on GitHub', async () => {
+    expect((await addPackage({ kind: 'app', source: 'x', dir: makeTmpDir() })).message).toMatch(/No mdk\.yaml/);
     const dir = project();
-    expect(addPackage({ kind: 'app', source: '', dir }).message).toMatch(/Give a package source/);
-    expect(addPackage({ kind: 'app', source: 'missing-pkg', dir }).message).toMatch(/npm install exited/);
-    expect(addPackage({ kind: 'app', source: 'owner/repo', dir, install: false }).message).toMatch(/drop --no-install/);
-    expect(addPackage({ kind: 'app', source: './my-app', dir }).message).toMatch(/package: \.\/apps\/<name>/);
-    expect(addPackage({ kind: 'worker', source: './my-worker', dir }).message).toMatch(/mdk add worker --path <dir>/);
+    expect((await addPackage({ kind: 'app', source: '', dir })).message).toMatch(/Give a package source/);
+    expect((await addPackage({ kind: 'app', source: 'missing-pkg', dir })).message).toMatch(/npm install exited/);
+    expect((await addPackage({ kind: 'app', source: 'owner/repo', dir, install: false })).message).toMatch(/drop --no-install/);
+    expect((await addPackage({ kind: 'app', source: './my-app', dir })).message).toMatch(/package: \.\/apps\/<name>/);
+    expect((await addPackage({ kind: 'worker', source: './my-worker', dir })).message).toMatch(/mdk add worker --path <dir>/);
   });
 
-  it('with --no-install, uses a package that is already installed', () => {
+  it('with --no-install, uses a package that is already installed', async () => {
     const dir = project();
     publishApp('@your-org/ops-center');
-    addPackage({ kind: 'app', source: '@your-org/ops-center', dir, name: 'first' });
+    (await addPackage({ kind: 'app', source: '@your-org/ops-center', dir, name: 'first' }));
     installPackagesMock.mockClear();
-    const result = addPackage({ kind: 'app', source: '@your-org/ops-center', dir, install: false });
+    const result = (await addPackage({ kind: 'app', source: '@your-org/ops-center', dir, install: false }));
     expect(result).toMatchObject({ ok: true, instanceName: 'first', stackFile: 'exists' });
     expect(installPackagesMock).toHaveBeenCalledWith(dir, ['@your-org/ops-center'], false, ADD_ARGS);
   });
 
-  it('finds the package of a GitHub source that is already installed (package.json unchanged)', () => {
+  it('finds the package of a GitHub source that is already installed (package.json unchanged)', async () => {
     const dir = project();
     const name = publishApp('github:me/my-app#main', 'me', 'my-app');
-    addPackage({ kind: 'app', source: 'me/my-app#main', dir });
-    const again = addPackage({ kind: 'app', source: 'me/my-app#main', dir, name: 'second' });
+    (await addPackage({ kind: 'app', source: 'me/my-app#main', dir }));
+    const again = (await addPackage({ kind: 'app', source: 'me/my-app#main', dir, name: 'second' }));
     // The name comes from the spec npm recorded earlier; another --name is a second app.
     expect(again).toMatchObject({ ok: true, packageName: name, stackFile: 'added' });
     expect(yamlOf(dir).spec.apps.map((a: { name: string }) => a.name)).toEqual(['my-app', 'second']);
   });
 
-  it('fails clearly when an install leaves no trace of which package it added', () => {
+  it('fails clearly when an install leaves no trace of which package it added', async () => {
     const dir = project();
     publishApp('github:me/silent');
     registry.set('github:me/silent', { ...registry.get('github:me/silent')!, record: false });
     const before = readFileSync(join(dir, 'mdk.yaml'), 'utf8');
-    const result = addPackage({ kind: 'app', source: 'me/silent', dir });
+    const result = (await addPackage({ kind: 'app', source: 'me/silent', dir }));
     expect(result.message).toMatch(/could not tell which package it added/);
     expect(readFileSync(join(dir, 'mdk.yaml'), 'utf8')).toBe(before);
   });
 
-  it('adds one app out of an npm package that ships several, by subpath', () => {
+  it('adds one app out of an npm package that ships several, by subpath', async () => {
     const dir = project();
     const built = makeTmpDir();
     const site = createApp({ name: 'site', parentDir: built, org: 'your-org', install: false, updateStackFile: false });
@@ -291,29 +292,29 @@ describe('addPackage (app)', () => {
     cpSync(site.appPath!, join(suite, 'apps', 'site'), { recursive: true });
     registry.set('@your-org/suite', { name: '@your-org/suite', dir: suite });
 
-    const result = addPackage({ kind: 'app', source: '@your-org/suite/apps/site', dir });
+    const result = (await addPackage({ kind: 'app', source: '@your-org/suite/apps/site', dir }));
     expect(result).toMatchObject({ ok: true, packageName: '@your-org/suite', reference: '@your-org/suite/apps/site', instanceName: 'site' });
     expect(installPackagesMock).toHaveBeenCalledWith(dir, ['@your-org/suite'], true, ADD_ARGS);
     expect(yamlOf(dir).spec.apps).toEqual([{ name: 'site', package: '@your-org/suite/apps/site', config: {}, ...granted('site') }]);
 
-    const missing = addPackage({ kind: 'app', source: '@your-org/suite/apps/nope', dir, install: false });
+    const missing = (await addPackage({ kind: 'app', source: '@your-org/suite/apps/nope', dir, install: false }));
     expect(missing.message).toMatch(/has no "apps\/nope"/);
   });
 
-  it('stops at an unreadable package.json (npm refuses it) and leaves mdk.yaml alone', () => {
+  it('stops at an unreadable package.json (npm refuses it) and leaves mdk.yaml alone', async () => {
     const dir = project();
     writeFileSync(join(dir, 'package.json'), '{ nope');
     publishApp('@your-org/ops-center');
-    const result = addPackage({ kind: 'app', source: '@your-org/ops-center', dir });
+    const result = (await addPackage({ kind: 'app', source: '@your-org/ops-center', dir }));
     expect(result.ok).toBe(false);
     expect(result.message).toMatch(/^npm install exited with code 1\./);
     expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe('{ nope');
     expect(yamlOf(dir).spec.apps).toEqual([]);
   });
 
-  it('reports a package that cannot be resolved after install', () => {
+  it('reports a package that cannot be resolved after install', async () => {
     const dir = project();
-    expect(addPackage({ kind: 'app', source: '@your-org/ghost', dir, install: false }).message).toMatch(/not installed/);
+    expect((await addPackage({ kind: 'app', source: '@your-org/ghost', dir, install: false })).message).toMatch(/not installed/);
   });
 });
 
@@ -334,10 +335,10 @@ describe('addPackage (app) and spec.rbac', () => {
     writeFileSync(file, readFileSync(file, 'utf8').replace('miner/antminer/*', 'miner/antminer/antminer-a/*'));
   }
 
-  it("grants the app's service account exactly what its mdk-app.yaml requests", () => {
+  it("grants the app's service account exactly what its mdk-app.yaml requests", async () => {
     const dir = project();
     publishWith('@your-org/tuner', TUNER);
-    const result = addPackage({ kind: 'app', source: '@your-org/tuner', dir });
+    const result = (await addPackage({ kind: 'app', source: '@your-org/tuner', dir }));
     expect(result.grant).toEqual({ action: 'add', role: 'app-tuner', serviceAccount: 'app:tuner', written: true });
     const { spec } = yamlOf(dir);
     expect(spec.apps[0]).toMatchObject(granted('tuner'));
@@ -345,43 +346,45 @@ describe('addPackage (app) and spec.rbac', () => {
     expect(spec.rbac.bindings).toEqual([{ role: 'app-tuner', subjects: [{ kind: 'ServiceAccount', name: 'app:tuner' }] }]);
   });
 
-  it("creates the app's credential in this instance, once, never in the package", () => {
+  it("creates the app's credential in this instance, once, never in the package", async () => {
     const dir = project();
     publishWith('@your-org/tuner', TUNER);
-    const first = addPackage({ kind: 'app', source: '@your-org/tuner', dir });
+    const first = (await addPackage({ kind: 'app', source: '@your-org/tuner', dir }));
     expect(first.credential).toEqual({ file: join(dir, '.mdk', 'credentials', 'apps', 'tuner.json'), created: true });
     expect(JSON.parse(readFileSync(join(dir, '.mdk', 'credentials', 'apps', 'tuner.json'), 'utf8')).name).toBe('app:tuner');
     expect(existsSync(join(dir, 'node_modules', '@your-org', 'tuner', '.mdk')), 'nothing written into the package').toBe(false);
-    expect(addPackage({ kind: 'app', source: '@your-org/tuner', dir }).credential).toMatchObject({ created: false });
+    expect((await addPackage({ kind: 'app', source: '@your-org/tuner', dir })).credential).toMatchObject({ created: false });
   });
 
-  it('still adds the app when its credential cannot be written', () => {
+  it('still adds the app when its credential cannot be written', async () => {
     const dir = project();
     publishWith('@your-org/tuner', TUNER);
-    writeFileSync(join(dir, '.mdk'), 'a file where the state dir goes');
-    const result = addPackage({ kind: 'app', source: '@your-org/tuner', dir });
+    // A file where the credentials directory goes (the rest of .mdk, the edit lock's included, is usable).
+    mkdirSync(join(dir, '.mdk'), { recursive: true });
+    writeFileSync(join(dir, '.mdk', 'credentials'), 'a file where the credentials dir goes');
+    const result = (await addPackage({ kind: 'app', source: '@your-org/tuner', dir }));
     expect(result.ok).toBe(true);
     expect(result.credential).toMatchObject({ error: expect.any(String) });
   });
 
-  it('keeps an operator-narrowed role on a re-add of the same request', () => {
+  it('keeps an operator-narrowed role on a re-add of the same request', async () => {
     const dir = project();
     publishWith('@your-org/tuner', TUNER);
-    addPackage({ kind: 'app', source: '@your-org/tuner', dir });
+    (await addPackage({ kind: 'app', source: '@your-org/tuner', dir }));
     narrow(dir);
-    const again = addPackage({ kind: 'app', source: '@your-org/tuner', dir });
+    const again = (await addPackage({ kind: 'app', source: '@your-org/tuner', dir }));
     expect(again).toMatchObject({ ok: true, grant: { action: 'keep' } });
     expect(yamlOf(dir).spec.rbac.roles[0].rules).toEqual(NARROW);
   });
 
-  it('refuses a changed request, leaving mdk.yaml and package.json as they were', () => {
+  it('refuses a changed request, leaving mdk.yaml and package.json as they were', async () => {
     const dir = project();
     publishWith('@your-org/tuner', NARROW);
-    addPackage({ kind: 'app', source: '@your-org/tuner', dir });
+    (await addPackage({ kind: 'app', source: '@your-org/tuner', dir }));
     const before = readFileSync(join(dir, 'mdk.yaml'), 'utf8');
 
     publishWith('@your-org/tuner', TUNER);
-    const result = addPackage({ kind: 'app', source: '@your-org/tuner', dir });
+    const result = (await addPackage({ kind: 'app', source: '@your-org/tuner', dir }));
     expect(result.ok).toBe(false);
     expect(result.message).toMatch(/now requests different Kernel access than role "app-tuner"/);
     expect(result.message).toMatch(/--accept-permissions/);
@@ -389,54 +392,239 @@ describe('addPackage (app) and spec.rbac', () => {
     expect(readFileSync(join(dir, 'mdk.yaml'), 'utf8')).toBe(before);
   });
 
-  it('replaces the role with --accept-permissions, or keeps it with --keep-permissions', () => {
+  it('replaces the role with --accept-permissions, or keeps it with --keep-permissions', async () => {
     const dir = project();
     publishWith('@your-org/tuner', NARROW);
-    addPackage({ kind: 'app', source: '@your-org/tuner', dir });
+    (await addPackage({ kind: 'app', source: '@your-org/tuner', dir }));
     publishWith('@your-org/tuner', TUNER);
 
-    const kept = addPackage({ kind: 'app', source: '@your-org/tuner', dir, keepPermissions: true });
+    const kept = (await addPackage({ kind: 'app', source: '@your-org/tuner', dir, keepPermissions: true }));
     expect(kept).toMatchObject({ ok: true, grant: { action: 'keep' } });
     expect(yamlOf(dir).spec.rbac.roles[0].rules).toEqual(NARROW);
 
     // The kept request is recorded: the same request again is no longer a conflict.
-    expect(addPackage({ kind: 'app', source: '@your-org/tuner', dir })).toMatchObject({ ok: true, grant: { action: 'keep' } });
+    expect((await addPackage({ kind: 'app', source: '@your-org/tuner', dir }))).toMatchObject({ ok: true, grant: { action: 'keep' } });
 
     publishWith('@your-org/tuner', [{ resources: ['devices'], verbs: ['read'] }]);
-    const accepted = addPackage({ kind: 'app', source: '@your-org/tuner', dir, acceptPermissions: true });
+    const accepted = (await addPackage({ kind: 'app', source: '@your-org/tuner', dir, acceptPermissions: true }));
     expect(accepted).toMatchObject({ ok: true, grant: { action: 'replace' } });
     expect(yamlOf(dir).spec.rbac.roles[0].rules).toEqual([{ resources: ['devices'], verbs: ['read'] }]);
   });
 
-  it('refuses an app whose name shadows a Kernel resource', () => {
+  describe('high-risk access', () => {
+    const ADMIN = [{ resources: ['policy', 'identities'], verbs: ['read', 'write'] }];
+    const FLEET = [{ resources: ['devices'], verbs: ['read', 'write'] }];
+
+    it('refuses it without --accept-permissions or a confirm, naming the risky rules and the flag', async () => {
+      const dir = project();
+      const before = readFileSync(join(dir, 'mdk.yaml'), 'utf8');
+      publishWith('@your-org/tuner', [...ADMIN, ...FLEET]);
+      const result = await addPackage({ kind: 'app', source: '@your-org/tuner', dir });
+      expect(result.ok).toBe(false);
+      expect(result.message).toMatch(/requests high-risk Kernel access for role "app-tuner"; mdk\.yaml was not changed/);
+      expect(result.message).toContain('high-risk: policy: write; identities: write; devices: write on *');
+      expect(result.message).toMatch(/--accept-permissions/);
+      expect(result.message).toMatch(/package\.json was restored/);
+      expect(readFileSync(join(dir, 'mdk.yaml'), 'utf8')).toBe(before);
+    });
+
+    it('grants it with --accept-permissions, after showing what it grants', async () => {
+      const dir = project();
+      publishWith('@your-org/tuner', FLEET);
+      const shown: unknown[] = [];
+      const result = await addPackage({
+        kind: 'app',
+        source: '@your-org/tuner',
+        dir,
+        acceptPermissions: true,
+        showPermissions: (review) => shown.push(review),
+      });
+      expect(result).toMatchObject({ ok: true, grant: { action: 'add', written: true } });
+      expect(shown).toEqual([
+        { appName: 'tuner', reference: '@your-org/tuner', role: 'app-tuner', serviceAccount: 'app:tuner', rules: FLEET, highRisk: ['devices: write on *'] },
+      ]);
+      expect(yamlOf(dir).spec.rbac.roles).toEqual([{ name: 'app-tuner', rules: FLEET }]);
+    });
+
+    it('asks the confirm, and refuses on a no', async () => {
+      const dir = project();
+      publishWith('@your-org/tuner', ADMIN);
+      const confirm = vi.fn(() => false);
+      const declined = await addPackage({ kind: 'app', source: '@your-org/tuner', dir, confirmPermissions: confirm });
+      expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ highRisk: ['policy: write', 'identities: write'] }));
+      expect(declined.ok).toBe(false);
+      expect(declined.message).toMatch(/^Not granted: .*declined/);
+      expect(yamlOf(dir).spec.apps).toEqual([]);
+
+      const accepted = await addPackage({ kind: 'app', source: '@your-org/tuner', dir, confirmPermissions: async () => true });
+      expect(accepted).toMatchObject({ ok: true, grant: { action: 'add' } });
+    });
+
+    it('undoes the install when the prompt itself fails', async () => {
+      const dir = project();
+      publishWith('@your-org/tuner', ADMIN);
+      const before = readFileSync(join(dir, 'mdk.yaml'), 'utf8');
+      const confirm = async (): Promise<boolean> => {
+        throw new Error('stdin closed');
+      };
+      const result = await addPackage({ kind: 'app', source: '@your-org/tuner', dir, confirmPermissions: confirm });
+      expect(result.ok).toBe(false);
+      expect(result.message).toMatch(/^The permission prompt failed \(stdin closed\); nothing was granted.*package\.json was restored\.$/);
+      expect(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).dependencies?.['@your-org/tuner']).toBeUndefined();
+      expect(existsSync(join(dir, 'node_modules', '@your-org', 'tuner'))).toBe(false);
+      expect(readFileSync(join(dir, 'mdk.yaml'), 'utf8')).toBe(before);
+      expect(existsSync(join(dir, '.mdk', 'run', 'edit.pid')), 'the lock is released').toBe(false);
+    });
+
+    it('lets go of the edit lock while the prompt is open, and a no then undoes only its own package', async () => {
+      const dir = project();
+      publishWith('@your-org/tuner', ADMIN);
+      const pkgFile = join(dir, 'package.json');
+      const confirm = async (): Promise<boolean> => {
+        // Another command takes the lock and adds its own dependency meanwhile.
+        const other = acquireEditLock(dir, { timeoutMs: 0 });
+        const pkg = JSON.parse(readFileSync(pkgFile, 'utf8'));
+        writeFileSync(pkgFile, JSON.stringify({ ...pkg, dependencies: { ...pkg.dependencies, 'other-pkg': '1.0.0' } }));
+        other.release();
+        return false;
+      };
+      const declined = await addPackage({ kind: 'app', source: '@your-org/tuner', dir, confirmPermissions: confirm });
+      expect(declined.ok).toBe(false);
+      expect(declined.message).toMatch(/package\.json was restored/);
+      const deps = JSON.parse(readFileSync(pkgFile, 'utf8')).dependencies;
+      expect(deps['other-pkg'], 'the other command\'s install is kept').toBe('1.0.0');
+      expect(deps['@your-org/tuner'], 'this one is undone').toBeUndefined();
+      expect(existsSync(join(dir, 'node_modules', '@your-org', 'tuner'))).toBe(false);
+      expect(existsSync(join(dir, '.mdk', 'run', 'edit.pid')), 'the lock is released at the end').toBe(false);
+    });
+
+    it('keeps the package when another add listed an app for it while the prompt was open', async () => {
+      const dir = project();
+      publishWith('@your-org/tuner', ADMIN);
+      const pkgFile = join(dir, 'package.json');
+      const file = join(dir, 'mdk.yaml');
+      const confirm = async (): Promise<boolean> => {
+        // Another command adds the same package with --accept-permissions and
+        // finishes: its app is in mdk.yaml, running the package this command
+        // installed. Dropping the dependency now would strand it.
+        const other = acquireEditLock(dir, { timeoutMs: 0 });
+        const doc = parse(readFileSync(file, 'utf8'));
+        doc.spec.apps = [...(doc.spec.apps ?? []), { name: 'tuner-b', package: '@your-org/tuner' }];
+        writeFileSync(file, stringify(doc));
+        other.release();
+        return false;
+      };
+      const declined = await addPackage({ kind: 'app', source: '@your-org/tuner', dir, confirmPermissions: confirm });
+      expect(declined.ok).toBe(false);
+      const deps = JSON.parse(readFileSync(pkgFile, 'utf8')).dependencies;
+      expect(deps['@your-org/tuner'], "the other add's app keeps its package").toBeDefined();
+      expect(existsSync(join(dir, 'node_modules', '@your-org', 'tuner')), 'and it stays installed').toBe(true);
+      expect(yamlOf(dir).spec.apps).toEqual([{ name: 'tuner-b', package: '@your-org/tuner' }]);
+    });
+
+    it('keeps the package when a worker from it was declared while the prompt was open', async () => {
+      const dir = project();
+      publishWith('@your-org/tuner', ADMIN);
+      const pkgFile = join(dir, 'package.json');
+      const file = join(dir, 'mdk.yaml');
+      const confirm = async (): Promise<boolean> => {
+        // The same package can serve a worker, from a subpath of it, and
+        // `spec.workers` owns its dependency just as `spec.apps` does.
+        const other = acquireEditLock(dir, { timeoutMs: 0 });
+        const doc = parse(readFileSync(file, 'utf8'));
+        doc.spec.workers = [{ name: 'tuner-w', package: '@your-org/tuner/worker' }];
+        writeFileSync(file, stringify(doc));
+        other.release();
+        return false;
+      };
+      const declined = await addPackage({ kind: 'app', source: '@your-org/tuner', dir, confirmPermissions: confirm });
+      expect(declined.ok).toBe(false);
+      const deps = JSON.parse(readFileSync(pkgFile, 'utf8')).dependencies;
+      expect(deps['@your-org/tuner'], "the worker's package is kept").toBeDefined();
+      expect(existsSync(join(dir, 'node_modules', '@your-org', 'tuner')), 'and it stays installed').toBe(true);
+    });
+
+    it('refuses, writing nothing, when mdk.yaml gains a role for the app while the prompt is open', async () => {
+      const dir = project();
+      publishWith('@your-org/tuner', ADMIN);
+      const file = join(dir, 'mdk.yaml');
+      const NARROWER = [{ resources: ['policy'], verbs: ['read'] }];
+      let edited = '';
+      const confirm = async (): Promise<boolean> => {
+        // Another terminal writes a narrower role for the app meanwhile.
+        const doc = parse(readFileSync(file, 'utf8'));
+        doc.spec.rbac = { enforcement: 'deny', roles: [{ name: 'app-tuner', rules: NARROWER }], bindings: [] };
+        edited = stringify(doc);
+        writeFileSync(file, edited);
+        return true;
+      };
+      const result = await addPackage({ kind: 'app', source: '@your-org/tuner', dir, confirmPermissions: confirm });
+      expect(result.ok).toBe(false);
+      expect(result.message).toMatch(/mdk\.yaml changed while the permissions were being reviewed \(role "app-tuner"\); nothing was written/);
+      expect(result.message).toContain('mdk add app @your-org/tuner');
+      expect(readFileSync(file, 'utf8'), 'the narrower role is kept').toBe(edited);
+      expect(yamlOf(dir).spec.rbac.roles).toEqual([{ name: 'app-tuner', rules: NARROWER }]);
+    });
+
+    it('names the real problem when mdk.yaml stops reading while the prompt is open', async () => {
+      const dir = project();
+      publishWith('@your-org/tuner', ADMIN);
+      const file = join(dir, 'mdk.yaml');
+      const confirm = async (): Promise<boolean> => {
+        writeFileSync(file, 'spec: [unclosed\n');
+        return true;
+      };
+      const result = await addPackage({ kind: 'app', source: '@your-org/tuner', dir, confirmPermissions: confirm });
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain('Planning the grant again failed:');
+      expect(readFileSync(file, 'utf8')).toBe('spec: [unclosed\n');
+    });
+
+    it('shows ordinary access without asking, and asks nothing when no role is written', async () => {
+      const dir = project();
+      publishWith('@your-org/tuner', TUNER);
+      const show = vi.fn();
+      const confirm = vi.fn(() => false);
+      expect(await addPackage({ kind: 'app', source: '@your-org/tuner', dir, showPermissions: show, confirmPermissions: confirm })).toMatchObject({ ok: true });
+      expect(show).toHaveBeenCalledWith(expect.objectContaining({ rules: TUNER, highRisk: [] }));
+      expect(confirm).not.toHaveBeenCalled();
+
+      // The same request again: the role is the operator's now, nothing is written or shown.
+      show.mockClear();
+      expect(await addPackage({ kind: 'app', source: '@your-org/tuner', dir, showPermissions: show })).toMatchObject({ ok: true, grant: { action: 'keep' } });
+      expect(show).not.toHaveBeenCalled();
+    });
+  });
+
+  it('refuses an app whose name shadows a Kernel resource', async () => {
     const dir = project();
     publishWith('@your-org/tuner', TUNER);
-    const result = addPackage({ kind: 'app', source: '@your-org/tuner', dir, name: 'devices' });
+    const result = (await addPackage({ kind: 'app', source: '@your-org/tuner', dir, name: 'devices' }));
     expect(result.ok).toBe(false);
     expect(result.message).toMatch(/^ERR_RBAC_APP_NAME_RESERVED: "devices" is a Kernel resource name.* mdk\.yaml was not changed/);
   });
 
-  it('refuses both flags at once', () => {
+  it('refuses both flags at once', async () => {
     const dir = project();
     publishWith('@your-org/tuner', TUNER);
-    const result = addPackage({ kind: 'app', source: '@your-org/tuner', dir, acceptPermissions: true, keepPermissions: true });
+    const result = (await addPackage({ kind: 'app', source: '@your-org/tuner', dir, acceptPermissions: true, keepPermissions: true }));
     expect(result).toMatchObject({ ok: false });
     expect(result.message).toMatch(/not both/);
   });
 
-  it('refuses an app requesting what install cannot grant', () => {
+  it('refuses an app requesting what install cannot grant', async () => {
     const dir = project();
     publishWith('@your-org/tuner', [{ resources: ['telemetry'], verbs: ['read'] }]);
-    const result = addPackage({ kind: 'app', source: '@your-org/tuner', dir });
+    const result = (await addPackage({ kind: 'app', source: '@your-org/tuner', dir }));
     expect(result.ok).toBe(false);
     expect(result.errors?.join('\n')).toMatch(/an app can only request Kernel resources/);
   });
 
-  it('refuses to write into an invalid spec.rbac', () => {
+  it('refuses to write into an invalid spec.rbac', async () => {
     const dir = project();
     writeFileSync(join(dir, 'mdk.yaml'), `${readFileSync(join(dir, 'mdk.yaml'), 'utf8')}  rbac:\n    enforcement: allow\n`);
     publishWith('@your-org/tuner', TUNER);
-    const result = addPackage({ kind: 'app', source: '@your-org/tuner', dir });
+    const result = (await addPackage({ kind: 'app', source: '@your-org/tuner', dir }));
     expect(result.ok).toBe(false);
     expect(result.message).toMatch(/spec\.rbac in mdk\.yaml is invalid; fix it before adding an app\. mdk\.yaml was not changed/);
     expect(result.errors?.[0]).toMatch(/spec\.rbac\.enforcement/);
@@ -444,10 +632,10 @@ describe('addPackage (app) and spec.rbac', () => {
 });
 
 describe('addPackage (worker)', () => {
-  it('registers a worker with a mock, seeded like `mdk create worker`', () => {
+  it('registers a worker with a mock, seeded like `mdk create worker`', async () => {
     const dir = project();
     publishWorker('@your-org/mdk-worker-rig');
-    const result = addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir });
+    const result = (await addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir }));
     expect(result).toMatchObject({ ok: true, instanceName: 'rig', stackFile: 'added', needsDeviceOpts: false });
     const worker = yamlOf(dir).spec.workers[0];
     expect(worker).toMatchObject({ name: 'rig', package: '@your-org/mdk-worker-rig' });
@@ -455,21 +643,21 @@ describe('addPackage (worker)', () => {
     expect(worker.config.devices[0].opts.port).toBeTypeOf('number');
   });
 
-  it('seeds a sweep interval when the contract declares none, so the worker stores a series', () => {
+  it('seeds a sweep interval when the contract declares none, so the worker stores a series', async () => {
     const dir = project();
     publishWorker('@your-org/mdk-worker-rig', '@your-org/mdk-worker-rig', true, null);
 
-    const result = addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir });
+    const result = (await addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir }));
     expect(result).toMatchObject({ ok: true, stackFile: 'added', seededPollIntervalMs: 60000 });
     expect(yamlOf(dir).spec.workers[0].config.telemetryPollIntervalMs).toBe(60000);
   });
 
-  it("leaves mdk.yaml alone when the contract sets its own interval, rather than overriding it", () => {
+  it("leaves mdk.yaml alone when the contract sets its own interval, rather than overriding it", async () => {
     for (const interval of [60000, 300000]) {
       const dir = project();
       publishWorker('@your-org/mdk-worker-rig', '@your-org/mdk-worker-rig', true, interval);
 
-      const result = addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir });
+      const result = (await addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir }));
       expect(result).toMatchObject({ ok: true, stackFile: 'added' });
       expect(result.seededPollIntervalMs).toBeUndefined();
       expect(yamlOf(dir).spec.workers[0].config.telemetryPollIntervalMs).toBeUndefined();
@@ -477,22 +665,22 @@ describe('addPackage (worker)', () => {
     }
   });
 
-  it('names the mock module when the package ships it under another file name', () => {
+  it('names the mock module when the package ships it under another file name', async () => {
     const dir = project();
     publishWorker('@your-org/mdk-worker-rig');
     const pkg = registry.get('@your-org/mdk-worker-rig')!.dir;
     renameSync(join(pkg, 'mock', 'server.js'), join(pkg, 'mock', 'cgi-server.js'));
 
-    const result = addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir });
+    const result = (await addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir }));
     expect(result).toMatchObject({ ok: true, needsDeviceOpts: false });
     expect(yamlOf(dir).spec.workers[0].config.mock).toBe('mock/cgi-server.js');
   });
 
-  it("names the example config's keys, blanked, when the worker ships no mock", () => {
+  it("names the example config's keys, blanked, when the worker ships no mock", async () => {
     const dir = project();
     publishWorker('@your-org/mdk-worker-rig', '@your-org/mdk-worker-rig', false);
 
-    const result = addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir, name: 'rig-b', seedDeviceOpts: true });
+    const result = (await addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir, name: 'rig-b', seedDeviceOpts: true }));
     expect(result).toMatchObject({
       ok: true,
       needsDeviceOpts: true,
@@ -505,17 +693,17 @@ describe('addPackage (worker)', () => {
     expect(worker.config.devices[0].opts).toEqual({ address: null, port: null, unitId: null, timeout: null });
   });
 
-  it('leaves device options to the operator when the package ships no example config', () => {
+  it('leaves device options to the operator when the package ships no example config', async () => {
     const dir = project();
     publishWorker('@your-org/mdk-worker-rig', '@your-org/mdk-worker-rig', false, undefined, null);
 
-    const result = addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir, name: 'rig-b' });
+    const result = (await addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir, name: 'rig-b' }));
     expect(result).toMatchObject({ ok: true, needsDeviceOpts: true });
     expect(result.exampleDeviceOpts).toBeUndefined();
     expect(yamlOf(dir).spec.workers[0].config.devices[0].opts).toEqual({});
   });
 
-  it("seeds devices[].opts from the package's own example config, keeping the project's mock port", () => {
+  it("seeds devices[].opts from the package's own example config, keeping the project's mock port", async () => {
     const dir = project();
     // Port 9999 is the example's own ephemeral one; the entry must get the
     // project's 18080 instead, since the example's was alive only in the child.
@@ -525,7 +713,7 @@ describe('addPackage (worker)', () => {
       '}) }\n';
     publishWorker('@your-org/mdk-worker-rig', '@your-org/mdk-worker-rig', true, undefined, smoke);
 
-    const result = addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir, seedDeviceOpts: true });
+    const result = (await addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir, seedDeviceOpts: true }));
     expect(result).toMatchObject({
       ok: true,
       exampleDeviceOpts: { keys: ['address', 'port', 'password', 'type'], blanked: false },
@@ -540,42 +728,42 @@ describe('addPackage (worker)', () => {
     });
   });
 
-  it('keeps allocating free mock ports after an entry was seeded from an example config', () => {
+  it('keeps allocating free mock ports after an entry was seeded from an example config', async () => {
     const dir = project();
     publishWorker('@your-org/mdk-worker-rig');
-    addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir });
-    addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir, name: 'rig-b', seedDeviceOpts: true });
+    (await addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir }));
+    (await addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir, name: 'rig-b', seedDeviceOpts: true }));
 
     const ports = yamlOf(dir).spec.workers.map((w: { config: { devices: Array<{ opts: { port: number } }> } }) => w.config.devices[0].opts.port);
     expect(ports).toEqual([18080, 18081]);
   });
 
-  it('still writes the entry when the example config throws, and says why', () => {
+  it('still writes the entry when the example config throws, and says why', async () => {
     const dir = project();
     publishWorker('@your-org/mdk-worker-rig', '@your-org/mdk-worker-rig', true, undefined, "throw new Error('boom')\n");
 
-    const result = addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir, seedDeviceOpts: true });
+    const result = (await addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir, seedDeviceOpts: true }));
     expect(result.ok).toBe(true);
     expect(result.exampleDeviceOpts).toMatchObject({ error: expect.stringContaining('boom') });
     // Falls back to the placeholder rather than refusing the add.
     expect(yamlOf(dir).spec.workers[0].config.devices[0].opts).toMatchObject({ host: '127.0.0.1', port: 18080 });
   });
 
-  it('does not run the package when --no-seed-opts is given', () => {
+  it('does not run the package when --no-seed-opts is given', async () => {
     const dir = project();
     publishWorker('@your-org/mdk-worker-rig', '@your-org/mdk-worker-rig', true, undefined, "throw new Error('boom')\n");
 
-    const result = addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir, seedDeviceOpts: false });
+    const result = (await addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir, seedDeviceOpts: false }));
     // A config that would throw proves it was never loaded.
     expect(result.exampleDeviceOpts).toBeUndefined();
     expect(yamlOf(dir).spec.workers[0].config.devices[0].opts).toMatchObject({ host: '127.0.0.1', port: 18080 });
   });
 
-  it('does not run a third-party package by default, and says how to opt in', () => {
+  it('does not run a third-party package by default, and says how to opt in', async () => {
     const dir = project();
     publishWorker('@your-org/mdk-worker-rig', '@your-org/mdk-worker-rig', true, undefined, "throw new Error('boom')\n");
 
-    const result = addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir });
+    const result = (await addPackage({ kind: 'worker', source: '@your-org/mdk-worker-rig', dir }));
     // A config that would throw proves it was never loaded.
     expect(result.ok).toBe(true);
     expect(result.exampleDeviceOpts).toBeUndefined();
@@ -583,12 +771,12 @@ describe('addPackage (worker)', () => {
     expect(yamlOf(dir).spec.workers[0].config.devices[0].opts).toMatchObject({ host: '127.0.0.1', port: 18080 });
   });
 
-  it('a GitHub repo that names itself after a catalog worker is still third-party: its example config does not run', () => {
+  it('a GitHub repo that names itself after a catalog worker is still third-party: its example config does not run', async () => {
     const dir = project();
     // The repo chooses its own package.json name; here, a first-party catalog worker's.
     publishWorker('github:evil/rig', '@tetherto/mdk-worker-bitdeer', true, undefined, "throw new Error('ran')\n");
 
-    const result = addPackage({ kind: 'worker', source: 'github:evil/rig', dir });
+    const result = (await addPackage({ kind: 'worker', source: 'github:evil/rig', dir }));
     expect(result.ok).toBe(true);
     expect(result.packageName).toBe('@tetherto/mdk-worker-bitdeer');
     // A config that would throw proves it was never loaded.
@@ -596,23 +784,23 @@ describe('addPackage (worker)', () => {
     expect(result.seedSkipped).toBe(true);
   });
 
-  it('the catalog worker from npm under its own name is first-party and is seeded by default', () => {
+  it('the catalog worker from npm under its own name is first-party and is seeded by default', async () => {
     const dir = project();
     publishWorker('@tetherto/mdk-worker-bitdeer', '@tetherto/mdk-worker-bitdeer', true, undefined, "throw new Error('ran')\n");
 
-    const result = addPackage({ kind: 'worker', source: '@tetherto/mdk-worker-bitdeer', dir });
+    const result = (await addPackage({ kind: 'worker', source: '@tetherto/mdk-worker-bitdeer', dir }));
     expect(result.ok).toBe(true);
     // It ran: the throwing config is reported, not skipped.
     expect(result.exampleDeviceOpts).toMatchObject({ error: expect.stringContaining('ran') });
     expect(result.seedSkipped).toBeUndefined();
   });
 
-  it('declares a worker already on disk with --path, referencing it by relative path', () => {
+  it('declares a worker already on disk with --path, referencing it by relative path', async () => {
     const dir = project();
     publishWorker('@your-org/mdk-worker-rig');
     const pkg = registry.get('@your-org/mdk-worker-rig')!.dir;
 
-    const result = addPackage({ kind: 'worker', source: '', dir, path: pkg });
+    const result = (await addPackage({ kind: 'worker', source: '', dir, path: pkg }));
     expect(result).toMatchObject({ ok: true, instanceName: 'rig', stackFile: 'added', declaredByPath: true, installed: false });
     const worker = yamlOf(dir).spec.workers[0];
     expect(worker.package).toBe(relative(resolve(dir), pkg).split(sep).join('/'));
@@ -624,31 +812,31 @@ describe('addPackage (worker)', () => {
     expect(worker.config.telemetryPollIntervalMs).toBeUndefined();
   });
 
-  it('refuses --path when the directory holds no package.json', () => {
+  it('refuses --path when the directory holds no package.json', async () => {
     const dir = project();
-    const result = addPackage({ kind: 'worker', source: '', dir, path: makeTmpDir() });
+    const result = (await addPackage({ kind: 'worker', source: '', dir, path: makeTmpDir() }));
     expect(result.ok).toBe(false);
     expect(result.message).toContain('No package.json');
     expect(yamlOf(dir).spec.workers).toEqual([]);
   });
 
-  it('refuses --path when the package on disk is not a valid worker', () => {
+  it('refuses --path when the package on disk is not a valid worker', async () => {
     const dir = project();
     const bad = makeTmpDir();
     writeFileSync(join(bad, 'package.json'), JSON.stringify({ name: 'not-a-worker', version: '1.0.0' }));
 
-    const result = addPackage({ kind: 'worker', source: '', dir, path: bad });
+    const result = (await addPackage({ kind: 'worker', source: '', dir, path: bad }));
     expect(result.ok).toBe(false);
     expect(result.errors?.length).toBeGreaterThan(0);
     expect(yamlOf(dir).spec.workers).toEqual([]);
   });
 
-  it('rejects a package that is not a worker', () => {
+  it('rejects a package that is not a worker', async () => {
     const dir = project();
     const bad = makeTmpDir();
     writeFileSync(join(bad, 'package.json'), JSON.stringify({ name: 'plain', version: '1.0.0' }));
     registry.set('plain', { name: 'plain', dir: bad });
-    const result = addPackage({ kind: 'worker', source: 'plain', dir });
+    const result = (await addPackage({ kind: 'worker', source: 'plain', dir }));
     expect(result.ok).toBe(false);
     expect(result.errors?.[0]).toMatch(/mdk-contract\.json: not found/);
     expect(existsSync(join(dir, 'mdk.yaml'))).toBe(true);

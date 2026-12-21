@@ -1,0 +1,1 @@
+{"name":"ValueWithUnitProps","path":"src/primitives/components/value-with-unit/index.tsx","kind":"type","description":"","public":true,"definition":"{ /** The figure, already formatted */ value: string /** The unit shown small and dimmed after the figure */ unit?: string /** Custom className for the root element; set `color` on it to color the figure */ className?: string }"}

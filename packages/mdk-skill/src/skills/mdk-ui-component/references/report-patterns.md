@@ -93,7 +93,8 @@ why. Pass `showGranularity={false}` to `PeriodControl` on a page that shows one 
 
 - **Bars over buckets:** `BarChart` with `data={buildBarChartData({ labels, series: [{ label, values, color }] })}`
   and `options={buildBarChartOptions({ yUnit: 'MWh' })}`. Series with the same `stack` id stack. The unit goes once
-  on the axis title, and `categoryTicksPadding` spaces date labels on a long range.
+  on the axis title, and `categoryTicksPadding` spaces date labels on a long range. For a count (miners, devices),
+  `yTicksPrecision: 0` keeps the ticks on whole numbers, so an empty range reads 0 and 1, not 0, 0.1 … 1.
 - **A titled card:** `ChartContainer` with `title`, `loading` and `empty`, so the card keeps its size in every state.
   `headerAction` holds a toggle or an export button.
 - **A figure:** `SingleStatCard` with `name` and `value`, plus `caption` under the name, a `tag` beside the value and

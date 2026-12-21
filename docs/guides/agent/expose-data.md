@@ -2,7 +2,7 @@
 title: Expose data to the agent
 description: Turn an app's HTTP routes into MCP tools the operator agent can call, with no separate MCP manifest.
 docs@tether_slug: guides/agent/expose-data
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
 ## TL;DR
@@ -95,7 +95,10 @@ be unique across both sources; a collision is a startup error, not a silent over
 
 Serving hand-authored tools this way means embedding the standalone server through `createMcpServer()`, as the
 [`@tetherto/mdk-mcp` README][mcp-server] shows. `mdk run mcp` reads no `spec.mcp.plugins` list yet, so from `mdk.yaml` alone it
-serves only the app-derived tools above.
+serves only the app-derived tools above. A hand-authored tool calls the Kernel with the server's own key, so the server refuses
+to start with one (`ERR_MCP_AUTH_REQUIRED`) unless you pass a `token` that every agent sends as `Authorization: Bearer <token>`.
+Under `spec.rbac` (a `kernel` or `credential` option) hand-authored tools are not offered at all, because they declare no
+access for the policy to check.
 
 </Step>
 
@@ -120,13 +123,13 @@ serves only the app-derived tools above.
 <!-- docs@tether.io: connect-over-mcp → guides/agent/connect-over-mcp -->
 
 [agent-concept]: ../../../backend/core/agent/README.md
-<!-- docs@tether.io: agent-concept → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/agent/README.md -->
+<!-- docs@tether.io: agent-concept → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/agent/README.md -->
 
 [mcp-server]: ../../../backend/core/mcp/README.md
-<!-- docs@tether.io: mcp-server → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mcp/README.md -->
+<!-- docs@tether.io: mcp-server → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mcp/README.md -->
 
 [mcp-tool-exposure]: ../../../backend/core/mcp/README.md#tool-exposure
-<!-- docs@tether.io: mcp-tool-exposure → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mcp/README.md#tool-exposure -->
+<!-- docs@tether.io: mcp-tool-exposure → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mcp/README.md#tool-exposure -->
 
 [mcp-allowlist]: ../security/index.md#step-2-admit-the-gateway-to-kernel
 <!-- docs@tether.io: mcp-allowlist → guides/security#step-2-admit-the-gateway-to-kernel -->

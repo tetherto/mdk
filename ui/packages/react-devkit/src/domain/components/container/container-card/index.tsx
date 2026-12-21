@@ -11,12 +11,10 @@ type MetricProps = { label: string; value: string }
 
 const Metric = ({ label, value }: MetricProps) => (
   <div className="mdk-container-card__metric">
-    <Typography variant="secondary" size="sm">
+    <Typography variant="secondary" className="mdk-container-card__metric-label">
       {label}
     </Typography>
-    <Typography size="sm" weight="semibold">
-      {value}
-    </Typography>
+    <Typography className="mdk-container-card__metric-value">{value}</Typography>
   </div>
 )
 
@@ -54,7 +52,7 @@ const isCardSurfaceClick = (event: MouseEvent<HTMLElement>): boolean =>
   event.target.closest(NON_SURFACE) === null
 
 export type ContainerCardProps = {
-  /** The container, already in display units (kW, PH/s, W/TH). */
+  /** The container, already in display units (kW, PH/s, W/TH/s). */
   card: ContainerCardData
   /**
    * Where the title links to. The devkit carries no router, so the consumer
@@ -104,11 +102,7 @@ export const ContainerCard = ({
     if (isCardSurfaceClick(event)) onOpen?.()
   }
 
-  const titleText = (
-    <Typography size="md" weight="semibold">
-      {card.name}
-    </Typography>
-  )
+  const titleText = <Typography className="mdk-container-card__name">{card.name}</Typography>
   const title =
     typeof titleAs === 'function' ? (
       titleAs({ className: 'mdk-container-card__title', children: titleText })
@@ -123,11 +117,11 @@ export const ContainerCard = ({
       <Card.Header className="mdk-container-card__header">
         <div>
           {title}
-          <Typography variant="secondary" size="sm">
+          <Typography variant="secondary" className="mdk-container-card__model">
             {card.model}
           </Typography>
         </div>
-        <Typography color="primary" weight="semibold">
+        <Typography color="primary" className="mdk-container-card__consumption">
           {formatPowerKw(card.powerKw)}
         </Typography>
       </Card.Header>
@@ -139,8 +133,12 @@ export const ContainerCard = ({
           <Metric label="Efficiency" value={formatEfficiency(card.efficiencyWPerThs)} />
           <Metric label="Hash rate" value={formatHashratePhs(card.hashratePhs)} />
         </div>
-        <RackTable racks={card.racks} rackHeader={rackHeader} />
-        <MinersActivityChart data={card.statusCounts} variant="tiles" />
+        <div className="mdk-container-card__racks">
+          <RackTable racks={card.racks} rackHeader={rackHeader} />
+        </div>
+        <div className="mdk-container-card__status">
+          <MinersActivityChart data={card.statusCounts} variant="tiles" />
+        </div>
       </Card.Body>
     </Card>
   )

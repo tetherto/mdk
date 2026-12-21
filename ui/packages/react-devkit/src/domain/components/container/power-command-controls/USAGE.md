@@ -49,7 +49,7 @@ pick confirmed before anything is sent.
 
 - **`controlsSupported={false}` hides the controls; `commandsEnabled={false}` disables
   them.** The two look similar and mean different things. Commands being off is a setting
-  that the next config poll may reverse, so its controls stay on screen, greyed, with the
+  that the next config poll may reverse, so its controls stay on screen, grayed, with the
   reason attached. A unit that has no controls — a mining group rather than a container —
   will never gain them, and two permanently dead selects on every card read as a site-wide
   outage. So that case renders the reason in their place instead:
@@ -70,9 +70,9 @@ pick confirmed before anything is sent.
   as _enabled_, the controls would look live and then reject the operator's
   first pick.
 
-- **Disabled controls are explained, not just greyed.** When commands are off
+- **Disabled controls are explained, not just grayed.** When commands are off
   the wrapper carries a `title` for the mouse and a visually hidden hint
-  referenced by `aria-describedby` for everyone else — a greyed select with no
+  referenced by `aria-describedby` for everyone else — a grayed select with no
   reason is a dead end.
 
 - **`cursor: not-allowed` lives on the wrapper, deliberately.** A disabled

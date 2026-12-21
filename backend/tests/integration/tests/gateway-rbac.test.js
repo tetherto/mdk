@@ -14,8 +14,7 @@ const { startGateway } = require('@tetherto/mdk-core')
 const { createTestAuth } = require('@tetherto/mdk-kernel/testing')
 const { createAssertion, ServiceAccountTokenSource, gatewayTokenRequest } = require('@tetherto/mdk-identity')
 const { ECHO_APP, tmpDir, capturingLogger, freePort } = require('./fixtures/gateway')
-
-const LOOPBACK = '127.0.0.1'
+const { LOOPBACK } = require('./fixtures/dht')
 
 const PASSWORD = 'correct horse battery'
 const POLICY = {
@@ -66,7 +65,7 @@ test('gateway enforces spec.rbac on every app route', { timeout: 120000 }, async
     if (token) headers.authorization = `Bearer ${token}`
     if (body !== undefined) headers['content-type'] = 'application/json'
     if (cookie) headers.cookie = cookie
-    const res = await fetch(`http://127.0.0.1:${port}${url}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+    const res = await fetch(`http://${LOOPBACK}:${port}${url}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
     const text = await res.text()
     let json = {}
     try { json = JSON.parse(text) } catch {}
@@ -146,7 +145,7 @@ test('gateway enforces spec.rbac on every app route', { timeout: 120000 }, async
   t.is((await req('/auth/refresh', { method: 'POST', body: { refreshToken: cliRefreshed.body.refreshToken } })).status, 401, 'logged out')
 
   // An agent signs in over HTTP with its own key, and calls as itself.
-  const agent = new ServiceAccountTokenSource({ name: auth.credential.name, privateKey: auth.credential.privateKey, request: gatewayTokenRequest(`http://127.0.0.1:${port}`) })
+  const agent = new ServiceAccountTokenSource({ name: auth.credential.name, privateKey: auth.credential.privateKey, request: gatewayTokenRequest(`http://${LOOPBACK}:${port}`) })
   const agentToken = await agent.getToken()
   const asAgent = await req('/apps/echo/whoami', { token: agentToken })
   t.alike([asAgent.status, asAgent.body.info], [200, { kind: 'serviceaccount', sub: 'test-admin' }])

@@ -8,7 +8,7 @@
  * file) the manifest records:
  *   - `name`            — exported identifier
  *   - `description`     — first paragraph of the JSDoc, plain text
- *   - `category`        — value of the `@category` tag (store | utility | permission | ui | … | apps)
+ *   - `category`        — value of the `@category` tag (store | utility | permission | auth | dashboard | apps | data), or `external` for TanStack re-exports
  *   - `signature`       — `(params) => return-type` text, sourced from the type annotation
  *   - `requiresProvider`— true when the hook reaches into `useMdkContext`
  *   - `file`            — repo-relative path of the source file
@@ -20,19 +20,22 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { type ExportedDeclarations, Node, Project, type SourceFile } from "ts-morph";
+import { type ExportedDeclarations, Node, Project } from "ts-morph";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const PACKAGE_ROOT = resolve(SCRIPT_DIR, "..");
 const SRC_ROOT = join(PACKAGE_ROOT, "src");
 const HOOKS_ENTRY = join(SRC_ROOT, "hooks", "index.ts");
 const PROVIDER_ENTRY = join(SRC_ROOT, "provider", "mdk-provider.tsx");
+// Every public entry that exports hooks: the store/utility hooks, the provider's own
+// (`useMdkContext`, `useMdkAuth`), and the installed-app hooks (`useMdkApp`, ...).
+const HOOK_ENTRIES = [HOOKS_ENTRY, join(SRC_ROOT, "provider", "index.ts"), join(SRC_ROOT, "apps", "index.ts")];
 const TSCONFIG_PATH = join(PACKAGE_ROOT, "tsconfig.json");
 const PACKAGE_JSON_PATH = join(PACKAGE_ROOT, "package.json");
 const DIST_DIR = join(PACKAGE_ROOT, "dist");
 const OUT_PATH = join(DIST_DIR, "hooks.json");
 
-const MANIFEST_VERSION = "1.0.0";
+const MANIFEST_VERSION = "1.1.0";
 const DESCRIPTION_MAX_CHARS = 240;
 const SIGNATURE_MAX_CHARS = 200;
 
@@ -43,7 +46,8 @@ type HookCategory =
   | "external"
   | "auth"
   | "dashboard"
-  | "apps";
+  | "apps"
+  | "data";
 
 const TANSTACK_REEXPORTS: Record<string, string> = {
   useQuery: "Re-export of TanStack Query's `useQuery`. See @tanstack/react-query docs for full options.",
@@ -141,6 +145,7 @@ const extractCategory = (jsDocs: JsDocLike[]): HookEntry["category"] => {
           || value === "auth"
           || value === "dashboard"
           || value === "apps"
+          || value === "data"
         ) {
           return value;
         }
@@ -178,51 +183,56 @@ const extractSignature = (decl: ExportedDeclarations): string => {
   return "";
 };
 
-const fileTouchesProvider = (source: SourceFile): boolean => {
-  const text = source.getFullText();
-  return /\buseMdkContext\b/.test(text);
-};
+// The hook's own declaration, not its whole file: `useMdkAuth` shares a file
+// with `useMdkContext` but falls back to a default outside the provider. A hook
+// that reads `MdkAppContext` needs one too: `MdkAppProvider` reads `useMdkContext`.
+const hookTouchesProvider = (decl: Node): boolean =>
+  /\b(useMdkContext|MdkAppContext)\b/.test(decl.getText());
 
 const isHookName = (name: string): boolean => /^use[A-Z]/.test(name);
 
-const collectHookEntries = (project: Project): HookEntry[] => {
-  const entry = project.addSourceFileAtPath(HOOKS_ENTRY);
+export const collectHookEntries = (project: Project, entryPaths: string[] = HOOK_ENTRIES): HookEntry[] => {
   const entries: HookEntry[] = [];
+  const seen = new Set<string>();
 
-  for (const [name, declarations] of entry.getExportedDeclarations()) {
-    if (!isHookName(name)) continue;
-    const decl = declarations[0];
-    if (!decl) continue;
+  for (const entryPath of entryPaths) {
+    const entry = project.addSourceFileAtPath(entryPath);
+    for (const [name, declarations] of entry.getExportedDeclarations()) {
+      if (!isHookName(name) || seen.has(name)) continue;
+      seen.add(name);
+      const decl = declarations[0];
+      if (!decl) continue;
 
-    const source = decl.getSourceFile();
-    const sourcePath = source.getFilePath();
-    const isExternal = !sourcePath.startsWith(PACKAGE_ROOT);
+      const source = decl.getSourceFile();
+      const sourcePath = source.getFilePath();
+      const isExternal = !sourcePath.startsWith(PACKAGE_ROOT);
 
-    if (isExternal) {
-      // TanStack Query (and other) re-exports: we can't annotate their JSDoc
-      // from here, so describe them via a small lookup table.
+      if (isExternal) {
+        // TanStack Query (and other) re-exports: we can't annotate their JSDoc
+        // from here, so describe them via a small lookup table.
+        entries.push({
+          name,
+          description: TANSTACK_REEXPORTS[name] ?? `Re-exported from \`${source.getFilePath()}\`.`,
+          category: "external",
+          signature: extractSignature(decl),
+          requiresProvider: false,
+          file: toRelative(sourcePath),
+          external: true,
+        });
+        continue;
+      }
+
+      const jsDocs = getJsDocs(decl);
+
       entries.push({
         name,
-        description: TANSTACK_REEXPORTS[name] ?? `Re-exported from \`${source.getFilePath()}\`.`,
-        category: "external",
+        description: extractDescription(jsDocs),
+        category: extractCategory(jsDocs),
         signature: extractSignature(decl),
-        requiresProvider: false,
+        requiresProvider: hookTouchesProvider(decl),
         file: toRelative(sourcePath),
-        external: true,
       });
-      continue;
     }
-
-    const jsDocs = getJsDocs(decl);
-
-    entries.push({
-      name,
-      description: extractDescription(jsDocs),
-      category: extractCategory(jsDocs),
-      signature: extractSignature(decl),
-      requiresProvider: fileTouchesProvider(source),
-      file: toRelative(sourcePath),
-    });
   }
 
   entries.sort((a, b) => a.name.localeCompare(b.name));
@@ -272,11 +282,14 @@ const collectProviderEntry = (project: Project): ProviderEntry | null => {
   };
 };
 
-const main = (): void => {
-  const project = new Project({
+export const createProject = (): Project =>
+  new Project({
     tsConfigFilePath: TSCONFIG_PATH,
     skipAddingFilesFromTsConfig: true,
   });
+
+const main = (): void => {
+  const project = createProject();
 
   const hooks = collectHookEntries(project);
   const provider = collectProviderEntry(project);
@@ -298,4 +311,5 @@ const main = (): void => {
   );
 };
 
-main();
+// Run only as a script, so tests can import the collectors without writing dist/.
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

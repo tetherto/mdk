@@ -10,9 +10,9 @@ MDK Worker for Canaan Avalon Bitcoin miners. Supports the A1346 family.
 
 ## Install
 
-> [!IMPORTANT]
-> `npm install @tetherto/mdk-worker-avalon` returns `E404`. The device Workers are not published to npm; they are
-> workspace packages in the public MDK repository. Clone it and install from the repository root instead.
+> [!NOTE]
+> `@tetherto/mdk-worker-avalon` is not on npm. In an MDK project, `mdk onboard` installs it. To run it on its own, clone the MDK
+> repository and install from its root:
 
 ```bash
 git clone https://github.com/tetherto/mdk.git
@@ -83,9 +83,10 @@ has the full option reference and the mock.
 | `address`               | Yes      | Miner IPv4 address or hostname. `host` is accepted as an alias                           |
 | `password`              | Yes      | Required by the Worker's own validation; the CGMiner wire protocol does not authenticate |
 | `port`                  | No       | CGMiner API port. Defaults to `4028`                                                     |
-| `type`                  | No       | Device type tag. Defaults to `miner-av-a1346`; resolves the rated W/TH for `snap`        |
+| `type`                  | No       | Device type tag. Defaults to `miner-av-a1346`; resolves the rated W/TH/s for `snap`      |
 | `nominalEfficiencyWThs` | No       | Overrides the rated efficiency table                                                     |
-| `timeout`               | No       | Per-request timeout in milliseconds. Defaults to `10000`                                 |
+| `timeout`               | No       | Limit on one CGMiner request in milliseconds, TCP connect included. Defaults to `10000` |
+| `connectTimeout`        | No       | Limit on the TCP connect alone in milliseconds, never above `timeout`. Defaults to `2000` |
 | `conf.pools`            | No       | Pools `setupPools` applies when called without `pools`                                   |
 
 `type`, `conf` and `pools` can also sit in the worker-level `config` block, where every device reads them unless it sets its own.
@@ -122,6 +123,26 @@ The Worker Runtime polls every field above every 60 s (`telemetryPollIntervalMs`
 so a fleet read through `mdkClient.pullSnapshot()` or `mdkClient.pullAggregate()` costs no device call. An operator overrides the
 interval per instance in `mdk.yaml` under `spec.workers[].config` (`null` turns polling off).
 
+A miner that does not answer gets a stored point of `{ error }` markers at every poll, so a snapshot shows the error rather than
+its last reading, an aggregate leaves it out, and its `health` channel reports `reachable: false`. A request that gets no connection fails with
+`ERR_MINER_UNREACHABLE` within `connectTimeout`, one that connects and gets no answer within `timeout`, and the requests
+queued behind either fail with it at once.
+
+A read of every channel sends six requests in turn through the miner's one-at-a-time queue (`summary`, `estats`, then `snap`'s
+`version`, `summary`, `estats` and `pools`). A miner that does not answer a connect costs three `connectTimeout`s instead, 6 s by
+default: `summary`, `estats` and `version` each fail on their own, and the rest fail with them. The Worker runtime's
+[time limit](../../../core/mdk-worker/README.md#device-read-time-limit) bounds both:
+
+- A poll gives the miner the poll interval, 60 s by default, so a slow miner (six replies of 3 s each in a test) still has its
+  readings stored, and a miner that never answers is stored as `ERR_MINER_UNREACHABLE` on every channel
+- A live read, through `mdkClient.pullTelemetry()`, stops at 8 s. A miner slower than about 1.3 s per reply answers the
+  channels it reached and `ERR_DEVICE_TIMEOUT` for the rest. A miner that never answers a connect shows
+  `ERR_MINER_UNREACHABLE` on every channel after about 6 s
+
+The contract sets `telemetryConcurrency` to 16, so a poll, or a live read of every device, reads up to 16 miners at once
+instead of one after another: each miner has its own address and the Worker opens one connection per request, so reading
+one never waits on another, and up to 16 miners that do not answer cost one time limit together.
+
 ## Commands
 
 | Command        | Parameters         | Description                                                            |
@@ -130,6 +151,11 @@ interval per instance in `mdk.yaml` under `spec.workers[].config` (`null` turns 
 | `setPowerMode` | `mode: string`     | `sleep`, `normal`, or `high`, declared as the param's `enum` (fire-and-forget; `normal` and `high` reboot the miner) |
 | `setLED`       | `enabled: boolean` | Toggle the locate LED                                                  |
 | `setupPools`   | `pools: object`    | Configure pools; without `pools`, applies the configured `conf.pools`  |
+
+A command that waits for the miner's answer fails with `ERR_MINER_UNREACHABLE` when the miner does not answer, within
+`connectTimeout` when it does not connect and `timeout` otherwise: `setLED`, and `setupPools` called with `pools`. `reboot` and `setPowerMode` do not wait for an answer, since a miner
+that reboots drops the connection, so they settle `SUCCESS` whether the miner is reachable or not; read the device back to
+confirm them. `setupPools` without `pools` reports the failure in its result (`success: false`, `error_msg`).
 
 ## Health
 
@@ -140,8 +166,8 @@ interval per instance in `mdk.yaml` under `spec.workers[].config` (`null` turns 
 | Code                        | Fires when                                                                                 | Fix                                                     |
 | --------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
 | `ERR_DEVICE_CONFIG_INVALID` | A device is declared without `address` or `password`                                       | Complete the device options                             |
-| `ERR_MINER_UNREACHABLE`     | The CGMiner API connection fails or times out                                              | Check the miner's power, address, port and network path |
-| `ERR_MINER_READ_FAILED`     | The miner answers but the response cannot be read                                          | Check the firmware version                              |
+| `ERR_MINER_UNREACHABLE`     | The CGMiner API connection is refused, fails, is not made within `connectTimeout`, or gets no answer within `timeout`; requests queued behind one that got no connection or no answer fail with it | Check the miner's power, address, port and network path |
+| `ERR_MINER_READ_FAILED`     | The miner answers but the response cannot be read, or it closes the connection without a reply, as CGMiner does for a command it does not know | Check the firmware version                              |
 | `ERR_INVALID_MODE`          | `setPowerMode` reaches the device with a mode other than `sleep`, `normal`, or `high` (a direct call that skips the contract `enum` check) | Pass a supported mode |
 | `ERR_SET_POWER_MODE_INVALID` | `validateWriteAction()` checks a `setPowerMode` action whose mode is not `sleep`, `normal` or `high` | Pass a supported mode                                   |
 | `ERR_INVALID_ARG_TYPE`      | `setLED` reaches the device with an `enabled` value that is not a boolean                  | Pass `enabled` as `true` or `false`                     |

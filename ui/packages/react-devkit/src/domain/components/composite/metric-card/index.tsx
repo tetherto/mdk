@@ -6,7 +6,7 @@ import type { MetricCardProps } from './props'
 export { getMetricCardValueColor } from './metric-card-utils'
 
 /**
- * Compact card displaying a labelled metric value with optional highlight and transparency states.
+ * Compact card displaying a labeled metric value with optional highlight and transparency states.
  *
  * @category cards
  * @domain mining-operations

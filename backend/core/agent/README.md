@@ -23,41 +23,43 @@ The model routes and narrates; the tools compute. Nothing leaves the machine.
 > QVAC uses **Metal on macOS** and **Vulkan 1.4+ on Linux and Windows** — never CUDA.
 > On macOS and Linux, a missing GPU backend falls back to CPU (slower but workable); on Windows
 > the addon loads Vulkan even for CPU inference, so a pre-1.4 runtime fails the load outright.
-> `qvac doctor` reports what this host actually has.
+> The CLI checks this at startup: in managed mode it warns when Vulkan shows no GPU, or only one older than 1.4, and in
+> either mode it warns when the model generates slower than a GPU would.
 
 - Dependencies installed — a single root `npm install` (or `npm run setup`) covers the whole
   monorepo, this package included; `backend/core/agent` is a root workspace member, and running
   `npm install` from inside it instead rewrites the whole install graph rather than using it
 
 > [!NOTE]
-> The root install covers talking to a model over HTTP (`--base-url`, the default). Serving one
-> on this machine additionally needs `@qvac/cli` — see
-> [Run the agent as a standalone CLI](../../../docs/guides/agent/run-standalone.md).
+> Managed mode, the default, starts the model on this machine and needs `@qvac/cli` installed next to the agent, at
+> the version [`package.json`](package.json) names under `peerDependencies`. The root install leaves it out, since a
+> run against a server with `--base-url` never needs it. The first managed start downloads the model (~2.5 GB).
 
 ## Quickstart
 
-Serve a model, boot the demo fleet, and start the CLI:
+Boot the demo fleet of the [MVP site example](../../../examples/mvp-site/README.md), MDK's example mining site, and start the CLI. It starts the
+model itself:
 
 ```bash
 node bin/mdk-agent.js --model qwen3-4b --mcp-url http://127.0.0.1:3101/mcp
 ```
 
 [Run the agent as a standalone CLI](../../../docs/guides/agent/run-standalone.md) walks through
-serving the model and starting the demo fleet the command above assumes, plus the REPL it opens.
+installing the model runtime and starting the demo fleet the command assumes, plus the REPL it opens.
 
 ## Flags
 
-An unknown flag, or an argument that is not a flag at all (`-mcp-url`, a dropped `--`), stops
-the agent before it connects to anything, so a typo cannot fall back to a default silently. `--help` lists every flag, including the `--battery` and KV-cache flags
-covered further down.
+Malformed values (an empty `--model`, a non-numeric `--rpm`, a contradictory `--mode managed --base-url`), an unknown flag,
+or an argument that is not a flag at all (`-mcp-url`, a dropped `--`) stop the agent before it connects to anything, so a
+typo cannot fall back to a default silently. `--help` lists every flag, including the `--battery` flag covered further down.
 
 | Flag           | Status   | Type      | Default    | Description                                                 |
 | -------------- | -------- | --------- | ---------- | ----------------------------------------------------------- |
-| `--model`      | Required for a hosted provider | `string` | `qwen3-4b` | Model id served by QVAC — the floor the budgets assume |
+| `--model`      | Required for a hosted provider | `string` | `qwen3-4b` | Model id served by QVAC, the floor the budgets assume. Managed mode serves `qwen3-4b` as QVAC's `QWEN3_4B_INST_Q4_K_M`. |
 | `--provider`   | Optional | `string`  | `qvac`     | `qvac`, `openai`, or `openai-compatible` with an explicit `--base-url` |
-| `--mode`       | Optional | `string`  | `external` | How the provider reaches the model; `external` talks to `--base-url` |
-| `--base-url`   | Optional | `string`  | `http://127.0.0.1:11500/v1` | The QVAC model endpoint served locally, or the hosted endpoint |
-| `--api-key`    | Optional | `string`  | None       | Hosted key, read only if the [environment variable](#talking-to-a-hosted-model) isn't set |
+| `--mode`       | Optional | `string`  | `managed`, or `external` with `--base-url` | `managed` starts the model on this machine; `external` talks to `--base-url` |
+| `--base-url`   | Optional | `string`  | None, or `http://127.0.0.1:11500/v1` with `--mode external` | A QVAC server, such as a shared inference machine, or the hosted endpoint |
+| `--api-key`    | Optional | `string`  | None       | Hosted key, or the key a shared QVAC server requires; read only if the [environment variable](#talking-to-a-hosted-model) isn't set |
 | `--rpm`        | Optional | `number`  | Unpaced    | Cap requests per minute against a hosted endpoint that rate limits |
 | `--capability` | Optional | `string`  | `small`, or `large` for a hosted provider | Which tools are admitted and what a turn may spend |
 | `--max-steps` | Optional | `number`   | From the capability | Override the step budget                           |
@@ -72,6 +74,7 @@ covered further down.
 | `--tag`       | Optional | `string`   | All       | Restrict the run to cases carrying this tag                  |
 | `--concurrency` | Optional | `number` | `1`       | Run this many cases at once; 6 is ~4x faster                 |
 | `--out`       | Optional | `string`   | None      | Write the JSON report to this path                           |
+| `--battery`   | Optional | `string`   | `eval/battery.json` | Run another question set instead of the frozen battery |
 | `-h`, `--help` | Optional | `boolean` | Off       | List every flag and exit                                     |
 
 ## Talking to a hosted model
@@ -100,12 +103,12 @@ with the local model nothing leaves, and that difference should not have to be i
 
 If the endpoint rate limits, `--rpm 30` paces requests; retries follow the endpoint's own
 `Retry-After` rather than a guess. A 429 at startup is reported and treated as reachable, since
-it is the endpoint answering on a valid key for a model it recognises.
+it is the endpoint answering on a valid key for a model it recognizes.
 
 ## Capability
 
 One knob decides two things: which tools a model is shown, and what a turn of it may spend.
-They are the same judgement — a model trusted with harder tools is trusted to take more steps
+They are the same judgment — a model trusted with harder tools is trusted to take more steps
 to use them.
 
 | Capability | Steps | Output tokens |
@@ -198,57 +201,50 @@ and a `401` against it is final: the agent doesn't renew it or retry.
 > skips them as not agent-enabled. The [agent app on the Gateway](../../../docs/guides/agent/gateway-deployment.md) admits them with
 > `strictToolGating: false`.
 
-## Reclaiming the KV cache
+### Wait for the model
 
-From 0.9.0 `qvac serve` caches each conversation's attention state to
-`~/.qvac/kv-cache`, which is what makes a follow-up model call skip prefill. Each entry is
-a dump of the KV tensors — **~144 MB** for a 1.7k-token conversation — and the server
-writes one per conversation and never removes any. The runtime's own `deleteCache()` is an
-in-process RPC that the HTTP API does not expose, so nothing reclaims this on its own.
+`agent.waitReady()` resolves with the milliseconds the model took to answer. It rejects when the model doesn't answer
+within `timeoutMs` (default 12 minutes on `qvac`, 90 seconds on a hosted provider), and at once when the server refuses
+the model, such as an unknown model id. On `qvac`, pass `onWarning` to hear what would make the model slow: in managed
+mode, a host whose Vulkan shows no GPU, or only GPUs older than 1.4 (not checked on macOS, where QVAC uses Metal), and
+in either mode, a generation speed below the provider's `minTokensPerSecond` (default `10`). Without `onWarning`,
+neither check runs. On a hosted provider, a rate-limited answer (HTTP 429) counts as ready: `waitReady` resolves, and
+calls `onRateLimited` with the reason if you pass it.
 
-Run the reaper **where `qvac serve` runs** — the cache is the server's disk, and in the
-shared-inference shape that is a different machine from the agent:
-
-```bash
-node bin/qvac-cache-reaper.js --ttl 24h --dry-run              # see what would go
-node bin/qvac-cache-reaper.js --ttl 6h --interval 30m --quiet  # or leave it sweeping
+```js
+const ms = await agent.waitReady({ onWarning: (why) => console.warn(why) })
 ```
 
-`--help` lists the rest.
+### Approve a write, and say who approved it
 
-Evicting a live entry is safe: the next turn misses the cache and re-prefills, costing
-latency and never correctness.
+A write tool pauses the turn with a `pending_approval` event, and the consumer answers through the turn's `.next()`:
 
-A directory holding no data is usually an aborted turn, but the server creates a
-conversation's directory before it writes the blob — so a brand-new empty one may be a turn
-still in flight. Those are left alone until they are older than `--empty-grace` (default 5m).
-An entry whose files cannot be read is never evicted at all: failing to measure something is
-not evidence that it is stale.
+| Answer                                | Effect                                                                 |
+| ------------------------------------- | ---------------------------------------------------------------------- |
+| `true`                                | The write runs                                                         |
+| `{ approved: true, by: '<operator>' }` | The write runs, and `by` goes with that one tool call as MCP request metadata |
+| `false` or `{ approved: false }`      | Rejected: the write does not run                                       |
+| `null`, `undefined`, or an object without a boolean `approved` | No decision: the write does not run                |
 
-### During an eval run
+`by` is made one line (each run of whitespace becomes a space), trimmed and cut to 256 characters, and a blank or
+non-string `by` is ignored. It travels as the call's
+`_meta: { 'x-mdk-approval': { by } }`, which [`@tetherto/mdk-mcp`](../mcp/README.md) passes on for the agent's verified
+service account, so the Kernel's [write-command log](../kernel/README.md#write-command-log) records the operator, as reported,
+beside the agent that asked.
 
-`--eval` sweeps the cache itself, once the report and the ledger are written, so a battery no
-longer leaves its entries behind. The default TTL is 24h, and a run that reaps nothing says
-nothing.
+## The KV cache
 
-```bash
-node bin/mdk-agent.js --eval --mcp-url <url> --reap-ttl 6h     # keep only the last six hours
-node bin/mdk-agent.js --eval --mcp-url <url> --no-reap         # leave the cache alone
-node bin/mdk-agent.js --eval --mcp-url <url> --reap-dir /mnt/c/Users/you/.qvac/kv-cache
-```
+`qvac serve` caches each conversation's attention state in `~/.qvac/kv-cache` on the machine that serves the model, which
+is what lets a follow-up model call skip prefill. The server bounds that directory itself: past 4 GiB it evicts the least
+recently used conversation, and it drops any entry idle for 24 hours. Evicting a live entry is safe: the next turn misses the
+cache and prefills again, costing latency and never correctness.
 
-`--reap-dir` names the cache root when the agent and `qvac serve` do not share a home directory,
-which is what an agent under WSL against a Windows host has. Left out, the sweep uses
-`~/.qvac/kv-cache`, the same default the reaper takes.
+That bound comes from the server, so a shared machine needs a `qvac serve` at least as new as the `@qvac/cli` version
+[`package.json`](package.json) names under `peerDependencies`.
 
-A hosted provider is never swept, because no cache of ours exists there to reclaim. A sweep that
-fails prints and carries on: the run has already passed or failed on its own merits, and
-housekeeping does not get to restate that verdict.
-
-> [!CAUTION]
-> The sweep runs where the agent runs, not where the model is served. Point `--reap-dir` at the
-> serving machine's cache, or run the reaper there, or the eval reports a clean sweep having
-> freed nothing.
+Each session sends its id as the `x-qvac-kv-cache-key` header, so the server keeps one cache per conversation. Without
+it, every model call after a tool result misses the cache and prefills the whole prompt again. A hosted provider gets no
+header.
 
 ## Where conversations live
 
@@ -341,8 +337,7 @@ agent/
 │   ├── conversations.json       # The operator threads that harness replays
 │   └── latency.mjs              # Where a turn's time actually goes
 ├── bin/
-│   ├── mdk-agent.js             # The CLI
-│   └── qvac-cache-reaper.js     # KV-cache eviction; runs next to `qvac serve`
+│   └── mdk-agent.js             # The CLI
 ├── docs/
 │   ├── CONTRACT.md              # The event contract every consumer (CLI, gateway, UI) builds against
 │   ├── TOOLS.md                 # The tool authoring contract MCP tools must satisfy to be shown to the model
@@ -357,3 +352,7 @@ agent/
 - [Deploy the agent behind the Gateway](../../../docs/guides/agent/gateway-deployment.md): mount it as a chat
   API for an operator UI instead
 - [Evaluating the agent](docs/EVALUATION.md): how a battery run is scored, recorded, and interpreted
+
+## License
+
+This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details. Attribution notices are in the [NOTICE](NOTICE) file.

@@ -5,7 +5,7 @@
 // From pin.json's gate.fromMinor on:
 //   - a new minor (x.y with y > 0) needs the previous minor's results/<x.y-1>/scorecard.json
 //   - a prerelease (an RC) or a new major needs gate.rc.scoredReleases scorecards on the current pin (tier, agent,
-//     agent version, model, effort) and one task set, the latest at or above the gate.rc pass rates
+//     agent version, model, effort, run counts) and one task set, the latest at or above the gate.rc pass rates
 // A new major's previous minor is not checked: which 0.x minor shipped last needs git tags, which CI's shallow
 // checkout does not have. The RC rule above is what gates it.
 //
@@ -38,7 +38,7 @@ function readScorecards(resultsDir, problems) {
     if (!fs.existsSync(file)) continue
     try {
       const card = JSON.parse(fs.readFileSync(file, 'utf8'))
-      if (!card.pin || !RATE_RE.test(card.architecture) || !RATE_RE.test(card.build) ||
+      if (!card.pin || !RATE_RE.test(card.architecture) || !RATE_RE.test(card.build) || !RATE_RE.test(card.deploy) ||
           typeof card.taskSet !== 'string' || !card.taskSet) {
         throw new Error('missing or invalid pin, taskSet, or scores')
       }
@@ -53,16 +53,22 @@ function readScorecards(resultsDir, problems) {
 /** pin.json's gate and the pinned agent, or an Error naming what is wrong with it. */
 function readPin(evalDir) {
   try {
-    const { gate, tiers, runsPerTask, passOn } = JSON.parse(fs.readFileSync(path.join(evalDir, 'pin.json'), 'utf8'))
+    const { gate, tiers, runsPerTask, passOn, deploy } = JSON.parse(fs.readFileSync(path.join(evalDir, 'pin.json'), 'utf8'))
     const pin = tiers?.[gate?.tier]?.[gate?.agent]
     if (!pin) throw new Error(`no tiers.${gate?.tier}.${gate?.agent}`)
     if (!Number.isInteger(runsPerTask) || runsPerTask < 1) throw new Error(`runsPerTask must be a positive integer, got ${runsPerTask}`)
     if (!Number.isInteger(passOn) || passOn < 1 || passOn > runsPerTask) throw new Error(`passOn must be between 1 and runsPerTask, got ${passOn}`)
+    if (!Number.isInteger(deploy?.runsPerTask) || deploy.runsPerTask < 1) throw new Error(`deploy.runsPerTask must be a positive integer, got ${deploy?.runsPerTask}`)
+    if (!Number.isInteger(deploy?.passOn) || deploy.passOn < 1 || deploy.passOn > deploy.runsPerTask) {
+      throw new Error(`deploy.passOn must be between 1 and deploy.runsPerTask, got ${deploy?.passOn}`)
+    }
     if (!MINOR_RE.test(gate.fromMinor ?? '')) throw new Error(`gate.fromMinor must be "x.y", got ${gate.fromMinor}`)
-    const { architecture, build, scoredReleases } = gate.rc ?? {}
-    if (!RATE_RE.test(architecture) || !RATE_RE.test(build)) throw new Error('gate.rc.architecture and .build must be "passed/of"')
+    const { architecture, build, deploy: deployGate, scoredReleases } = gate.rc ?? {}
+    if (!RATE_RE.test(architecture) || !RATE_RE.test(build) || !RATE_RE.test(deployGate)) {
+      throw new Error('gate.rc.architecture, .build, and .deploy must be "passed/of"')
+    }
     if (!Number.isInteger(scoredReleases) || scoredReleases < 1) throw new Error('gate.rc.scoredReleases must be a positive integer')
-    return { gate, pin, runsPerTask, passOn }
+    return { gate, pin, runsPerTask, passOn, deploy }
   } catch (err) {
     return err
   }
@@ -72,9 +78,11 @@ export function evalGate(target, cwd) {
   const evalDir = path.join(cwd, EVAL_DIR)
   const read = readPin(evalDir)
   if (read instanceof Error) return [`eval\t${EVAL_DIR}/pin.json\tunreadable, so the release cannot be gated: ${read.message}`]
-  const { gate, pin, runsPerTask, passOn } = read
+  const { gate, pin, runsPerTask, passOn, deploy } = read
   const problems = []
-  const hasPinnedRunCounts = (card) => card.pin.runsPerTask === runsPerTask && card.pin.passOn === passOn
+  const hasPinnedRunCounts = (card) =>
+    card.pin.runsPerTask === runsPerTask && card.pin.passOn === passOn &&
+    card.pin.deploy?.runsPerTask === deploy.runsPerTask && card.pin.deploy?.passOn === deploy.passOn
 
   const [x, y] = target.split('-')[0].split('.').map(Number)
   if (compareMinors(`${x}.${y}`, gate.fromMinor) < 0) return []
@@ -86,7 +94,11 @@ export function evalGate(target, cwd) {
     if (!prevCard) {
       problems.push(`eval\t${EVAL_DIR}/results/${previous}\t${previous} has no coding-agent eval results; run the eval for it before releasing ${x}.${y}`)
     } else if (!hasPinnedRunCounts(prevCard.card)) {
-      problems.push(`eval\t${EVAL_DIR}/results/${previous}\t${previous} used runsPerTask=${prevCard.card.pin.runsPerTask}, passOn=${prevCard.card.pin.passOn}; pin.json requires ${runsPerTask}/${passOn}`)
+      problems.push(
+        `eval\t${EVAL_DIR}/results/${previous}\t${previous} used runsPerTask=${prevCard.card.pin.runsPerTask}, passOn=${prevCard.card.pin.passOn}, ` +
+        `deploy=${prevCard.card.pin.deploy?.runsPerTask}/${prevCard.card.pin.deploy?.passOn}; ` +
+        `pin.json requires ${runsPerTask}/${passOn} and deploy ${deploy.runsPerTask}/${deploy.passOn}`
+      )
     }
   }
 
@@ -105,14 +117,19 @@ export function evalGate(target, cwd) {
         const m = String(s || '').match(/^\d+\/(\d+)$/)
         return m ? Number(m[1]) : 0
       }
-      const { architecture, build } = latest.card
+      const { architecture, build, deploy: deployScore } = latest.card
       if (
         denom(architecture) < denom(gate.rc.architecture) ||
         denom(build) < denom(gate.rc.build) ||
+        denom(deployScore) < denom(gate.rc.deploy) ||
         rate(architecture) < rate(gate.rc.architecture) ||
-        rate(build) < rate(gate.rc.build)
+        rate(build) < rate(gate.rc.build) ||
+        rate(deployScore) < rate(gate.rc.deploy)
       ) {
-        problems.push(`eval\t${EVAL_DIR}/results/${latest.minor}\tlatest score is architecture ${architecture}, build ${build}; ${target} needs ${gate.rc.architecture} and ${gate.rc.build}`)
+        problems.push(
+          `eval\t${EVAL_DIR}/results/${latest.minor}\tlatest score is architecture ${architecture}, build ${build}, deploy ${deployScore}; ` +
+          `${target} needs ${gate.rc.architecture}, ${gate.rc.build}, and ${gate.rc.deploy}`
+        )
       }
     }
   }

@@ -53,6 +53,25 @@ describe('checkPermission', () => {
       const result = checkPermission(config, { write: true })
       expect(result).toBe(false)
     })
+
+    /* The check-side `write` is a presence flag: the implementation tests
+     * `write !== undefined`, so the falsy form asks the same question as the
+     * truthy one. Every case above passes `write: true`, which is why this
+     * went undocumented — the three other `write: false` fixtures in this file
+     * are all on the *config* side, where it does mean "has no write". */
+    it('reads the check-side write as presence, not value', () => {
+      const config: AuthConfig = { write: true, permissions: ['users:rw'] }
+      // Not "lacks write" — the same question as { write: true }.
+      expect(checkPermission(config, { write: false })).toBe(true)
+      expect(checkPermission({ write: false }, { write: false })).toBe(false)
+    })
+
+    it('short-circuits cap and perm on the falsy write form too', () => {
+      const config: AuthConfig = { write: true, caps: [], permissions: [] }
+      // `cap`/`perm` would both fail on this config; neither is reached.
+      expect(checkPermission(config, { write: false, cap: 'admin' })).toBe(true)
+      expect(checkPermission(config, { write: false, perm: 'users:r' })).toBe(true)
+    })
   })
 
   describe('capability checks', () => {

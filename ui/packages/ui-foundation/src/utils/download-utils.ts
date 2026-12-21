@@ -51,13 +51,19 @@ export const toCsv = <Row extends Record<string, CsvValue>>(
   ].join('\n')
 
 /**
- * Saves `text` as a file named `filename` through the browser's download. Like
- * `downloadCsv` and `downloadJson`, it takes the content first.
+ * Saves `blob` as a file named `filename` through the browser's download: the
+ * one every other `download*` helper ends in. Use it directly for bytes that
+ * are not text, such as an archive a route answered with.
+ *
+ * @example
+ * ```ts
+ * downloadBlob(await mdkFetch<Blob>(url), 'miner-logs.tar.gz')
+ * ```
  *
  * @category utils
  */
-export const downloadText = (text: string, filename = 'export.txt', type = 'text/plain'): void => {
-  const url = URL.createObjectURL(new Blob([text], { type }))
+export const downloadBlob = (blob: Blob, filename: string): void => {
+  const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
   link.download = filename
@@ -66,6 +72,50 @@ export const downloadText = (text: string, filename = 'export.txt', type = 'text
   // (Safari), so the URL is released once the click has been handled.
   setTimeout(() => URL.revokeObjectURL(url), 0)
 }
+
+// `filename*=UTF-8''<percent-encoded>` (RFC 5987), and the plain form. A quoted
+// plain name runs to its closing quote, so it may hold a semicolon or an
+// escaped quote; a bare one ends at the next semicolon.
+const ENCODED_FILE_NAME = /filename\*=UTF-8''([^;]+)/i
+const QUOTED_FILE_NAME = /filename="((?:[^"\\]|\\.)*)"/i
+const BARE_FILE_NAME = /filename="?([^";]+)/i
+
+/**
+ * The file name a `Content-Disposition` header gives, preferring the RFC 5987
+ * `filename*` form; undefined without one, so the caller can fall back to its
+ * own name.
+ *
+ * @example
+ * ```ts
+ * fileNameFromContentDisposition('attachment; filename="logs.tar.gz"') // "logs.tar.gz"
+ * fileNameFromContentDisposition(null)                                  // undefined
+ * ```
+ *
+ * @category utils
+ */
+export const fileNameFromContentDisposition = (header: string | null): string | undefined => {
+  if (header === null) return undefined
+  const encoded = ENCODED_FILE_NAME.exec(header)?.[1]
+  if (encoded !== undefined) {
+    try {
+      return decodeURIComponent(encoded.trim())
+    } catch {
+      // A malformed encoding falls through to the plain form.
+    }
+  }
+  const quoted = QUOTED_FILE_NAME.exec(header)?.[1]
+  if (quoted !== undefined && quoted !== '') return quoted.replace(/\\(.)/g, '$1').trim()
+  return BARE_FILE_NAME.exec(header)?.[1]?.trim()
+}
+
+/**
+ * Saves `text` as a file named `filename` through the browser's download. Like
+ * `downloadCsv` and `downloadJson`, it takes the content first.
+ *
+ * @category utils
+ */
+export const downloadText = (text: string, filename = 'export.txt', type = 'text/plain'): void =>
+  downloadBlob(new Blob([text], { type }), filename)
 
 /**
  * Downloads rows of objects as a CSV file (see {@link toCsv} for the columns).
@@ -131,3 +181,20 @@ export const toCsvColumns = <Row>(columns: CsvColumn<Row>[], rows: Row[]): strin
   ]
     .map((fields) => fields.join(','))
     .join('\r\n')
+
+/**
+ * Downloads rows as a CSV file through a column spec (see {@link toCsvColumns}),
+ * the column-spec counterpart of {@link downloadCsv}.
+ *
+ * @example
+ * ```ts
+ * downloadCsvColumns(MINER_COLUMNS, miners, 'miners.csv')
+ * ```
+ *
+ * @category utils
+ */
+export const downloadCsvColumns = <Row>(
+  columns: CsvColumn<Row>[],
+  rows: Row[],
+  filename = 'export.csv',
+): void => downloadText(toCsvColumns(columns, rows), filename, 'text/csv;charset=utf-8')

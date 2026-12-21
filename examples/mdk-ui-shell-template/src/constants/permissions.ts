@@ -8,7 +8,7 @@
  *
  * MDK has no opinion here on purpose: no Gateway token or endpoint carries a
  * permission document, so the only thing available to derive one from is the
- * token's `roles:` list — and how your roles map to permissions is a decision
+ * token's `-roles:` list — and how your roles map to permissions is a decision
  * about your deployment, not something a toolkit can guess. So the mapping lives
  * here, in your app, where you can change it without forking anything.
  *

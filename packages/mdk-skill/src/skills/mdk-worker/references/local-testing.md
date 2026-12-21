@@ -27,6 +27,10 @@ never above that repo's root. `MDK_WORKER_BASE=<dir>` overrides both.
 
 The harness looks for `<worker-dir>/smoke.config.js` (the template ships one):
 `setup()` boots the device mock and returns `{ config, commands?, teardown }`.
+`teardown` stops the mock, and a `setup()` that returns none fails the run with
+`ERR_SMOKE_NO_TEARDOWN`, as it does under `mdk validate worker --smoke`. Only
+plain device opts (inline JSON, a `.json` file, or a module without `setup`)
+owe no `teardown`; a module with `setup` owes one however it is passed.
 The harness then:
 
 1. Loads the contract through the real `loadContract` (catching handler wiring

@@ -2,14 +2,15 @@
 title: Security boundaries
 description: Security model, trust boundaries, and isolation between MDK components
 docs@tether_slug: concepts/security-boundaries
+lastReviewedAt: "1.0.0"
 ---
 
 ## TL;DR
 
-Every caller of an MDK stack has an identity issued by the Kernel's token issuer, and one policy, `spec.rbac` in `mdk.yaml`, decides
-what it may do. The Gateway checks users, the MCP server checks AI agents, and the Kernel checks every caller on every request, per
-action and per device. Transport keys only admit a process to connect; they grant nothing. Workers admit only the Kernel, so every
-device call passes the Kernel's checks and its write-command log.
+- Every caller has a Kernel-issued identity, and one default-deny policy (`spec.rbac` in `mdk.yaml`) decides what it may do
+- The Gateway checks users, the MCP server checks agents, and the Kernel checks every caller on every request, per action and per device
+- Transport keys only admit a process to connect; they grant nothing
+- Workers admit only the Kernel's key, so every device call passes the Kernel's checks and its write-command log
 
 > [!NOTE]
 > Assembling a site from UI, Gateway, Kernel, and Workers? The [site security blueprint][security-blueprint] provides the steps, options, and
@@ -23,7 +24,7 @@ agents, the standalone MCP server).
 
 ## Identity and policy
 
-Two separate questions are answered for every request, by two separate mechanisms:
+Every request answers separate questions, through separate mechanisms:
 
 | Question | Answered by | Grants |
 | -------- | ----------- | ------ |
@@ -37,7 +38,7 @@ The identities are:
 | A person | User name and password at the Gateway's `POST /auth/login`, or `mdk login` | `User` (name or email), or `Group` |
 | An app | An assertion signed by its own key, from its runtime | `ServiceAccount` `app:<name>` (role `app-<name>`, from its `mdk-app.yaml` grant) |
 | An AI agent | An assertion signed by its own key (`mdk serviceaccount add <agent>`, alias `mdk sa`) | `ServiceAccount` `<agent>` |
-| The CLI, Gateway and MCP server | Their own keys | `ServiceAccount` `mdk-cli`, `mdk-gateway`, `mdk-mcp` |
+| The CLI, Gateway, and MCP server | Their own keys | `ServiceAccount` `mdk-cli`, `mdk-gateway`, `mdk-mcp` |
 
 The policy is default deny. No matching rule is a refusal, a stack with no bindings refuses every Kernel call, and there is no
 superadmin: `admin` is an ordinary role holding wildcards. A package never decides who may call it; an app only requests its own
@@ -55,7 +56,7 @@ one policy poll (5 seconds) at a Gateway or MCP server in another process, which
 | Gateway | A bearer access token on every app route; no route is open | A `spec.rbac` rule for the route's resource (`<app>/<path>`) and verb, and its instance when the route declares `resourceName` |
 | App runtime | Only the Gateway's and MCP server's keys | Nothing itself: it receives the verified identity as `req._info`, and calls Kernel as `app:<name>` acting for the signed-in user (`req.mdk`) |
 | MCP server | An agent's own access token on every `POST /mcp` | Which tools the agent lists, and each call, by the same route rules the Gateway applies |
-| Kernel | An access token on every request but sign-in, in the envelope `auth` field; a service account's token only from the transport key it signed in with. The user an app acts for, by their token delegated to that app (`auth.delegate`) in the envelope `actor` field | Each action against `spec.rbac`, per device (`devices` on `family/brand/worker/device`); a worker-scoped command on every device the worker owns. With an `actor`, both the app and the user must be allowed |
+| Kernel | An access token on every request but sign-in, in the envelope `auth` field; a service account's token only from the transport key it signed in with. The user an app acts for, by their token delegated to that app (`auth.delegate`) in the envelope `actor` field; the service account an app serves, by its token delegated to that app (`auth.delegate`) in the envelope `account` field | Each action against `spec.rbac`, per device (`devices` on `family/brand/worker/device`); a Worker-scoped command on every device the Worker owns. With an `actor`, both the app and the user must be allowed. An `account` is recorded, never evaluated |
 | Worker | Only the Kernel's client key | Nothing itself: the Kernel already checked the caller |
 
 ## Operator identity at the Kernel
@@ -73,16 +74,24 @@ that gap by passing the verified operator to Kernel's authorization, not just to
 4. Kernel verifies the delegated token itself (signature, expiry, token version, a user and not a service account, delegated to the
    very app whose token is in `auth`) and evaluates the action for both identities. Either refusal refuses the request.
 5. The write-command log records the user as the caller, `via` the app, with the roles `spec.rbac` binds to each. The user is also
-   the voter on approval-gated pushes, votes and cancels.
+   the voter on approval-gated pushes, votes, and cancels.
 
 Kernel trusts no claim it cannot verify: an app cannot name an operator, only forward a token the issuer signed. What the app holds
 caps what any of its users can do through it, and what the user holds caps what the app does for them.
+
+An agent's call through the MCP server or the Gateway takes the same path with its service account's token, delegated to the
+app the same way and sent in `account` instead of `actor`, so the app never holds a token it could replay at a front door as
+the agent. Kernel verifies it (a current service account token, delegated to this app) but evaluates the app alone, so the
+agent gains nothing the app does not hold, and never votes. The write-command log records the agent as the caller, `via` the
+app. A call through the MCP server also carries the `approvedBy` the agent reported: the operator who approved it in the
+agent app, recorded as reported, since Kernel cannot verify an approval it did not see. The Gateway forwards no approver, so
+a call through it records none.
 
 ## Worker security boundary
 
 ### Endpoint identity and key material
 
-[`WorkerRuntime`][worker-runtime] listens over HyperswarmRPC (HRPC) on an encrypted [Noise][noise] transport, and its HRPC public key
+[`WorkerRuntime`][worker-runtime] listens over Hyperswarm RPC (HRPC) on an encrypted [Noise][noise] transport, and its HRPC public key
 identifies and addresses the endpoint. That proves which endpoint a backend peer is talking to: it does **not** establish a
 human or application identity, or grant command permission.
 
@@ -108,16 +117,16 @@ The surrounding controls are yours:
 - Restrict Worker reachability to trusted backend networks, and apply a host/container firewall policy
 - Never expose device management interfaces publicly. A Worker's allowlist protects the Worker, not the device behind it
 - Treat Worker public keys and DHT topics as deployment configuration, distributed through an authenticated control plane
-- Run Kernel, Workers, and Gateway as separate processes or containers, so a compromise of one is contained and cannot spread to the others
+- Run Kernel, Workers, and Gateway as separate processes or containers, to limit how far a compromise of one spreads
 
 ### Production command path and secrets
 
-Every `command.request` reaches a Worker only after the Kernel has checked `devices: write` on its target (on every device of the
-worker, for a worker or rack scope) and validated the command and params against the Worker's contract. The write-command log records
-each attempt, refused ones included, with the caller's subject and the roles `spec.rbac` binds to it (for an app acting for an
-operator, the operator, and the app as `via`); reading it with `command.log` needs `commands: read`. Approval-gated writes check `devices: write` on every device a push resolves to, and each vote against the
-stored action's target devices with the voter's own rule. For a token caller, the voter is the operator it acts for, else its own identity
-unless a rule grants `actions: delegate`.
+Every `command.request` reaches a Worker only after the Kernel has checked `devices: write` on its target (on every device of the Worker, for a
+Worker or rack scope) and validated the command and params against the Worker's contract. The write-command log records each attempt, refused ones
+included, with the caller's subject and the roles `spec.rbac` binds to it, as [for an app acting for a user or
+agent](#operator-identity-at-the-kernel); reading it with `command.log` needs `commands: read`. Approval-gated writes check `devices: write` on
+every device a push resolves to, and each vote against the stored action's target devices with the voter's own rule. For a token caller, the voter
+is the operator it acts for, else its own identity unless a rule grants `actions: delegate`.
 
 What stays with the handler:
 
@@ -135,7 +144,7 @@ records.
 
 | Boundary or limit | What happens | What to do |
 | ----------------- | ------------ | ---------- |
-| App routes are a confused-deputy boundary | The Gateway checks the user against the route's rule and forwards their token. A controller calling Kernel through `req.mdk` acts for that user: Kernel checks both `app:<name>` and the user. A controller calling through `config.mdkClient` acts as the app alone, and Kernel does not re-check the user | Use `req.mdk` for work done for a request, keep each app's grant narrow (`resourceNames`), and review app controller code like any privileged service |
+| App routes are a confused-deputy boundary | The Gateway checks the user against the route's rule and forwards a token delegated to the app for that user. A controller calling Kernel through `req.mdk` acts for that user: Kernel checks both `app:<name>` and the user. A controller calling through `config.mdkClient` acts as the app alone, and Kernel does not re-check the user | Use `req.mdk` for work done for a request, keep each app's grant narrow (`resourceNames`), and review app controller code like any privileged service |
 | Policy at a remote Gateway | A Gateway or MCP server in its own process polls the policy every 5 seconds. A failed poll keeps the last good policy, so a Kernel blip does not lock the site, but for 60 seconds at most (`maxStaleMs`): past that it allows nothing until a poll succeeds. Kernel switches at once | Watch for failing polls; run the Gateway in the Kernel's process where an instant switch matters |
 | Revoked access tokens at the edge | A Gateway or MCP server in another process checks tokens against the token versions it polls with the policy, so a revoked token keeps working there until the next poll (up to 5 seconds). Kernel refuses it at once | Treat the edge window as one poll interval |
 | Login lockout is in memory | Failed sign-ins lock a user name in the Kernel's memory; a Kernel restart clears the count | Rate-limit `/auth/login` at the proxy too |
@@ -148,7 +157,6 @@ records.
 - [Token issuer][identity]: tokens, sessions, and when they stop working
 - [Gateway security model][gateway-auth-design]: sign-in routes and the per-route check
 - [Control-plane security model][control-plane]: the request paths for reads, direct commands, and approval-gated writes
-- [Worker Runtime store services][worker-runtime-store-services]: the full built-in surface `opts.services` can activate
 
 ## Links
 
@@ -159,31 +167,28 @@ records.
 <!-- docs@tether.io: mcp-allowlist → guides/security#step-2-admit-the-gateway-to-kernel -->
 
 [gateway-auth-design]: ../../backend/core/gateway/README.md#security-model
-<!-- docs@tether.io: gateway-auth-design → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md#security-model -->
+<!-- docs@tether.io: gateway-auth-design → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md#security-model -->
 
 [control-plane]: control-plane.md
-<!-- docs@tether.io: control-plane → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/control-plane.md -->
+<!-- docs@tether.io: control-plane → https://github.com/tetherto/mdk/blob/v1.0.0/docs/concepts/control-plane.md -->
 
 [noise]: https://noiseprotocol.org/
 <!-- docs@tether.io: noise → https://noiseprotocol.org/ -->
 
 [worker-runtime]: ../../backend/core/mdk-worker/README.md
-<!-- docs@tether.io: worker-runtime → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md -->
+<!-- docs@tether.io: worker-runtime → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md -->
 
 [worker-seeds]: ../../backend/core/mdk-worker/lib/worker-runtime.js
-<!-- docs@tether.io: worker-seeds → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/lib/worker-runtime.js -->
+<!-- docs@tether.io: worker-seeds → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/lib/worker-runtime.js -->
 
 [kernel-admission]: ../../backend/core/kernel/README.md#caller-admission-and-authorization
-<!-- docs@tether.io: kernel-admission → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#caller-admission-and-authorization -->
+<!-- docs@tether.io: kernel-admission → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md#caller-admission-and-authorization -->
 
 [write-command-log]: ../../backend/core/kernel/README.md#write-command-log
-<!-- docs@tether.io: write-command-log → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#write-command-log -->
+<!-- docs@tether.io: write-command-log → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md#write-command-log -->
 
 [rbac]: ../../backend/core/rbac/README.md
-<!-- docs@tether.io: rbac → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/rbac/README.md -->
+<!-- docs@tether.io: rbac → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/rbac/README.md -->
 
 [identity]: ../../backend/core/identity/README.md
-<!-- docs@tether.io: identity → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/identity/README.md -->
-
-[worker-runtime-store-services]: ../../backend/core/mdk-worker/README.md#store-services
-<!-- docs@tether.io: worker-runtime-store-services → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#store-services -->
+<!-- docs@tether.io: identity → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/identity/README.md -->

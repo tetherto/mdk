@@ -6,6 +6,8 @@ import {
   appGrantProblems,
   conflictMessage,
   grantApp,
+  highRiskGrants,
+  highRiskMessage,
   mdkRbac,
   planAppGrant,
   rbacProblems,
@@ -166,6 +168,66 @@ describe('conflictMessage', () => {
     expect(msg).toContain('--accept-permissions');
     expect(msg).toContain('--keep-permissions');
     expect(conflictMessage(planAppGrant(dir, 'tuner', []), '@org/tuner')).toContain('(nothing)');
+  });
+});
+
+describe('highRiskGrants', () => {
+  it('names policy and identities writes, and delegation, wherever they appear', () => {
+    expect(highRiskGrants([{ resources: ['policy'], verbs: ['write'] }])).toEqual(['policy: write']);
+    expect(highRiskGrants([{ resources: ['identities', 'policy'], verbs: ['read', 'write'] }])).toEqual(['policy: write', 'identities: write']);
+    expect(highRiskGrants([{ resources: ['actions'], verbs: ['read', 'vote', 'delegate'] }])).toEqual(['actions: delegate', 'actions: vote']);
+    // An app voting as itself is one more voter toward reqVotes.
+    expect(highRiskGrants([{ resources: ['actions'], verbs: ['vote'] }])).toEqual(['actions: vote']);
+    // A verb wildcard names every verb, a resource wildcard every resource.
+    expect(highRiskGrants([{ resources: ['policy'], verbs: ['*'] }])).toEqual(['policy: write']);
+    expect(highRiskGrants([{ resources: ['*'], verbs: ['*'] }])).toEqual([
+      'policy: write',
+      'identities: write',
+      'actions: delegate',
+      'actions: vote',
+      'devices: write on *',
+      'workers: delete on *',
+    ]);
+    // resourceNames do not narrow these: the resources have no instances.
+    expect(highRiskGrants([{ resources: ['policy'], verbs: ['write'], resourceNames: ['x'] }])).toEqual(['policy: write']);
+  });
+
+  it('names devices: write only on a target past one brand', () => {
+    expect(highRiskGrants([{ resources: ['devices'], verbs: ['write'] }])).toEqual(['devices: write on *']);
+    expect(highRiskGrants([{ resources: ['devices'], verbs: ['write'], resourceNames: ['*'] }])).toEqual(['devices: write on *']);
+    expect(highRiskGrants([{ resources: ['devices'], verbs: ['write'], resourceNames: ['miner/*'] }])).toEqual(['devices: write on miner/*']);
+    expect(highRiskGrants([{ resources: ['devices'], verbs: ['write'], resourceNames: ['*/antminer/*'] }])).toEqual([
+      'devices: write on */antminer/*',
+    ]);
+    expect(highRiskGrants(TUNER)).toEqual([]);
+    expect(highRiskGrants(NARROW)).toEqual([]);
+    expect(highRiskGrants([{ resources: ['devices'], verbs: ['write'], resourceNames: ['miner/antminer/a/AM-001'] }])).toEqual([]);
+    expect(highRiskGrants([{ resources: ['devices'], verbs: ['write'], resourceNames: ['miner/antminer/*', 'miner/*'] }])).toEqual([
+      'devices: write on miner/*',
+    ]);
+  });
+
+  it('names workers: delete only on a wildcard Worker name', () => {
+    expect(highRiskGrants([{ resources: ['workers'], verbs: ['delete'] }])).toEqual(['workers: delete on *']);
+    expect(highRiskGrants([{ resources: ['workers'], verbs: ['delete'], resourceNames: ['site-*'] }])).toEqual(['workers: delete on site-*']);
+    expect(highRiskGrants([{ resources: ['workers'], verbs: ['delete'], resourceNames: ['whatsminer-1'] }])).toEqual([]);
+  });
+
+  it('passes ordinary access, and nothing at all', () => {
+    expect(highRiskGrants([{ resources: ['devices'], verbs: ['read'] }])).toEqual([]);
+    expect(highRiskGrants([{ resources: ['workers', 'commands', 'policy', 'identities'], verbs: ['list', 'read'] }])).toEqual([]);
+    expect(highRiskGrants([{ resources: ['actions'], verbs: ['read', 'write'] }])).toEqual([]);
+    expect(highRiskGrants([])).toEqual([]);
+    expect(highRiskGrants(null)).toEqual([]);
+  });
+
+  it('explains a refusal: the request, the high-risk part, and the flag', () => {
+    const rules = [{ resources: ['policy'], verbs: ['write'] }];
+    const msg = highRiskMessage(planAppGrant(makeTmpDir(), 'tuner', rules), '@org/tuner', highRiskGrants(rules));
+    expect(msg).toMatch(/^@org\/tuner requests high-risk Kernel access for role "app-tuner"; mdk\.yaml was not changed\./);
+    expect(msg).toContain('high-risk: policy: write');
+    expect(msg).toContain('--accept-permissions');
+    expect(highRiskMessage(planAppGrant(makeTmpDir(), 'tuner', rules), '@org/tuner', ['policy: write'], true)).toMatch(/declined/);
   });
 });
 

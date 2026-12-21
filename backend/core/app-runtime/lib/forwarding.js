@@ -95,9 +95,40 @@ function _evict (cache, now) {
  * @param {{ now?: () => number }} [opts]
  * @returns {Promise<string>}
  */
-async function actorToken (authority, token, appName, { now = Date.now } = {}) {
+async function actorToken (authority, token, appName, opts) {
+  return _delegated(authority, token, appName, opts, {
+    unavailable: 'ERR_GATEWAY_ACTOR_UNAVAILABLE: could not hand the operator to this app',
+    noDelegate: 'ERR_GATEWAY_ACTOR_UNAVAILABLE: this authority cannot delegate an operator to an app',
+    refused: 'ERR_GATEWAY_ACTOR_REFUSED: the operator\'s token cannot be handed to this app'
+  })
+}
+
+/**
+ * The account token to forward to app `appName` for the service account (an
+ * agent) whose access token is `token`: that token delegated to `app:<appName>`,
+ * exactly as an operator's is (see actorToken). The account's own token is never
+ * forwarded: app code could capture it and replay it at the Gateway or the MCP
+ * server with every role the account holds. Throws (401) when the issuer refuses
+ * it, and (503) when it cannot be had, so a request is never forwarded with the
+ * raw token or silently as the app alone.
+ *
+ * @param {{ delegate: (token: string, to: string) => Promise<{ accessToken: string, expiresIn: number }> }} authority
+ * @param {string} token - the service account's verified access token
+ * @param {string} appName
+ * @param {{ now?: () => number }} [opts]
+ * @returns {Promise<string>}
+ */
+async function accountToken (authority, token, appName, opts) {
+  return _delegated(authority, token, appName, opts, {
+    unavailable: 'ERR_GATEWAY_ACCOUNT_UNAVAILABLE: could not hand the service account to this app',
+    noDelegate: 'ERR_GATEWAY_ACCOUNT_UNAVAILABLE: this authority cannot delegate a service account to an app',
+    refused: 'ERR_GATEWAY_ACCOUNT_REFUSED: the service account\'s token cannot be handed to this app'
+  })
+}
+
+async function _delegated (authority, token, appName, { now = Date.now } = {}, messages) {
   if (!authority || typeof authority.delegate !== 'function') {
-    throw _actorError('ERR_GATEWAY_ACTOR_UNAVAILABLE: this authority cannot delegate an operator to an app', 503)
+    throw _actorError(messages.noDelegate, 503)
   }
   let cache = _actorCaches.get(authority)
   if (!cache) {
@@ -118,11 +149,11 @@ async function actorToken (authority, token, appName, { now = Date.now } = {}) {
       res = await authority.delegate(token, `app:${appName}`)
     } catch (err) {
       const code = err && (err.code || String(err.message).split(':')[0])
-      if (code === 'ERR_IDENTITY_DELEGATE_INVALID') throw _actorError('ERR_GATEWAY_ACTOR_REFUSED: the operator\'s token cannot be handed to this app', 401, err)
-      throw _actorError('ERR_GATEWAY_ACTOR_UNAVAILABLE: could not hand the operator to this app', 503, err)
+      if (code === 'ERR_IDENTITY_DELEGATE_INVALID') throw _actorError(messages.refused, 401, err)
+      throw _actorError(messages.unavailable, 503, err)
     }
     if (!res || typeof res.accessToken !== 'string' || !Number.isFinite(res.expiresIn)) {
-      throw _actorError('ERR_GATEWAY_ACTOR_UNAVAILABLE: could not hand the operator to this app', 503)
+      throw _actorError(messages.unavailable, 503)
     }
     entry.accessToken = res.accessToken
     entry.expiresAt = now() + res.expiresIn * 1000
@@ -139,4 +170,4 @@ async function actorToken (authority, token, appName, { now = Date.now } = {}) {
   }
 }
 
-module.exports = { APP_TIMEOUT_MS, resolveAppTimeout, resolveStreamBufferBytes, runtimeKey, actorToken, ACTOR_CACHE_MAX }
+module.exports = { APP_TIMEOUT_MS, resolveAppTimeout, resolveStreamBufferBytes, runtimeKey, actorToken, accountToken, ACTOR_CACHE_MAX }

@@ -1,0 +1,1 @@
+{"name":"SuccessCircleIcon","path":"src/primitives/components/icons/success-circle-icon.tsx","description":"A check in a circle, drawn as a line like `InfoCircleIcon` and `ErrorCircleIcon`. `Toast` uses it for the success variant","tier":"advanced","public":true,"category":"media","domainContext":"generic","props":[]}

@@ -9,6 +9,7 @@ import {
   streamErrorResponse,
 } from '../test-utils/fixtures'
 import { createConversationStore, MESSAGE_ROLE } from '../core/conversation-store'
+import { describeAgentError } from '../core/error-text'
 import { EVENT } from '../core/events'
 import { AGENT_ERROR } from '../core/transport'
 import { useAgentChat } from './use-agent-chat'
@@ -358,6 +359,36 @@ describe('useAgentChat — failures', () => {
     expect(result.current.isStreaming).toBe(false)
     expect(result.current.canSend).toBe(true)
     expect(result.current.messages[1]?.error).toBe('ERR_AGENT_STREAM_IDLE')
+  })
+
+  it('gives up on a socket that keeps delivering but never ends a frame', async () => {
+    // The sibling failure, and the one the deadline above cannot see: every read
+    // resolves promptly, so the idle clock is reset each time while the
+    // reassembly buffer grows unbounded. End to end through the real transport,
+    // because the panel showing a sentence is what the cap is for.
+    const unframed = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new TextEncoder().encode('x'.repeat(64 * 1024)))
+      },
+    })
+    fetchImpl.mockImplementation((url: string) =>
+      Promise.resolve(
+        String(url).endsWith('/messages')
+          ? sseStreamResponse(unframed)
+          : jsonResponse({ sessionId: 'sess-1' }),
+      ),
+    )
+
+    const { result } = setup()
+    act(() => result.current.send('hi'))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+
+    expect(result.current.messages[1]?.error).toBe('ERR_AGENT_STREAM_OVERFLOW')
+    expect(result.current.isStreaming).toBe(false)
+    expect(result.current.canSend).toBe(true)
+    expect(describeAgentError(result.current.messages[1]?.error)).toMatch(
+      /more than could be read/,
+    )
   })
 
   it('closes a tool step the turn never got a result for', async () => {

@@ -19,7 +19,15 @@ export type AuthConfig = {
 export type PermissionCheck = {
   /** Permission string to check (e.g., 'users:r', 'posts:rw') */
   perm?: string
-  /** Check if user has write access */
+  /**
+   * Ask whether the user has write access.
+   *
+   * **Presence, not value.** The test is `write !== undefined`, so
+   * `{ write: false }` asks the same question as `{ write: true }` and answers
+   * `true` for a user who has write — it does not mean "lacks write". A check
+   * carrying this key also never reaches `cap` or `perm`; omit it to ask about
+   * those.
+   */
   write?: boolean
   /** Capability to check (e.g., 'admin', 'revenue') */
   cap?: string
@@ -56,9 +64,21 @@ const hasSegregatedPermission = (userPermissions: string[], requestedPerm: strin
 /**
  * Check if user has the requested permission
  *
- * Priority order:
+ * **This hides UI; it does not authorize anything.** The config it reads is
+ * assembled in the browser — an `AuthProvider`'s `getPermissions`, or an app's
+ * own mapping over the token — so anything running in the page can change the
+ * answer. Use it to decide what to *offer* (which buttons, which nav entries);
+ * what is *allowed* is decided server-side, and by the deployment rather than
+ * by this: a Gateway with an RBAC authority requires a token and a `spec.rbac`
+ * rule on every app route, while one without an authority checks only the
+ * routes marked `auth: true`, and leaves the rest open. So a UI that gates on
+ * this alone gates on nothing — and so does a backend that mounts its routes
+ * unauthenticated. See `docs/guides/security/index.md` in the MDK repository.
+ *
+ * Priority order — the first key present decides, and the rest are not read:
  * 1. SuperAdmin always returns true
- * 2. Write permission check
+ * 2. Write permission check — see {@link PermissionCheck.write}, which tests
+ *    presence rather than value
  * 3. Capability check
  * 4. Permission string check (including segregated levels)
  *

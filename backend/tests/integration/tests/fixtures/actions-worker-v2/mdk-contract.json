@@ -1,0 +1,19 @@
+{
+  "metadata": {
+    "provider": "test",
+    "deviceFamily": "miner",
+    "brand": "ActionsWorkerV2Fixture",
+    "modelsSupported": ["AW-1"],
+    "overview": "Directory-loaded plugin for the actions integration test: one reboot command, staged through config.writeActions with no injected services."
+  },
+  "capabilities": {
+    "telemetry": [
+      { "name": "status", "unit": "", "type": "object", "handler": "src/telemetry/status.js", "description": "Reports the device id." }
+    ],
+    "commands": [
+      { "name": "reboot", "handler": "src/commands/reboot.js", "description": "Reports which device rebooted.", "params": [] }
+    ],
+    "health": { "supportedStates": ["OK", "OFFLINE"] },
+    "errors": {}
+  }
+}

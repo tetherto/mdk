@@ -32,6 +32,13 @@ human caller and an agent. The server's built-in protections are:
   agent lists only the tools `spec.rbac` lets it call, each call is checked as the Gateway checks the same route, every
   decision is logged as an `authz` line on stderr, and the agent's identity, `{ kind: 'serviceaccount', sub }`, is what the
   app runtime receives as `req._info`.
+- **The Kernel records who asked, and who approved.** With an authority, the agent's token goes to the app runtime beside each
+  call as its `account` (a user's as its `actor`), delegated to the app (`auth.delegate`) so app code never holds the agent's
+  own token, and the runtime hands it only to the Kernel, so the write-command log names the
+  agent via the app. An agent that reports who approved a call sends it as that tools/call request's metadata,
+  `_meta: { 'x-mdk-approval': { by: '<operator>' } }`; it goes on as `approvedBy` beside a service account's token only, and a
+  value that is not a non-empty, single-line string of at most 256 characters is dropped without failing the call. The Kernel records the
+  approver as reported, never checks it, and authorizes the app alone.
 - **Write gating.** Only read-only tools are exposed by default (see [Tool exposure](#tool-exposure)).
 - **Untrusted output.** Tool output is framed as untrusted data and capped (see [Tool output and errors](#tool-output-and-errors)).
 
@@ -42,7 +49,10 @@ by hand. Bind the agent to a role in `spec.rbac`, as `{ kind: ServiceAccount, na
 
 > [!WARNING]
 > Without an authority the server falls back to an optional shared `options.token` and one static `options.identity` for
-> every caller. Use that only for a server no Kernel stands behind.
+> every caller. Use that only for a server no Kernel stands behind. Loopback does not keep out other accounts on the same
+> host, so without an authority or a `token` the server refuses to start (`ERR_MCP_AUTH_REQUIRED`) when it would expose a
+> native `mcp-plugin.json` tool, a write tool, or any tool backed by `identity`. Only read-only app routes with no
+> `identity` start open.
 
 This server gets its tools from two independent sources, merged into one tool set:
 
@@ -88,17 +98,18 @@ It resolves to the `http.Server`. Call `close()` on it to stop.
 | ------ | ---- | ------- | ----------- |
 | `authority` | `object` | from `kernel` or `credential` | What checks every agent against `spec.rbac` (`@tetherto/mdk-app-runtime/lib/authority`) |
 | `kernel` | `KernelManager` | none | An in-process Kernel: its issuer and policy are the authority |
-| `credential` | `{ name, privateKey }` | none | This server's service account, for a Kernel at `config.kernelKey` in another process; it needs `policy: read` |
+| `credential` | `{ name, privateKey }` | none | This server's service account, for a Kernel at `config.kernelKey` in another process; it needs `policy: read`. `privateKey` may be a function returning the key, called at every sign-in: `mdk run mcp` passes one that re-reads the credential file, so a running server follows `mdk sa rotate`; a file it cannot use keeps the last key, with a warning |
 | `onDecision` | `function` | JSON line on stderr | Receives each authorization decision |
 | `token` | `string` | none | Without an authority only: require `Authorization: Bearer <token>` on `/mcp`. An empty string throws `ERR_INVALID_MCP_TOKEN`; with an authority it throws `ERR_MCP_STATIC_IDENTITY_UNSUPPORTED` |
 | `allowWrite` | `boolean` | `false` | Expose every tool, including ones not declared read-only. Without an authority or a `token` the server then refuses to start (`ERR_MCP_AUTH_REQUIRED`) |
-| `allowUnauthenticated` | `boolean` | `false` | Local tests only: start a server that exposes write or `identity`-backed tools with neither an authority nor a `token`, so any local process can call them |
-| `allowTools` | `string[]` | none | Expose only these tool ids. Listing a write tool authorises it |
+| `allowUnauthenticated` | `boolean` | `false` | Local tests only: start a server that exposes native, write or `identity`-backed tools with neither an authority nor a `token`, so any local process can call them. Only `true` counts, and the server logs a warning naming those tools at startup, to `logger` |
+| `allowTools` | `string[]` | none | Expose only these tool ids. Listing a write tool authorizes it |
 | `identity` | `object` | none | Without an authority only: the identity sent with every app call, which a controller reads as `req._info`. App `auth: true` routes are exposed only when it is set and its `perms` hold every entry of the route's `permissions`. It travels with every app call, so with it set and no `token`, any exposed app route, read-only ones included, makes the server refuse to start (`ERR_MCP_AUTH_REQUIRED`). With an authority it throws `ERR_MCP_STATIC_IDENTITY_UNSUPPORTED` |
 | `keyFile` | `string` | none | Where to write the public key the server calls app runtimes with (persistent, from the seed under `root`). List it in each runtime's `allowedKeyFiles` beside the Gateway's |
 | `allowedHosts` | `string[]` | `[]` | Extra `Host` header values to admit, on top of the loopback names on `port` (for a local reverse proxy) |
 | `allowedOrigins` | `string[]` | `[]` | `Origin` header values to admit. Any other `Origin` is refused |
 | `maxOutputLength` | `number` | `100000` | Cap, in characters, on a tool call's text output. The rest is cut and replaced with a `[truncated N characters]` marker |
+| `logger` | `{ warn, error }` | `console.warn` / `console.error` | Where startup warnings and errors go: withheld tools and apps, `allowUnauthenticated`, a missing `keyFile`. Anything else throws `ERR_MCP_LOGGER_INVALID` |
 | `handleSignals` | `boolean` | `false` | Install `SIGINT`/`SIGTERM` handlers that close the server and `process.exit(0)`. For a process that is only this server |
 
 Tool ids must be unique across the **combined** set from both sources; a collision throws
@@ -112,15 +123,16 @@ is set: close the returned server yourself.
 ### Tool exposure
 
 The MCP `readOnlyHint`/`destructiveHint` annotations are advisory, so the server also gates tools itself. A tool that is not
-exposed is never registered: the model can neither list nor call it. One `console.warn` line at startup names the withheld tools.
+exposed is never registered: the model can neither list nor call it. One warning at startup, to `options.logger`, names the withheld tools.
 
 | Tool | Read-only when | Exposed when |
 | ---- | -------------- | ------------ |
-| Native (`mcp-plugin.json`) | `annotations.readOnlyHint` is `true`. A tool without it gets `readOnlyHint: false` | Read-only, or `allowWrite`, or listed in `allowTools` |
+| Native (`mcp-plugin.json`) | `annotations.readOnlyHint` is `true`. A tool without it gets `readOnlyHint: false` | Read-only, or `allowWrite`, or listed in `allowTools`. Without an authority the server also needs a `token` (or `allowUnauthenticated`), since the tool calls the Kernel with the server's own key and credential. With an authority it is not offered: it declares no access for `spec.rbac` to check |
 | App route | `safety` is `"read-only"`. `"write"` or unstated maps to `readOnlyHint: false` | Same, and with an authority, a rule letting the agent call it (`<app>/<path>` and its verb; a route with a `resourceName` is listed and checked per call). Without one, an `auth: true` route also needs `identity`, whose `perms` must hold every entry of the route's `permissions` |
 | App route with `stream: true` | n/a | Never: it needs a raw HTTP response an MCP call doesn't have |
 | Route of the agent app (`mdk-app.yaml` id `io.tether.agent`) | n/a | Never: its sessions and approvals drive the agent itself, so as tools they would let it decide its own approvals |
-| Route of an app whose `mdk-app.yaml` is missing or invalid | n/a | Never, with a `console.warn`: the app can't be ruled out as the agent app, and its runtime can't start without one |
+| Route of an app whose `mdk-app.yaml` is missing or invalid | n/a | Never, with a warning to `options.logger`: the app can't be ruled out as the agent app, and its runtime can't start without one |
+| Route of an app any of whose route schemas the server refuses (`ERR_MCP_ROUTE_SCHEMA_PATTERN`) | n/a | Never: the whole app is withheld, with an error to `options.logger` naming the route and each place; every other app's tools are served |
 
 When `allowTools` is set, only the listed tools are exposed. Without an authority and without `identity`, app routes get an
 empty `_info`, as on an authority-less Gateway for a route it does not gate. An `auth: true` route refuses to run
@@ -195,7 +207,10 @@ module.exports = {
 of this pattern.
 
 [`loadPlugin()`](./lib/plugin-loader.js) validates the manifest and every handler at load time, throwing on the first
-problem; the [error codes](#errors) name each.
+problem; the [error codes](#errors) name each. A `handler` is a path relative to the plugin dir, and it must stay inside it:
+an absolute path, a `..` that climbs out, or a symlink whose target is outside the dir is refused with
+`ERR_PLUGIN_HANDLER_OUTSIDE_PLUGIN`, through the same check app route tables get
+([`confinedHandlerPath()`](../app-runtime/lib/plugin-loader.js)), plus a check of the file Node would load.
 
 ## Errors
 
@@ -210,7 +225,9 @@ problem; the [error codes](#errors) name each.
 | `ERR_GATEWAY_ACTOR_REFUSED` | With an authority, an app route tool called by a signed-in user: the issuer refused to delegate the user's token to `app:<name>`, because it was revoked or expired since it was verified. Raised by [`actorToken()`](../app-runtime/README.md), which the MCP server shares with the Gateway, hence the `ERR_GATEWAY_` prefix. The call is not forwarded (tool result, not a throw) | Sign in again |
 | `ERR_GATEWAY_ACTOR_UNAVAILABLE` | With an authority, an app route tool called by a signed-in user: the user's token could not be delegated to the app, because the Kernel is unreachable or the authority has no `delegate`. Same source and prefix as above. The call is not forwarded as the app alone (tool result, not a throw) | Check that the Kernel is reachable, or give the server an authority that can delegate, then retry |
 | `ERR_MCP_APP_NAME_REQUIRED` | Route tools are generated with an authority but no app name | Pass each app as `{ name, appDir, keyFile }` |
-| `ERR_MCP_AUTH_REQUIRED` | `createMcpServer` would expose a write tool, or any app route while `options.identity` is set (every app call carries it), with neither an authority nor a `token` | Give the server an authority (`kernel`, or `credential` with `config.kernelKey`) or a `token`; `allowUnauthenticated: true` only for a local test |
+| `ERR_MCP_AUTH_REQUIRED` | `createMcpServer` would expose a write tool, a native `mcp-plugin.json` tool (it calls the Kernel as this server), or any app route while `options.identity` is set (every app call carries it), with neither an authority nor a `token` | Give the server an authority (`kernel`, or `credential` with `config.kernelKey`) or a `token`; `allowUnauthenticated: true` only for a local test |
+| `ERR_MCP_ROUTE_SCHEMA_PATTERN` | An app route's parameter or body schema uses `pattern` or `patternProperties`, a `format` outside the safe list (`date`, `time`, `date-time`, `iso-time`, `iso-date-time`, `uuid`, `ipv4`, `ipv6`, `hostname`, `int32`, `int64`, `float`, `double`, `password`, `binary`), or a `$ref` that does not resolve inside the same schema: a slow regular expression would run on the MCP server's event loop for every call. The check is the Gateway's (`findHttpSchemaHazards()` in [`@tetherto/mdk-app-runtime`](../app-runtime/README.md)). Generating the tools throws it; `createMcpServer()` logs it and withholds that app alone, as the Gateway leaves the app out with `ERR_GATEWAY_ROUTE_SCHEMA_PATTERN` | Drop the keyword and check the format in the route's controller |
+| `ERR_MCP_LOGGER_INVALID` | `options.logger` is set but is not an object with `warn` and `error` functions | Pass `{ warn, error }`, or omit it |
 | `ERR_MCP_STATIC_IDENTITY_UNSUPPORTED` | `options.token` or `options.identity` is set together with an authority | Drop them: each agent signs in with its own service account |
 | `ERR_MCP_AUTH_REQUIRED` | A Gateway `auth: true` route ran with no `identity` configured (tool result, not a throw) | Pass `options.identity` |
 | `ERR_MCP_PERM_DENIED` | A Gateway `auth: true` route ran with an `identity` whose `perms` lack one of the route's `permissions` (tool result, not a throw) | Add the permission to `identity.perms`, or leave the tool unexposed |
@@ -218,6 +235,7 @@ problem; the [error codes](#errors) name each.
 | `ERR_PLUGIN_MANIFEST_MISSING` | [`loadPlugin()`](./lib/plugin-loader.js) can't resolve a plugin directory's `mcp-plugin.json` — it doesn't exist | Add the manifest, or drop the directory from `pluginDirs` |
 | `ERR_PLUGIN_MANIFEST_INVALID` | The manifest isn't a JSON object, is missing `name`/`version`, `tools` isn't a non-empty array, or a tool is missing `id`/`handler`/`description` | Fix the field the error message names |
 | `ERR_PLUGIN_HANDLER_NOT_FOUND` | A tool's `handler` file, named in the manifest, can't be resolved by [`loadPlugin()`](./lib/plugin-loader.js) | Fix the `handler` path for that tool |
+| `ERR_PLUGIN_HANDLER_OUTSIDE_PLUGIN` | A tool's `handler` is an absolute path, climbs out of the plugin dir with `..`, or resolves outside it through a symlink | Keep the handler file inside the plugin dir and name it relative to `mcp-plugin.json` |
 | `ERR_PLUGIN_HANDLER_NOT_FUNCTION` | A tool's resolved handler module (or named export) has no `handler` property that's a function | Export a `handler` function from the file |
 | `ERR_PLUGIN_TOOL_DUPLICATE_ID` | Two tools share an `id`; [`loadPlugin()`](./lib/plugin-loader.js) only checks within one plugin's own `tools` array, not across separate `pluginDirs`; `createMcpServer()` catches the cross-source case and names both plugin directories | Rename one of the duplicate tool ids |
 | `ERR_NO_PLUGIN_CONTEXT` | [`@tetherto/mdk-mcp/plugin`](./plugin.js) was required outside a loaded plugin, e.g. a tool module required directly in a test | Load the plugin through `createMcpServer()` or `loadPlugin(dir, context)` instead |
@@ -226,9 +244,10 @@ problem; the [error codes](#errors) name each.
 
 [`examples/mvp-site/deploy/run-process.js`](../../../examples/mvp-site/deploy/run-process.js) runs this as its own PM2-supervised process
 (`--role mcp`): it resolves the Kernel key using the same `.kernel-key` discovery the Gateway uses, then calls
-`createMcpServer(root, port, { kernelKey, kernelKeyPair }, MCP_PLUGIN_DIRS, apps, { handleSignals: true, keyFile })` — the
+`createMcpServer(root, port, { kernelKey, kernelKeyPair, kernelCredential }, MCP_PLUGIN_DIRS, apps, { handleSignals: true, keyFile, token })` — the
 hand-authored MCP tool dirs plus the site app, whose routes are derived into tools forwarded to its `--role app-site` runtime. Write
-tools stay withheld there.
+tools stay withheld there. Its native tools call the Kernel as the `mvp-mcp-tools` service account, so `/mcp` asks for a
+`token`, made on the first start in `<root>/mcp/token`.
 
 ## Testing
 
@@ -236,3 +255,7 @@ tools stay withheld there.
 ([`tests/integration/`](./tests/integration/)) — the latter cover
 schema enforcement, multi-plugin-dir merging, error handling, the opt-in shutdown handlers, the Host/Origin/token checks, write
 and auth gating, and output framing.
+
+## License
+
+This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details. Attribution notices are in the [NOTICE](NOTICE) file.

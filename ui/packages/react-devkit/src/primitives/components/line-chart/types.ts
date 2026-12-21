@@ -10,9 +10,23 @@ export type LineDataset = {
   label?: string
   visible?: boolean
   borderColor: string
+  /**
+   * Line width in px. Fractional widths such as `1.5` are drawn as given.
+   * Without it the line is lightweight-charts' default 3px
+   */
   borderWidth?: number
   /** Stroke pattern, e.g. `dashed` for a target or nominal line. Defaults to `solid` */
   lineStyle?: LineDashStyle
+  /**
+   * Fills the area under the line with its own color, fading to nothing at the axis
+   * @default false
+   */
+  fill?: boolean
+  /**
+   * Opacity (0 to 1) of a `fill` at the top of the plot, fading to nothing at its bottom
+   * @default 0.35
+   */
+  fillOpacity?: number
   extraTooltipData?: ExtraTooltipData
   data: LineDataPoint[]
 }
@@ -23,10 +37,64 @@ export type LineChartPriceFormat = {
   /** Decimals shown. Derived from `minMove` when unset */
   precision?: number
 }
-export type LineSeriesApi = ISeriesApi<'Line', Time>
+/** A dataset's series: a line, or an area when the dataset sets `fill` */
+export type LineSeriesApi = ISeriesApi<'Line', Time> | ISeriesApi<'Area', Time>
 export type LineChartData = {
   /** One line series per entry; `visible: false` hides a series without removing it */
   datasets: LineDataset[]
+}
+
+/**
+ * How the chart canvas draws its axes, gridlines and plot. Every field is optional and an
+ * unset field keeps the chart's default. The canvas cannot read CSS, so colors and the font
+ * are CSS values (`#ffffff66`, `rgba(255, 255, 255, 0.4)`, a font-family list), not `var(...)`
+ */
+export type LineChartStyle = {
+  /**
+   * Font family of the axis and crosshair labels, as a CSS font-family list
+   * @default lightweight-charts' system sans-serif stack
+   */
+  fontFamily?: string
+  /**
+   * Font size of the axis and crosshair labels, in px
+   * @default 12
+   */
+  fontSize?: number
+  /**
+   * Color of the axis labels
+   * @default '#FFFFFF99'
+   */
+  textColor?: string
+  /**
+   * Color of the horizontal gridlines
+   * @default '#FFFFFF1A'
+   */
+  gridColor?: string
+  /**
+   * Color of the time axis line under the plot. Set it to the `gridColor` for a bottom line
+   * no stronger than the gridlines
+   * @default '#FFFFFF33'
+   */
+  axisLineColor?: string
+  /**
+   * Draws the major time-axis marks (a new day, month or year) in bold
+   * @default true
+   */
+  boldTimeLabels?: boolean
+  /**
+   * Share (0 to 1) of the plot height kept clear above the highest value (`top`) and below the
+   * lowest (`bottom`). An unset side keeps its default
+   * @default { top: 0.2, bottom: 0.1 }
+   */
+  scaleMargins?: { top?: number; bottom?: number }
+  /**
+   * Runs the series from the left edge of the plot to the right edge. By default each point
+   * sits in the middle of its slot, which leaves half a slot empty at each end. Zoom and scroll
+   * work as without it. With `customDateFormat`, the labels of the first and last points start
+   * and end at their point instead of being centered on it, so the axis does not cut them in half
+   * @default false
+   */
+  edgeToEdge?: boolean
 }
 
 export type LightWeightLineChartProps = {
@@ -96,6 +164,13 @@ export type LightWeightLineChartProps = {
    */
   customDateFormat?: string
   /**
+   * With `customDateFormat`, leaves a time-axis mark unlabeled when it is finer than the format
+   * shows: an hour mark under a date-only format such as `dd/MM`, which would otherwise print
+   * the same day a second time. Without it every mark is printed in `customDateFormat`
+   * @default false
+   */
+  skipFinerTimeLabels?: boolean
+  /**
    * Show vertical line at mouse position
    */
   verticalLineLabelVisible?: boolean
@@ -134,4 +209,9 @@ export type LightWeightLineChartProps = {
    * @default 240
    */
   height?: number
+  /**
+   * Axis label font and color, gridline and axis line colors, scale margins and an
+   * edge-to-edge plot. Unset fields keep their defaults, listed on `LineChartStyle`
+   */
+  chartStyle?: LineChartStyle
 }

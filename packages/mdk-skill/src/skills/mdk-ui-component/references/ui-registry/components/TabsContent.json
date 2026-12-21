@@ -1,0 +1,1 @@
+{"name":"TabsContent","path":"src/primitives/components/tabs/index.tsx","description":"Pane rendered when its matching `<TabsTrigger>` is active; hidden otherwise","tier":"advanced","public":true,"category":"layout","domainContext":"generic","props":[]}

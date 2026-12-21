@@ -100,11 +100,7 @@ const NAMED_COLOR_HEX: Readonly<Record<string, string>> = {
 export const resolveCssColor = (color: string): string => {
   const trimmed = color.trim()
   if (!trimmed) return trimmed
-  if (
-    trimmed.startsWith('#') ||
-    trimmed.startsWith('rgb') ||
-    trimmed.startsWith('hsl')
-  ) {
+  if (trimmed.startsWith('#') || trimmed.startsWith('rgb') || trimmed.startsWith('hsl')) {
     return trimmed
   }
   const fromMap = NAMED_COLOR_HEX[trimmed.toLowerCase()]
@@ -204,6 +200,24 @@ export const resolveLineSeriesColor = (color: string | undefined): string | unde
 export const resolveChartLegendStrokeColor = (color: string): string =>
   getChartLegendItemStyles(color, false).stroke
 
+/** Alpha of an area fill where it meets its line; it fades to nothing at the axis. */
+const AREA_FILL_TOP_ALPHA = 0.35
+
+/**
+ * The fill under a line drawn as an area: the line's own color, fading from
+ * `topAlpha` ({@link AREA_FILL_TOP_ALPHA} unless given) at the line to nothing at the axis.
+ */
+export const getAreaFillColors = (
+  color: string,
+  topAlpha: number = AREA_FILL_TOP_ALPHA,
+): { topColor: string; bottomColor: string } => {
+  const stroke = resolveChartLegendStrokeColor(color)
+  return {
+    topColor: legendColorWithAlpha(stroke, topAlpha),
+    bottomColor: legendColorWithAlpha(stroke, 0),
+  }
+}
+
 type LegendLabelItem = {
   text: string
   fillStyle: string
@@ -230,8 +244,11 @@ const buildLegendLabels = (chart: Chart): LegendLabelItem[] => {
     const strokeStyleRaw = dataset.borderColor ?? dataset.backgroundColor ?? '#888'
     const strokeStyle = typeof strokeStyleRaw === 'string' ? strokeStyleRaw : '#888'
 
-    const { fill: fillStyle, stroke: dimmedStrokeStyle, labelColor: fontColor } =
-      getChartLegendItemStyles(strokeStyle, isHidden)
+    const {
+      fill: fillStyle,
+      stroke: dimmedStrokeStyle,
+      labelColor: fontColor,
+    } = getChartLegendItemStyles(strokeStyle, isHidden)
 
     // Every box has the same 1px border whatever the series' own width: a bar's `borderWidth: 0`
     // would leave only the faint fill, and a line's 2px would look heavier. A dashed line gets a
@@ -291,7 +308,7 @@ export type BarChartSeries = {
   /** Assign a stack group id to stack multiple series together */
   stack?: string
   /**
-   * `gradient` fades the colour down the bar under a 1.5px edge in full colour; `solid` fills
+   * `gradient` fades the color down the bar under a 1.5px edge in full color; `solid` fills
    * the bar with `color` as given (pass one with alpha for a lighter bar), with no edge
    * @default 'gradient'
    */
@@ -464,7 +481,7 @@ export const buildBarChartData = (
       ...(s.yAxisID === undefined ? {} : { yAxisID: s.yAxisID }),
       order: 1,
       _legendColor: solid,
-      // Tells `BarChart` to keep the colour as given rather than wrap it in its gradient
+      // Tells `BarChart` to keep the color as given rather than wrap it in its gradient
       ...(isSolid ? { _fill: 'solid' as const } : {}),
     }
   })
@@ -514,7 +531,15 @@ export type BuildBarChartOptionsInput = {
   isHorizontal?: boolean
   isStacked?: boolean
   yTicksFormatter?: (value: number) => string
+  /**
+   * Most decimals a value-axis tick may have: `0` ticks a count only on whole numbers, so an
+   * all-zero count reads 0 and 1 rather than 0, 0.1 … 1. Chart.js picks the ticks when left out.
+   * Applies to the left (or, horizontal, bottom) value axis; the right axis has `yRightTicksPrecision`
+   */
+  yTicksPrecision?: number
   yRightTicksFormatter?: ((value: number) => string) | null
+  /** `yTicksPrecision` for the right (`y1`) axis, drawn when `yRightTicksFormatter` is given */
+  yRightTicksPrecision?: number
   displayColors?: boolean
   legendPosition?: 'top' | 'bottom' | 'left' | 'right'
   legendAlign?: 'start' | 'center' | 'end'
@@ -558,7 +583,9 @@ export const buildBarChartOptions = ({
   isHorizontal = false,
   isStacked = false,
   yTicksFormatter = (v: number) => String(v),
+  yTicksPrecision,
   yRightTicksFormatter = null,
+  yRightTicksPrecision,
   displayColors = true,
   legendPosition = 'top',
   legendAlign = 'end',
@@ -588,6 +615,13 @@ export const buildBarChartOptions = ({
       format(typeof value === 'number' ? value : Number(value))
   // Level labels, as in `defaultChartOptions`: crowded ones are skipped, not slanted
   const levelTicks = { ...axisTicks, maxRotation: 0 }
+  // Ticks for a value axis; `precision` only when asked, so Chart.js otherwise picks the steps
+  const valueTicksFor = (format: (value: number) => string, precision: number | undefined) => ({
+    callback: tickCallback(format),
+    ...axisTicks,
+    ...(precision === undefined ? {} : { precision }),
+  })
+  const valueTicks = valueTicksFor(yTicksFormatter, yTicksPrecision)
   const categoryTicks =
     categoryTicksPadding === undefined
       ? levelTicks
@@ -598,7 +632,7 @@ export const buildBarChartOptions = ({
         x: {
           beginAtZero: true,
           stacked: isStacked,
-          ticks: { callback: tickCallback(yTicksFormatter), ...axisTicks },
+          ticks: valueTicks,
           grid: { color: gridColor, offset: false },
           ...axisTitle(yUnit),
         },
@@ -608,7 +642,7 @@ export const buildBarChartOptions = ({
         y: {
           beginAtZero: true,
           stacked: isStacked,
-          ticks: { callback: tickCallback(yTicksFormatter), ...axisTicks },
+          ticks: valueTicks,
           grid: { color: gridColor },
           ...axisTitle(yUnit),
         },
@@ -623,7 +657,7 @@ export const buildBarChartOptions = ({
       position: 'right',
       beginAtZero: true,
       grid: { drawOnChartArea: false },
-      ticks: { callback: tickCallback(yRightTicksFormatter), ...axisTicks },
+      ticks: valueTicksFor(yRightTicksFormatter, yRightTicksPrecision),
       ...axisTitle(yRightUnit),
     }
   }
@@ -671,7 +705,7 @@ export const buildBarChartOptions = ({
           boxWidth: 12,
           color: CHART_COLORS.legendLabel,
           // Without it these options replace defaultChartOptions' legend labels, and Chart.js's
-          // own strike through hidden series and fill swatches in full colour
+          // own strike through hidden series and fill swatches in full color
           generateLabels: buildLegendLabels,
         },
       },
@@ -770,3 +804,12 @@ export const defaultChartOptions = {
     },
   },
 }
+
+/**
+ * The props that name a chart's canvas for assistive technology: `role="img"` and the label,
+ * or none without one, so an unlabeled chart renders as before.
+ */
+export const canvasLabel = (
+  ariaLabel: string | undefined,
+): { role?: 'img'; 'aria-label'?: string } =>
+  ariaLabel === undefined || ariaLabel === '' ? {} : { role: 'img', 'aria-label': ariaLabel }

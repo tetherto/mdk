@@ -10,6 +10,7 @@
  * element and records what the component assigns.
  */
 import { render } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { ChatMessage } from '../core/conversation-store'
@@ -138,5 +139,98 @@ describe('MessageList scrolling', () => {
     rerender(<MessageList {...base} messages={messages} live={{ ...live, text: '2 miners.' }} />)
 
     expect(node.scrollTop).toBe(SCROLL_HEIGHT)
+  })
+})
+
+/**
+ * The suggested questions in the empty transcript.
+ *
+ * The panel cannot know what the agent can answer — its tools come from
+ * whichever MCP server it is pointed at — so the host supplies them, and the
+ * rules are about when it is honest to show them at all.
+ */
+describe('MessageList suggestions', () => {
+  const PROMPTS = ['How is the site doing?', 'Which miners are running hottest?']
+  const buttons = (container: HTMLElement) =>
+    [...container.querySelectorAll('.mdk-agent-suggestions__button')] as HTMLButtonElement[]
+
+  it('offers them in an empty transcript and sends the one that is clicked', async () => {
+    const sent: string[] = []
+    const { container } = render(
+      <MessageList
+        {...base}
+        messages={[]}
+        live={null}
+        suggestions={PROMPTS}
+        onSuggest={(prompt) => sent.push(prompt)}
+      />,
+    )
+
+    expect(buttons(container).map((b) => b.textContent)).toEqual(PROMPTS)
+    await userEvent.click(buttons(container)[1]!)
+    expect(sent).toEqual(['Which miners are running hottest?'])
+  })
+
+  // The empty state is the whole point: once there is a conversation they would
+  // sit above the first question, as if the operator had been offered them late.
+  it('withdraws them as soon as the transcript has anything in it', () => {
+    const { container } = render(
+      <MessageList
+        {...base}
+        messages={[ask('how is the site doing?')]}
+        live={null}
+        suggestions={PROMPTS}
+        onSuggest={() => {}}
+      />,
+    )
+
+    expect(buttons(container)).toHaveLength(0)
+  })
+
+  // A prompt nothing can send is worse than no prompt: it reads as an offer and
+  // does nothing when taken up.
+  it('shows nothing without a handler, and nothing for an empty list', () => {
+    const { container: noHandler } = render(
+      <MessageList {...base} messages={[]} live={null} suggestions={PROMPTS} />,
+    )
+    expect(buttons(noHandler)).toHaveLength(0)
+
+    const { container: noPrompts } = render(
+      <MessageList {...base} messages={[]} live={null} suggestions={[]} onSuggest={() => {}} />,
+    )
+    expect(buttons(noPrompts)).toHaveLength(0)
+  })
+
+  // `canSend` is false while a turn is running. The composer is disabled then,
+  // and a suggestion is the same send by another route, so it has to be too.
+  // Deliberately the same condition and not a stricter one: being offline does
+  // not disable the composer either, and a suggestion that greys out while the
+  // input beside it still accepts the same words would read as a bug.
+  it('disables them whenever the composer could not send either', () => {
+    const { container } = render(
+      <MessageList
+        {...base}
+        messages={[]}
+        live={null}
+        suggestions={PROMPTS}
+        onSuggest={() => {}}
+        canSend={false}
+      />,
+    )
+
+    expect(buttons(container)).toHaveLength(2)
+    expect(buttons(container).every((b) => b.disabled)).toBe(true)
+  })
+
+  // The note is what the panel says when the host offers no suggestions, and it
+  // has to keep saying it when the host does.
+  it('keeps the empty-state note alongside them', () => {
+    const { container } = render(
+      <MessageList {...base} messages={[]} live={null} suggestions={PROMPTS} onSuggest={() => {}} />,
+    )
+
+    expect(container.querySelector('.mdk-agent-messages__empty')?.textContent).toContain(
+      'Ask about your fleet',
+    )
   })
 })

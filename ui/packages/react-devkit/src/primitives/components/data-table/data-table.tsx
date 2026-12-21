@@ -7,11 +7,11 @@ import {
   useReactTable,
 } from '@tanstack/react-table'
 
-import { MinusIcon, PlusIcon } from '@radix-ui/react-icons'
+import { ChevronRightIcon, MinusIcon, PlusIcon } from '@radix-ui/react-icons'
 import { useControllableState } from '@radix-ui/react-use-controllable-state'
 import type { OnChangeFn, Updater } from '@tanstack/react-table'
 import type { JSX } from 'react'
-import { useCallback, useMemo } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import { cn } from '../../utils'
 import { Button } from '../button'
 import { Checkbox } from '../checkbox'
@@ -20,7 +20,7 @@ import { Spinner } from '../spinner'
 import { EmptyTableBody, SkeletonTableBody, TableBody } from './data-table-body'
 import { getTableMinWidth, UNSET_COLUMN_SIZES } from './data-table-column-width'
 import { TableHeader } from './data-table-header'
-import { BUILT_IN_COLUMN_WIDTH, columnIds } from './data-table.constants'
+import { BUILT_IN_COLUMN_WIDTH, columnIds, ROW_CHEVRON_SIZE } from './data-table.constants'
 import type {
   DataTableColumnDef,
   DataTableExpandedState,
@@ -87,6 +87,13 @@ export type DataTableProps<I = unknown> = {
    */
   onPaginationChange?: (pagination: DataTablePaginationState) => void
   /**
+   * Go back to the first page whenever `data` or the sorting changes. Set it to `false` for a
+   * table whose `data` is replaced on a timer (a polled list, say), so a refresh does not take the
+   * reader off the page they are on.
+   * @default true
+   */
+  autoResetPageIndex?: boolean
+  /**
    * Specify the sorting params.
    * If `undefined` then the sorting is managed internally.
    * @default undefined
@@ -102,6 +109,13 @@ export type DataTableProps<I = unknown> = {
    * Callback to be called when the sorting changes
    */
   onSortingChange?: (sorting: DataTableSortingState) => void
+  /**
+   * Keep the rows in the order of `data` and leave sorting to the caller. Use it when `data` is
+   * already sorted, for example one page of a list the server sorts: the headers still show and
+   * change `sorting`, and `onSortingChange` tells you which order to ask for.
+   * @default false
+   */
+  manualSorting?: boolean
   /**
    * Classname of the wrapper element
    */
@@ -126,7 +140,7 @@ export type DataTableProps<I = unknown> = {
   enableRowExpansion?: boolean
   /**
    * Callback to check if a row can be expanded
-   * @default false
+   * @default () => true
    */
   canRowExpand?: (row: DataTableRow<I>) => boolean
   /**
@@ -157,6 +171,19 @@ export type DataTableProps<I = unknown> = {
    * the selection checkbox and expand toggle keep working independently.
    */
   onRowClick?: (rowData: I) => void
+  /**
+   * Show a chevron at the end of each row, to mark that a click on the row opens something.
+   * Only applies when `onRowClick` is set.
+   * @default false
+   */
+  showRowChevron?: boolean
+  /**
+   * Width of the row chevron's column, in px. Only applies when `showRowChevron` shows the chevron.
+   * The width is written on the cells inline and counts toward the table's minimum width, as for
+   * any column that sets `size`.
+   * @default 50
+   */
+  rowChevronColumnWidth?: number
 }
 
 const DEFAULT_PAGE_SIZE = 10
@@ -192,9 +219,11 @@ export const DataTable = <I = unknown,>({
   enableMultiRowSelection = true,
   pagination: providedPagination,
   onPaginationChange,
+  autoResetPageIndex,
   sorting: providedSorting,
   defaultSorting,
   onSortingChange,
+  manualSorting = false,
   wrapperClassName,
   contentClassName,
   tableClassName,
@@ -207,6 +236,8 @@ export const DataTable = <I = unknown,>({
   renderExpandedContent,
   getRowId,
   onRowClick,
+  showRowChevron = false,
+  rowChevronColumnWidth = BUILT_IN_COLUMN_WIDTH,
 }: DataTableProps<I>): JSX.Element => {
   const [sorting, setSorting] = useControllableState<DataTableSortingState>({
     prop: providedSorting,
@@ -252,6 +283,7 @@ export const DataTable = <I = unknown,>({
   }, [sorting, rowSelection, enablePagination, pagination, enableRowExpansion, expandedRows])
 
   const columnHelper = createColumnHelper<I>()
+  const hasRowChevron = showRowChevron && Boolean(onRowClick)
 
   const columns = useMemo(
     () => [
@@ -313,8 +345,26 @@ export const DataTable = <I = unknown,>({
           ]
         : []),
       ...providedColumns,
+      ...(hasRowChevron
+        ? [
+            columnHelper.display({
+              id: columnIds.rowChevron,
+              header: '',
+              cell: () => (
+                <ChevronRightIcon
+                  className="mdk-table-body__row-chevron"
+                  width={ROW_CHEVRON_SIZE}
+                  height={ROW_CHEVRON_SIZE}
+                  aria-hidden
+                />
+              ),
+              size: rowChevronColumnWidth,
+              maxSize: rowChevronColumnWidth,
+            }),
+          ]
+        : []),
     ],
-    [providedColumns, enableRowSelection],
+    [providedColumns, enableRowSelection, enableRowExpansion, hasRowChevron, rowChevronColumnWidth],
   )
 
   const tableBackend = useReactTable({
@@ -330,10 +380,12 @@ export const DataTable = <I = unknown,>({
 
     // Pagination
     ...(enablePagination ? { onPaginationChange: handlePaginationChange } : {}),
+    autoResetPageIndex,
 
     // Sorting — always wired (unlike pagination/selection/expansion): table state and
     // controlled `sorting` props stay valid even when every column sets enableSorting: false.
     onSortingChange: handleSortingChange,
+    manualSorting,
 
     // Selections
     enableRowSelection,
@@ -353,6 +405,16 @@ export const DataTable = <I = unknown,>({
     ...(enablePagination ? { getPaginationRowModel: getPaginationRowModel() } : {}),
     getExpandedRowModel: getExpandedRowModel(),
   })
+
+  // With `autoResetPageIndex` off, a refresh that leaves fewer rows can put the current page past
+  // the last one: no rows, and with a single page left no footer to get back with. Fall back to
+  // the last page that still has rows; a page in range is left alone. While `loading`, the rows
+  // are not in yet, so a page restored ahead of them is kept until they arrive.
+  const lastPageIndex = Math.max(tableBackend.getPageCount() - 1, 0)
+  const isPastLastPage = enablePagination && !loading && pagination.pageIndex > lastPageIndex
+  useEffect(() => {
+    if (isPastLastPage) setPagination((current) => ({ ...current, pageIndex: lastPageIndex }))
+  }, [isPastLastPage, lastPageIndex, setPagination])
 
   const handlePageChange = (pageNumber: number): void => {
     tableBackend.setPageIndex(pageNumber - 1)

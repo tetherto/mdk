@@ -82,6 +82,12 @@ export const RESOURCE_VERBS = Object.freeze({
   policy: ['read', 'write'],
   identities: ['read', 'write']
 })
+// Method classifications shared with mdk-app-security/scripts/scan-app.mjs so
+// read/write and admin rules live alongside the canonical method table.
+export const READ_VERBS = Object.freeze(['read', 'list'])
+export const ADMIN_RESOURCES = Object.freeze(['policy', 'identities'])
+export const isWriteMethod = (spec) => !READ_VERBS.includes(spec.verb)
+export const isAdminMethod = (spec) => ADMIN_RESOURCES.includes(spec.resource) || (spec.resource === 'workers' && spec.verb === 'delete')
 const VERB_ORDER = ['list', 'read', 'write', 'delete', 'vote', 'delegate']
 const RESOURCE_ORDER = Object.keys(RESOURCE_VERBS)
 const SOURCE_EXT = new Set(['.js', '.cjs', '.mjs', '.ts', '.mts', '.cts'])

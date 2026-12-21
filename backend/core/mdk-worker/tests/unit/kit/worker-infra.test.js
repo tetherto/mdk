@@ -172,6 +172,85 @@ test('seeding resumes after a partial run', async (t) => {
   t.alike(infra.services.provisioning.listDeviceIds().sort(), ['dev-1', 'dev-2', 'dev-3'])
 })
 
+test('reordering an anonymous seed\'s properties does not seed it again', async (t) => {
+  const storeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mdk-worker-infra-seed-order-'))
+  const first = await createWorkerInfra({
+    storeDir,
+    deviceType: 'miner-test',
+    seedDevices: [{ opts: { address: '10.0.0.1', port: 9001 }, info: { container: 'c1' } }]
+  })
+  t.is(first.seeded, 1)
+  await first.stop()
+
+  // The same seed, written with its keys in another order. A key derived from
+  // the literal text would miss the ledger and register a second device.
+  const again = await createWorkerInfra({
+    storeDir,
+    deviceType: 'miner-test',
+    seedDevices: [{ info: { container: 'c1' }, opts: { port: 9001, address: '10.0.0.1' } }]
+  })
+  t.teardown(() => again.stop())
+
+  t.is(again.seeded, 0, 'the seed is recognised despite the reordering')
+  t.is(again.services.provisioning.listDeviceIds().length, 1, 'and the device is not duplicated')
+})
+
+test('an anonymous seed that never ran is still applied once the bad seed is fixed', async (t) => {
+  const storeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mdk-worker-infra-seed-gap-'))
+  const anonA = { opts: { address: '10.0.0.1' } }
+  const anonB = { opts: { address: '10.0.0.2' } }
+
+  // anonA lands, the next seed throws, anonB is never reached. Recording only
+  // that "an anonymous seed ran" would write anonB off with the batch, and no
+  // later boot would apply it — not even after the bad seed is corrected.
+  await t.exception(
+    createWorkerInfra({
+      storeDir,
+      deviceType: 'miner-test',
+      seedDevices: [anonA, { id: 'dev-x', code: 'nope', opts: { address: '10.0.0.9' } }, anonB]
+    }),
+    /ERR_THING_CODE_INVALID/
+  )
+
+  const infra = await createWorkerInfra({
+    storeDir,
+    deviceType: 'miner-test',
+    seedDevices: [anonA, { id: 'dev-x', opts: { address: '10.0.0.9' } }, anonB]
+  })
+  t.teardown(() => infra.stop())
+
+  t.is(infra.seeded, 2, 'the fixed seed and anonB are applied; anonA is not applied twice')
+  t.is(infra.services.provisioning.listDeviceIds().length, 3)
+})
+
+test('an anonymous seed records that it ran, even when a later seed fails', async (t) => {
+  const storeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mdk-worker-infra-seed-anon-'))
+  const anon = { opts: { address: '10.0.0.1' } }
+
+  // The anonymous seed lands; the next one throws before the end-of-loop write.
+  await t.exception(
+    createWorkerInfra({
+      storeDir,
+      deviceType: 'miner-test',
+      seedDevices: [anon, { id: 'dev-x', code: 'nope', opts: { address: '10.0.0.9' } }]
+    }),
+    /ERR_THING_CODE_INVALID/
+  )
+
+  // The operator removes what landed. Without a persisted ledger the next boot
+  // reads `anon` off "a device exists", finds none, and seeds again — quietly
+  // undoing the deletion, which is the case the ledger exists to prevent.
+  const cleanup = await createWorkerInfra({ storeDir, deviceType: 'miner-test' })
+  await cleanup.services.provisioning.forgetThings({ all: true })
+  await cleanup.stop()
+
+  const infra = await createWorkerInfra({ storeDir, deviceType: 'miner-test', seedDevices: [anon] })
+  t.teardown(() => infra.stop())
+
+  t.is(infra.seeded, 0, 'an anonymous seed already applied is not applied again')
+  t.alike(infra.services.provisioning.listDeviceIds(), [], 'and the operator\'s deletion stands')
+})
+
 test('stop() waits for a collection already in flight', async (t) => {
   const infra = await setupInfra(t, { addlStats: [] })
 

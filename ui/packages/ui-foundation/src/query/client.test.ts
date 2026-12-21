@@ -11,7 +11,12 @@ import {
 import { getFetcher } from './runtime'
 
 describe('resolveApiBaseUrl', () => {
-  const NAMES = [API_BASE_URL_ENV.node, DEPRECATED_API_BASE_URL_ENV.node]
+  const NAMES = [
+    API_BASE_URL_ENV.node,
+    DEPRECATED_API_BASE_URL_ENV.node,
+    API_BASE_URL_ENV.vite,
+    DEPRECATED_API_BASE_URL_ENV.vite,
+  ]
   const original = new Map(NAMES.map((name) => [name, process.env[name]]))
 
   beforeEach(() => {
@@ -54,6 +59,30 @@ describe('resolveApiBaseUrl', () => {
     expect(resolveApiBaseUrl('')).toBe('')
   })
 
+  describe('the bundler names are the app’s to read, not this resolver’s', () => {
+    /* The resolver used to claim it read `VITE_MDK_API_URL` too, through
+     * `new Function('return import.meta')`. That throws a SyntaxError on
+     * construction in every runtime — `import.meta` is only legal inside a
+     * module, and a Function body is never one — so the branch returned
+     * `undefined` always and the documented bundler support never existed.
+     * These two pin the contract that replaced it: the resolver reads
+     * `process.env` and nothing else, so a `VITE_` name reaches it only by
+     * being passed in. */
+    it('ignores VITE_MDK_API_URL', () => {
+      process.env[API_BASE_URL_ENV.vite] = 'http://from-bundler'
+      expect(resolveApiBaseUrl()).toBe('http://localhost:3000')
+    })
+
+    it('ignores the deprecated VITE_API_BASE_URL', () => {
+      process.env[DEPRECATED_API_BASE_URL_ENV.vite] = 'http://from-bundler'
+      expect(resolveApiBaseUrl()).toBe('http://localhost:3000')
+    })
+
+    it('takes the same value as an override', () => {
+      expect(resolveApiBaseUrl('http://from-bundler')).toBe('http://from-bundler')
+    })
+  })
+
   describe('deprecated aliases', () => {
     it('reads the deprecated name when the canonical one is unset', () => {
       process.env[DEPRECATED_API_BASE_URL_ENV.node] = 'http://from-legacy'
@@ -82,6 +111,24 @@ describe('resolveApiBaseUrl', () => {
         expect(message).toContain(API_BASE_URL_ENV.node)
       }
       warn.mockRestore()
+    })
+
+    it('warns in the release policy format, with the deprecation ID', async () => {
+      /* A fresh module instance, so the once-per-process guard has not fired. */
+      vi.resetModules()
+      const fresh = await import('./client')
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      process.env[DEPRECATED_API_BASE_URL_ENV.node] = 'http://from-legacy'
+
+      try {
+        fresh.resolveApiBaseUrl()
+
+        expect(warn).toHaveBeenCalledWith(
+          '[mdk] MDK-DEP-0002: API_BASE_URL is deprecated. Use MDK_API_URL.',
+        )
+      } finally {
+        warn.mockRestore()
+      }
     })
 
     it('does not warn when only the canonical name is set', () => {

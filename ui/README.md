@@ -122,7 +122,7 @@ npm run typecheck        # type-check all packages
 npm run lint             # lint all packages
 npm run lint:fix         # lint + auto-fix
 npm run test             # full test suite
-npm run fullcheck        # build + lint + typecheck + format + check:packaging + check:html-sinks + check:agent-ready + check:api-surface + test:coverage
+npm run fullcheck        # build + lint + typecheck + format + check:packaging + check:html-sinks + check:object-lookups + check:agent-ready + check:api-surface + test:coverage
 ```
 
 ### Use the toolkit in your app

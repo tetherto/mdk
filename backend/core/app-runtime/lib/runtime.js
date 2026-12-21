@@ -320,6 +320,10 @@ function _toBuffer (chunk, encoding) {
 // the operator's token delegated to this app's service account (auth.delegate),
 // valid for a minute at most, refused by the Gateway and the MCP server, and
 // accepted by the Kernel only as the actor of a call this app makes.
+// With a service account's token instead (an agent through the MCP server or
+// the Gateway) it sends that, which the Kernel records but does not authorize.
+// It is likewise delegated to this app (auth.delegate), never the account's own
+// access token, so app code cannot replay it at a front door.
 function _pluginReq (req, identity, mdk) {
   const r = req && typeof req === 'object' ? req : {}
   const out = {
@@ -353,8 +357,13 @@ function _pluginReq (req, identity, mdk) {
  * app, never their own access token), it is
  * `mdkClient.withActor(token)`: the Kernel then allows a call only when
  * spec.rbac allows both the app and the operator, and records the operator as
- * the requester (and voter) via the app. Otherwise it is `mdkClient` itself,
- * which also serves background work done as the app alone.
+ * the requester (and voter) via the app. When the caller forwarded a service
+ * account's token instead (an agent's MCP call; delegated to this app like an
+ * operator's, never the account's own access token), it is
+ * `mdkClient.withContext({ account, approvedBy })`: the Kernel authorizes the
+ * app alone and records the account, and the approver it reported, via the
+ * app. Otherwise it is `mdkClient` itself, which also serves background work
+ * done as the app alone.
  */
 // Kernel wiring belongs to the runtime; these never reach a plugin from config.
 const KERNEL_FIELDS = ['kernelKey', 'kernelKeyPair', 'kernelBootstrap', 'kernelDhtHost', 'kernelCredential', 'mdkClient']
@@ -369,24 +378,42 @@ function _withoutKernelFields (conf) {
 /**
  * The app's service-account credential: `opts.credential` ({ name, privateKey })
  * or the JSON `opts.credentialFile` the CLI writes ({ name, privateKeyPem }).
- * It must be this app's own account, `app:<name>`.
+ * It must be this app's own account, `app:<name>`. The file's key is re-read at
+ * every sign-in, so a running app follows `mdk sa rotate`; a file that cannot
+ * be read, holds no valid key or names another account keeps the last key, and
+ * the log says why.
  */
-function _readCredential (opts, appName) {
-  let cred = opts.credential || null
-  if (!cred && opts.credentialFile) {
-    let body
-    try {
-      body = JSON.parse(fs.readFileSync(opts.credentialFile, 'utf8'))
-    } catch (err) {
-      throw new Error(`ERR_APP_RUNTIME_CREDENTIAL_UNREADABLE: ${opts.credentialFile}: ${err.message}`)
-    }
-    cred = { name: body.name, privateKey: body.privateKeyPem }
+function _credentialFromFile (file) {
+  let body
+  try {
+    body = JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch (err) {
+    // JSON.parse quotes the text it choked on, which here is the private key: say only which failed.
+    throw new Error(`ERR_APP_RUNTIME_CREDENTIAL_UNREADABLE: ${file} is ${err.code ? `unreadable (${err.code})` : 'not JSON'}`)
   }
+  return { name: body.name, privateKey: body.privateKeyPem }
+}
+
+function _readCredential (opts, appName, logger) {
+  const credentialFile = !opts.credential && opts.credentialFile
+  const cred = opts.credential || (credentialFile ? _credentialFromFile(credentialFile) : null)
   if (!cred) return null
-  if (cred.name !== `app:${appName}` || typeof cred.privateKey !== 'string') {
-    throw new Error(`ERR_APP_RUNTIME_CREDENTIAL_MISMATCH: expected the credential of app:${appName}, got ${JSON.stringify(cred.name)}`)
+  const mismatch = (name) => new Error(`ERR_APP_RUNTIME_CREDENTIAL_MISMATCH: expected the credential of app:${appName}, got ${JSON.stringify(name)}`)
+  if (cred.name !== `app:${appName}` || typeof cred.privateKey !== 'string') throw mismatch(cred.name)
+  if (!credentialFile) return Object.freeze({ name: cred.name, privateKey: cred.privateKey })
+  let key = cred.privateKey
+  const privateKey = () => {
+    try {
+      const next = _credentialFromFile(credentialFile)
+      if (next.name !== cred.name) throw mismatch(next.name)
+      crypto.createPrivateKey(next.privateKey)
+      key = next.privateKey
+    } catch (err) {
+      logger.warn(`signing in with the last key read: ${err.message}`)
+    }
+    return key
   }
-  return Object.freeze({ name: cred.name, privateKey: cred.privateKey })
+  return Object.freeze({ name: cred.name, privateKey })
 }
 
 function createAppRuntime (opts) {
@@ -404,7 +431,7 @@ function createAppRuntime (opts) {
   const kernelKeyPair = _kernelKeyPair(_storeSeed(storeDir, 'seedKernelClient'))
 
   const kernelKey = Buffer.isBuffer(opts.kernelKey) ? opts.kernelKey.toString('hex') : opts.kernelKey
-  const credential = _readCredential(opts, name)
+  const credential = _readCredential(opts, name, logger)
   if (kernelKey && !credential) logger.warn(`no service-account credential for app:${name}: the Kernel refuses its calls`)
   const mdkClient = createMdkClient(kernelKey
     ? {
@@ -475,11 +502,23 @@ function createAppRuntime (opts) {
   let server = null
   let starting = null
   let stopping = null
+  let warnedNoContext = false
 
   // The Kernel client for one request: as the operator via the app when the
-  // Gateway sent their delegated token, else as the app.
-  function requestClient (actor) {
-    return actor ? mdkClient.withActor(actor) : mdkClient
+  // Gateway sent their token, for the service account (and its reported
+  // approver) when the caller sent that, else as the app.
+  function requestClient (msg) {
+    if (msg.actor) return mdkClient.withActor(msg.actor)
+    if (!msg.account) return mdkClient
+    // An installed @tetherto/mdk-client that predates withContext answers it,
+    // like any method it does not know, with a rejected promise instead of a
+    // client: the account is then served as the app, as it always was.
+    const forAccount = mdkClient.withContext({ account: msg.account, approvedBy: msg.approvedBy })
+    if (typeof forAccount.then !== 'function') return forAccount
+    forAccount.catch(() => {})
+    if (!warnedNoContext) logger.warn('the installed @tetherto/mdk-client has no withContext: a service account is served as the app, and the Kernel command log does not name it')
+    warnedNoContext = true
+    return mdkClient
   }
 
   // Decodes a request envelope and finds its route; throws a protocol error otherwise.
@@ -511,7 +550,7 @@ function createAppRuntime (opts) {
     try {
       const { msg, route } = parseRequest(buf, false)
       routeId = route.id
-      const result = await route._handler(_pluginReq(msg.req, msg.identity, requestClient(msg.actor)))
+      const result = await route._handler(_pluginReq(msg.req, msg.identity, requestClient(msg)))
       return protocol.encode(protocol.okResponse(result))
     } catch (err) {
       logFailure(routeId, err)
@@ -540,7 +579,7 @@ function createAppRuntime (opts) {
 
       raw = new StreamResponse(channel)
       try {
-        await route._handler(_pluginReq(msg.req, msg.identity, requestClient(msg.actor)), raw)
+        await route._handler(_pluginReq(msg.req, msg.identity, requestClient(msg)), raw)
       } catch (err) {
         // A stream handler owns the response, so a failure is reported in-band
         // while headers are still unsent. Afterwards the channel closes without
@@ -662,4 +701,4 @@ function createAppRuntime (opts) {
   }
 }
 
-module.exports = { createAppRuntime, getOrCreateSeed, buildFirewall, _writeKeyFile }
+module.exports = { createAppRuntime, getOrCreateSeed, buildFirewall, _writeKeyFile, _readCredential }

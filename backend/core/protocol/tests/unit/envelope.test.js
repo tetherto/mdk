@@ -166,6 +166,35 @@ test('envelope - build() and validate() carry an actor token beside auth', (t) =
   }
 })
 
+test('envelope - build() and validate() carry a service account token and its reported approver', (t) => {
+  const base = { action: ACTIONS.COMMAND_REQUEST, type: MESSAGE_TYPES.REQUEST, sender: 'gateway', auth: 'app-token' }
+  const env = build({ ...base, account: 'agent-token', approvedBy: 'ops@example.com' })
+  t.is(env.auth, 'app-token')
+  t.is(env.account, 'agent-token')
+  t.is(env.approvedBy, 'ops@example.com')
+  t.absent('actor' in env)
+  t.ok(validate(env).valid)
+  t.ok(validate({ ...env, approvedBy: 'x'.repeat(256) }).valid, '256 characters')
+  const plain = build(base)
+  t.absent('account' in plain, 'absent unless given')
+  t.absent('approvedBy' in plain, 'absent unless given')
+
+  const { isApprover, APPROVER_MAX_LENGTH } = require('../../envelope')
+  t.ok(isApprover('x'.repeat(APPROVER_MAX_LENGTH)) && !isApprover('x'.repeat(APPROVER_MAX_LENGTH + 1)) && !isApprover('a\tb'), 'the one check every package uses')
+  for (const account of [42, '', null, 'x'.repeat(8193)]) {
+    t.is(validate({ ...env, account }).error, 'ERR_ENVELOPE_ACCOUNT_INVALID', JSON.stringify(account).slice(0, 12))
+  }
+  for (const approvedBy of [42, '', null, { by: 'x' }, 'x'.repeat(257), 'ops\nroot', 'ops\u0000']) {
+    t.is(validate({ ...env, approvedBy }).error, 'ERR_ENVELOPE_APPROVED_BY_INVALID', JSON.stringify(approvedBy).slice(0, 12))
+  }
+})
+
+test('envelope - validate() ignores a top-level field it does not define', (t) => {
+  // What lets a newer caller add an optional field (as `account` and `approvedBy` were) without breaking an older Kernel.
+  const env = build({ action: ACTIONS.WORKER_LIST, type: MESSAGE_TYPES.REQUEST, sender: 'gateway', auth: 'app-token' })
+  t.ok(validate({ ...env, someFutureField: { any: 'shape' } }).valid)
+})
+
 test('envelope - validateFull() checks envelope + payload', (t) => {
   const env = build({
     action: ACTIONS.COMMAND_REQUEST,
@@ -421,4 +450,58 @@ test('envelope - validate() accepts new command lifecycle actions', (t) => {
     })
     t.ok(validate(env).valid, `${action} envelope is valid`)
   }
+})
+
+test('envelope - MAX_ENVELOPE_BYTES is 4 MiB and isEnvelopeTooLarge checks bytes, not characters', (t) => {
+  const { MAX_ENVELOPE_BYTES, isEnvelopeTooLarge } = require('../../envelope')
+  t.is(MAX_ENVELOPE_BYTES, 4 * 1024 * 1024)
+  t.is(isEnvelopeTooLarge(Buffer.alloc(MAX_ENVELOPE_BYTES)), false)
+  t.is(isEnvelopeTooLarge(Buffer.alloc(MAX_ENVELOPE_BYTES + 1)), true)
+  t.is(isEnvelopeTooLarge(Buffer.alloc(2048), 1024), true)
+  t.is(isEnvelopeTooLarge(Buffer.alloc(1024), 1024), false)
+  // 600 two-byte characters are 1200 bytes.
+  t.is(isEnvelopeTooLarge('é'.repeat(600), 1024), true)
+  t.is(isEnvelopeTooLarge(null), false)
+})
+
+test('envelope - resolveMaxEnvelopeBytes defaults and validates the configured limit', (t) => {
+  const { MAX_ENVELOPE_BYTES, MAX_ENVELOPE_BYTES_CEILING, resolveMaxEnvelopeBytes } = require('../../envelope')
+  t.is(resolveMaxEnvelopeBytes(), MAX_ENVELOPE_BYTES)
+  t.is(resolveMaxEnvelopeBytes(null), MAX_ENVELOPE_BYTES)
+  t.is(resolveMaxEnvelopeBytes(1024), 1024)
+  t.is(resolveMaxEnvelopeBytes(MAX_ENVELOPE_BYTES_CEILING), MAX_ENVELOPE_BYTES_CEILING)
+  for (const bad of [0, -1, 1023, 1.5, '4096', NaN, Infinity, MAX_ENVELOPE_BYTES_CEILING + 1, {}]) {
+    t.exception(() => resolveMaxEnvelopeBytes(bad), /ERR_ENVELOPE_MAX_BYTES_INVALID/, `refuses ${String(bad)}`)
+  }
+})
+
+test('envelope - the largest legitimate requests fit under MAX_ENVELOPE_BYTES', (t) => {
+  const { MAX_ENVELOPE_BYTES } = require('../../envelope')
+  const { LIMITS } = require('../../schemas')
+  const token = 'x'.repeat(8192)
+  const deviceId = (i) => `worker-${'w'.repeat(100)}:device-${i}`.slice(0, 128)
+  // command.request-batch at its device limit, 128-character ids, a params block and every token at its maximum.
+  const batch = build({
+    action: ACTIONS.COMMAND_REQUEST_BATCH,
+    type: MESSAGE_TYPES.REQUEST,
+    sender: 'client',
+    auth: token,
+    actor: token,
+    account: token,
+    payload: {
+      command: 'setPowerMode',
+      deviceIds: Array.from({ length: LIMITS.commandBatch }, (_, i) => deviceId(i)),
+      params: Object.fromEntries(Array.from({ length: LIMITS.params }, (_, i) => [`p${i}`, 'v'.repeat(64)]))
+    }
+  })
+  t.is(validateFull(batch).valid, true)
+  const size = serialize(batch).byteLength
+  t.ok(size < MAX_ENVELOPE_BYTES / 4, `request-batch at its limits is ${size} bytes`)
+  // rbac.apply with a large policy: 500 roles of 20 rules, 500 bindings of 50 subjects.
+  const rbac = {
+    roles: Array.from({ length: 500 }, (_, i) => ({ name: `role-${i}`, rules: Array.from({ length: 20 }, () => ({ resources: ['devices', 'actions'], verbs: ['read', 'write'] })) })),
+    bindings: Array.from({ length: 500 }, (_, i) => ({ role: `role-${i}`, subjects: Array.from({ length: 50 }, (_, j) => ({ kind: 'User', name: `user-${i}-${j}` })) }))
+  }
+  const apply = build({ action: ACTIONS.RBAC_APPLY, type: MESSAGE_TYPES.REQUEST, sender: 'cli', auth: token, payload: { rbac } })
+  t.ok(serialize(apply).byteLength < MAX_ENVELOPE_BYTES, `rbac.apply with a large policy is ${serialize(apply).byteLength} bytes`)
 })

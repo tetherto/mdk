@@ -4,6 +4,7 @@ const path = require('path')
 // The module-context loader app-runtime ships (fs/path/module only), so the
 // MCP server does not install the worker runtime and device kit.
 const { createModuleContext } = require('@tetherto/mdk-app-runtime/lib/module-context')
+const { confinedHandlerPath, resolveConfinedHandler } = require('@tetherto/mdk-app-runtime')
 
 function _validateManifest (manifest, pluginDir) {
   if (!manifest || typeof manifest !== 'object') {
@@ -76,11 +77,16 @@ function loadPlugin (pluginDir, context) {
 
   const tools = manifest.tools.map(tool => {
     const [handlerFile, namedExport] = tool.handler.split('#')
-    const handlerPath = path.resolve(pluginDir, handlerFile)
+    const what = `tool "${tool.id}" handler "${handlerFile}"`
+    // A handler outside the plugin dir (../, an absolute path, a symlink out)
+    // would load code the operator never pointed the server at.
+    const handlerPath = confinedHandlerPath(pluginDir, handlerFile, what)
+    const file = resolveConfinedHandler(moduleContext, pluginDir, handlerPath, what)
+    if (!file) throw new Error(`ERR_PLUGIN_HANDLER_NOT_FOUND: ${pluginDir}: tool "${tool.id}" handler "${tool.handler}"`)
 
     let mod
     try {
-      mod = moduleContext.load(handlerPath)
+      mod = moduleContext.load(file)
     } catch (err) {
       if (err.code === 'MODULE_NOT_FOUND') {
         throw new Error(`ERR_PLUGIN_HANDLER_NOT_FOUND: ${pluginDir}: tool "${tool.id}" handler "${tool.handler}"`)

@@ -5,7 +5,8 @@
 import test from 'brittle'
 import { streamText } from 'ai'
 import { MockLanguageModelV3, convertArrayToReadableStream } from 'ai/test'
-import { resolveProvider, pacedFetch, RATE_LIMIT_ATTEMPTS, PROVIDER, QVAC_POLL_MS, QVAC_POLL_MAX_MS } from '../../src/provider.js'
+import { createQvac } from '@qvac/ai-sdk-provider'
+import { resolveProvider, pacedFetch, RATE_LIMIT_ATTEMPTS, PROVIDER, QVAC_POLL_MS, QVAC_POLL_MAX_MS, KV_CACHE_HEADER, MIN_TOKENS_PER_SECOND, managedSpec, gpuWarnings, parseVulkanSummary, speedWarning, tokensPerSecond } from '../../src/provider.js'
 
 async function rejection (fn) {
   try {
@@ -118,10 +119,10 @@ test('managed mode spawns a server with a context big enough to be useful', asyn
     return handle
   }
 
-  const p = await resolveProvider({ kind: PROVIDER.QVAC, model: 'qwen3-4b' }, { create })
+  const p = await resolveProvider({ kind: PROVIDER.QVAC, model: 'QWEN3_4B_INST_Q4_K_M' }, { create, cpu: { allowed: 8, total: 8 } })
 
   t.is(p.mode, 'managed', 'no baseURL means we start the server ourselves')
-  t.alike(spawnedWith.models, [{ name: 'qwen3-4b', config: { ctx_size: 16384, reasoning_budget: 0 } }], 'the serve defaults are overridden, not inherited')
+  t.alike(spawnedWith.models, [{ name: 'QWEN3_4B_INST_Q4_K_M', config: { ctx_size: 16384, reasoning_budget: 0, tools: true } }], 'the serve defaults are overridden, not inherited')
   await p.close()
   t.ok(closed, 'and closing the provider stops the server it started')
 })
@@ -433,6 +434,286 @@ test('an unparseable body delay falls back to the backoff, not to no wait', asyn
   t.is(naps.length, 1)
   t.ok(Number.isFinite(naps[0]), 'the delay is a real number')
   t.is(naps[0], 1000, 'and it is the exponential backoff, since the body said nothing usable')
+})
+
+// ── managed-mode names, threads and the KV-cache key ─────────────────────────
+
+// Managed mode writes the serve config itself and accepts only QVAC ids, so the alias every
+// config and doc uses was rejected with UnknownManagedModelError before a single token.
+test('managed mode serves the QVAC id behind our alias', async (t) => {
+  let spawnedWith = null
+  let asked = null
+  const create = async (opts) => {
+    spawnedWith = opts
+    return (id) => { asked = id; return new MockLanguageModelV3({}) }
+  }
+  const p = await resolveProvider({ kind: PROVIDER.QVAC, model: 'qwen3-4b' }, { create })
+  p.model()
+
+  t.is(spawnedWith.models[0].name, 'QWEN3_4B_INST_Q4_K_M', 'the spec names the QVAC id')
+  t.is(asked, 'QWEN3_4B_INST_Q4_K_M', 'and requests ask for the name the server registered')
+  t.is(p.modelId, 'QWEN3_4B_INST_Q4_K_M')
+})
+
+// An external server answers to the names in its own config, which may well be the alias.
+test('external mode leaves the model name to the server', async (t) => {
+  const { create } = fakeQvac([null])
+  const p = await resolveProvider(qvacCfg(), { create })
+  t.is(p.modelId, 'qwen3-4b')
+})
+
+// llama.cpp sizes its pool from the machine's cores. Pinned to fewer, it oversubscribes them and
+// runs several times slower; on an unpinned machine its own choice is the better one.
+test('managed mode sets threads only when the process may use fewer CPUs than exist', (t) => {
+  t.is(managedSpec('M', {}, { allowed: 4, total: 8 }).config.threads, 4, 'pinned: one thread per CPU it may use')
+  t.absent(Object.hasOwn(managedSpec('M', {}, { allowed: 8, total: 8 }).config, 'threads'), 'unpinned: QVAC decides')
+  t.is(managedSpec('M', { threads: 2 }, { allowed: 4, total: 8 }).config.threads, 2, 'and caller config still wins')
+})
+
+// The real provider rather than a mock: the key only helps if it reaches the wire, and that is
+// the SDK's plumbing as much as ours.
+test('each session sends its own KV-cache key, and only when it has one', async (t) => {
+  const sent = []
+  const fetch = async (url, init) => {
+    sent.push(new Headers(init.headers))
+    return new Response('{"error":{"message":"stop here"}}', { status: 500, headers: { 'content-type': 'application/json' } })
+  }
+  const create = (opts) => createQvac({ ...opts, fetch })
+  const p = await resolveProvider(qvacCfg(), { create })
+
+  for (const model of [p.model({ cacheKey: 'session-a' }), p.model({ cacheKey: 'session-b' }), p.model()]) {
+    const r = streamText({ model, prompt: 'hi', maxRetries: 0, onError: () => {} })
+    for await (const part of r.stream) if (part.type === 'error') break
+  }
+
+  t.is(sent.length, 3)
+  t.is(sent[0].get(KV_CACHE_HEADER), 'session-a')
+  t.is(sent[1].get(KV_CACHE_HEADER), 'session-b', 'one cache per conversation, not one shared one')
+  t.is(sent[2].get(KV_CACHE_HEADER), null, 'and none for a call outside a session')
+})
+
+// ── GPU and speed warnings ───────────────────────────────────────────────────
+
+const summary = (...devices) => [
+  '==========', 'VULKANINFO', '==========', '', 'Devices:', '========',
+  ...devices.flatMap((d, i) => [`GPU${i}:`, `\tapiVersion         = ${d.apiVersion}`, `\tdeviceType         = ${d.type}`, `\tdeviceName         = ${d.name}`, ''])
+].join('\n')
+const LLVMPIPE = { apiVersion: '1.4.305', type: 'PHYSICAL_DEVICE_TYPE_CPU', name: 'llvmpipe (LLVM 19.1.7, 256 bits)' }
+const RTX = { apiVersion: '1.4.303', type: 'PHYSICAL_DEVICE_TYPE_DISCRETE_GPU', name: 'NVIDIA GeForce RTX 4090' }
+
+test('vulkaninfo --summary is read one device at a time', (t) => {
+  t.alike(parseVulkanSummary(summary(RTX, LLVMPIPE)), [
+    { apiVersion: '1.4.303', type: 'PHYSICAL_DEVICE_TYPE_DISCRETE_GPU', name: 'NVIDIA GeForce RTX 4090' },
+    { apiVersion: '1.4.305', type: 'PHYSICAL_DEVICE_TYPE_CPU', name: 'llvmpipe (LLVM 19.1.7, 256 bits)' }
+  ])
+})
+
+// `qvac doctor` printed "All required checks passed" on a host whose only Vulkan device was
+// llvmpipe, and does not check the 1.4 QVAC needs. These are the two it lets through.
+test('a host with no usable GPU is reported before the operator finds out', (t) => {
+  t.alike(gpuWarnings(summary(RTX, LLVMPIPE)), [], 'a real GPU on Vulkan 1.4 is fine, whatever else is listed')
+  t.ok(/no GPU visible to Vulkan \(only llvmpipe/.test(gpuWarnings(summary(LLVMPIPE))[0] ?? ''), 'a software renderer is the CPU')
+  t.ok(/no GPU visible/.test(gpuWarnings(summary())[0] ?? ''), 'and so is no device at all')
+  t.ok(/RTX 4090 reports Vulkan 1\.3\.280.*1\.4 or newer/.test(gpuWarnings(summary({ ...RTX, apiVersion: '1.3.280' }))[0] ?? ''), 'an old Vulkan is named with its version')
+  t.alike(gpuWarnings(null), [], 'no vulkaninfo says nothing about the GPU, so it is not a warning')
+  // Older vulkan-tools print the packed integer first; read as a dotted version it failed 1.4 on a GPU that has it.
+  t.alike(gpuWarnings(summary({ ...RTX, apiVersion: '4210991 (1.4.303)' })), [], 'the packed form of 1.4 passes')
+  t.ok(/reports Vulkan 1\.3\.204,/.test(gpuWarnings(summary({ ...RTX, apiVersion: '4206796 (1.3.204)' }))[0] ?? ''), 'and an old one is named readably')
+})
+
+test('managed mode checks the GPU when someone is listening, external mode never does', async (t) => {
+  const unknown = () => new MockLanguageModelV3({ doStream: async () => { throw noSuchModel() } })
+  const create = async () => unknown
+  let ran = 0
+  const vulkaninfo = () => { ran++; return summary(LLVMPIPE) }
+  const warnings = []
+  const managed = await resolveProvider({ kind: PROVIDER.QVAC, model: 'qwen3-4b' }, { create, vulkaninfo, platform: 'linux', sleep: async () => {} })
+  await rejection(() => managed.waitReady({ timeoutMs: 5000, onWarning: (w) => warnings.push(w) }))
+  t.is(ran, 1)
+  t.ok(/llvmpipe/.test(warnings[0] ?? ''), 'the warning reaches the listener')
+
+  await rejection(() => managed.waitReady({ timeoutMs: 5000 }))
+  t.is(ran, 1, 'without a listener the check is skipped')
+
+  const external = await resolveProvider(qvacCfg(), { create: () => unknown, vulkaninfo, platform: 'linux', sleep: async () => {} })
+  await rejection(() => external.waitReady({ timeoutMs: 5000, onWarning: () => {} }))
+  t.is(ran, 1, 'the GPU of a remote server is not ours to probe')
+})
+
+test('a slow model is named with its speed, a fast one is not mentioned', (t) => {
+  t.ok(/about 3 tokens\/s, below the 10/.test(speedWarning(3) ?? ''))
+  t.ok(/under 1 tokens\/s/.test(speedWarning(0.7) ?? ''), 'a CPU fallback below one token a second')
+  t.is(speedWarning(42), null)
+  t.is(speedWarning(null), null, 'an unmeasured speed is not a slow one')
+  t.is(speedWarning(12, 20), 'the model generates about 12 tokens/s, below the 20 a GPU manages: it is probably running on the CPU, so answers will be slow. Check the GPU driver (Vulkan 1.4 or newer; Metal on macOS).', 'the floor is configurable')
+})
+
+// Paced at 5 tokens/s by the clock, so the measurement is real: jitter on a busy machine only
+// makes it slower, never fast enough to slip under the warning.
+test('once ready, a model decoding at CPU speed raises a warning', async (t) => {
+  let calls = 0
+  const create = () => () => new MockLanguageModelV3({
+    doStream: async () => {
+      calls++
+      const parts = [{ type: 'text-start', id: '0' }, ...Array(calls === 1 ? 1 : 4).fill({ type: 'text-delta', id: '0', delta: ' 1' }), { type: 'text-end', id: '0' }, { type: 'finish', finishReason: { unified: 'stop' }, usage: { inputTokens: 1, outputTokens: calls === 1 ? 1 : 4, totalTokens: 5 } }]
+      return {
+        stream: new ReadableStream({
+          async pull (controller) {
+            const part = parts.shift()
+            if (!part) return controller.close()
+            if (part.type === 'text-delta' && calls > 1) await new Promise((resolve) => setTimeout(resolve, 200))
+            controller.enqueue(part)
+          }
+        })
+      }
+    }
+  })
+  const warnings = []
+  const p = await resolveProvider(qvacCfg(), { create })
+  await p.waitReady({ onWarning: (w) => warnings.push(w) })
+
+  t.is(calls, 2, 'one readiness probe, one timed generation')
+  t.is(warnings.length, 1)
+  t.ok(/probably running on the CPU/.test(warnings[0] ?? ''))
+})
+
+// The slowest hosts are the ones the warning exists for: one token and then nothing, or a prefill
+// longer than the window. The SDK ends an aborted stream with an `abort` part instead of throwing,
+// so this read as "unmeasured" and the warning never fired.
+test('a model that stalls inside the speed window measures as zero, not as unmeasured', async (t) => {
+  const stalling = (deltas) => new MockLanguageModelV3({
+    doStream: async ({ abortSignal }) => {
+      const parts = [{ type: 'text-start', id: '0' }, ...Array(deltas).fill({ type: 'text-delta', id: '0', delta: ' 1' })]
+      return {
+        stream: new ReadableStream({
+          async pull (controller) {
+            const part = parts.shift()
+            if (part) return controller.enqueue(part)
+            await new Promise((resolve) => abortSignal.addEventListener('abort', resolve, { once: true }))
+            controller.error(abortSignal.reason)
+          }
+        })
+      }
+    }
+  })
+  // AbortSignal.timeout's timer does not hold the event loop open. A real stall has a socket that
+  // does; this mock has nothing, so brittle would call the wait a deadlock without this one.
+  const alive = setInterval(() => {}, 1000)
+  try {
+    t.is(await tokensPerSecond(stalling(1), { windowMs: 200 }), 0, 'one token, then a stall')
+    t.is(await tokensPerSecond(stalling(0), { windowMs: 200 }), 0, 'a prefill longer than the window')
+  } finally {
+    clearInterval(alive)
+  }
+  t.ok(speedWarning(0), 'and either one warns')
+})
+
+// Two buffered tokens 10 ms apart followed by a mid-generation stall used to measure 100 tokens/s
+// between `first` and `last` and suppress the warning, hiding a model that hung mid-stream.
+test('a model that emits a burst then stalls measures across the full window and warns', async (t) => {
+  const burstThenStall = new MockLanguageModelV3({
+    doStream: async ({ abortSignal }) => {
+      let step = 0
+      return {
+        stream: new ReadableStream({
+          async pull (controller) {
+            step++
+            if (step === 1) return controller.enqueue({ type: 'text-start', id: '0' })
+            if (step === 2) return controller.enqueue({ type: 'text-delta', id: '0', delta: '1' })
+            if (step === 3) {
+              await new Promise((resolve) => setTimeout(resolve, 10))
+              return controller.enqueue({ type: 'text-delta', id: '0', delta: ' 2' })
+            }
+            await new Promise((resolve) => abortSignal.addEventListener('abort', resolve, { once: true }))
+            controller.error(abortSignal.reason)
+          }
+        })
+      }
+    }
+  })
+  const alive = setInterval(() => {}, 1000)
+  try {
+    const rate = await tokensPerSecond(burstThenStall, { windowMs: 300 })
+    t.ok(rate !== null && rate < MIN_TOKENS_PER_SECOND, `expected slow rate across stall window, got ${rate}`)
+    t.ok(speedWarning(rate), 'stalling after two fast tokens still triggers the speed warning')
+  } finally {
+    clearInterval(alive)
+  }
+})
+
+test('a non-abort stream failure leaves speed unmeasured rather than reporting zero', async (t) => {
+  const broken = new MockLanguageModelV3({
+    doStream: async () => ({
+      stream: new ReadableStream({
+        pull (controller) {
+          controller.error(new Error('socket hang up'))
+        }
+      })
+    })
+  })
+  t.is(await tokensPerSecond(broken, { windowMs: 1000 }), null)
+})
+
+test('waitReady bounds the speed check to remaining timeoutMs and skips it when exhausted', async (t) => {
+  let calls = 0
+  const create = () => () => new MockLanguageModelV3({
+    doStream: async ({ abortSignal }) => {
+      calls++
+      if (calls === 1) {
+        return {
+          stream: convertArrayToReadableStream([
+            { type: 'text-start', id: '0' },
+            { type: 'text-delta', id: '0', delta: 'ok' },
+            { type: 'text-end', id: '0' },
+            { type: 'finish', finishReason: { unified: 'stop' }, usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } }
+          ])
+        }
+      }
+      return {
+        stream: new ReadableStream({
+          async pull (controller) {
+            await new Promise((resolve) => abortSignal.addEventListener('abort', resolve, { once: true }))
+            controller.error(abortSignal.reason)
+          }
+        })
+      }
+    }
+  })
+  const warnings = []
+  const alive = setInterval(() => {}, 1000)
+  try {
+    const t0 = Date.now()
+    const p = await resolveProvider(qvacCfg(), { create })
+    await p.waitReady({ timeoutMs: 500, onWarning: (w) => warnings.push(w) })
+    const elapsed = Date.now() - t0
+    t.is(calls, 2, 'readiness probe and bounded speed check both ran')
+    t.ok(elapsed < 2500, `speed probe finished inside short timeoutMs (${elapsed} ms)`)
+    t.is(warnings.length, 1, 'stalled probe inside short timeout still raises warning')
+  } finally {
+    clearInterval(alive)
+  }
+
+  let slowCalls = 0
+  const slowProbeCreate = () => () => new MockLanguageModelV3({
+    doStream: async () => {
+      slowCalls++
+      // Synchronous wait finishes the probe on microtasks before AbortSignal's timer fires,
+      // modelling a generation that completes right as `timeoutMs` expires.
+      const until = Date.now() + 25
+      while (Date.now() < until) { /* spin past timeoutMs before microtasks drain */ }
+      return {
+        stream: convertArrayToReadableStream([
+          { type: 'text-start', id: '0' },
+          { type: 'text-delta', id: '0', delta: 'ok' },
+          { type: 'text-end', id: '0' },
+          { type: 'finish', finishReason: { unified: 'stop' }, usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } }
+        ])
+      }
+    }
+  })
+  const slowProvider = await resolveProvider(qvacCfg(), { create: slowProbeCreate })
+  await slowProvider.waitReady({ timeoutMs: 10, onWarning: () => {} })
+  t.is(slowCalls, 1, 'speed probe is skipped when readiness already consumed timeoutMs')
 })
 
 test('a huge Retry-After is capped, so one 429 cannot park the agent', async (t) => {

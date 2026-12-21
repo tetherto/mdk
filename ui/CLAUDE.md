@@ -12,7 +12,7 @@ npm run dev            # watch all packages + catalog app
 npm run test           # vitest, all packages
 npm run lint           # oxlint, all packages
 npm run typecheck      # tsc --noEmit, all packages
-npm run fullcheck      # build + lint + typecheck + format + check:packaging + check:html-sinks + check:agent-ready + check:api-surface + test:coverage
+npm run fullcheck      # build + lint + typecheck + format + check:packaging + check:html-sinks + check:object-lookups + check:agent-ready + check:api-surface + test:coverage
 npm run check:agent-ready --workspace @tetherto/mdk-react-devkit  # after devkit export changes
 ```
 
@@ -99,7 +99,7 @@ to devkit components as props.
 
 ### Separation of concerns (load-bearing rule)
 
-This is the rule that organises everything else — break it and the layers collapse.
+This is the rule that organizes everything else — break it and the layers collapse.
 
 - **Components render data; nothing else.** No data fetching, no
   business rules, no unit conversion, no telemetry shaping inside JSX or
@@ -133,7 +133,7 @@ This is the rule that organises everything else — break it and the layers coll
   the same derived shape — push the shaping into the hook.
 
 When you spot a fresh pattern violation you can't fix in the current
-change, file a GitHub issue labelled `techdebt` (the file + why it
+change, file a GitHub issue labeled `techdebt` (the file + why it
 violates) — see [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md#tracking-tech-debt).
 
 ### Component patterns
@@ -172,6 +172,19 @@ fight. Prettier enforces: **single quotes** (double in JSX), **no semicolons**,
 2-space indent, 100-char width, trailing commas. Husky + lint-staged run
 `oxlint --fix` then `prettier --write` on staged files. Suppress a rule inline
 with `// oxlint-disable-next-line <rule> -- <reason>`.
+
+### Never index a plain object with a key you did not choose
+
+A tool name comes from an MCP server, an argument name from the model, a
+miner or tag name from the fleet. `obj[key]` on a plain object walks
+`Object.prototype`, where `constructor`, `toString`, `valueOf` and
+`__proto__` all resolve — truthy, so `??` and `||` never reach the
+default. Guard the read with `Object.hasOwn(obj, key)`, or build the
+object with `Object.create(null)`. `npm run check:object-lookups` fails
+CI on a new one; the lookups that predate it are baselined in
+[`scripts/object-lookup-baseline.json`](./scripts/object-lookup-baseline.json)
+as debt. Tests for a fix must use the real trigger values, not a generic
+unusual name. See [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md#never-index-a-plain-object-with-a-key-you-did-not-choose).
 
 ### Commits
 
@@ -218,3 +231,15 @@ npm install -w <pkg>                                        # to workspace root
 
 Check [`package.json`](./package.json) workspaces/overrides before adding deps — versions
 are centrally managed.
+
+**A shared library goes in `peerDependencies`, not `dependencies`.** That means
+any `@tetherto/mdk-*` UI package, plus `zustand` and `@tanstack/react-query`;
+only the package that owns the singleton keeps it as a plain dependency
+(`zustand` and `@tanstack/query-core` in ui-foundation). Add a matching
+`devDependencies` entry with the same range so the workspace still builds and
+tests against it. These packages hold state at module scope — `authStore`, the
+registry `mdkFetch` reads, `MdkContext`, `QueryClientProvider`'s context — and
+a second copy splits it with nothing thrown, so the failure arrives as a
+session that is signed in on one side and not the other. `npm run check:peers`
+(part of `check:packaging`) fails the build if one reappears under
+`dependencies`.

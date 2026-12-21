@@ -22,6 +22,41 @@
 
 const SESSION_EPOCH_KEY = 'mdk:auth:epoch'
 
+/**
+ * Told when a login begins or ends **in this tab**.
+ *
+ * Deliberately not cross-tab, which is the whole value of it. The id itself
+ * lives in `localStorage` and is therefore shared: reading it later answers
+ * "which login did this browser last begin", not "which login is this tab's
+ * session". Those differ for as long as a tab holds a token from a session
+ * another tab has since replaced, and per-session state that cannot tell them
+ * apart ends up attributing one operator's data to another.
+ *
+ * A listener hears only the mints it was present for, which is exactly the
+ * question — a tab that watched the login begin is a tab that session belongs
+ * to.
+ */
+const listeners = new Set<(epoch: string | null) => void>()
+
+const announce = (epoch: string | null): void => {
+  for (const listener of [...listeners]) listener(epoch)
+}
+
+/**
+ * Subscribe to logins beginning and ending in this tab; returns an unsubscribe.
+ *
+ * The listener is handed the new id, or `null` when the login ended. It is not
+ * called for a session merely restored or refreshed, which begins nothing.
+ */
+export const subscribeToSessionEpoch = (
+  listener: (epoch: string | null) => void,
+): (() => void) => {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
 const randomId = (): string => {
   const source = globalThis.crypto as Crypto | undefined
   if (typeof source?.randomUUID === 'function') return source.randomUUID()
@@ -48,8 +83,11 @@ export const beginSessionEpoch = (): string => {
     globalThis.localStorage?.setItem(SESSION_EPOCH_KEY, epoch)
   } catch {
     /* Storage blocked. Per-session state then compares `null` to `null` and
-     * keeps what it has, which is the same behaviour as before this existed. */
+     * keeps what it has, which is the same behavior as before this existed. */
   }
+  /* Announced even when the write failed: a listener in this tab is being told
+   * which login *it* is in, and that is true whether or not it reached disk. */
+  announce(epoch)
   return epoch
 }
 
@@ -69,4 +107,5 @@ export const endSessionEpoch = (): void => {
   } catch {
     // Storage blocked: nothing was recorded to drop.
   }
+  announce(null)
 }

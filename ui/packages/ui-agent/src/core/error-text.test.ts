@@ -6,7 +6,7 @@ import {
   GENERIC_TURN_ERROR,
   isRetryableAgentError,
 } from './error-text'
-import { ERR_STREAM_IDLE } from './sse'
+import { ERR_STREAM_IDLE, ERR_STREAM_OVERFLOW } from './sse'
 import { AGENT_NAME } from '../branding'
 import { AGENT_ERROR } from './transport'
 
@@ -17,6 +17,7 @@ describe('describeAgentError', () => {
       `${AGENT_NAME} is not configured on this gateway.`,
     )
     expect(describeAgentError(ERR_STREAM_IDLE)).toMatch(/stopped responding/)
+    expect(describeAgentError(ERR_STREAM_OVERFLOW)).toMatch(/more than could be read/)
   })
 
   it('generalises a code this release has never seen', () => {
@@ -66,6 +67,8 @@ describe('isRetryableAgentError', () => {
   it('offers a retry where re-sending could plausibly work', () => {
     expect(isRetryableAgentError(ERR_OFFLINE)).toBe(true)
     expect(isRetryableAgentError(ERR_STREAM_IDLE)).toBe(true)
+    // A producer that framed badly once may well frame the next turn correctly.
+    expect(isRetryableAgentError(ERR_STREAM_OVERFLOW)).toBe(true)
     expect(isRetryableAgentError('ERR_AGENT_HTTP_502')).toBe(true)
   })
 

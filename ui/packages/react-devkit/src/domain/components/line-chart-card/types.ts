@@ -13,8 +13,23 @@ export type LineChartCardDataset = {
   label?: string
   /** Line color */
   borderColor: string
+  /**
+   * Line width in px, fractional widths such as `1.5` included. Without it the line is
+   * lightweight-charts' default 3px
+   */
+  borderWidth?: number
   /** Stroke pattern, e.g. `dashed` for a target or nominal line. Defaults to `solid` */
   lineStyle?: LineDashStyle
+  /**
+   * Fills the area under the line with its own color, fading to nothing at the axis
+   * @default false
+   */
+  fill?: boolean
+  /**
+   * Opacity (0 to 1) of a `fill` at the top of the plot, fading to nothing at its bottom
+   * @default 0.35
+   */
+  fillOpacity?: number
   /**
    * Data points. `x` is a Unix timestamp in **milliseconds** — `LineChart`
    * divides it by 1000 to derive the lightweight-charts `UTCTimestamp`.
@@ -71,8 +86,8 @@ export type TimelineOption = {
   /** Range-selector button text */
   label: string
   /**
-   * Renders the option greyed out and unselectable — a range the current data source cannot
-   * serve, say. Honoured by both the card's range selector and `TimelineSelector`
+   * Renders the option grayed out and unselectable — a range the current data source cannot
+   * serve, say. Honored by both the card's range selector and `TimelineSelector`
    */
   disabled?: boolean
 }
@@ -108,11 +123,29 @@ export type LineChartCardProps = Partial<{
    */
   isLoading: boolean
   /**
+   * The data on screen is known to be behind: the last range while the next one
+   * loads, or the last good read kept through a failed refresh. The chart stays
+   * mounted and dims under a loader, where `isLoading` swaps it out. `isLoading`
+   * and `error` both win over it
+   * @default false
+   */
+  isStale: boolean
+  /**
+   * Hides the chart and says why it could not load: a string shows as an
+   * `ErrorCard` titled "Could not load", any other element as it is. `isLoading`
+   * wins over it
+   */
+  error: ReactNode
+  /**
    * Whether to reset zoom on timeline change (default: true)
    * @default true
    */
   shouldResetZoom: boolean
-  /** Pass-through props to the core LineChart */
+  /**
+   * Pass-through props to the core LineChart. Its `chartStyle` sets the axis label font and
+   * color, gridline and axis line colors, scale margins and an edge-to-edge plot, and
+   * `skipFinerTimeLabels` keeps a date-only `customDateFormat` from printing a day twice
+   */
   chartProps: Partial<LightWeightLineChartProps>
   /** Ref to the lightweight-charts IChartApi */
   chartRef: MutableRefObject<IChartApi | null>

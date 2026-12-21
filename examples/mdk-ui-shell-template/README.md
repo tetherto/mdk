@@ -6,6 +6,8 @@ fresh app is wired end to end:
 - **Sign-in**: the `/signin` page (a password form for an MDK stack's Gateway, or a Google button for an OAuth
   identity app) and the token lifecycle (`useTokenPolling`, `RequireAuth`).
 - **App frame** — header (logo + user/timezone/sign-out menu, ending with the build's version) and sidebar.
+  On a phone or tablet (1024px or narrower) the sidebar leaves the page: the header's menu button (`AppHeader` `menu`,
+  with `usePhoneMenu()`) opens it as a menu under the header.
 - **A Home landing page** — a placeholder that confirms auth + the frame work.
 
 **No example pages** ship out of the box. Add your own (see
@@ -74,20 +76,30 @@ and a reload restores the session before the router's guard runs.
 (`mdk create app <name>`, declared under `spec.apps` with `mount: /` so its routes sit at the Gateway root). The MDK repo's
 [manifests and controller contract](../../docs/guides/gateway/apps.md) cover how to write one.
 
-This app needs that identity app to honour two ends of a redirect:
+This app needs that identity app to honor two ends of a redirect:
 
 - a **start endpoint** at `${VITE_OAUTH_BASE_URL}/oauth/google`, which the
   sign-in button navigates to;
-- a **return redirect** to `http://localhost:3030/?authToken=<jwt>&state=<nonce>`,
-  echoing back unchanged the `state` MDK sent to the start endpoint — a token
-  without it is refused as login CSRF (the
-  frontend port set in [`vite.config.ts`](./vite.config.ts)).
+- a **return redirect** to `http://localhost:3030/` (the frontend port set in
+  [`vite.config.ts`](./vite.config.ts)) — after signing the user in to the
+  Gateway, so the Gateway sets its `httpOnly` refresh cookie on the way back.
+
+**No token goes on the address bar.** The shell runs `passwordAuth()` in both
+auth modes and calls `restore()` before the first render, which presents that
+cookie to `POST /auth/refresh` and gets an access token it keeps in memory. A
+redirect that carries `?authToken=<jwt>` instead leaves `restore()` with nothing
+to present, and the visitor lands back on `/signin`.
+
+That older flow is `gatewayRedirectAuth()`, which is **deprecated** (`MDK-DEP-0007`): it keeps the
+token in `localStorage`, its sign-out is local only, and it renews against
+`POST /auth/token` — which on an MDK Gateway is service-account sign-in and
+answers `400`.
 
 You also need a Google OAuth 2.0 client:
 
 1. Open <https://console.cloud.google.com/apis/credentials> → "Create
    credentials" → "OAuth client ID" → "Web application".
-2. Add an **authorised redirect URI** — the callback URL your identity app serves.
+2. Add an **authorized redirect URI** — the callback URL your identity app serves.
    The conventional one is `http://localhost:3000/oauth/google/callback`.
 3. Hand the client id and secret to your identity app, and allow your own Google
    account so it grants you a session.
@@ -105,10 +117,10 @@ development against the MDK Gateway on `localhost:3000`.
 | `VITE_AUTH_MODE`       | no       | `oauth`                    | `password` for an MDK stack's Gateway (user name and password), `oauth` for the Google redirect. `mdk create dashboard` sets `password`. |
 | `VITE_AUTH_BYPASS`     | no       | `true`                     | Dev-only auth bypass. `true` skips the `/signin` gate and lands straight on the dashboard with a stub session (no OAuth backend needed) and disables token-refresh polling. Set to `false` (or delete) once auth is wired up. **Never enable in production.** |
 
-`VITE_API_BASE_URL` is the former name of `VITE_MDK_API_URL`. It is still
-read, with a one-time console warning, and stops being read in the next
-major — the `VITE_MDK_` prefix keeps it from colliding with your own app's
-API URL.
+`VITE_API_BASE_URL` is the former name of `VITE_MDK_API_URL`. It is still read
+by `src/constants/env.ts`, which prefers the new name, and stops being read in
+the next major — the `VITE_MDK_` prefix keeps it from colliding with your own
+app's API URL.
 
 `VITE_MDK_API_URL`, `VITE_OAUTH_BASE_URL`, `VITE_AUTH_MODE` and `VITE_AUTH_BYPASS` are read through [`src/constants/env.ts`](./src/constants/env.ts);
 reach for that file (don't sprinkle raw `import.meta.env` lookups across the app) when adding new ones. The
@@ -295,13 +307,14 @@ as.
 ## Troubleshooting
 
 - **OAuth redirect lands at `localhost:3030` but the dashboard bounces back
-  to `/signin`**: the backend issued a token but the FE rejected it.
-  Inspect `Authorization: Bearer …` headers on the network tab — if every
-  request is 401, the backend isn't recognising the token (check the
-  backend's auth-cache TTL and its allowed-users list).
-- **OAuth redirect lands at a wrong URL**: the redirect your identity app
-  sends the token to doesn't match the FE port. The expected value is
-  `http://localhost:3030` and the FE defaults to port 3030 — keep them aligned.
+  to `/signin`**: `restore()` found no session. Look for `POST /auth/refresh`
+  on the network tab. A `401` means no refresh cookie reached the Gateway —
+  either your identity app did not sign the user in before redirecting (it may
+  still be appending `?authToken=`, which this shell no longer reads), or the
+  cookie is not same-origin with the UI, so the dev proxy is being bypassed.
+- **OAuth redirect lands at a wrong URL**: the redirect target doesn't match the
+  FE port. The expected value is `http://localhost:3030` and the FE defaults to
+  port 3030 — keep them aligned.
 - **CORS errors**: the backend has no CORS plugin; you must use the Vite
   proxy. [`vite.config.ts`](./vite.config.ts) already proxies `/auth`, `/oauth`, `/api`, and
   `/pub` to `VITE_GATEWAY_URL` (`http://localhost:3000` when unset). Do not call the backend directly from

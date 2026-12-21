@@ -9,7 +9,7 @@
 
 const SUBSET_KEYWORDS = Object.freeze([
   'type', 'enum', 'const', 'required', 'properties', 'additionalProperties',
-  'items', 'if', 'then', 'minimum', 'allOf', 'x-mdk-strict'
+  'items', 'if', 'then', 'minimum', 'maximum', 'allOf', 'x-mdk-strict'
 ])
 
 // Keywords that describe rather than constrain; a schema may carry them freely.
@@ -52,6 +52,9 @@ function _validateNode (schema, value, at, out, inStrict) {
   }
   if (typeof schema.minimum === 'number' && typeof value === 'number' && value < schema.minimum) {
     _push(out, strict, 'MINIMUM', `${at || '/'} is ${value}, minimum ${schema.minimum}`)
+  }
+  if (typeof schema.maximum === 'number' && typeof value === 'number' && value > schema.maximum) {
+    _push(out, strict, 'MAXIMUM', `${at || '/'} is ${value}, maximum ${schema.maximum}`)
   }
   if (Array.isArray(schema.allOf)) {
     for (const sub of schema.allOf) _validateNode(sub, value, at, out, strict)

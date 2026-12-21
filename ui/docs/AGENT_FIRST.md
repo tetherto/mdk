@@ -183,6 +183,10 @@ on every build. Covers every hook exported from
 | `store` | React bindings for the four Zustand singletons (`useAuth`, `useDevices`, …). |
 | `utility` | Generic UI helpers (`usePagination`, `useLocalStorage`, `useWindowSize`, …). |
 | `permission` | Auth-gate hooks (`useCheckPerm`, `useHasPerms`, `useIsFeatureEditingEnabled`). |
+| `auth` | Session token hooks (`useAuthToken`, `useTokenPolling`). |
+| `dashboard` | Dashboard device data (`useGetAvailableDevices`). |
+| `apps` | Installed app discovery (`useInstalledApps`, `useInstalledAppPanels`, `useInstalledAppUis`). |
+| `data` | Reading an app's routes into a `QueryView` (`useQueryView`, `useMappedView`, `useRefreshAction`). |
 | `external` | Re-exported TanStack Query hooks (`useQuery`, `useMutation`, …). |
 
 Also records the `MdkProvider` component (description + prop list) so
@@ -512,7 +516,7 @@ Google OAuth 2.0 client.
    the Google account you'll be testing with).
 2. **Create credentials** → **OAuth client ID**.
 3. Application type: **Web application**.
-4. **Authorised redirect URIs** — add the callback URL your identity app
+4. **Authorized redirect URIs** — add the callback URL your identity app
    serves (step 2). The path is yours to choose; the conventional one, with
    the Gateway on its default port, is:
    ```
@@ -534,7 +538,7 @@ its routes sit at the Gateway root; the
 [app authoring guide](../../docs/guides/gateway/apps.md) covers the
 manifests and controller contract.
 
-The frontend only requires that app to honour two ends of a redirect:
+The frontend only requires that app to honor two ends of a redirect:
 
 - a **start endpoint** at `${VITE_OAUTH_BASE_URL}/oauth/google`, which
   `<SignInGoogleButton>` navigates to. It arrives with a one-time
@@ -553,7 +557,7 @@ The frontend only requires that app to honour two ends of a redirect:
   disables the check while you add it, and reopens the hole while set.
 
   Note this is not a straight forward of the query parameter. The `state` you
-  send on to Google is your own CSRF defence for that leg and has to stay
+  send on to Google is your own CSRF defense for that leg and has to stay
   yours, so carry MDK's nonce across the hop separately — a cookie on the
   callback path, say — and attach it on the final redirect to the UI.
 

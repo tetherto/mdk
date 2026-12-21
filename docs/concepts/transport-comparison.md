@@ -1,7 +1,8 @@
 ---
 title: HRPC and direct RPC compared
-description: HRPC over HyperDHT against a known-endpoint RPC with equivalent authentication at a managed site, covering setup effort, failure modes, latency and diagnosability
+description: HRPC over HyperDHT against a known-endpoint RPC with equivalent authentication at a managed site, covering setup effort, failure modes, latency, and diagnosability
 docs@tether_slug: concepts/transport-comparison
+lastReviewedAt: "1.0.0"
 ---
 
 ## TL;DR
@@ -14,12 +15,12 @@ where addresses change, peers sit behind NAT, or nobody wants to run a PKI. MDK 
 ## Overview
 
 This page compares [HRPC][hrpc-glossary] over HyperDHT, the transport on every MDK hop, with a direct RPC that dials a known host
-and port and authenticates both ends as strongly. It covers setup effort, failure modes, latency and diagnosability, then when the
+and port and authenticates both ends as strongly. It covers setup effort, failure modes, latency, and diagnosability, then when the
 DHT is most valuable. MDK has no known-endpoint transport to switch to; the comparison helps choose a deployment and set
 expectations with a network team. How Kernel learns a Worker key is a separate question, answered by the
 [deployment topologies][deployment-topologies].
 
-Two direct baselines are measured:
+The direct baselines measured are:
 
 - HTTPS with mutual TLS and a private CA, the usual way to authenticate a direct RPC
 - Noise over TCP: the handshake and RPC framing HRPC already uses (`@hyperswarm/secret-stream`, `protomux-rpc`) with pinned keys,
@@ -48,7 +49,7 @@ Two direct baselines are measured:
 | Run with no outside network  | Run a [private bootstrap][private-dht] every component joins: from code, `spec.network.dht` in `mdk.yaml` or `startServices({ dht })` | Nothing beyond the network itself |
 | Run on one host              | Still joins a DHT, so still needs bootstrap reach                                    | Loopback, nothing else                  |
 
-The [hosted-site reference][hosted-site] lists every key, allowlist and bootstrap setting a managed site sets.
+The [hosted-site reference][hosted-site] lists every key, allowlist, and bootstrap setting a managed site sets.
 
 ## Failure modes
 
@@ -68,18 +69,20 @@ Each row is a measured drill against a peer on the same host, on a three-node pr
 
 HRPC fails closed in bounded time even when the caller sets no timeout, because HyperDHT gives up on a peer that stops answering;
 plain TCP does not. The price is that every failure is the same `CHANNEL_CLOSED`, seconds rather than milliseconds later, so a dead
-peer, a wrong key and a missing allowlist entry look identical to the caller. Noise over TCP fails a closed port or a rejected key
+peer, a wrong key, and a missing allowlist entry look identical to the caller. Noise over TCP fails a closed port or a rejected key
 within 2 ms, but also as `CHANNEL_CLOSED`, because `protomux-rpc` reports every closed stream that way; a known-endpoint transport
 keeps TCP's diagnosability only if it passes the socket error through.
 
 MDK adds its own bounds on top:
 
 - An MDK client request times out after 30 s by default with `ERR_MDK_REQUEST_TIMEOUT`, and a Gateway app built on
-  `createMdkClient` sees a transport failure as `ERR_MDK_CLIENT_UNAVAILABLE: CHANNEL_CLOSED: channel closed`
+  `createMdkClient` sees a transport failure as `ERR_MDK_CLIENT_UNAVAILABLE: CHANNEL_CLOSED: channel closed: the Kernel is
+  not running, is on another DHT, or does not admit the caller's key`, the three causes it cannot tell apart
 - Kernel calls to a Worker time out after 30 s with `ERR_CHANNEL_TIMEOUT`, and the Kernel [health monitor][health-monitor] pings
-  each Worker every 5 s with a 3 s timeout; the first missed ping marks it `SICK`, which stops command dispatch to it
-- The 10 s pool linger belongs to `@hyperswarm/rpc`'s pooled `request()`, which the Gateway's Kernel client and Kernel's Worker
-  calls use; the app runtime client holds its connection open while a call is in flight, so Gateway calls to apps are not cut
+  each Worker every 5 s with a 3 s timeout; the first missed ping marks it `SICK`, which stops command dispatch and fleet reads to it
+- The 10 s pool linger belongs to `@hyperswarm/rpc`'s pooled `request()`, which `@tetherto/mdk-client` (for app runtimes, the Gateway, and
+  the MCP server) and Kernel's Worker calls use; the app runtime client holds its connection open while a call is in flight, so Gateway
+  calls to apps are not cut
 
 ## Latency
 
@@ -103,18 +106,18 @@ and a first call to a peer 527 ms p50 with a 1.39 s maximum; calls on an open co
 restarts on the public DHT is therefore unreachable for about 10 s, and every first contact with a peer costs about half a second.
 
 At MDK's cadences (telemetry pulls every 10 s, health pings every 5 s) per-call cost does not decide between the two. Start-up,
-reconnects and failure detection do.
+reconnects, and failure detection do.
 
 ## Diagnosability
 
 | Question                  | HRPC over HyperDHT                                                                     | Direct RPC                        |
 | ------------------------- | -------------------------------------------------------------------------------------- | --------------------------------- |
-| Is the service up?        | No port to probe; only an HRPC call to its key answers, and Kernel's health states cover Workers | `nc`, `curl`, load balancer health checks and blackbox probes against `host:port` |
+| Is the service up?        | No port to probe; only an HRPC call to its key answers, and Kernel's health states cover Workers | `nc`, `curl`, load balancer health checks, and blackbox probes against `host:port` |
 | Where is it?              | Resolved from the key at connect time, never written in config                        | Config and DNS                    |
-| Why did a call fail?      | `CHANNEL_CLOSED` for a dead peer, a frozen peer, a wrong key, a missing allowlist entry and unreachable bootstrap alike; only the delay differs | `ECONNREFUSED`, `ECONNRESET` and `ENOTFOUND` point at different causes |
+| Why did a call fail?      | `CHANNEL_CLOSED` for a dead peer, a frozen peer, a wrong key, a missing allowlist entry, and unreachable bootstrap alike; only the delay differs | `ECONNREFUSED`, `ECONNRESET`, and `ENOTFOUND` point at different causes |
 | Who was rejected?         | Only the rejecting side knows: `DEBUG=mdk:kernel:hrpc` logs `blocked: <key prefix>` on Kernel, `DEBUG=mdk:worker:runtime` logs `blocked caller` on a Worker | The server rejects the certificate during the TLS handshake and can log its subject |
 | What is on the wire?      | Encrypted UDP between ephemeral ports; a capture shows flows, not services            | TCP to a known port that capture tools label by port and TLS server name |
-| Existing tooling          | Needs MDK-aware checks                                                                 | Standard monitoring, load balancers and service meshes work unchanged |
+| Existing tooling          | Needs MDK-aware checks                                                                 | Standard monitoring, load balancers, and service meshes work unchanged |
 
 ## When the DHT is most valuable
 
@@ -122,7 +125,7 @@ HRPC over HyperDHT earns its keep when:
 
 - Addresses change: DHCP leases, rescheduled containers or hosts that move, so config must never name an IP
 - Peers sit behind NAT or a firewall with no inbound rule, for example a Gateway outside the site network dialing its Kernel
-- Nobody wants to run a PKI: keys need no CA, no issuance and no expiry
+- Nobody wants to run a PKI: keys need no CA, no issuance, and no expiry
 - Identity must outlive the address: allowlists name keys, so renumbering a network changes nothing
 - One configuration must hold from a laptop to a multi-host site
 
@@ -130,7 +133,7 @@ A known-endpoint RPC is simpler when:
 
 - Hosts are fixed and internal DNS already names them
 - Outbound UDP to the public bootstrap nodes is blocked, so HRPC needs a private bootstrap anyway
-- Operations depend on port probes, load balancer health checks or packet inspection
+- Operations depend on port probes, load balancer health checks, or packet inspection
 - A PKI or service mesh already issues and rotates certificates
 - A failure must surface in milliseconds with a specific cause
 
@@ -144,7 +147,7 @@ Kernel and its Workers share a host, and run a private bootstrap where outbound 
   they are not capacity figures.
 - Linux is Node 24.22 in a `node:24-bookworm-slim` arm64 container under OrbStack on an Apple M3 Max; macOS is Node 24.16 on the
   same machine.
-- HRPC is `@hyperswarm/rpc` 3.5.0 on `hyperdht` 6.34.1, the versions MDK pins. The private DHT is three `hyperdht/testnet` nodes on
+- HRPC is `@hyperswarm/rpc` 3.5.0 on `hyperdht` 6.34.1. The private DHT is three `hyperdht/testnet` nodes on
   loopback; the public DHT uses the default bootstrap set.
 - Each call sends a 256 B request, after 50 warm-up calls on the same connection.
 - Failure drills run the peer as a separate process, send `SIGKILL` or `SIGSTOP` 200 ms before the call, and cap each wait at 60 s.
@@ -153,8 +156,8 @@ Kernel and its Workers share a host, and run a private bootstrap where outbound 
 ## Next steps
 
 - [Deployment topologies][deployment-topologies]: pick how Kernel learns Worker keys before choosing a network design
-- [Hosted-site reference configuration](../guides/deployment/hosted-site.md): apply the key, allowlist and bootstrap settings for a managed site
-- [Benchmark your site](../guides/deployment/benchmark-your-site.md): measure Kernel, Gateway and Workers on your own hardware
+- [Hosted-site reference configuration][hosted-site]: apply the key, allowlist, and bootstrap settings for a managed site
+- [Benchmark your site][benchmark-your-site]: measure Kernel, Gateway, and Workers on your own hardware
 
 ## Links
 
@@ -162,16 +165,19 @@ Kernel and its Workers share a host, and run a private bootstrap where outbound 
 <!-- docs@tether.io: hrpc-glossary → reference/glossary#hyperswarm-rpc -->
 
 [deployment-topologies]: deployment-topologies.md
-<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/deployment-topologies.md -->
+<!-- docs@tether.io: deployment-topologies → https://github.com/tetherto/mdk/blob/v1.0.0/docs/concepts/deployment-topologies.md -->
 
 [hosted-site]: ../guides/deployment/hosted-site.md
 <!-- docs@tether.io: hosted-site → guides/deployment/hosted-site -->
 
 [health-monitor]: ../../backend/core/kernel/README.md#healthmonitor
-<!-- docs@tether.io: health-monitor → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#healthmonitor -->
+<!-- docs@tether.io: health-monitor → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md#healthmonitor -->
 
 [locked-down-site]: deployment-topologies.md#locked-down-managed-site
-<!-- docs@tether.io: locked-down-site → https://github.com/tetherto/mdk/blob/v0.15.0/docs/concepts/deployment-topologies.md#locked-down-managed-site -->
+<!-- docs@tether.io: locked-down-site → https://github.com/tetherto/mdk/blob/v1.0.0/docs/concepts/deployment-topologies.md#locked-down-managed-site -->
+
+[benchmark-your-site]: ../guides/deployment/benchmark-your-site.md
+<!-- docs@tether.io: benchmark-your-site → guides/deployment/benchmark-your-site -->
 
 [private-dht]: ../guides/deployment/private-dht.md
 <!-- docs@tether.io: private-dht → guides/deployment/private-dht -->

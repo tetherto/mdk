@@ -10,7 +10,7 @@
  * roughly one read in eight against `gemma3:4b` — common enough to handle.
  *
  * Rendering that verbatim is the single most confusing failure mode in the
- * stack, so it is detected and labelled instead.
+ * stack, so it is detected and labeled instead.
  */
 
 const FENCE = /^```[a-z]*\s*|\n?```$/gi

@@ -4,6 +4,8 @@
 
 .mdk-dropdown-menu {
   &__content {
+    // Portalled to <body>, so it never inherits a card's font; set it here.
+    font-family: var(--font-mono);
     z-index: 10000;
     overflow: hidden;
     border: 1px solid $content-border-color;

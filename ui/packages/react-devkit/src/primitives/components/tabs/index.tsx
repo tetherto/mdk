@@ -61,7 +61,7 @@ Tabs.displayName = 'Tabs'
  *
  * @category layout
  * @domain generic
- * @tier internal
+ * @tier advanced
  */
 const TabsList = forwardRef<HTMLDivElement, TabsListProps>(
   ({ className, variant, ...props }, ref) => (
@@ -85,7 +85,7 @@ TabsList.displayName = 'TabsList'
  *
  * @category layout
  * @domain generic
- * @tier internal
+ * @tier advanced
  */
 const TabsTrigger = forwardRef<HTMLButtonElement, TabsTriggerProps>(
   ({ className, variant, ...props }, ref) => (
@@ -109,7 +109,7 @@ TabsTrigger.displayName = 'TabsTrigger'
  *
  * @category layout
  * @domain generic
- * @tier internal
+ * @tier advanced
  */
 const TabsContent = forwardRef<HTMLDivElement, TabsContentProps>(({ className, ...props }, ref) => (
   <TabsPrimitives.Content ref={ref} className={cn('mdk_tabs__content', className)} {...props} />

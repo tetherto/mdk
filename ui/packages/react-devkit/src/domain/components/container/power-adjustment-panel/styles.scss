@@ -1,37 +1,54 @@
 @use '../socket-state' as *;
 
+// Power Controls, from the section's top (section gap 18px): label at 58,
+// input 81 to 113, the slider's 8px track at 143, ticks at 167, Apply 213 to 253.
 .mdk-power-panel {
   &__field {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    color: var(--mdk-color-text-primary);
+    gap: 5px;
+    margin-top: 2px;
+    color: var(--mdk-color-white);
     font-size: 14px;
+    line-height: 18px;
 
     .mdk-input-root {
       width: 100%;
     }
   }
 
+  // The value 10px in and its 20px line 6px down, counting the Input's own
+  // 1px border.
   &__input .mdk-input {
     height: 32px;
-    padding: 6px 30px 6px 10px;
-    background: var(--mdk-color-white-12);
+    padding: 5px 29px 5px 9px;
+    background: var(--mdk-color-white-transparent);
+    color: rgba(var(--mdk-color-white-rgb), 0.9);
     font-size: 14px;
   }
 
   &__input .mdk-input__suffix {
     right: 10px;
-    color: var(--mdk-color-text-secondary);
+    color: var(--mdk-color-white-5);
   }
 
-  // The Slider primitive is Radix unstyled, so the panel dresses it.
+  // The slider and its ticks: 12px more than the section's gap under the
+  // field, the ticks 16px under the track.
+  &__scale {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    margin-top: 12px;
+  }
+
+  // The Slider primitive is Radix unstyled, so the panel dresses it. The root
+  // is the track's height; the thumb overhangs it, so whether a thumb is drawn
+  // does not move the track.
   &__slider {
     position: relative;
     display: flex;
     align-items: center;
-    height: 16px;
-    margin-top: 14px;
+    height: 8px;
     touch-action: none;
     user-select: none;
   }
@@ -40,7 +57,7 @@
     position: relative;
     flex: 1;
     height: 8px;
-    background: var(--mdk-color-white-12);
+    background: var(--mdk-color-white-transparent);
   }
 
   &__slider-range {
@@ -49,12 +66,15 @@
     background: var(--mdk-color-primary);
   }
 
-  // A bar, not a knob: it reads as a mark on the scale below it.
+  // A bar, not a knob: it reads as a mark on the scale below it. Set
+  // `--mdk-power-panel-thumb-bg: transparent` on the panel or an ancestor to
+  // draw the slider with no handle, the fill alone marking the value: the
+  // thumb is still there for dragging and keyboard focus, with its focus ring.
   &__slider-thumb {
     display: block;
     width: 4px;
     height: 16px;
-    background: var(--mdk-color-white);
+    background: var(--mdk-power-panel-thumb-bg, var(--mdk-color-white));
     cursor: grab;
 
     &:focus-visible {
@@ -66,7 +86,7 @@
   &__ticks {
     display: flex;
     justify-content: space-between;
-    color: var(--mdk-color-text-secondary);
+    color: var(--mdk-color-white-5);
     font-size: 12px;
     line-height: 16px;
   }
@@ -74,15 +94,17 @@
   .mdk-button#{&}__apply {
     width: 100%;
     height: 40px;
-    margin-top: 14px;
+    margin-top: 12px;
   }
 
+  // The picked sockets: a 20px rack line, its chips 34px under its top.
   &__rack {
     display: flex;
     flex-direction: column;
     gap: 14px;
-    color: var(--mdk-color-text-primary);
+    color: var(--mdk-color-white);
     font-size: 14px;
+    line-height: 20px;
   }
 
   &__chips {
@@ -100,8 +122,8 @@
     gap: 8px;
     height: 28px;
     padding: 0 12px;
-    background: var(--mdk-color-white-12);
-    color: var(--mdk-color-text-primary);
+    background: var(--mdk-color-white-transparent);
+    color: var(--mdk-color-white);
     font-size: 14px;
   }
 

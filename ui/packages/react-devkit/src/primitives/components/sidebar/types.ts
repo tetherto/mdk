@@ -22,14 +22,19 @@ export type SidebarOptions = Partial<{
    */
   visible: boolean
   /**
-   * Show as fixed overlay with backdrop
-   * @default false
+   * Show as fixed overlay with backdrop. Left out, the sidebar is an overlay
+   * on phones and tablets (1024px wide or less) while an `AppHeader` is on the
+   * page, opened and closed from the header's menu button; elsewhere it is
+   * not. Pass `false` to keep it in the page everywhere.
    */
   overlay: boolean
   /** Additional class names */
   className: string
   /**
-   * Initial expanded state
+   * Initial expanded state, used until the operator makes a choice of their
+   * own (which is remembered). Ignored on a phone-sized viewport, where an
+   * expanded sidebar would take two thirds of the width: see `overlay` for
+   * the full menu on a phone.
    * @default false
    */
   defaultExpanded: boolean

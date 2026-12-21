@@ -1,8 +1,8 @@
 ---
 title: Run a mining site end to end
-description: "[⏱️ ~3 min] From git clone to a live site with eight Workers, mock hardware, a browser dashboard, and an AI agent answering questions about the fleet"
+description: "[⏱️ ~3 min] From git clone to a live site with miner, pool, and power-meter Workers, mock hardware, a browser dashboard, and an AI agent answering questions about the fleet"
 docs@tether_slug: tutorials/run-a-site
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
 > [!NOTE]
@@ -10,9 +10,9 @@ lastReviewedAt: "0.15.0"
 
 ## Overview
 
-This tutorial runs the [Starter site example][mvp-site-example] end to end: Whatsminer, Antminer, and SealMiner Workers, Ocean,
-EMCD, SpiderPool, and Foundry pool Workers, and a SATEC powermeter Worker, each backed by a mock that speaks the real wire protocol, plus a
-Gateway HTTP API and a React dashboard, all supervised by PM2.
+This tutorial runs the [MVP site example][mvp-site-example], MDK's example mining site in `examples/mvp-site`, end to end: Whatsminer, Antminer, and
+SealMiner Workers, Ocean, EMCD, SpiderPool, and Foundry pool Workers, and a SATEC powermeter Worker, each backed by a mock that speaks the real wire
+protocol, plus a Gateway HTTP API and a React dashboard, all supervised by PM2.
 
 What you'll have at the end:
 
@@ -58,7 +58,7 @@ npm run setup
 
 `setup` first copies the committed `*.json.example` config files into place without overwriting any that already exist
 (the same step `npm run setup:config` runs on its own), then installs [`backend/core`][backend-core],
-[`backend/workers`](../../backend/workers/README.md), the UI workspace devkit packages, and this example's own dependencies.
+[`backend/workers`](../../backend/workers/README.md), the UI workspace packages, and this example's own dependencies.
 
 > [!NOTE]
 > The script walks several workspaces; first run takes 1-2 minutes.
@@ -86,20 +86,24 @@ pm2 list      # dht-bootstrap, mocks, mocks-antminer, mocks-sealminer, mocks-oce
 > new ones, and stopping either site removes both. Stop the other site first, with `npm run stop:pm2` from its directory.
 
 Wait for every app to show `online`, then open `http://localhost:3000/` in a browser and sign in as one of the example's
-[demo users][mvp-site-users]. The dashboard shows live hashrate, power, and
-per-device status.
+[demo users][mvp-site-users]. The dashboard shows live hashrate, power, active alerts, and pool stats.
 
 > [!IMPORTANT]
 > PM2 showing every app `online` means the processes started, not that the site has fully settled. The pool Workers tick their
 > mock fetch/save cycle every 10 seconds, SpiderPool spaces its API requests one second apart, and Kernel's local-discovery scan
 > runs every 4 seconds, so `/site/overview` can report zero miners, pools, and powermeters, or fewer than 4 pools, for 15-20 seconds
-> after `pm2 list` goes green. Retry the command below if the first response comes back short or empty.
+> after `pm2 list` goes green. If the first response comes back short or empty, rerun both commands below, the sign-in included.
 
 > [!WARNING]
-> The Gateway listens on every network interface (`gateway.host` is `0.0.0.0` in `config/site.deploy.json`), and
-> `mdk-site-demo` is a published password shared by every demo user, `admin` included. Anyone who can reach port `3000` can
-> sign in as `admin`, and passwords cross plain HTTP in the clear. Keep this site on a trusted network: set `gateway.host` to
-> `127.0.0.1` before `npm start`, or remove the shared `rbac.password` so each user gets a random one. The
+> `mdk-site-demo` is a published password shared by every demo user, `admin` included, so anyone who can reach port `3000`
+> can sign in as `admin`, and passwords cross plain HTTP in the clear. The Gateway listens on `127.0.0.1` only (`gateway.host`
+> in `config/site.deploy.json`). Before opening it to a network, remove the shared `rbac.password` and restart the `kernel`
+> role (`pm2 restart kernel`), so each user gets a random password, readable in
+> `.site-data/credentials/users.json`. Then
+> [bind the Gateway to the machine's address][mvp-site-remote]. Bound to every interface (`0.0.0.0`) instead, it answers
+> `403 ERR_GATEWAY_HOST_NOT_ALLOWED` to any `Host` but loopback until the address clients use is in `gateway.allowedHosts`.
+> That check stops a DNS-rebinding page in a browser from reading the site. It doesn't protect the password on either bind,
+> because a client that sends a loopback `Host` passes it, so list only the names clients use and leave the check on. The
 > [site security blueprint][security] covers hardening a site you expose.
 
 Verify via the API. App routes need a signed-in user, so sign in first and send the access token. `viewer` is the
@@ -179,17 +183,21 @@ remove that pool's `pool.apiUrl` so the Worker uses its package default, set `po
 The `mcp` process started in step 2 serves the site as tools on `:3101`. It is the same standalone server that `mdk run mcp`
 starts for a project scaffolded with the CLI; here the example launches it as a PM2 process.
 
-Connect your coding agent to the server. [`.mcp.json.example`][mvp-site-mcp-json] holds the entry. For an
-agent that reads a project-level `.mcp.json` (such as Claude Code), copy it and start the agent from the example directory:
+Connect your coding agent to the server. [`.mcp.json.example`][mvp-site-mcp-json] holds the entry. The server asks for a
+bearer token, which it made on its first start in `.site-data/mcp/token`; the entry reads it from `MDK_SITE_MCP_TOKEN`. For
+an agent that reads a project-level `.mcp.json` (such as Claude Code), copy the entry, export the token, and start the agent
+from the example directory:
 
 ```bash
 cp .mcp.json.example .mcp.json
+export MDK_SITE_MCP_TOKEN="$(cat .site-data/mcp/token)"
 claude
 ```
 
 Accept the `mdk-site-agent-tools` server if prompted, then confirm it shows as connected.
 
-For any other MCP client, add `http://127.0.0.1:3101/mcp` as an HTTP server in its MCP settings.
+For any other MCP client, add `http://127.0.0.1:3101/mcp` as an HTTP server in its MCP settings, with the header
+`Authorization: Bearer <token>`. Without it the server answers `401`.
 
 Ask these three questions in order:
 
@@ -244,14 +252,14 @@ app, Gateway, and the MCP server.
 ## What just happened
 
 1. **Setup** seeded the local config from the committed `*.example` files, then installed [`backend/core`][backend-core],
-   [`backend/workers`](../../backend/workers/README.md), the MDK UI devkit, and this example.
+   [`backend/workers`](../../backend/workers/README.md), the UI workspace packages, and this example.
 2. **Mock hardware**: PM2's `mocks`, `mocks-antminer`, `mocks-sealminer`, `mocks-ocean`, `mocks-emcd`, `mocks-spiderpool`,
    `mocks-foundry`, and `mocks-satec` roles each started a mock server (Whatsminer, Antminer, and SealMiner miners, the Ocean,
    EMCD, SpiderPool, and Foundry pool APIs, and a SATEC powermeter) speaking the real wire protocol, so the Worker drivers run
    their true connect, collect, and command paths against them.
 3. **Kernel**: the `kernel` role started the orchestration layer in local-discovery mode, watching a shared directory for Workers to
    publish their RPC keys to.
-4. **Workers**: the eight Worker roles each started one Worker and published its RPC key for the Kernel to discover:
+4. **Workers**: the Worker roles each started one Worker and published its RPC key for the Kernel to discover:
    - `worker`, `worker-antminer`, and `worker-sealminer` host the Whatsminer, Antminer, and SealMiner plugins, which come from
      external git packages, through this example's own adapters. Each builds its device list from `config/devices.json`.
    - `worker-ocean` hosts the external Ocean plugin through its adapter, and `worker-emcd`, `worker-spiderpool`, and
@@ -262,7 +270,7 @@ app, Gateway, and the MCP server.
 5. **App and Gateway**: the `app-site` role ran the site app, whose [route table][mvp-site-app-routes] declares its handlers, in its own app
    runtime, and the `gateway` role mounted that app's routes at `/` and the built UI from `ui/dist`, then opened the HTTP server on `:3000`,
    forwarding each `/site/*` request to the app. The app aggregates data across the
-   eight Workers through `mdkClient`.
+   site's Workers through `mdkClient`.
 6. **MCP**: the `mcp` role started the standalone MCP process on `:3101`, serving both tool sources — the hand-authored
    agent-contract tool set and the site app's own routes, derived from the same route table the Gateway forwards.
 7. **Network**: every component ran as its own PM2-supervised OS process. The Kernel discovered the Workers through a shared local
@@ -278,11 +286,8 @@ Stop the site with `npm run stop:pm2`, as in the last step.
 State persists in `.site-data/`: the Kernel's identity and store, Worker seeds, and the device registry. On every start the
 Kernel also writes its public key to `~/.mdk/.kernel-key`, a file that local clients read. It holds no secret, a
 [reset][mvp-site-reset] leaves it, and the next start overwrites it; see [how to pass the Kernel key across hosts][security-kernel-key].
-What a change to `config/devices.json` needs depends on the Worker:
-
-- Miners (Whatsminer, Antminer, SealMiner): restart the site. Their adapters rebuild the device list from the file on every start.
-- The SATEC powermeter: [reset the state][mvp-site-reset] before restarting. Its Worker registers seed devices only once, on an
-  empty store.
+To apply a change to `config/devices.json`, restart the site (`npm run stop:pm2`, then `npm start`). The miner and SATEC
+powermeter Workers rebuild their device lists from the file on every start.
 
 ## Next steps
 
@@ -305,28 +310,28 @@ What a change to `config/devices.json` needs depends on the Worker:
 <!-- docs@tether.io: terminology → reference/glossary -->
 
 [mvp-site-example]: ../../examples/mvp-site/README.md
-<!-- docs@tether.io: mvp-site-example → https://github.com/tetherto/mdk/tree/v0.15.0/examples/mvp-site -->
+<!-- docs@tether.io: mvp-site-example → https://github.com/tetherto/mdk/tree/v1.0.0/examples/mvp-site -->
 
 [mvp-site-devices]: ../../examples/mvp-site/README.md#configure-devices
-<!-- docs@tether.io: mvp-site-devices → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/README.md#configure-devices -->
+<!-- docs@tether.io: mvp-site-devices → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/README.md#configure-devices -->
 
 [mvp-site-ui]: ../../examples/mvp-site/README.md#ui-pages
-<!-- docs@tether.io: mvp-site-ui → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/README.md#ui-pages -->
+<!-- docs@tether.io: mvp-site-ui → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/README.md#ui-pages -->
 
 [mvp-site-pool-config]: ../../examples/mvp-site/README.md#pool-config-emcd-spiderpool-and-foundry
-<!-- docs@tether.io: mvp-site-pool-config → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/README.md#pool-config-emcd-spiderpool-and-foundry -->
+<!-- docs@tether.io: mvp-site-pool-config → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/README.md#pool-config-emcd-spiderpool-and-foundry -->
 
 [mvp-site-reset]: ../../examples/mvp-site/README.md#reset-state
-<!-- docs@tether.io: mvp-site-reset → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/README.md#reset-state -->
+<!-- docs@tether.io: mvp-site-reset → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/README.md#reset-state -->
 
 [security-kernel-key]: ../guides/security/index.md#step-2-admit-the-gateway-to-kernel
 <!-- docs@tether.io: security-kernel-key → guides/security#step-2-admit-the-gateway-to-kernel -->
 
 [mvp-site-stale-pm2]: ../../examples/mvp-site/README.md#stale-pm2-processes-after-system-crash
-<!-- docs@tether.io: mvp-site-stale-pm2 → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/README.md#stale-pm2-processes-after-system-crash -->
+<!-- docs@tether.io: mvp-site-stale-pm2 → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/README.md#stale-pm2-processes-after-system-crash -->
 
 [mvp-site-troubleshooting]: ../../examples/mvp-site/README.md#troubleshooting
-<!-- docs@tether.io: mvp-site-troubleshooting → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/README.md#troubleshooting -->
+<!-- docs@tether.io: mvp-site-troubleshooting → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/README.md#troubleshooting -->
 
 [mcp-allowlist]: ../guides/security/index.md#step-2-admit-the-gateway-to-kernel
 <!-- docs@tether.io: mcp-allowlist → guides/security#step-2-admit-the-gateway-to-kernel -->
@@ -335,7 +340,7 @@ What a change to `config/devices.json` needs depends on the Worker:
 <!-- docs@tether.io: all-workers → guides/deployment/run-all-workers-site -->
 
 [mvp-site-dht]: ../../examples/mvp-site/README.md#private-hyperdht-bootstrap
-<!-- docs@tether.io: mvp-site-dht → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/README.md#private-hyperdht-bootstrap -->
+<!-- docs@tether.io: mvp-site-dht → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/README.md#private-hyperdht-bootstrap -->
 
 [private-dht]: ../guides/deployment/private-dht.md
 <!-- docs@tether.io: private-dht → guides/deployment/private-dht -->
@@ -356,43 +361,46 @@ What a change to `config/devices.json` needs depends on the Worker:
 <!-- docs@tether.io: agent-guides → guides/agent -->
 
 [mcp-tool-exposure]: ../../backend/core/mcp/README.md#tool-exposure
-<!-- docs@tether.io: mcp-tool-exposure → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mcp/README.md#tool-exposure -->
+<!-- docs@tether.io: mcp-tool-exposure → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mcp/README.md#tool-exposure -->
 
 [mvp-site-users]: ../../examples/mvp-site/README.md#users-and-permissions
-<!-- docs@tether.io: mvp-site-users → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/README.md#users-and-permissions -->
+<!-- docs@tether.io: mvp-site-users → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/README.md#users-and-permissions -->
+
+[mvp-site-remote]: ../../examples/mvp-site/README.md#open-the-ui-from-another-machine
+<!-- docs@tether.io: mvp-site-remote → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/README.md#open-the-ui-from-another-machine -->
 
 [backend-core]: ../../backend/core/README.md
-<!-- docs@tether.io: backend-core → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/README.md -->
+<!-- docs@tether.io: backend-core → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/README.md -->
 
 [mvp-site-start]: ../../examples/mvp-site/start.js
-<!-- docs@tether.io: mvp-site-start → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/start.js -->
+<!-- docs@tether.io: mvp-site-start → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/start.js -->
 
 [security]: ../guides/security/index.md
 <!-- docs@tether.io: security → guides/security -->
 
 [mvp-site-deploy-config]: ../../examples/mvp-site/config/site.deploy.json.example
-<!-- docs@tether.io: mvp-site-deploy-config → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/config/site.deploy.json.example -->
+<!-- docs@tether.io: mvp-site-deploy-config → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/config/site.deploy.json.example -->
 
 [mvp-site-devices-config]: ../../examples/mvp-site/config/devices.json.example
-<!-- docs@tether.io: mvp-site-devices-config → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/config/devices.json.example -->
+<!-- docs@tether.io: mvp-site-devices-config → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/config/devices.json.example -->
 
 [mvp-site-mcp-json]: ../../examples/mvp-site/.mcp.json.example
-<!-- docs@tether.io: mvp-site-mcp-json → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/.mcp.json.example -->
+<!-- docs@tether.io: mvp-site-mcp-json → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/.mcp.json.example -->
 
 [mvp-site-mcp-plugin]: ../../examples/mvp-site/backend/mcp-plugins/site/mcp-plugin.json
-<!-- docs@tether.io: mvp-site-mcp-plugin → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/backend/mcp-plugins/site/mcp-plugin.json -->
+<!-- docs@tether.io: mvp-site-mcp-plugin → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/backend/mcp-plugins/site/mcp-plugin.json -->
 
 [mvp-site-pool-adapter]: ../../examples/mvp-site/backend/pool-adapter.js
-<!-- docs@tether.io: mvp-site-pool-adapter → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/backend/pool-adapter.js -->
+<!-- docs@tether.io: mvp-site-pool-adapter → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/backend/pool-adapter.js -->
 
 [mvp-site-app-routes]: ../../examples/mvp-site/backend/gateway-plugins/site/mdk-plugin.json
-<!-- docs@tether.io: mvp-site-app-routes → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/backend/gateway-plugins/site/mdk-plugin.json -->
+<!-- docs@tether.io: mvp-site-app-routes → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/backend/gateway-plugins/site/mdk-plugin.json -->
 
 [mvp-site-http-api]: ../../examples/mvp-site/backend/gateway-plugins/site/docs/http-api.md
-<!-- docs@tether.io: mvp-site-http-api → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/backend/gateway-plugins/site/docs/http-api.md -->
+<!-- docs@tether.io: mvp-site-http-api → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/backend/gateway-plugins/site/docs/http-api.md -->
 
 [mvp-site-satec-adapter]: ../../examples/mvp-site/backend/satec-adapter.js
-<!-- docs@tether.io: mvp-site-satec-adapter → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/backend/satec-adapter.js -->
+<!-- docs@tether.io: mvp-site-satec-adapter → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/backend/satec-adapter.js -->
 
 [node]: https://nodejs.org/
 <!-- docs@tether.io: external link — preserve URL -->

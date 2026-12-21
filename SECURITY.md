@@ -2,11 +2,7 @@
 
 ## Supported versions
 
-MDK is in the `0.y.z` initial-development range; the public API is not considered stable until `1.0.0`.
-
-Security fixes are handled on a best-effort basis for the latest commit on `main`. Tagged releases and older commits may not receive security fixes.
-
-From `1.0.0`, the [versioning and deprecation policy](docs/reference/versioning.md) sets how long each MAJOR line keeps receiving security fixes.
+The [support table](docs/reference/releases.md#support-table) lists which releases receive security fixes.
 
 ## Reporting a vulnerability
 
@@ -29,9 +25,12 @@ Include as much detail as possible:
 After receiving a report, maintainers aim to:
 
 1. Acknowledge receipt within 3 business days.
-2. Confirm whether the issue is valid and in scope.
-3. Prepare and release a fix as quickly as possible.
+2. Confirm whether the issue is valid and in scope, and decide its severity within 5 business days of the acknowledgment.
+3. Release a fix within the [security fix targets](docs/reference/releases.md#security-fixes) for its severity.
 4. Coordinate disclosure timing with the reporter when appropriate.
+
+The [release and deprecation policy](docs/reference/releases.md#security-fixes) defines the severity bands and the fix targets. If
+this page and the policy differ, the policy applies.
 
 ## Scope notes
 

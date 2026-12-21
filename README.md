@@ -1,13 +1,13 @@
 # MDK
 
-[![Release](https://img.shields.io/github/v/release/tetherto/mdk?display_name=tag&style=flat-square)](https://github.com/tetherto/mdk/releases/tag/v0.15.0)
+[![Release](https://img.shields.io/github/v/release/tetherto/mdk?display_name=tag&style=flat-square)](https://github.com/tetherto/mdk/releases/tag/v1.0.0)
 [![CI](https://img.shields.io/github/actions/workflow/status/tetherto/mdk/ci.yml?branch=main&label=CI&style=flat-square&logo=github)](https://github.com/tetherto/mdk/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/tetherto/mdk/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/tetherto/mdk/actions/workflows/github-code-scanning/codeql)
 [![Documentation](https://img.shields.io/badge/docs-mdk.tether.io-2ea44f?style=flat-square)](https://docs.mdk.tether.io)
 
 ## Overview
 
-> 🚀 One more release until MDK's V1 and public APIs can be considered stable 🚀.
+> 🚀 MDK v1 is stable: its public APIs keep to [semantic versioning](docs/reference/releases.md#stability-levels) across every `1.x` release 🚀
 
 The Mining Development Kit is an open-source, modular, and extensible foundation for building Bitcoin mining operations tools.
 
@@ -44,7 +44,7 @@ MDK runs as a set of processes. Pick how to start them:
 
 ## The MDK stack
 
-MDK is fully composable, requiring only the Kernel, the Workers for your devices, and one way in (the Node.js client, the Gateway, or the MCP server); [add the rest as you need them](docs/concepts/architecture.md#how-mdk-works).
+MDK is fully composable, requiring only the Kernel, the Workers for your devices, and one way in (the Node.js client, the Gateway, or the MCP server); [add the rest as you need them](docs/concepts/architecture.md#how-it-works).
 
 |Part          | Needed                | Add it when                                                        |
 | ------------ | --------------------- | ------------------------------------------------------------------ |
@@ -99,7 +99,7 @@ Working on MDK itself? Follow the [contribution guide](CONTRIBUTING.md#developme
   - [Register a Worker](CONTRIBUTING.md#list-a-worker): connect your hardware or software with MDK
   - [Register an app](CONTRIBUTING.md#list-an-app): drive MDK traffic to your app
 - Get help: [report a problem](https://github.com/tetherto/mdk/issues)
-- [Track changes](CHANGELOG.md), and the [versioning and deprecation policy](docs/reference/versioning.md) for what
-  counts as a breaking change from `1.0.0` and how long a deprecated interface stays supported
+- [Track changes](CHANGELOG.md), the [release and deprecation policy](docs/reference/releases.md), and each MAJOR's
+  [support dates](docs/reference/releases.md#support-table)
 
 Released under the [Apache 2.0 license](LICENSE). Built with contributions from the Mining Operations team.

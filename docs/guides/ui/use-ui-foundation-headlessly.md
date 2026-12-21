@@ -2,7 +2,7 @@
 title: Use UI Foundation headlessly
 description: Drive @tetherto/mdk-ui-foundation stores from any runtime without React
 docs@tether_slug: guides/ui/use-ui-foundation-headlessly
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
 ## Overview
@@ -62,10 +62,11 @@ const queryClient = createMdkQueryClient({
 })
 ```
 
-Without an explicit `apiBaseUrl`, the factory uses the first variable set from `VITE_MDK_API_URL`, `MDK_API_URL`, then the
-deprecated `VITE_API_BASE_URL` and `API_BASE_URL` (which log a one-time warning), before falling back to
-`http://localhost:3000`. It reads the `VITE_` names from the bundler's `import.meta.env` and the others from `process.env`, so
-Node ignores a `VITE_` variable. `resolveApiBaseUrl` implements this order.
+Without an explicit `apiBaseUrl`, the factory uses `MDK_API_URL`, then the deprecated `API_BASE_URL` (which logs a one-time
+warning), before falling back to `http://localhost:3000`. `resolveApiBaseUrl` implements this order. Both come off
+`process.env` and nothing else — which suits this guide, since headless means Node. A browser bundle has no `process`, so
+an app there reads `import.meta.env.VITE_MDK_API_URL` itself and passes the result as `apiBaseUrl`; see
+[Environment variables](../../reference/setup/environment.md#ui).
 Passing `''` is not the same as passing nothing: it means "use relative URLs", which is what you want when the Gateway
 serves the UI.
 
@@ -197,7 +198,7 @@ MDK_TOKEN=ey... MDK_API_URL=https://gateway.example.com node script.ts
 
 - [Stores][stores]: the stores the package exports
 - [Query helpers][query-helpers]: `createMdkQueryClient`, `resolveApiBaseUrl`, `getFetcher`, and the client accessors
-- [What's an app?][whats-an-app]: where the UI devkit fits into an MDK app's anatomy
+- [What's an app?][whats-an-app]: where the UI packages fit into an MDK app's anatomy
 - [React adapter][react-adapter]: if you decide to layer React on top
 
 [ui-foundation]: ../../../ui/packages/ui-foundation/README.md

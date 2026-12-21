@@ -173,9 +173,11 @@ export const COMPONENT_NAV: SidebarMenuItem[] = [
         items: [
           { id: 'active-incidents-card', label: 'Active Incidents Card' },
           { id: 'alarms-bell-button', label: 'Alarms Bell Button' },
+          { id: 'consumption-breakdown', label: 'Consumption Breakdown' },
           { id: 'dashboard-date-range-picker', label: 'Dashboard Date Range Picker' },
           { id: 'export-button', label: 'Export Button' },
           { id: 'header-stats-bar', label: 'Header Stats Bar' },
+          { id: 'meter-card', label: 'Meter Card' },
           { id: 'metric-card', label: 'Metric Card' },
           { id: 'mining-pools-panel', label: 'Mining Pools Panel' },
           { id: 'pool-details-card', label: 'Pool Details Card' },

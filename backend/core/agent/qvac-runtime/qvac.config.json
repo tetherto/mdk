@@ -6,7 +6,8 @@
         "preload": true,
         "config": {
           "ctx_size": 16384,
-          "reasoning_budget": 0
+          "reasoning_budget": 0,
+          "tools": true
         }
       }
     }

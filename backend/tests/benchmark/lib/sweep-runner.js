@@ -18,12 +18,17 @@ const RESULTS_DIR = path.join(__dirname, '..', 'results')
 // entry) — passed as JSON since a combination step needs an arbitrary
 // number of (type, model, deviceCount) triples, more than discrete CLI
 // flags can name.
-function runProfileProcess ({ id, workers }) {
+//
+// True when the profile completed: exit 0 (measured) or 1 (measured, red).
+// run-process.js exits 2 when the run itself failed (a bad spec, a process
+// that would not start), which is no result, and a signal leaves no status.
+// `stdio` is the child's (tests pass 'ignore' to keep its error out of the log).
+function runProfileProcess ({ id, workers }, { stdio = 'inherit' } = {}) {
   const args = ['--id', id, '--workers-json', JSON.stringify(workers)]
 
   console.log(`\n=== running profile ${id} ===`)
-  const res = spawnSync(process.execPath, [RUN_PROCESS, ...args], { stdio: 'inherit' })
-  return res.status === 0 || res.status === 1 // 1 == measured but red/failed thresholds; still a completed run
+  const res = spawnSync(process.execPath, [RUN_PROCESS, ...args], { stdio })
+  return res.status === 0 || res.status === 1
 }
 
 // `profiles` is an array or iterable (e.g. a generator, for an unbounded

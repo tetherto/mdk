@@ -2,7 +2,7 @@
 title: Run the CLI with npx
 description: "[⏱️ ~2 min] Run one `mdk` command from the registry without installing it"
 docs@tether_slug: guides/cli/run-with-npx
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
 ## TL;DR
@@ -11,8 +11,9 @@ lastReviewedAt: "0.15.0"
 > key is written to `.mdk/kernel.key`; `npx` keeps the CLI in npm's cache (`~/.npm/_npx`), not your project.
 
 - `npx --yes @tetherto/mdk-cli <command>` runs one `mdk` command with nothing installed on your PATH
-- Pin an exact version in CI so every run executes the same build, for example `npx --yes @tetherto/mdk-cli@0.15.0 status`
-- The authorization gate still applies: a stack runs `mdk rbac init` before its first `mdk run`, however the CLI was started
+- Pin an exact version in CI so every run executes the same build, for example `npx --yes @tetherto/mdk-cli@1.0.0 doctor`
+- The authorization gate still applies, however the CLI was started: `mdk run` needs a policy that binds the CLI. `mdk onboard`
+  writes that binding; a hand-written `mdk.yaml` needs `mdk rbac init` first
 
 ## Overview
 
@@ -29,16 +30,20 @@ That differs from a source checkout, where `mdk create worker` links the package
 - [Node.js][node] [>=24][node-version]
 - npm 11 [(< 12)][npm-version]
 - Network access to the npm registry on the first run of each version
+- `git` and HTTPS access to GitHub, when `mdk onboard` or `mdk add` installs a Worker or app from GitHub
 
 The first run downloads the CLI and the MDK runtime it bundles. Later runs of the same exact version reuse the npm cache.
 
 ## Run a command
 
-Try `mdk status` to check your environment:
+In your project folder, once `npm install` has run, try `mdk doctor` to check your environment. It reads the project on
+disk and never contacts the stack, so it works before the stack runs:
 
 ```bash
-npx --yes @tetherto/mdk-cli status
+npx --yes @tetherto/mdk-cli doctor
 ```
+
+`mdk status` checks the running stack as well, and [exits `5`][cli-status] until every component is up.
 
 `--yes` skips the install prompt that `npx` shows before fetching a package it has not seen; npm assumes it when standard
 input is not a terminal.
@@ -47,7 +52,7 @@ input is not a terminal.
 > Without a version, `npx` runs the newest published release, unless the project has `@tetherto/mdk-cli` installed. When
 > `mdk onboard` or `mdk create` creates the project's `package.json`, it lists the CLI in `devDependencies`, so `npx`
 > runs that installed copy. Neither adds or updates the CLI dependency in an existing `package.json`. To run a specific
-> release either way, add its version after the package name, for example `npx --yes @tetherto/mdk-cli@0.15.0 status`.
+> release either way, add its version after the package name, for example `npx --yes @tetherto/mdk-cli@1.0.0 doctor`.
 
 `mdk onboard` runs in the directory you are working in; every other project command also takes `--dir <path>` to point at a
 project elsewhere. Only `mdk --version` and `mdk version` are global.
@@ -66,12 +71,12 @@ Pin an exact version. A tag such as `@latest` or a caret range can resolve to a 
 runners can execute different builds from the same workflow line; an exact version forces one build everywhere. The repo's
 own [link checker][linkinator-pin] is pinned for the same reason.
 
-Replace `<version>` with the exact published CLI version your workflow uses, for example `0.15.0`. The detached run, `status --wait`,
-and `mdk stop` steps below need 0.15.0 or later:
+Replace `<version>` with the exact published CLI version your workflow uses, for example `1.0.0`:
 
 ```bash
+npm ci                                                                # mdk doctor checks the installed packages
 npx --yes @tetherto/mdk-cli@<version> validate worker <worker-name>   # a Worker named in mdk.yaml
-npx --yes @tetherto/mdk-cli@<version> status
+npx --yes @tetherto/mdk-cli@<version> doctor
 ```
 
 In a Worker or app package's own repository, check the package directory with `--path`:
@@ -86,7 +91,7 @@ criteria give it.
 
 - Cache `~/.npm` between jobs so later runs skip the download
 - Pass `--prefer-online` when a run must re-check the registry rather than trust the cache
-- Run only non-interactive commands: `mdk validate`, `mdk status`, and `mdk run` against a committed `mdk.yaml`.
+- Run only non-interactive commands: `mdk validate`, `mdk doctor`, `mdk status`, and `mdk run` against a committed `mdk.yaml`.
   Run `mdk onboard` interactively before committing the configuration.
 - Start the stack with `mdk run --detach` so it does not block the job, wait for it with `mdk status --wait`, run your
   checks, then stop it with `mdk stop`. A detached run needs `pm2` on the runner's `PATH`: [running in the background][cli-run]
@@ -98,8 +103,8 @@ criteria give it.
 `mdk`, each step from the project directory or with `--dir`:
 
 ```bash
-npx --yes @tetherto/mdk-cli onboard       # interactive: writes mdk.yaml
-npx --yes @tetherto/mdk-cli rbac init     # edits mdk.yaml in place: binds the CLI to admin, grants each app its permissions
+npx --yes @tetherto/mdk-cli onboard       # interactive: writes mdk.yaml, binds the CLI to admin, grants each installed app
+npx --yes @tetherto/mdk-cli rbac init     # only if onboarding warned an app is not granted, or mdk.yaml is hand-written
 npx --yes @tetherto/mdk-cli run
 ```
 
@@ -163,7 +168,7 @@ Onboarding interactively creates `mdk.yaml` and `package.json`. It creates a new
 
 ### Kernel refuses to start because the policy binds nobody
 
-Run `mdk rbac init` before starting a fresh stack. Without an initial policy binding, `mdk run`
+`mdk onboard` writes the initial policy binding, so this happens with a hand-written `mdk.yaml`. Without a binding, `mdk run`
 [refuses to boot the Kernel][cli-run] with an error that starts `spec.rbac binds`.
 
 Initialize the policy, then start the stack from the project directory:
@@ -175,7 +180,8 @@ npx --yes @tetherto/mdk-cli run
 
 ### Onboarding exits without creating a project
 
-`mdk onboard` needs an interactive terminal. Run it locally in a terminal, then commit the generated configuration for CI.
+`mdk onboard` is interactive only and needs a terminal. Run it locally in a terminal, then commit the generated configuration for
+CI, or set the project up in CI with the [commands that need no terminal][cli-onboard].
 
 ### Dashboard template cannot be fetched
 
@@ -222,8 +228,14 @@ Stay on npm 11 to avoid [npm 12 restrictions on Git dependencies][npm-version]. 
 [cli-reference]: ../../reference/command-line/cli.md
 <!-- docs@tether.io: cli-reference → reference/command-line/cli -->
 
+[cli-onboard]: ../../reference/command-line/cli.md#mdk-onboard
+<!-- docs@tether.io: cli-onboard → reference/command-line/cli#mdk-onboard -->
+
 [cli-run]: ../../reference/command-line/cli.md#mdk-run-target-name
 <!-- docs@tether.io: cli-run → reference/command-line/cli#mdk-run-target-name -->
+
+[cli-status]: ../../reference/command-line/cli.md#mdk-status
+<!-- docs@tether.io: cli-status → reference/command-line/cli#mdk-status -->
 
 [first-operator]: ../security/create-the-first-operator.md
 <!-- docs@tether.io: first-operator → guides/security/create-the-first-operator -->

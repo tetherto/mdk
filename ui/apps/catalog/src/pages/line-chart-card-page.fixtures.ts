@@ -59,6 +59,19 @@ export const BASIC_DATA: LineChartCardData = {
   yTicksFormatter: (v: number) => `${v.toFixed(1)} ${UNITS.HASHRATE_TH_S}`,
 }
 
+export const FILLED_DATA: LineChartCardData = {
+  datasets: [
+    {
+      label: 'Total consumption',
+      borderColor: '#F7931A',
+      fill: true,
+      data: generateTimeSeries(24, 22.5, 0.2),
+    },
+  ],
+  skipRound: true,
+  yTicksFormatter: (v: number) => `${v.toFixed(2)} ${UNITS.POWER_MW}`,
+}
+
 export const MULTI_SERIES_DATA: LineChartCardData = {
   datasets: [
     {
@@ -125,7 +138,7 @@ export const FOOTER_STATS_DATA: LineChartCardData = {
   footerStats: [
     { label: 'Total Consumption', value: `10.8 ${UNITS.ENERGY_MWH}` },
     { label: 'Cost (est.)', value: `${CURRENCY.USD}864` },
-    { label: 'Efficiency', value: `29.5 ${UNITS.EFFICIENCY_W_PER_TH}` },
+    { label: 'Efficiency', value: `29.5 ${UNITS.EFFICIENCY_W_PER_TH_S}` },
     { label: 'PUE', value: '1.12' },
   ],
   footerStatsPerColumn: 2,

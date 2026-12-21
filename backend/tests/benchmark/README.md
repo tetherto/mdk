@@ -236,7 +236,7 @@ Measured automatically:
 - **Storage breakdown**: real on-disk size per Worker store, plus a real
   growth/day computed from size at profile start vs. now, divided by the
   run's own elapsed time (same short-soak "indicative" caveat).
-- **Failure behaviour** (`runFailureDrills` in [`processes/run-process.js`][benchmark-run-process],
+- **Failure behavior** (`runFailureDrills` in [`processes/run-process.js`][benchmark-run-process],
   toggled by `RUN_REPRODUCIBILITY.runFailureDrills`, on by default): real
   kill+respawn drills for Worker restart and Kernel restart (both
   processes' identity persists across a restart against the same on-disk
@@ -307,42 +307,38 @@ results/                       generated reports (gitignored)
 [`lib/constants.js`][benchmark-constants]'s `WORKER_REGISTRY` covers every package under
 [`backend/workers/miners/`][workers-miners-readme] (Avalon) — any of them can be
 used in `config.workers[].type`. To benchmark a family outside that
-directory (container, power meter, ...), add an entry to the registry's
-`WORKER_PACKAGES` map pointing at the target package's `start<Type>Worker`
-export; everything else (config, load generators, metrics, reporting) is
+directory (container, power meter, ...), add the package's name (for example
+`mdk-worker-avalon`) to the `WORKER_PACKAGES` array. The registry is built from
+it: each package must ship a `mock/server` that exposes its supported models
+and default password. Everything else (config, load generators, metrics, reporting) is
 device-family agnostic because it only talks to the family through
 `createMdkClient`.
-
-## Next steps
-
-- Fill in the [capacity and metrics template](../../../docs/guides/deployment/capacity-metrics-template.md) by hand for a topology this harness doesn't cover yet
-- Run [a multi-Worker site](../../../docs/guides/deployment/run-all-workers-site.md) to reproduce a profile's topology before benchmarking it
 
 ## Links
 
 [benchmark-config-example]: ./config/benchmark.config.json.example
-<!-- docs@tether.io: benchmark-config-example → https://github.com/tetherto/mdk/blob/v0.15.0/backend/tests/benchmark/config/benchmark.config.json.example -->
+<!-- docs@tether.io: benchmark-config-example → https://github.com/tetherto/mdk/blob/v1.0.0/backend/tests/benchmark/config/benchmark.config.json.example -->
 
 [benchmark-constants]: ./lib/constants.js
-<!-- docs@tether.io: benchmark-constants → https://github.com/tetherto/mdk/blob/v0.15.0/backend/tests/benchmark/lib/constants.js -->
+<!-- docs@tether.io: benchmark-constants → https://github.com/tetherto/mdk/blob/v1.0.0/backend/tests/benchmark/lib/constants.js -->
 
 [benchmark-published]: ./published/
-<!-- docs@tether.io: benchmark-published → https://github.com/tetherto/mdk/tree/v0.15.0/backend/tests/benchmark/published -->
+<!-- docs@tether.io: benchmark-published → https://github.com/tetherto/mdk/tree/v1.0.0/backend/tests/benchmark/published -->
 
 [benchmark-site-lib]: ./lib/site.js
-<!-- docs@tether.io: benchmark-site-lib → https://github.com/tetherto/mdk/blob/v0.15.0/backend/tests/benchmark/lib/site.js -->
+<!-- docs@tether.io: benchmark-site-lib → https://github.com/tetherto/mdk/blob/v1.0.0/backend/tests/benchmark/lib/site.js -->
 
 [benchmark-fleet-summary-plugin]: ./plugin/fleet-summary/
-<!-- docs@tether.io: benchmark-fleet-summary-plugin → https://github.com/tetherto/mdk/tree/v0.15.0/backend/tests/benchmark/plugin/fleet-summary -->
+<!-- docs@tether.io: benchmark-fleet-summary-plugin → https://github.com/tetherto/mdk/tree/v1.0.0/backend/tests/benchmark/plugin/fleet-summary -->
 
 [benchmark-metrics-lib]: ./lib/metrics.js
-<!-- docs@tether.io: benchmark-metrics-lib → https://github.com/tetherto/mdk/blob/v0.15.0/backend/tests/benchmark/lib/metrics.js -->
+<!-- docs@tether.io: benchmark-metrics-lib → https://github.com/tetherto/mdk/blob/v1.0.0/backend/tests/benchmark/lib/metrics.js -->
 
 [benchmark-load-lib]: ./lib/load.js
-<!-- docs@tether.io: benchmark-load-lib → https://github.com/tetherto/mdk/blob/v0.15.0/backend/tests/benchmark/lib/load.js -->
+<!-- docs@tether.io: benchmark-load-lib → https://github.com/tetherto/mdk/blob/v1.0.0/backend/tests/benchmark/lib/load.js -->
 
 [benchmark-run-process]: ./processes/run-process.js
-<!-- docs@tether.io: benchmark-run-process → https://github.com/tetherto/mdk/blob/v0.15.0/backend/tests/benchmark/processes/run-process.js -->
+<!-- docs@tether.io: benchmark-run-process → https://github.com/tetherto/mdk/blob/v1.0.0/backend/tests/benchmark/processes/run-process.js -->
 
 [workers-miners-readme]: ../../workers/miners/README.md
-<!-- docs@tether.io: workers-miners-readme → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/miners/README.md -->
+<!-- docs@tether.io: workers-miners-readme → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/miners/README.md -->

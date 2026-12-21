@@ -13,7 +13,7 @@ export type GaugeChartProps = {
   /** Value between 0 and 1 (e.g. 0.75 = 75%). Values outside the range are clamped. */
   percent: number
   /**
-   * Arc colours in HEX format.
+   * Arc colors in HEX format.
    * @default [COLOR.GREEN, COLOR.RED]
    */
   colors?: string[]
@@ -28,12 +28,12 @@ export type GaugeChartProps = {
    */
   nrOfLevels?: number
   /**
-   * Custom arc-segment proportions (auto-normalised), overriding `nrOfLevels`.
+   * Custom arc-segment proportions (auto-normalized), overriding `nrOfLevels`.
    * e.g. `[0.7, 0.3]` for a progress-style gauge whose first arc is the fill.
    */
   arcsLength?: number[]
   /**
-   * Needle + hub colour.
+   * Needle + hub color.
    * @default COLOR.STEEL_GRAY
    */
   needleColor?: string

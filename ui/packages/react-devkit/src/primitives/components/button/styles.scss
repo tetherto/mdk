@@ -23,9 +23,17 @@ $button-min-height-tertiary: 30px;
     border-color $animation-duration ease,
     color $animation-duration ease;
 
-  &:disabled {
+  // As a link (`asChild`): no underline, and disabled the way a <button> is.
+  text-decoration: none;
+
+  &:disabled,
+  &[aria-disabled='true'] {
     opacity: 0.5;
     cursor: not-allowed;
+  }
+
+  &[aria-disabled='true'] {
+    pointer-events: none;
   }
 
   &__content {
@@ -119,7 +127,9 @@ $button-min-height-tertiary: 30px;
   &--variant-tertiary {
     padding: 5px 21px;
     line-height: normal;
+    // Left in a column rather than stretched; centred in a row, where auto block margins override align-self.
     align-self: flex-start;
+    margin-block: auto;
     color: var(--mdk-color-primary);
     min-height: $button-min-height-tertiary;
     background-color: var(--mdk-orange-dimmer);
@@ -141,6 +151,8 @@ $button-min-height-tertiary: 30px;
     color: var(--mdk-color-primary);
   }
   &--variant-link {
+    margin-block: auto;
+
     &::after {
       content: '';
       position: absolute;

@@ -52,3 +52,9 @@ Heatmap — and the panel below it.
   `content` element of every tab. Keep each panel's data fetching inside its own
   component, so it runs only while that tab is open; a query in the page that
   builds `tabs` runs for every tab.
+
+- **The strip's look is this wrapper's, not the `Tabs` primitive's.** The
+  43px strip with its rule, the 16px labels and the orange underline on the
+  active tab are scoped to `.mdk-container-detail-tabs`, so `Tabs` keeps its
+  own look everywhere else. Every tab gets the same 16px padding; the content
+  sits straight under the strip and brings its own spacing.

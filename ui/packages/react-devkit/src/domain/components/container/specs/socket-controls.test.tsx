@@ -86,7 +86,7 @@ describe('RackTable', () => {
 
     expect(screen.getByText('418 kW')).toBeInTheDocument()
     expect(screen.getByText('13.30 PH/s')).toBeInTheDocument()
-    expect(screen.getByText('31.40 W/TH')).toBeInTheDocument()
+    expect(screen.getByText('31.40 W/TH/s')).toBeInTheDocument()
     expect(screen.getByText('-')).toBeInTheDocument()
   })
 

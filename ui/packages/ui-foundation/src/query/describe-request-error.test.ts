@@ -32,7 +32,13 @@ describe('describeRequestError', () => {
     )
   })
 
-  it.each([500, 501, 502, 503, 504, 505])(
+  it('says the site does not offer the route on 501', () => {
+    expect(describeRequestError(new MdkFetchError(501, 'HTTP 501: Not Implemented'), url)).toBe(
+      'This site does not offer /apps/ops/status (HTTP 501).',
+    )
+  })
+
+  it.each([500, 502, 503, 504, 505])(
     'says nothing answered on %i, with the hint when given',
     (status) => {
       const error = new MdkFetchError(status, 'x')

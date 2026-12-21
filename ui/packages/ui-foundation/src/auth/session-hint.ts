@@ -1,6 +1,6 @@
 /**
- * Cleanup for the `mdk:auth:session` flag 0.15 kept, and a note on why it is
- * gone.
+ * Cleanup for the `mdk:auth:session` flag development builds before 0.15.0
+ * wrote, and a note on why it is gone.
  *
  * The flag recorded whether this browser had signed in, so `restore()` could
  * skip a refresh call it believed would come back 401 — a red console error on
@@ -27,7 +27,7 @@
  * costs one 401.
  */
 
-/** The flag 0.15 wrote. Kept only so {@link forgetSessionHint} can clean it up. */
+/** The flag those builds wrote; no release wrote it. Kept only so {@link forgetSessionHint} can clean it up. */
 const SESSION_HINT_KEY = 'mdk:auth:session'
 
 /**

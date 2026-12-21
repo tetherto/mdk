@@ -35,20 +35,21 @@ list of `<Toast>` elements.
 </Toaster>
 ```
 
-In practice, render toasts from state managed by `useNotification`:
+In practice, raise toasts with `useNotification`, which mounts its own `<Toaster>`:
 
 ```tsx
-const { notifications } = useNotification();
+const { notifySuccess } = useNotification()
 
-<Toaster position="bottom-right">
-  {notifications.map((n) => (
-    <Toast key={n.id} title={n.title} description={n.description} variant={n.variant} />
-  ))}
-</Toaster>;
+notifySuccess('Saved', 'Pool settings updated')
 ```
 
 ## Notes
 
 - The compound parts (`ToastProvider`, `ToastViewport`) are available for
   fine-grained control; most code should stick to `<Toaster>`
-- Place exactly one `<Toaster>` in your app root
+- Mount a `<Toaster>` only when you render `<Toast>` yourself; `useNotification` mounts its own
+- Each `variant` draws a devkit icon in its color: `SuccessCircleIcon` in green for `success`, `ErrorCircleIcon` in
+  red for `error`, `WarningTriangleIcon` in amber for `warning`, `InfoCircleIcon` in blue for `info`. The root gets
+  `mdk_toast--<variant>`, and the icon takes the color through `currentColor`. An `icon` you pass in takes it too only
+  if it draws in `currentColor`, as the four variant icons do; an icon with its own fill keeps it.
+- The close button is announced as "Close"

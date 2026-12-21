@@ -861,12 +861,18 @@ async function main () {
   return run()
 }
 
+// Exit codes of the profile role: 0 measured and not red, 1 measured and red
+// (a completed run: its result file is written), 2 the run itself failed
+// (a bad spec, a process that would not start) with no result to read.
+const EXIT_RED = 1
+const EXIT_FAILED = 2
+
 if (require.main === module) {
   main().then((res) => {
-    if (arg('--role', 'profile') === 'profile') process.exit(res.verdict.overall === 'red' ? 1 : 0)
+    if (arg('--role', 'profile') === 'profile') process.exit(res.verdict.overall === 'red' ? EXIT_RED : 0)
   }).catch((err) => {
     console.error(err)
-    process.exit(1)
+    process.exit(EXIT_FAILED)
   })
 }
 

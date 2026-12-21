@@ -2,7 +2,7 @@
 title: CLI reference
 description: Every `mdk` command, its arguments, flags and defaults, grouped as `mdk --help` groups them
 docs@tether_slug: reference/command-line/cli
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 notes: "hand-maintained from the Commander definitions in packages/cli/src/commands until a generator target lands; the plan for that generator is in reference/maintainers/single-source-of-truth.md#cli-reference"
 ---
 
@@ -34,16 +34,48 @@ so it has no `--dir`. `mdk status`, `mdk whoami`, the `mdk rbac` commands, `mdk 
 
 ### `mdk onboard`
 
-Sets up a new project interactively: checks the environment, asks which Workers, apps, and dashboard to include and
-whether to install the MDK Developer Skill, as `mdk skill add` does, for which coding-agent client, writes
-`mdk.yaml`, `package.json`, `.gitignore`, a project `README.md` and, when an app's setup asks for a secret, a project `.env`,
-and prints the commands to run it. The policy it writes
-binds the CLI's own account and each app, so the stack boots; the [first operator][first-operator] is created afterwards.
-It takes no flags and needs an interactive terminal. Without one, as in CI or a script, write the [generated `mdk.yaml`][mdk-yaml]
-with `spec.workers` and `spec.apps` empty and without the `app-site` role and its binding, then add entries with
-`mdk add worker` and `mdk create app`, which need no terminal.
+Sets up a new project interactively, and prints the commands to run it. It checks the environment and asks:
+
+- which Workers, apps, and dashboard to include
+- whether to install the MDK Developer Skill, as `mdk skill add` does, and for which coding-agent client
+
+It writes `mdk.yaml`, `package.json`, `.gitignore`, a project `README.md` and, when an app's setup asks for a secret, a
+project `.env`. Over an existing `mdk.yaml` it asks first, with No as the default, and keeps the old file as
+`mdk.yaml.<UTC time>.bak`.
+
+The policy it writes binds the CLI's own account and each app it grants, so the stack boots; the
+[first operator][first-operator] is created afterwards. When a chosen app requests high-risk Kernel access, onboard
+shows the rules and asks, with No as the default; on No the app gets no role, and `mdk rbac init` asks again once you
+have reviewed it.
+
+After the install step, onboard prints each catalog entry's setup steps, such as the site config `reporting-tool` needs.
+
+#### Where Workers and apps come from
+
+Workers from the MDK repository come from a clone of the public `tetherto/mdk` at this CLI's release tag, in
+`~/.mdk/src/mdk-v<version>`. Onboard clones it with `git`, so it needs HTTPS access to GitHub. It installs only the
+chosen Workers' dependencies in the clone and links each Worker into the project with a relative `file:` dependency.
+Every project onboarded by the same CLI version shares the clone, and onboard never moves it to another release.
+
+Vendor-built Workers (pinned to a commit) and catalog apps not yet on npm install from GitHub as `github:` dependencies.
+
+#### Without a terminal
+
+Onboard is interactive only: it takes no flags, and without a terminal it exits `1` and prints this route. In CI, a
+script, or a coding agent:
+
+1. Write the [generated `mdk.yaml`][mdk-yaml] with `spec.workers` and `spec.apps` empty and without the `app-site` role
+   and its binding, keeping its `spec.network.dht` block so the stack runs on a loopback DHT.
+2. Add entries with `mdk add worker`, `mdk add app`, `mdk create worker`, or `mdk create app`.
+3. Run `mdk rbac init`.
+
+None of them needs a terminal.
 
 ## Build
+
+> [!NOTE]
+> Any `npm install` can print `npm warn install-scripts` lines naming packages such as `esbuild`, including the one each
+> `mdk create` command runs unless `--no-install` is passed. npm is reporting install scripts it ran, and the install still succeeds.
 
 ### `mdk create worker <name>`
 
@@ -63,7 +95,9 @@ letter or digit, followed by lowercase letters, digits, `.`, `_` or `-`.
 
 Scaffolds an app (`mdk-app.yaml`, a `plugin/` route table with controllers, controller tests, and a starter UI built into `ui/`) into
 `apps/<name>`, links it into `package.json`, adds it to `mdk.yaml` under `spec.apps` and grants it the Kernel access its
-manifest requests in `spec.rbac`. `<name>` follows the Worker rule.
+manifest requests in `spec.rbac`. `<name>` follows the Worker rule. Without `--flat`, `dashboard` is refused, because
+`mdk create dashboard` writes `apps/dashboard`. A name that matches a [Kernel resource][rbac-vocabulary] is scaffolded but not
+granted in `spec.rbac`, because an app's name must not shadow one.
 
 | Flag               | Status   | Type      | Default | Description                                                  |
 | ------------------ | -------- | --------- | ------- | ------------------------------------------------------------ |
@@ -105,11 +139,14 @@ that sets its own interval is not overridden, and the entry carries no such key.
 
 `config.devices[].opts` is seeded from the worker package's own `smoke.config.js` — the example device config every
 Worker package ships for `mdk validate worker --smoke`, and the only machine-readable statement of what its plugin reads
-per device, since `mdk-contract.json` carries no config schema. **This runs one file of the package**: `setup()` is
+per device, since `mdk-contract.json` carries no config schema.
+
+**This runs one file of the package**: `setup()` is
 called in a separate process with a 10-second deadline, so a mock it starts and a port it binds die with that process,
 and with a minimal environment (`PATH`, `HOME` and the temp-dir variables), so it cannot read your npm token or cloud
-credentials. Install scripts still do not run, and nothing else of the package is executed. It runs by default for a
-first-party catalog worker and a `--path` package; for any other npm or GitHub package it runs only with `--seed-opts`,
+credentials. Install scripts still do not run, and nothing else of the package is executed.
+
+It runs by default for a first-party catalog worker and a `--path` package; for any other npm or GitHub package it runs only with `--seed-opts`,
 and the command says when it skipped one. `--no-seed-opts` never runs it.
 
 What lands in `mdk.yaml` depends on whether the package ships a mock:
@@ -152,16 +189,41 @@ mdk add worker --path ../my-miner-worker
 | `--dir <path>`         | Optional | `string`  | `.`     | both       | Project directory                                            |
 | `--name <name>`        | Optional | `string`  | derived | both       | Name in `mdk.yaml`; the default is the last segment of the package name, or of the subpath when there is one, without its `mdk-`, `mdk-app-`, `mdk-worker-` or `mdk-plugin-` prefix. Either name is lowercased, every run of characters other than `a-z`, `0-9` and `-` becomes `-`, and `app-` is prefixed when it does not start with a letter, so `--name Rig_Two` gives `rig-two` |
 | `--no-install`         | Optional | `boolean` | `false` | both       | Skip `npm install`; the npm package must already be installed. Not for GitHub sources |
-| `--accept-permissions` | Optional | `boolean` | `false` | app        | When the app's requested Kernel access changed, replace its role in `spec.rbac` with the new request |
+| `--accept-permissions` | Optional | `boolean` | `false` | app        | Grant exactly the Kernel access the app requests, including high-risk access, and, when the request changed, replace its role in `spec.rbac` with the new one |
 | `--keep-permissions`   | Optional | `boolean` | `false` | app        | When the app's requested Kernel access changed, keep its role as it is and record the new request as seen |
 | `--path <dir>`         | Optional | `string`  | —       | worker     | Declare a package already on disk instead of installing one; `<source>` is omitted and npm is not involved |
 | `--seed-opts`          | Optional | `boolean` | `false` | worker     | Run the package's `smoke.config.js` to seed `config.devices[].opts` even for a third-party npm or GitHub package |
 | `--no-seed-opts`       | Optional | `boolean` | `false` | worker     | Don't run the package's `smoke.config.js`, even for a catalog worker or a `--path` package |
+| `--no-model`           | Optional | `boolean` | `false` | app        | Skip downloading the managed QVAC model after installing the official `@tetherto/mdk-app-agent` |
 
 An app installs as service account `app:<name>`, with a credential under `.mdk/credentials/apps/` and a role in `spec.rbac`
-granting exactly what its `mdk-app.yaml` requests. A Worker whose package ships `mock/server.js` is added with `mock: true`; one that ships its simulator
+granting exactly what its `mdk-app.yaml` requests. Before it writes the role, `mdk add app` prints the rules it grants. When
+they include [high-risk access](#high-risk-app-access), it grants them only with `--accept-permissions`, or when you answer yes in an interactive terminal. Without a terminal and
+without the flag, it refuses, names the high-risk rules, and leaves `mdk.yaml` and `package.json` unchanged. If `mdk.yaml`
+changes under the app's role while the prompt is open, it writes nothing and asks you to re-run. A Worker whose package ships `mock/server.js` is added with `mock: true`; one that ships its simulator
 under another single `mock/*server*.js` name is added with that path, and one with no bundled mock is
 added without `mock`, so fill in `config.devices[].opts` with the address of your hardware.
+
+#### High-risk app access
+
+`mdk add app` and `mdk rbac init` grant these rules from an app's `mdk-app.yaml` only with `--accept-permissions`, or when
+you answer yes in an interactive terminal:
+
+| Rule                | High-risk when                                                                                              |
+| ------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `policy: write`     | Always                                                                                                      |
+| `identities: write` | Always                                                                                                      |
+| `actions: delegate` | Always                                                                                                      |
+| `actions: vote`     | Always                                                                                                      |
+| `devices: write`    | It has no `resourceNames`, or one with a `*` in its family or brand segment, such as `*` or `miner/*`. `miner/antminer/*` stays within one brand, so it isn't high-risk |
+| `workers: delete`   | It has no `resourceNames`, or one with a `*` in it                                                          |
+
+A `*` verb, or a resource pattern such as `*`, counts as naming every verb or resource it covers.
+
+Adding the official `@tetherto/mdk-app-agent`, from npm or `github:tetherto/mdk-app-agent`, also downloads its model (about
+2.5 GB) into the local cache with a progress bar when the app's default provider is managed QVAC, so the first `mdk run` starts
+from disk. `--no-model` skips the download, for example when the agent uses an external inference server. A skipped or failed
+download leaves the install in place, and `mdk run` fetches the model on start.
 
 ### `mdk remove app <name>`
 
@@ -182,17 +244,23 @@ way, it says so, and running it again finishes the removal. The app's source und
 ### `mdk validate app [name]` and `mdk validate worker [name]`
 
 Checks a package and lists every problem; exits `1` when it is not valid. Name a component `mdk.yaml` declares, or check
-any package directory with `--path`. For an app the check covers `mdk-app.yaml`, its version against `package.json`, the
-permission rules, the route table, every handler file and the UI build; a named app's grant in `spec.rbac` is checked too.
-For a Worker it covers `package.json` and `mdk-contract.json` against the schema and its semantic rules, with every handler
-resolved on disk and compiled but not run.
+any package directory with `--path`.
+
+- For an app the check covers `mdk-app.yaml`, its version against `package.json`, the
+  permission rules, the route table, every handler file and the UI build; a named app's grant in `spec.rbac` is checked
+  too. A route schema the Gateway or the MCP server refuses to run fails the check (`ERR_GATEWAY_ROUTE_SCHEMA_PATTERN` or
+  `ERR_MCP_ROUTE_SCHEMA_PATTERN`, naming the route and each JSON path): `pattern` or `patternProperties`, a `format`
+  outside the safe list (`email`, `uri` and `regex` are out), or a `$ref` that does not resolve inside the same schema
+  part.
+- For a Worker it covers `package.json` and `mdk-contract.json` against the schema and its semantic rules, with every
+  handler resolved on disk and compiled but not run.
 
 | Flag                         | Status   | Type      | Default | Description                                                  |
 | ---------------------------- | -------- | --------- | ------- | ------------------------------------------------------------ |
 | `--dir <path>`               | Optional | `string`  | `.`     | Project directory                                            |
 | `--path <dir>`               | Optional | `string`  | none    | Check this package directory instead of a name declared in `mdk.yaml` |
 | `--strict`                   | Optional | `boolean` | `false` | App: fail on warnings too. Worker: hold a legacy contract to the full v1 requirements |
-| `--smoke`                    | Optional | `boolean` | `false` | App: call every route against a mock Kernel that grants only the declared permissions. Worker: run the behavioural checks against the mock `smoke.config.js` sets up |
+| `--smoke`                    | Optional | `boolean` | `false` | App: call every route against a mock Kernel that grants only the declared permissions. Worker: run the behavioral checks against the mock `smoke.config.js` sets up |
 | `--smoke-config <json\|path>` | Optional | `string`  | none    | Mock fleet or device spec for `--smoke`: inline JSON, a `.json` file, or a module with `setup()` |
 | `--timeout <ms>`             | Optional | `string`  | `10000` | Deadline per smoke call                                      |
 | `--json`                     | Optional | `boolean` | `false` | Print `{ ok, kind, name, path, errors, warnings }`            |
@@ -219,11 +287,11 @@ Both messages go on to say that `mdk rbac init` binds the CLI to an admin role i
 A policy it does boot can still refuse a component, so the run that starts the Kernel warns at start. Under `--detach`
 the warnings go to the stack's log under `.mdk/logs/` rather than the terminal.
 
-| Warning names               | Fires when                                                       | Fix             |
-| --------------------------- | ---------------------------------------------------------------- | --------------- |
-| `mdk-cli`                   | Nothing binds the CLI, so `mdk status`, `mdk user`, and `mdk rbac apply` are refused  | `mdk rbac init` |
-| `mdk-mcp`                   | Nothing binds the MCP server's account, so `mdk run mcp` refuses every agent  | `mdk rbac init` |
-| `mdk-gateway`               | Nothing binds the Gateway's account, so a Gateway run alone refuses every route  | `mdk rbac init` |
+| Warning names               | Fires when                                                                                               | Fix             |
+| --------------------------- | -------------------------------------------------------------------------------------------------------- | --------------- |
+| `mdk-cli`                   | Nothing binds the CLI, so `mdk status`, `mdk user`, and `mdk rbac apply` are refused                     | `mdk rbac init` |
+| `mdk-mcp`                   | Nothing binds the MCP server's account, so `mdk run mcp` refuses every agent                             | `mdk rbac init` |
+| `mdk-gateway`               | Nothing binds the Gateway's account, so a Gateway run alone refuses every route                          | `mdk rbac init` |
 | `app <name> has no binding` | An app's `app:<name>` account is unbound; an app whose recorded grant requests no permissions needs none | `mdk rbac init` |
 
 A package `mdk.yaml` names that is missing from `node_modules` stops the run with `Package "<name>" is not installed`, and the
@@ -235,6 +303,17 @@ A Worker the Kernel refuses does not stop the rest of the stack: `mdk run` print
 name bound to another Worker survives a restart, and a `warning:` line names the `worker.terminate` call
 that releases it; a Worker the Kernel could not reach gets the DHT hint instead, which the
 [local and air-gapped profile][private-dht] covers.
+
+An app that cannot start does not stop the rest of the stack either: `mdk run` prints what it reported,
+boots the Gateway and the rest, and names it again under `Stack running.`. The Gateway answers `503` on
+that app's routes until it is up, and the supervisor keeps retrying on the restart backoff, so an app
+waiting on a file of its own joins by itself once the file is there — no restart of the stack. `mdk run app
+<name>` is the exception: that app is what the command was asked for, so its failure exits `1`.
+
+The Gateway mounts the apps `mdk.yaml` lists when it starts. An app added after that answers `404` until the Gateway
+restarts, so when `mdk run app <name>` finds a running Gateway that started before `mdk.yaml` last changed, it prints a
+warning to restart the stack with `mdk stop`, then `mdk run`. With `--detach`, the warning goes to the PM2 process's log under
+`.mdk/logs/`.
 
 | Target      | Starts                                                        | Takes `[name]` |
 | ----------- | ------------------------------------------------------------- | -------------- |
@@ -277,8 +356,9 @@ by that hash, so renaming the stack in `mdk.yaml` does not lose a running one.
 `node_modules`, and its state under `.mdk/stacks/<file>/` (`--file mdk.solo.yaml` gives `.mdk/stacks/mdk.solo/`) keeps
 it apart from the `mdk.yaml` stack's stores, keys and locks, so the two can run side by side on their own ports. A
 relative `--file` path resolves from the current directory, not from `--dir`; package paths inside the spec resolve
-from the project directory, as in `mdk.yaml`. Pass the same `--file` to `mdk status` and `mdk stop`. `mdk rbac`,
-`mdk add` and `mdk create` edit `mdk.yaml` only, so the second spec carries its own `spec.rbac`. The Auth commands take
+from the project directory, as in `mdk.yaml`.
+
+Pass the same `--file` to `mdk status` and `mdk stop`. `mdk rbac`, `mdk add` and `mdk create` edit `mdk.yaml` only, so the second spec carries its own `spec.rbac`. The Auth commands take
 no `--file`, so `mdk rbac`, `mdk user`, `mdk sa`, `mdk login`, `mdk logout` and `mdk whoami` reach only the `mdk.yaml`
 stack's Kernel.
 
@@ -311,13 +391,34 @@ decides what it may call.
 ### `mdk stop`
 
 Stops the project's stack however it runs, and waits until each process has exited and, when one of them served the
-Gateway, until its port is free. A `mdk run --detach` is removed from PM2 (`pm2 delete`); any other process holding a
-lock under `.mdk/run/` (a foreground `mdk run`, or one component of it) gets `SIGTERM`. Either way the stack shuts down
-in reverse boot order. A run under PM2 marks itself in `.mdk/run/<pid>.pm2`, and when PM2 cannot be asked (`pm2` is not
-on the `PATH`, or `pm2 jlist` fails) such a run is left running and named with the `pm2 delete` command to stop it:
-any other signal is a crash to PM2, which starts it again. On Windows a
-foreground run cannot be stopped gracefully from another process: `SIGTERM` ends it at once, so run it with `--detach`
-there. `mdk run dashboard` holds no lock and keeps running.
+Gateway, until its port is free. Either way the stack shuts down in reverse boot order. `mdk run dashboard` holds no
+lock and keeps running.
+
+- A `mdk run --detach` is removed from PM2 (`pm2 delete`). A run under PM2 marks itself in `.mdk/run/<pid>.pm2`, and when
+  PM2 cannot be asked (`pm2` is not on the `PATH`, or `pm2 jlist` fails) such a run is left running and named with the
+  `pm2 delete` command to stop it: any other signal is a crash to PM2, which starts it again.
+- Any other process holding a lock under `.mdk/run/` (a foreground `mdk run`, or one component of it) gets `SIGTERM`.
+- The `mdk.yaml` edit lock there (`edit.pid`, held by an `mdk add`, `mdk remove app` or `mdk rbac init` part way through)
+  is no run lock and is left alone.
+
+#### Stale locks
+
+A lock records its process's start time with the pid, and `mdk stop` signals only a process whose start time still
+matches: a pid the system has since given to another process is a stale lock, which is removed and reported, not
+signaled. `mdk run` retries reading its own start time once, with longer to answer, before it writes a lock without one.
+
+A lock an older CLI wrote holds the pid alone, and its process is signaled only when it runs the CLI's entry point (the
+`mdk` bin, or a script inside `@tetherto/mdk-cli`, not just any argument ending in `mdk`) for this project: its working
+directory is the project or under its `.mdk`, or its `--dir` or `-d` names the project. Otherwise (another project's
+`mdk run` that now has the pid, say, or any such lock on Windows, where a process's working directory cannot be read),
+or when the start time cannot be read, `mdk stop` names the pid and the lock file and leaves both alone.
+
+#### On Windows
+
+- Stop a running stack with `mdk stop` before upgrading the CLI: a lock the older CLI wrote cannot be verified there,
+  so the new `mdk stop` would leave that run going.
+- A foreground run cannot be stopped gracefully from another process: `SIGTERM` ends it at once, so run it with
+  `--detach` there.
 
 | Flag                | Status   | Type     | Default          | Description                                |
 | ------------------- | -------- | -------- | ---------------- | ------------------------------------------ |
@@ -327,7 +428,7 @@ there. `mdk run dashboard` holds no lock and keeps running.
 | Exit code | Fires when                                                             | Fix          |
 | --------- | ---------------------------------------------------------------------- | ------------ |
 | `0`       | Every process stopped and the Gateway port is free, or nothing was running | None |
-| `1`       | PM2 could not be asked or `pm2 delete` failed, a run under PM2 could not be reached, a process is still running 10 seconds after `SIGTERM`, or the Gateway port it served is still in use 10 seconds later | Stop the pid or PM2 process the output names by hand |
+| `1`       | PM2 could not be asked or `pm2 delete` failed, a run under PM2 could not be reached, a lock's process could not be confirmed as the one that took it, a process is still running 10 seconds after `SIGTERM`, or the Gateway port it served is still in use 10 seconds later | Stop the pid or PM2 process the output names by hand, or remove the lock file it names if that pid is not your run |
 
 ### `mdk restart`
 
@@ -367,7 +468,76 @@ second until the stack is healthy or the time runs out, then reports; a failed p
 | `1`       | Gathering the report threw an unexpected error                             | Read the printed error and check `--dir`  |
 | `2`       | `--output` names a format other than `table`, `json` or `yaml`, or `--wait` is not a number of seconds | Pass a valid value |
 | `4`       | An environment precondition fails: old Node, an npm outside `engines.npm`, a missing or invalid `mdk.yaml`, a declared package that does not resolve | Fix the precondition the report names |
-| `5`       | The stack is not fully up: Kernel or Gateway unreachable, a Worker not `READY`, an app not running; or the Kernel is up but the session ran out or the account may not list Workers, so they were not checked; with `--wait`, still not up when the time runs out | Check the component the report marks unhealthy; for a refusal, `mdk login` again or bind the account to a role that may list Workers |
+| `5`       | The stack is not fully up: Kernel or Gateway unreachable, a Worker not `READY`, an app not running or not yet ready; or the Kernel is up but the session ran out or the account may not list Workers, so they were not checked; with `--wait`, still not up when the time runs out | Check the component the report marks unhealthy; for a refusal, `mdk login` again or bind the account to a role that may list Workers |
+
+### `mdk doctor`
+
+A one-shot report on the project on disk. It runs the environment checks of [`mdk status`](#mdk-status), then checks that
+every `@tetherto/mdk-*` dependency of the project is a published package in the MAJOR this CLI runs, and names each one that
+is not. On `0.x`, where a MINOR release can break a public interface, the dependency must also be in the CLI's MINOR. It
+reads the root `package.json`, each app under `apps/` with its `ui-src`, each Worker under `workers/`, and every package
+`mdk.yaml` declares. It never contacts the stack and writes nothing, so it works on a project that is not running.
+
+| Flag                | Status   | Type      | Default          | Description                                                         |
+| ------------------- | -------- | --------- | ---------------- | ------------------------------------------------------------------- |
+| `-d, --dir <path>`  | Optional | `string`  | `.`              | Project directory                                                   |
+| `-f, --file <path>` | Optional | `string`  | `<dir>/mdk.yaml` | Check against this spec instead of `<dir>/mdk.yaml`                 |
+| `--registry`        | Optional | `boolean` | `false`          | Also ask the npm registry whether each installed MDK version is published |
+| `--security`        | Optional | `boolean` | `false`          | Run the [security checks](#security-checks) instead. Not with `--registry` |
+
+Each dependency finding carries a level. An error fails the check; a warning does not.
+
+| Finding               | Level   | Fires when                                                                                     | Fix                                                    |
+| --------------------- | ------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `not-published`       | Error   | The dependency is declared as, or installed from, a path, a link, or a git or URL source       | Depend on the published range, or remove the override, the message names |
+| `not-published`       | Warning | The path leads into the MDK checkout this CLI runs from, where the CLI writes such links itself | None; expected when working from a source checkout     |
+| `not-published`       | Warning | The path leads into a clone under `~/.mdk/src`, where `mdk onboard` installs the catalog Workers from | None; expected for a Worker picked in `mdk onboard`    |
+| `not-installed`       | Error   | The dependency is declared but no copy is installed; an optional dependency is exempt          | Run `npm install` in the directory the message names   |
+| `not-installed`       | Error   | The dependency links into a clone under `~/.mdk/src` that is not on this machine, as on a fresh CI runner; `npm install` cannot create it | Run the commands the message prints: clone the MDK repo into that folder at the tag or commit its name records, install the Worker at the clone root with `npm install --ignore-scripts -w <path>`, then `npm install` in the project. Or run `mdk onboard` on this machine |
+| `not-installed`       | Warning | The dependency is missing from an app's `ui-src`, which is needed only to rebuild the app's UI | Run `npm install` there before rebuilding the UI       |
+| `wrong-major`         | Error   | The installed version is in another MAJOR than this CLI, or on `0.x` in another MINOR          | Install a version in the CLI's MAJOR (MINOR on `0.x`), or use the CLI of the project's version |
+| `wrong-major`         | Error   | As above, for a package linked from a `~/.mdk/src/mdk-main-<commit>` clone that `mdk onboard` fell back to because this CLI's release tag was not on the MDK repository yet | Once the tag is published, run `mdk onboard` again |
+| `not-on-registry`     | Error   | With `--registry`: npm cannot find the installed version on the registry it uses               | Install a published version, or check that npm may read the package there |
+| `registry-unverified` | Warning | With `--registry`: the registry did not answer; `mdk doctor` stops asking after the first one  | Run it again when the registry is reachable            |
+
+The catalog apps that install from their own repository (`@tetherto/mdk-app-agent`, `@tetherto/mdk-app-operation-center`, and
+`@tetherto/mdk-app-reporting-tool`) version independently, so their own version and source are not checked; the MDK packages
+they depend on are. `--registry` runs `npm view` from the directory each package was installed from, so it uses the registry
+and credentials npm is configured with there: the project's `.npmrc`, or that of an app's `ui-src` or a Worker installed on its
+own.
+
+| Exit code | Fires when                                                              | Fix                                      |
+| --------- | ----------------------------------------------------------------------- | ---------------------------------------- |
+| `0`       | Every check passes; warnings do not fail it                             | None                                     |
+| `1`       | A dependency finding is an error, a security check fails, the directory does not exist, or gathering the report threw | Fix what the report names |
+| `2`       | `--output` names a format other than `table`, `json` or `yaml`          | Pass a valid value                       |
+| `4`       | An environment check fails, as for [`mdk status`](#mdk-status); it takes precedence over `1` | Fix the precondition the report names |
+
+#### Security checks
+
+`mdk doctor --security` reads `mdk.yaml`, if there is one, with the values it takes from `.env`. It also reads the JavaScript,
+TypeScript and JSON files of the project and of every package `mdk.yaml` declares, except in `node_modules`, `dist`, `test`,
+`tests` and hidden directories. It reads no other YAML, such as a compose file. It runs no code, so it can't see a vote count
+held in a variable.
+
+Every finding fails the command. A check with nothing to look at prints `— Not checked` instead of `✔`, and is `0` under `checked`
+in the JSON and YAML reports. A Worker that serves writes from `config.writeActions` adds a `note` under `no-validator`, and under
+`notes` in those reports, without failing: its write calls run no `validateWriteAction`, as a `WorkerRuntimeV2` Worker has no
+device client to validate with.
+
+| Finding        | Fires when                                                                                          | Fix                                                |
+| -------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `one-vote`     | `allowlistActions`, or a Worker's `config.writeActions` in `mdk.yaml`, gives a high command one vote | Require at least 2 votes                           |
+| `no-validator` | An `ActionsService` is created without `validateWriteAction`, so it accepts every write             | Pass a `validateWriteAction`                       |
+| `ungated-tool` | An app route or MCP tool marked read-only writes, so an agent runs it without approval              | Mark it as a write, or give a read-only `POST` route `"verb": "get"`, which also changes who may call it: `spec.rbac` then checks it as a `get`. A handler's whole file is read, so keep read and write handlers in separate files |
+| `open-bind`    | A `host` is `0.0.0.0` or `::`, in `spec.gateway.config`, a config file or code                      | Bind to `127.0.0.1`, or to one address             |
+
+A command is high when its contract entry sets `"riskLevel": "high"`. Without a `riskLevel`, one named like `setupPools`,
+`reboot` or a firmware update is high too.
+
+> [!IMPORTANT]
+> Votes apply only to writes staged with `pushAction`. `sendCommand` runs a command without a vote, so a project that passes
+> `one-vote` can still send a high command on one person's say. `spec.rbac` decides who may.
 
 ## Auth
 
@@ -379,15 +549,21 @@ sequence. Every command in this group takes `-d, --dir <path>` (default `.`).
 
 | Command          | Effect                                                                                                  |
 | ---------------- | ------------------------------------------------------------------------------------------------------- |
-| `mdk rbac init`  | Binds the CLI's account `mdk-cli` to an `admin` role (written if missing), `mdk-gateway` and `mdk-mcp` to a policy-reading role, and grants each app its requested Kernel access, then applies the policy to a running Kernel. A role you edited is left alone |
+| `mdk rbac init`  | Binds the CLI's account `mdk-cli` to an `admin` role (written if missing), `mdk-gateway` and `mdk-mcp` to a policy-reading role, and grants each app its requested Kernel access, then applies the policy to a running Kernel. A role you edited is left alone. Takes `--accept-permissions` for high-risk app access |
 | `mdk rbac apply` | Validates `spec.rbac`, listing every problem, and hands it to the running Kernel, which switches at once. A refused policy leaves the one in force untouched |
 | `mdk rbac show`  | Compares `spec.rbac` with the policy the Kernel enforces                                                 |
+
+`mdk rbac init` prints the rules of each app role it is about to write. When an app requests
+[high-risk access](#high-risk-app-access), it grants it only with `--accept-permissions`, or when you answer yes for that app in an interactive terminal. Without a
+terminal and without the flag, it refuses, names each app and its high-risk rules, and writes nothing to `mdk.yaml`,
+not even the CLI's binding. A grant already in place is not asked about again. If `mdk.yaml` changes under a role it
+showed while the prompt is open, it writes nothing and asks you to re-run.
 
 `mdk rbac apply` exits `1` when the Kernel is down, when your session has expired or your permission is refused, or when the
 Kernel refuses the policy. `mdk rbac show` exits `1` when the Kernel is down or the policy could not be read, as with an expired
 session or a missing permission, and prints the error with no comparison; a policy that differs from `spec.rbac` exits `0`.
 `mdk rbac init` still writes `mdk.yaml` and exits `0` with the Kernel down or your sign-in refused, since the Kernel applies the
-file when it next starts; it exits `1` when an app is invalid or its grant fails, and reports a role that conflicts with the app's
+file when it next starts; it exits `1` when an app is invalid or its grant fails, or high-risk access was not accepted, and reports a role that conflicts with the app's
 request without failing. All three exit `1` on an invalid `spec.rbac`, and `2` on an unknown `--output` format.
 
 ### `mdk user`
@@ -491,6 +667,9 @@ Prints usage help for `mdk`, or for one command; the same as `mdk <command> --he
 [apps-guide]: ../../guides/gateway/apps.md
 <!-- docs@tether.io: apps-guide → guides/gateway/apps -->
 
+[rbac-vocabulary]: ../../../backend/core/rbac/README.md#vocabulary
+<!-- docs@tether.io: rbac-vocabulary → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/rbac/README.md#vocabulary -->
+
 [private-dht]: ../../guides/deployment/private-dht.md
 <!-- docs@tether.io: private-dht → guides/deployment/private-dht -->
 
@@ -498,4 +677,4 @@ Prints usage help for `mdk`, or for one command; the same as `mdk <command> --he
 <!-- docs@tether.io: test-a-worker-smoke → guides/workers/test-a-worker#check-the-package -->
 
 [cli-package]: ../../../packages/cli/README.md
-<!-- docs@tether.io: cli-package → https://github.com/tetherto/mdk/blob/v0.15.0/packages/cli/README.md -->
+<!-- docs@tether.io: cli-package → https://github.com/tetherto/mdk/blob/v1.0.0/packages/cli/README.md -->

@@ -1,9 +1,9 @@
 'use strict'
 
 const test = require('brittle')
-const TcpFacility = require('@tetherto/svc-facs-tcp')
 const { createServer } = require('../../mock/server')
 const AvalonMiner = require('../../lib/avalon.miner')
+const { createCgminerRpc } = require('../../lib/cgminer-rpc')
 const { POWER_MODE } = require('@tetherto/mdk-worker/kit').constants
 
 async function withMiner (opts, fn) {
@@ -17,12 +17,8 @@ async function withMiner (opts, fn) {
     delay: 0
   })
 
-  const tcp = new TcpFacility({}, {}, {})
   const miner = new AvalonMiner({
-    socketer: {
-      readStrategy: TcpFacility.TCP_READ_STRATEGY.ON_END,
-      rpc: (rpcOpts) => tcp.getRPC(rpcOpts)
-    },
+    socketer: { rpc: createCgminerRpc },
     address: '127.0.0.1',
     port,
     password: 'root',

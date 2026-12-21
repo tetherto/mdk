@@ -24,7 +24,7 @@ const getStatusModifier = (status?: string): string => {
 }
 
 /**
- * Coloured dot used to mark a log event's severity or category inline with the row.
+ * Colored dot used to mark a log event's severity or category inline with the row.
  *
  * @category monitoring
  * @domain generic

@@ -41,7 +41,7 @@ type SingleStatCardProps = {
    */
   superflash?: boolean
   /**
-   * Card variant. `compact` is a centred name-over-value tile in muted text, for
+   * Card variant. `compact` is a centered name-over-value tile in muted text, for
    * dense grids of secondary metrics. `flat` is a raised tile with no border: the name over its
    * caption, a larger value with a quiet tag, and the detail lines under it, for a row of KPIs
    * @default "primary"

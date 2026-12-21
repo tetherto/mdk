@@ -206,9 +206,11 @@ test('handler existence is checked only when dir is given', (t) => {
   t.ok(validateContract(c, { dir }).ok)
 })
 
-test('telemetry polling, cache and retention keys plus per-metric path are accepted', (t) => {
+test('telemetry polling, timeout, concurrency, cache and retention keys plus per-metric path are accepted', (t) => {
   const c = contract({
     telemetryPollIntervalMs: 60000,
+    telemetryTimeoutMs: 20000,
+    telemetryConcurrency: 16,
     aggregateCacheTtlMs: 0,
     telemetryRetention: { rawMs: 86400000, rollupIntervalMs: 300000, keepMs: 2592000000 }
   })
@@ -231,6 +233,22 @@ test('telemetryPollIntervalMs must be a positive integer', (t) => {
   const frac = validateContract(contract({ telemetryPollIntervalMs: 1.5 }))
   t.absent(frac.ok)
   t.ok(frac.errors.some((e) => e.startsWith('ERR_CONTRACT_TYPE') && e.includes('/telemetryPollIntervalMs')))
+})
+
+test('telemetryTimeoutMs must be a positive integer', (t) => {
+  for (const [value, code] of [[0, 'ERR_CONTRACT_MINIMUM'], ['8000', 'ERR_CONTRACT_TYPE'], [1.5, 'ERR_CONTRACT_TYPE']]) {
+    const res = validateContract(contract({ telemetryTimeoutMs: value }))
+    t.absent(res.ok)
+    t.ok(res.errors.some((e) => e.startsWith(code) && e.includes('/telemetryTimeoutMs')), JSON.stringify(value))
+  }
+})
+
+test('telemetryConcurrency must be a positive integer', (t) => {
+  for (const [value, code] of [[0, 'ERR_CONTRACT_MINIMUM'], [65, 'ERR_CONTRACT_MAXIMUM'], ['16', 'ERR_CONTRACT_TYPE'], [2.5, 'ERR_CONTRACT_TYPE']]) {
+    const res = validateContract(contract({ telemetryConcurrency: value }))
+    t.absent(res.ok)
+    t.ok(res.errors.some((e) => e.startsWith(code) && e.includes('/telemetryConcurrency')), JSON.stringify(value))
+  }
 })
 
 test('telemetryRetention windows must be coherent and closed', (t) => {

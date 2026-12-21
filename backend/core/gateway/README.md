@@ -31,7 +31,7 @@ The Gateway declares no application routes of its own. Every REST route it serve
 |-----------------------------|----------------------------------|----------------------------------|
 | Sign-in routes | `/auth/*`, registered when the Gateway has an authority. The [Gateway HTTP API reference](docs/http-api.md) is generated from the route objects it registers | Give the Gateway a Kernel ([Kernel connection](#kernel-connection)), then [create the first operator](../../../docs/guides/security/create-the-first-operator.md) to sign in as |
 | Apps | Every app the stack declares in `spec.apps[]`, or that you pass as `apps`, and nothing else. Mounted under `/apps/<name>` unless the app sets `mount` | [Create an app](../../../docs/guides/gateway/apps.md#create-an-app), then [declare and mount it](../../../docs/guides/gateway/apps.md#declare-and-mount-it) |
-| `additionalRoutes` | Raw Fastify route objects you pass to `startGateway()` | [Raw Fastify routes](#raw-fastify-routes) |
+| `additionalRoutes` | Raw Fastify route objects you pass to `startGateway()`. With an authority each needs a bearer token and a `spec.rbac` rule unless it sets `config.public: true` | [Raw Fastify routes](#raw-fastify-routes) |
 | Static files | `GET /*` from `staticRootPath`, only when `common.json` sets it | The [`staticRootPath` option](#configuration); in production, read the [security model](#security-model) first |
 
 Which app paths that adds up to is a property of the manifests, not of the Gateway: each app's route table is its own
@@ -76,8 +76,8 @@ Gateway's worst-case memory.
 
 The Gateway has no push channel — clients poll its HTTP routes for updates.
 
-> A UI reads a route with `useQuery` and a `refetchInterval` — the [mvp-site](../../../examples/mvp-site/README.md) dashboard
-> polls its `site` plugin's routes this way. Pick the interval per route: fast for live readings, slow for inventory.
+> A UI reads a route with `useQuery` and a `refetchInterval`: the dashboard of the [MVP site example](../../../examples/mvp-site/README.md), MDK's example
+> mining site, polls its `site` plugin's routes this way. Pick the interval per route: fast for live readings, slow for inventory.
 
 ## Configuration
 
@@ -110,6 +110,7 @@ through `startGateway({ common })`, as for the [app forwarding options](#app-for
 | `trustProxy`   | `false` | Fastify `trustProxy`. Behind a proxy you control, set the proxy's address or subnet (`"10.0.0.1"`, `"10.0.0.0/8"`, or a list): the client IP is then the `X-Forwarded-For` entry that proxy added. `true` trusts every hop, so a client chooses its own IP (and its rate-limit bucket), `X-Forwarded-Host` and `X-Forwarded-Proto`; it is safe only behind a proxy that replaces all three headers with values it sets itself, and the Gateway warns at boot that a client can set its own IP. A hop count (`1`, or `--trust-proxy 1`) is refused with [`ERR_GATEWAY_TRUST_PROXY_INVALID`](#boot-and-wiring-errors), since Fastify treats it as trusting no proxy. `--trust-proxy` is the standalone worker's flag; under `mdk run`, set `spec.gateway.config.trustProxy` |
 | `bodyLimit` | `1048576` | Largest request body in bytes; a larger one gets `413` |
 | `rateLimit` | `{ max: 300, timeWindow: "1 minute" }` | [`@fastify/rate-limit`](https://github.com/fastify/fastify-rate-limit) options, keyed by client IP; `false` disables |
+| `authRateLimit` | `{ max: 10, timeWindow: "1 minute" }` | The limit on `POST /auth/login` and `POST /auth/token`, counted in place of `rateLimit`, so the global budget is no budget for password spraying. `max` counts **failed** sign-ins per client IP and account: the username on `/auth/login` (trimmed and lower-cased), and on `/auth/token` the service account the assertion's `sub` names, read before the assertion is verified (an assertion that names none shares one bucket per IP). So one client's bad attempts behind a NAT or a proxy lock out no other user, and a successful sign-in never counts. `maxPerAddress` (default ten times `max`, no lower than `max`) counts every sign-in request per client IP over all accounts, so rotating names buys no unlimited attempts and the issuer's password hashing stays bounded. `maxPerAccount` (default five times `max`, no lower than `max`) counts failed sign-ins per username over all client IPs, on `/auth/login` only, so many addresses buy no unlimited guesses at one password; it is also how many failures from many addresses keep that username from signing in for the window, except from an address that signed in with that exact username within the last 24 hours, which is exempt from this count (not from `max`; everyone sharing that address, behind one NAT, shares the exemption). These counts sit in a table of their own, so the per-address counts cannot push them out, and that table never evicts a live count: when it is full (100,000 usernames failing in one window) it admits no new username until counts expire, so a flood of junk names cannot reset the count of an account under attack. A username that first fails while it is full gets no account-wide count for that window, only `max` per address, and the Gateway logs a warning (once a window) when that happens. Filling it takes many addresses; over IPv6 each `/64` is one address by default, so a site that sees such floods can set a smaller `rateLimit.ipv6Subnet` (such as `48`), which groups more of an attacker's addresses into one and is used by these counts too. `/auth/token` has no such count: its assertion cannot be guessed, and a count on the unverified name would let anyone keep an agent out. On `/auth/login` a request takes its failure slot before the issuer checks the password and gives it back unless the sign-in fails, so guesses sent together cannot all pass the check; `/auth/token` takes none (an assertion cannot be guessed, and agents sharing a service account may sign in together) and counts a failure when the issuer refuses it. The failure counts are kept in the Gateway process (at most 100,000 keys, the oldest dropped first), not in `rateLimit`'s store: several Gateways behind a load balancer each keep their own, which multiplies every per-account limit by the number of instances. Takes `max`, `timeWindow` (milliseconds or a duration string), `maxPerAddress` and `maxPerAccount` only; the client IP, `keyGenerator` and `allowList` come from `rateLimit`, and a client `allowList` exempts is neither checked nor counted by any of these limits. It still applies with `rateLimit: false`; `false` leaves the two routes under `rateLimit` alone. `/auth/refresh` and `/auth/logout` stay under `rateLimit`. With `trustProxy` off, the Gateway warns at boot that every client behind a proxy shares the `maxPerAddress` budget. Anything else fails boot with [`ERR_GATEWAY_AUTH_RATE_LIMIT_INVALID`](#boot-and-wiring-errors) |
 | `helmet` | Helmet defaults without `upgrade-insecure-requests` | [`@fastify/helmet`](https://github.com/fastify/fastify-helmet) options; `false` disables |
 | `staticRootPath` | unset | Directory served at `GET /*` (with `index.html` for unknown paths). Dotfiles and dot-directories (`.env`, `.git/`) are never served. Must be an absolute path: a relative one stops the Gateway at start with `FST_STATIC_INVALID_OPTION`. Static serving is off unless you set it. Read from `common.json` only, never from a top-level `startGateway()` option |
 
@@ -211,8 +212,12 @@ on an in-process Kernel and publishes it to the trusted-keys dir for same-machin
   Gateway: the request's `actor` is that token delegated to the app's service account `app:<name>` (`auth.delegate`), which lives
   a minute at most, is refused by the Gateway and the MCP server, and is accepted by the Kernel only as the actor of a call that
   app makes. The runtime sends it only to the Kernel through `req.mdk`, so the Kernel verifies the user and checks their rules as
-  well as the app's. A custom `authority` must implement `delegate(token, to)`, or requests from signed-in users answer `503`
-  `ERR_GATEWAY_ACTOR_UNAVAILABLE`; a request is never forwarded as the app alone in the user's place. A call the Kernel refuses with `ERR_KERNEL_ACTION_FORBIDDEN` reaches HTTP as `403`; the
+  well as the app's. A service account's token (an agent signed in at `POST /auth/token`) is delegated to the app the same way
+  and travels as its `account` instead (its own token never leaves the Gateway either; a refusal answers `401`
+  `ERR_GATEWAY_ACCOUNT_REFUSED`): the Kernel verifies it and records the account in its write-command log via the app, but checks only the
+  app's rules. A custom `authority` must implement `delegate(token, to)`, or requests from signed-in users answer `503`
+  `ERR_GATEWAY_ACTOR_UNAVAILABLE` (from service accounts, `ERR_GATEWAY_ACCOUNT_UNAVAILABLE`); a request is never forwarded as
+  the app alone in the caller's place. A call the Kernel refuses with `ERR_KERNEL_ACTION_FORBIDDEN` reaches HTTP as `403`; the
   [controller status rule](docs/http-api.md#errors-on-every-app-route) gives the status of any other refusal.
 - **Sign-in routes**: the `/auth` routes proxy the Kernel's token issuer. [Each route's inputs, response statuses, and error
   codes](docs/http-api.md), with full schemas in its [`openapi.json`](docs/openapi.json), are generated from the route objects the
@@ -243,12 +248,32 @@ Whichever path applies:
   [`403 ERR_GATEWAY_HOST_NOT_ALLOWED`](docs/http-api.md#errors-on-every-app-route), which blocks DNS-rebinding pages from reading a
   gateway on `localhost`. Add the names your clients use when you bind to a LAN address or put the Gateway behind a proxy
 - **Limits and headers**: rate limiting ([`429 ERR_RATE_LIMITED`](docs/http-api.md#errors-on-every-app-route)), a configurable
-  `bodyLimit`, and Helmet security headers are on by default. The rate limit counts a failed sign-in, a request an app route
-  refuses for its token, and a request an `authVerifier` refuses, so those attempts are throttled. The limit is per client
-  address, not per caller: behind a shared address, such as a NAT or a proxy not set in `trustProxy`, a client sending bad tokens
-  can spend the budget of the signed-in users that share it. `trustProxy` is off. There is no `GET /echo` route.
+  `bodyLimit`, and Helmet security headers are on by default. `POST /auth/login` and `POST /auth/token` have their own, lower
+  limit, `authRateLimit`: 10 a minute per client address and account (the username, or the service account an assertion names),
+  and ten times that per address over all accounts. Counted per account, one client's bad sign-ins behind a NAT or a proxy lock out
+  no other user on that address; the per-address ceiling still bounds a client that rotates names. The rate limit counts a failed
+  sign-in, a request an app route refuses for its token, and a request an `authVerifier` refuses, so those attempts are throttled.
+  The global `rateLimit` is per client address, not per caller: behind a shared address, such as a NAT or a proxy not set in
+  `trustProxy`, a client sending bad tokens can spend the budget of the signed-in users that share it. `trustProxy` is off; with
+  the sign-in limit on, the Gateway warns at boot that every client behind a proxy shares one per-address sign-in budget until
+  `trustProxy` names the proxy. There is no `GET /echo` route.
 - **Input validation**: path, query and header `parameters` and the `application/json` `requestBody` schema are validated before the request
-  is forwarded
+  is forwarded. The Gateway compiles every app's schemas in its own process, so a route schema may not use `pattern` or
+  `patternProperties`: a slow regular expression would stall every app's requests, and no check of a pattern's shape catches
+  every slow one. A `format` runs one of ajv-formats' checks, so only these are allowed: `date`, `time`, `date-time`, `iso-time`,
+  `iso-date-time`, `uuid`, `ipv4`, `ipv6`, `hostname`, `int32`, `int64`, `float`, `double`, `password` and `binary`, whose
+  checks are bounded or linear in the input. `email`, `uri`, `url`, `regex`, `byte`, `duration` and the other formats are refused.
+  A `$ref` is followed into the definition it names, cycles included, so a keyword cannot hide behind one; the Gateway registers no
+  shared schemas, so a `$ref` outside the same schema part (`body`, `querystring`, `params`, `headers`, or one `response` status)
+  does not resolve and is refused too. A `response` schema is compiled into a serializer, which runs less of it: `pattern`
+  and `format` there count only inside `anyOf`, `oneOf` or `if`/`then`/`else`, whose branches the serializer validates to pick
+  one, while `patternProperties` always counts (it is tested on every key of the reply). The check is `findRouteSchemaHazards()` in
+  [`@tetherto/mdk-app-runtime`](../app-runtime/README.md), shared with the MCP server. Such an app is refused alone: the Gateway
+  logs [`ERR_GATEWAY_ROUTE_SCHEMA_PATTERN`](#boot-and-wiring-errors) naming the app, the route and each place, mounts none of that
+  app's routes, so they answer `404` as a path no app serves does, and serves every other app and `/auth/*`. The handle
+  `startGateway()` returns lists each refused app in `status.refusedApps` (`{ name, error }`), and `mdk run` prints a
+  warning for it; `mdk validate app` fails such an app before it is deployed. Check the format in the controller, which runs
+  in the app's own process
 - **Per-caller cache**: a `cache` route checked against `spec.rbac`, or behind `auth: true`, adds a SHA-256 of the verified identity
   (`req._info`) to its cache key, so two callers never share a cached response or an in-flight call. Without an authority, a route that is
 not marked `auth: true` keeps one shared entry per key
@@ -294,7 +319,7 @@ await startGateway({
 Run each app with [`createAppRuntime()`](../app-runtime/README.md) and `allowedKeyFiles: ['./run/gateway.key']`. Controllers receive
 `(req)` and reach the Kernel through the `@tetherto/mdk-client` the runtime hands them as `config.mdkClient`, read via
 `require('@tetherto/mdk-gateway/plugin')`, which acts as the app. Under `spec.rbac`, `req.mdk` acts for a signed-in user instead.
-The Gateway forwards no service account's token, so for a service account `req.mdk` is `config.mdkClient`, acting as the app.
+For a service account, `req.mdk` still acts as the app, and the Kernel records the account as the caller via the app.
 The plugins MDK ships run the same way, only when a stack declares them; nothing auto-registers.
 
 The [Gateway apps guide](../../../docs/guides/gateway/apps.md) covers the authoring steps and the controller contract, and the
@@ -322,6 +347,44 @@ await startGateway({
 These are registered as plain Fastify routes: no app runtime and no manifest validation. Unlike an app controller, the handler
 receives the Fastify `reply`, so this is the way to control status codes.
 
+The route schema check that refuses an app's `pattern`, `patternProperties`, unsafe `format` or unfollowable `$ref`
+(`ERR_GATEWAY_ROUTE_SCHEMA_PATTERN`) is deliberately app-only: an additional route's schema is compiled by the same Ajv, in the
+same process, and is not checked. The check guards the Gateway against a vendor's package, whose schemas the operator did not
+write; an additional route is the integrator's own code, passed to `startGateway()` in the same process, which can already run
+anything it likes there. Who may call such a route is a separate question, so the authorization below still applies by default.
+Keep slow regular expressions out of these schemas yourself, or check the format in the handler.
+
+When the Gateway has an authority (`kernel`, `kernelKey` with `gatewayCredential`, or `authority`), each additional route is checked
+the way an app route is: a bearer token, verified (`401 ERR_AUTH_UNAUTHORIZED`), then a `spec.rbac` rule for the route's resource and
+verb (`403 ERR_AUTH_FORBIDDEN`), both in a `preParsing` hook ahead of every hook the route declares, so none of its own hooks can
+answer first. That runs after the Host check and the rate limit, so a refused token still counts toward the limit; a checked
+route may therefore not declare its own `onRequest` hook, which would run before the check (use `preParsing` or later). When
+the instance name comes from the body (`resourceName: { body }`), the rule can only be checked once the body is parsed, at
+`preValidation`: such a route may not declare its own `preParsing` hook either. The handler reads the
+verified identity as `req._info`. The resource is `route:` and the route's URL without its leading slash (`/custom/endpoint` is
+`route:custom/endpoint`, and `/custom/:id` is `route:custom/:id`), and the verb follows the request's method as an app route's does.
+The prefix keeps a route apart from every other resource: an app's name has no `:`, so `route:devices` is never an app route
+(`<app>/<path>`), and a rule for the Kernel's own `devices` or `policy` does not reach a route mounted at `/devices` or `/policy`.
+Write the rule for the prefixed name, such as `resources: ["route:custom/*"]`. Two route `config` keys change that:
+
+- `config.rbac: { resource?, verb?, resourceName? }` names the resource, the verb (`get`, `list`, `create`, `update`, `delete`) or
+  where the instance name is (`{ param | query | body: "<field>" }`), as a route table's `verb` and `resourceName` do. A
+  `resource` that is a Kernel resource (`devices`, `workers`, `commands`, `actions`, `policy`, `identities`) is refused
+- `config.public: true` mounts the route with no check at all, for a health probe or a page of your own that must answer before
+  sign-in. The Gateway names every such route in a warning at boot
+
+```js
+additionalRoutes: [
+  { method: 'GET', url: '/healthz', config: { public: true }, handler: async () => ({ ok: true }) },
+  { method: 'POST', url: '/ops/racks/:rack/reboot', config: { rbac: { resource: 'ops/racks', resourceName: { param: 'rack' } } }, handler }
+]
+```
+
+A `config.public` that is not a boolean, a `config.rbac` with another key, an unknown verb or a Kernel resource, both together, or
+an early hook on a route named from the body fail boot with
+[`ERR_GATEWAY_ROUTE_INVALID`](#boot-and-wiring-errors). Without an authority, additional routes are mounted as given and the Gateway
+names them in a warning at boot: guard them in the handler.
+
 ## Errors
 
 An HTTP caller receives the [errors every app route can answer](docs/http-api.md#errors-on-every-app-route), listed by stage in
@@ -347,6 +410,9 @@ app-runtime, whose [Gateway helper errors](../app-runtime/README.md#errors-in-th
 | `ERR_GATEWAY_ALLOWED_HOSTS_INVALID`  | `allowedHosts` is neither an array nor a comma-separated string, or an entry or the bind address is not `name` or `name:port` | Fix the entry the message names |
 | `ERR_GATEWAY_TRUST_PROXY_INVALID`    | `trustProxy` is a hop count: a number or a digit string | Give the proxy's address or CIDR |
 | `ERR_GATEWAY_BODY_LIMIT_INVALID`     | `bodyLimit` is not a positive integer or a digit string | Pass the limit in bytes  |
+| `ERR_GATEWAY_AUTH_RATE_LIMIT_INVALID` | `authRateLimit` is not `false` or `{ max, timeWindow, maxPerAddress, maxPerAccount }`, or `max` is not a positive integer, or `timeWindow` is not a positive number of milliseconds or a duration string `@fastify/rate-limit` reads as one (such as `"1 minute"` or `"30s"`; `"-1 minute"`, `"0 ms"` and unparsable text are refused), or `maxPerAddress` or `maxPerAccount` is not an integer no lower than `max` | Fix the value the message names, or remove it for the default |
+| `ERR_GATEWAY_ROUTE_SCHEMA_PATTERN`   | Logged, not thrown: an app's route schema uses `pattern` or `patternProperties`, a `format` outside the [safe list](#security-model), or a `$ref` the Gateway cannot follow. The message names the app, the route and each place. The Gateway still starts, without that app: its routes answer `404` | Remove the keyword and check the format in the controller |
+| `ERR_GATEWAY_ROUTE_INVALID`          | With an authority, an `additionalRoutes` entry has no `url`, a `config.public` that is not a boolean, a `config.rbac` with another key, an unknown verb or a bad `resourceName`, a `config.rbac.resource` that is a Kernel resource (`devices`, `workers`, `commands`, `actions`, `policy`, `identities`), both `config.public` and `config.rbac`, an `onRequest` hook on a route that is not `config.public`, or a `preParsing` hook on a route whose `resourceName` comes from the body | Fix the route the message names |
 | `ERR_GATEWAY_HTTPD_CONFIG_INVALID`   | A `config/facs/httpd.config.json` in the Gateway's root (or its `<env>.` or `.js` variant) cannot be loaded or parsed | Fix the file, or delete it and set the bind address as `host` in `common.json` |
 | `ERR_NO_PLUGIN_CONTEXT`              | [`@tetherto/mdk-gateway/plugin`](plugin.js) is required outside a loaded plugin, such as a controller required directly in a test | Load the plugin through an app runtime |
 | `ERR_AUTH_ROUTE_STATUS_UNKNOWN`      | A sign-in route in [`auth-routes.js`](workers/lib/auth-routes.js) declares an error whose status, given or looked up from its code, is not an integer | Give the code an integer status                          |
@@ -409,9 +475,13 @@ gateway/
 - [Add routes with apps](../../../docs/guides/gateway/apps.md)
 - [Look up the sign-in routes](docs/http-api.md): each route's inputs, response statuses and error codes, generated from the route objects the Gateway registers
 - Browse the [supported apps reference](../../../docs/reference/apps/supported-apps.md)
-- See a complete [worked example](../../../examples/mvp-site/README.md)
+- See the [MVP site example](../../../examples/mvp-site/README.md), a complete worked example
 - Browse the [`startGateway()` options](../mdk/README.md)
 - Reach MDK over MCP — run the standalone [`@tetherto/mdk-mcp`](../mcp/README.md) process (`mdk run mcp`), which derives
   tools from this Gateway's own plugins without the Gateway hosting any MCP code itself
 - Skip the HTTP surface and plugin system entirely by [connecting to Kernel directly](../client/README.md) with
   `@tetherto/mdk-client` — viable for a background service that only dispatches commands, though most applications build on the Gateway
+
+## License
+
+This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details. Attribution notices are in the [NOTICE](NOTICE) file.

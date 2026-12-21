@@ -6,13 +6,13 @@
 // caching, error mapping and streamed replies.
 
 const test = require('brittle')
+const fs = require('fs')
 const path = require('path')
 const createTestnet = require('hyperdht/testnet')
 const { createAppRuntime } = require('@tetherto/mdk-app-runtime')
 const { startGateway } = require('@tetherto/mdk-core')
 const { ECHO_APP, tmpDir, capturingLogger, freePort } = require('./fixtures/gateway')
-
-const LOOPBACK = '127.0.0.1'
+const { LOOPBACK } = require('./fixtures/dht')
 
 test('gateway forwards to app runtimes over HRPC', { timeout: 120000 }, async (t) => {
   const testnet = await createTestnet(4, t.teardown)
@@ -22,7 +22,7 @@ test('gateway forwards to app runtimes over HRPC', { timeout: 120000 }, async (t
   const gatewayKeyFile = keyFile('gateway')
 
   const get = async (url, init) => {
-    const res = await fetch(`http://127.0.0.1:${port}${url}`, init)
+    const res = await fetch(`http://${LOOPBACK}:${port}${url}`, init)
     const text = await res.text()
     let body = {}
     try { body = JSON.parse(text) } catch {}
@@ -35,6 +35,15 @@ test('gateway forwards to app runtimes over HRPC', { timeout: 120000 }, async (t
     return runtime
   }
 
+  // An app whose route schema carries a regular expression: refused, the rest served.
+  const unsafeApp = path.join(dir, 'unsafe-app')
+  fs.mkdirSync(unsafeApp)
+  fs.writeFileSync(path.join(unsafeApp, 'mdk-plugin.json'), JSON.stringify({
+    name: '@test/unsafe',
+    version: '1.0.0',
+    routes: [{ id: 'q', method: 'GET', path: '/q', handler: './c.js', schema: { querystring: { type: 'object', properties: { s: { type: 'string', pattern: '^(a+)+$' } } } } }]
+  }))
+
   const hnd = await startGateway({
     kernelKey: false,
     env: 'test',
@@ -42,7 +51,7 @@ test('gateway forwards to app runtimes over HRPC', { timeout: 120000 }, async (t
     root: path.join(dir, 'gateway'),
     bootstrap: testnet.bootstrap,
     dhtHost: LOOPBACK,
-    apps: ['echo', 'denied'].map((name) => ({ name, appDir: ECHO_APP, keyFile: keyFile(name) })),
+    apps: [...['echo', 'denied'].map((name) => ({ name, appDir: ECHO_APP, keyFile: keyFile(name) })), { name: 'unsafe', appDir: unsafeApp, keyFile: keyFile('unsafe') }],
     gatewayKeyFile,
     authVerifier: async (req) => ({
       'Bearer reader': { user: { userId: 'reader' } },
@@ -50,6 +59,10 @@ test('gateway forwards to app runtimes over HRPC', { timeout: 120000 }, async (t
     })[req.headers.authorization] || false
   })
   t.teardown(() => new Promise((resolve) => hnd.stop(resolve)))
+
+  t.alike(hnd.status.refusedApps.map((r) => r.name), ['unsafe'], 'the handle names the refused app')
+  t.ok(/ERR_GATEWAY_ROUTE_SCHEMA_PATTERN: app "unsafe" route "q"/.test(hnd.status.refusedApps[0].error))
+  t.is((await get('/apps/unsafe/q')).status, 404, 'its routes are not mounted')
 
   t.is(globalThis.__echoAppLoads, undefined, 'mounting loaded no controller')
   t.alike(Object.keys(require.cache).filter((k) => k.startsWith(path.join(ECHO_APP, 'controllers'))), [], 'and none entered require.cache')
@@ -105,7 +118,7 @@ test('gateway forwards to app runtimes over HRPC', { timeout: 120000 }, async (t
   const streamed = await get('/apps/echo/stream?count=3&tag=hi')
   t.alike([streamed.text, streamed.headers.get('x-echo-tag')], ['chunk-0\nchunk-1\nchunk-2\n', 'hi'], 'stream head and chunks are proxied')
 
-  const bodyReader = (await fetch(`http://127.0.0.1:${port}/apps/echo/stream?count=0`)).body.getReader()
+  const bodyReader = (await fetch(`http://${LOOPBACK}:${port}/apps/echo/stream?count=0`)).body.getReader()
   t.ok(new TextDecoder().decode((await bodyReader.read()).value).startsWith('chunk-0'), 'streaming')
   await echo.stop()
   const ended = await Promise.race([

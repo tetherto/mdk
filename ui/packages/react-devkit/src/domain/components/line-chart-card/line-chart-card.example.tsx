@@ -43,3 +43,48 @@ export const LineChartCardExample = () => {
     />
   )
 }
+
+/* Chart styling: a 1.5px measured line over a light fill, a 1px dashed nominal
+ * line, small monospace axis labels, faint gridlines with no stronger axis line,
+ * and the series running from edge to edge of the plot. The canvas cannot read
+ * CSS, so the style takes CSS values rather than `var(...)`. */
+const styledData: LineChartCardData = {
+  datasets: [
+    {
+      label: 'Hash rate',
+      borderColor: '#f7931a',
+      borderWidth: 1.5,
+      fill: true,
+      fillOpacity: 0.3,
+      data: points,
+    },
+    {
+      label: 'Nominal',
+      borderColor: 'rgba(255, 255, 255, 0.5)',
+      borderWidth: 1,
+      // A 1px `dashed` line reads as dots (2px on, 2px off); `largeDashed` is 6 / 6
+      lineStyle: 'largeDashed',
+      data: points.map(({ x }) => ({ x, y: 56 })),
+    },
+  ],
+}
+
+const styledChartProps = {
+  height: 190,
+  disableAutoRange: true,
+  customDateFormat: 'HH:mm',
+  skipFinerTimeLabels: true,
+  chartStyle: {
+    fontFamily: "'JetBrains Mono', monospace",
+    fontSize: 10,
+    textColor: 'rgba(255, 255, 255, 0.4)',
+    gridColor: 'rgba(255, 255, 255, 0.08)',
+    axisLineColor: 'rgba(255, 255, 255, 0.08)',
+    boldTimeLabels: false,
+    edgeToEdge: true,
+  },
+}
+
+export const LineChartCardStyledExample = () => {
+  return <LineChartCard title="Hash Rate" data={styledData} chartProps={styledChartProps} />
+}

@@ -2,7 +2,7 @@
 title: Run your Worker with the CLI
 description: "[⏱️ ~10 min] From a tested Worker package to a running stack with a dashboard and an agent, with no app code"
 docs@tether_slug: guides/cli/run-your-worker
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
 ## TL;DR
@@ -119,7 +119,8 @@ that interval and the points are stored, which is what `snapshot` and `aggregate
 `mdkClient.pullAggregate()` — answer from. The interval comes from the package's `mdk-contract.json` when it declares one,
 and this key overrides it per instance; `null` turns polling off. If neither is set, the Worker opens no store. Those reads
 then fail with `ERR_TELEMETRY_STORE_DISABLED`, so set it here for a package whose contract is silent. `aggregateCacheTtlMs`,
-`telemetryRetention` and `telemetryArchive` tune the same collector.
+`telemetryRetention`, and `telemetryArchive` tune the same collector. `telemetryTimeoutMs` and `telemetryConcurrency` override,
+per instance, the [time a device read may take and how many devices are read at once][worker-read-limit].
 
 #### B. From npm or GitHub
 
@@ -290,11 +291,12 @@ entry written by hand or carried over from an older project.
 ### Dashboard shows no panel for the app
 
 `mdk run dashboard` reads `spec.apps` at start, so restart it after `mdk create app` or `mdk add app`. A starter UI
-that failed to build at scaffold time is rebuilt with `npm run build:ui` inside the app directory.
+that failed to build at scaffold time is rebuilt from the app directory with `npm --prefix ui-src install && npm run build:ui`,
+the command `mdk create app` prints when the build fails.
 
 ## Next steps
 
-- [Run the Starter site example][mvp-site]: see a supervised, multi-Worker fleet
+- [Run the MVP site example][mvp-site]: see MDK's example mining site, a supervised, multi-Worker fleet
 - [Connect the operator agent][agent-guides]: query and command Workers over MCP
 - [Build a minimal dashboard][minimal-dashboard]: write the app route and page by hand when the starter UI is not enough
 - [Run the CLI with npx][run-with-npx]: run `mdk` commands with nothing installed, and see which of these steps still apply in CI
@@ -316,13 +318,16 @@ that failed to build at scaffold time is rebuilt with `npm run build:ui` inside 
 [network-requirements]: ../../reference/setup/environment.md#requirements
 <!-- docs@tether.io: network-requirements → reference/setup/environment#requirements -->
 
+[worker-read-limit]: ../../../backend/core/mdk-worker/README.md#device-read-time-limit
+<!-- docs@tether.io: worker-read-limit → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md#device-read-time-limit -->
+
 [worker-collector]: ../../../backend/core/mdk-worker/README.md#telemetry-collector
-<!-- docs@tether.io: worker-collector → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#telemetry-collector -->
+<!-- docs@tether.io: worker-collector → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md#telemetry-collector -->
 [kernel-device-metadata]: ../../../backend/core/kernel/README.md#device-metadata
-<!-- docs@tether.io: kernel-device-metadata → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md#device-metadata -->
+<!-- docs@tether.io: kernel-device-metadata → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md#device-metadata -->
 
 [worker-device-health]: ../../../backend/core/mdk-worker/README.md#device-health-channel
-<!-- docs@tether.io: worker-device-health → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md#device-health-channel -->
+<!-- docs@tether.io: worker-device-health → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md#device-health-channel -->
 
 [cli-add]: ../../reference/command-line/cli.md#mdk-add-app-source-and-mdk-add-worker-source
 <!-- docs@tether.io: cli-add → reference/command-line/cli#mdk-add-app-source-and-mdk-add-worker-source -->
@@ -349,4 +354,4 @@ that failed to build at scaffold time is rebuilt with `npm run build:ui` inside 
 <!-- docs@tether.io: minimal-dashboard → tutorials/build-a-dashboard -->
 
 [mvp-site]: ../../../examples/mvp-site/README.md
-<!-- docs@tether.io: mvp-site → https://github.com/tetherto/mdk/blob/v0.15.0/examples/mvp-site/README.md -->
+<!-- docs@tether.io: mvp-site → https://github.com/tetherto/mdk/blob/v1.0.0/examples/mvp-site/README.md -->

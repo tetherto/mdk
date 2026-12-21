@@ -13,6 +13,15 @@ import { useAuth } from './store-hooks'
  * asks for the levels `r`, `e`, `a` and `d`, and only matches a grant spelled
  * exactly that way.
  *
+ * `{ write: … }` tests presence, not value — `{ write: false }` is not "lacks
+ * write". See {@link PermissionCheck.write}.
+ *
+ * **Use this to hide UI, never to authorize.** The answer is computed from a
+ * config the browser assembled, so anything running in the page can change it.
+ * What a request is allowed to do is decided server-side, by whatever the
+ * deployment configured — see `checkPermission` in
+ * `@tetherto/mdk-ui-foundation`, which says what that does and does not cover.
+ *
  * @example
  * ```tsx
  * const canRead = useCheckPerm({ perm: 'users:r' })

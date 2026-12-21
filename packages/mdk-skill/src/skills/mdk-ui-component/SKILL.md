@@ -48,7 +48,8 @@ on any dashboard, and its Home panel shows on the dashboard's landing page.
    `W`). Resolve it from `mdk.yaml` `spec.workers[].package`: `<package>/mdk-contract.json`, or the same under
    `node_modules/<package>/`.
 3. **The host exists.** For an app, `mdk create app <name>` scaffolds `ui-src/` with a working page, hook and Home
-   panel (`mdk-create-app`). For a dashboard, run `mdk create dashboard` (`mdk-deployment`).
+   panel (`mdk-create-app`). For a dashboard, run `mdk create dashboard`, as
+   [building a dashboard](../../../../../docs/tutorials/build-a-dashboard.md) walks through.
 
 A page that renders fixtures only, with no backend (a standalone Vite demo, say) skips 1 and 3: keep the same layers,
 with the mock data in a React-free data module, so a live route can replace it later without rework.
@@ -141,6 +142,9 @@ export const useThing = (): ThingView => {
 - When the data layer is one route checked by a schema's `parse`, `useQueryView({ url, parse, refetchInterval })` from
   `@tetherto/mdk-react-adapter` sends the request and returns the view in one call, and `useMappedView(view, map)` reshapes
   its ready data once per response. Define `map` at module level, or it runs on every render.
+- A ready view can carry `stale: true`: data kept on screen while the next body loads (`keepPrevious`) or after a background
+  refresh fails (`keepDataOnError`). Dim it rather than hide it. The [`react-adapter` README](../../../../../ui/packages/react-adapter/README.md#loading-error-and-ready)
+  gives every `useQueryView` option.
 - Move shaping that is more than a few lines into a pure `<thing>-shape.ts` with no React, so it can be unit-tested
   (the scaffold has no test runner; add Vitest to `ui-src/` for it).
 - In a dashboard page there is no `useMdkApp`: build the URL from `useMdkContext().apiBaseUrl` instead.

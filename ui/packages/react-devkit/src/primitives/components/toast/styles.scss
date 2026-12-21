@@ -1,5 +1,7 @@
 @use '../../styles/mixins' as *;
 $viewport-padding: 24px;
+$variant-icon-size: 22px;
+$header-gap: 12px;
 
 .mdk_toast {
   @include flex_column;
@@ -141,8 +143,9 @@ $viewport-padding: 24px;
   }
 
   &__header {
-    display: flex;
-    gap: 12px;
+    @include flex_align;
+
+    gap: $header-gap;
 
     &-content {
       @include flex_align_start_between;
@@ -153,11 +156,36 @@ $viewport-padding: 24px;
   }
 
   &__variant {
+    @include flex_center;
+
+    flex-shrink: 0;
     overflow: hidden;
+
+    svg {
+      width: $variant-icon-size;
+      height: $variant-icon-size;
+    }
+  }
+
+  &--success &__variant {
+    color: rgb(var(--mdk-color-success));
+  }
+
+  &--info &__variant {
+    color: rgb(var(--mdk-color-sleep-blue));
+  }
+
+  &--warning &__variant {
+    color: rgb(var(--mdk-color-warning-rgb));
+  }
+
+  &--error &__variant {
+    color: rgb(var(--mdk-color-error));
   }
 
   &__body {
-    padding-left: 33px;
+    // Under the title: past the variant icon and the header gap.
+    padding-left: $variant-icon-size + $header-gap;
   }
 
   &__title {
@@ -177,29 +205,29 @@ $viewport-padding: 24px;
   }
 
   &__close {
-    display: flex;
+    @include flex_center;
+
     border: none;
     cursor: pointer;
     background: unset;
+    // `CloseIcon` strokes in `currentColor`.
+    color: var(--mdk-color-gray-400);
+    transition:
+      background-color 0.2s ease-in-out,
+      color 0.2s ease-in-out;
+
+    // 22px across, with the cross at the size the old inline one drew.
+    padding: 2px;
 
     svg {
-      width: 22px;
-      height: 22px;
-    }
-
-    svg path {
-      stroke: var(--mdk-color-gray-400);
+      width: 18px;
+      height: 18px;
     }
 
     &:hover {
       border-radius: 4px;
-      transition: background-color 0.2s ease-in-out;
       background-color: var(--mdk-color-white-12);
-
-      svg path {
-        transition: stroke 0.2s ease-in-out;
-        stroke: var(--mdk-color-gray-300);
-      }
+      color: var(--mdk-color-gray-300);
     }
   }
 }

@@ -79,9 +79,9 @@ Availability says how you get a package:
 | Package | Purpose | Availability |
 | --- | --- | --- |
 | [`@tetherto/mdk-react-adapter`][mdk-react-adapter] | React framework adapter for @tetherto/mdk-ui-foundation. Binds Zustand vanilla stores and TanStack QueryClient to React-native hooks. No Redux | `publishable` |
-| [`@tetherto/mdk-react-devkit`][mdk-react-devkit] | MDK Devkit (React) — generic UI primitives (src/primitives) plus mining-domain components, hooks, and state bindings (src/domain) | `publishable` |
+| [`@tetherto/mdk-react-devkit`][mdk-react-devkit] | React UI layer of the MDK App Toolkit: generic UI primitives (src/primitives) plus mining-domain components, hooks, and state bindings (src/domain) | `publishable` |
 | [`@tetherto/mdk-ui-agent`][mdk-ui-agent] | Injectable operator Co-pilot chat UI for the MDK agent app. Streams the six-event agent contract over SSE and renders it as a docked panel or a full-page route | `publishable` |
-| [`@tetherto/mdk-ui-foundation`][mdk-ui-foundation] | Framework-agnostic headless foundation for the MDK Devkit. Currently exposes Zustand vanilla stores and a TanStack QueryClient factory. No React | `publishable` |
+| [`@tetherto/mdk-ui-foundation`][mdk-ui-foundation] | Framework-agnostic headless foundation for the MDK App Toolkit. Currently exposes Zustand vanilla stores and a TanStack QueryClient factory. No React | `publishable` |
 
 ## Tools
 
@@ -102,7 +102,7 @@ any other path fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`. `.` is the package ro
 | [`@tetherto/mdk-agent`][mdk-agent] | `.`, `./package.json` |
 | [`@tetherto/mdk-app-runtime`][mdk-app-runtime] | `.`, `./lib/plugin-loader`, `./lib/module-context`, `./lib/authority`, `./bin/run-app.js`, `./package.json`, `./mdk-plugin.schema.json` |
 | [`@tetherto/mdk-client`][mdk-client] | `.`, `./package.json` |
-| [`@tetherto/mdk-core`][mdk-core] | `.`, `./lib/dht-bootstrap`, `./lib/local-discovery`, `./package.json` |
+| [`@tetherto/mdk-core`][mdk-core] | `.`, `./lib/dht-bootstrap`, `./lib/local-discovery`, `./lib/project-client`, `./package.json` |
 | [`@tetherto/mdk-gateway`][mdk-gateway] | `./plugin`, `./workers/lib/plugin-loader`, `./workers/lib/plugin-adapter`, `./workers/lib/plugin-gateway`, `./workers/lib/authority`, `./workers/lib/logger`, `./workers/http.node.wrk`, `./package.json` |
 | [`@tetherto/mdk-identity`][mdk-identity] | `.`, `./package.json` |
 | [`@tetherto/mdk-kernel`][mdk-kernel] | `.`, `./protocol/actions`, `./protocol/envelope`, `./protocol/params`, `./protocol/schemas`, `./device-metadata`, `./testing`, `./dht`, `./package.json` |
@@ -131,82 +131,82 @@ any other path fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`. `.` is the package ro
 <!-- docs@tether.io: build-a-worker → guides/workers/build-a-worker -->
 
 [mdk-agent]: ../../../backend/core/agent/README.md
-<!-- docs@tether.io: mdk-agent → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/agent/README.md -->
+<!-- docs@tether.io: mdk-agent → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/agent/README.md -->
 
 [mdk-app-runtime]: ../../../backend/core/app-runtime/README.md
-<!-- docs@tether.io: mdk-app-runtime → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/app-runtime/README.md -->
+<!-- docs@tether.io: mdk-app-runtime → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/app-runtime/README.md -->
 
 [mdk-client]: ../../../backend/core/client/README.md
-<!-- docs@tether.io: mdk-client → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/client/README.md -->
+<!-- docs@tether.io: mdk-client → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/client/README.md -->
 
 [mdk-core]: ../../../backend/core/mdk/README.md
-<!-- docs@tether.io: mdk-core → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk/README.md -->
+<!-- docs@tether.io: mdk-core → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk/README.md -->
 
 [mdk-gateway]: ../../../backend/core/gateway/README.md
-<!-- docs@tether.io: mdk-gateway → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/gateway/README.md -->
+<!-- docs@tether.io: mdk-gateway → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/gateway/README.md -->
 
 [mdk-identity]: ../../../backend/core/identity/README.md
-<!-- docs@tether.io: mdk-identity → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/identity/README.md -->
+<!-- docs@tether.io: mdk-identity → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/identity/README.md -->
 
 [mdk-kernel]: ../../../backend/core/kernel/README.md
-<!-- docs@tether.io: mdk-kernel → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/kernel/README.md -->
+<!-- docs@tether.io: mdk-kernel → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/kernel/README.md -->
 
 [mdk-mcp]: ../../../backend/core/mcp/README.md
-<!-- docs@tether.io: mdk-mcp → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mcp/README.md -->
+<!-- docs@tether.io: mdk-mcp → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mcp/README.md -->
 
 [mdk-protocol]: ../../../backend/core/protocol/README.md
-<!-- docs@tether.io: mdk-protocol → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/protocol/README.md -->
+<!-- docs@tether.io: mdk-protocol → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/protocol/README.md -->
 
 [mdk-rbac]: ../../../backend/core/rbac/README.md
-<!-- docs@tether.io: mdk-rbac → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/rbac/README.md -->
+<!-- docs@tether.io: mdk-rbac → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/rbac/README.md -->
 
 [mdk-stats]: ../../../backend/core/stats/README.md
-<!-- docs@tether.io: mdk-stats → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/stats/README.md -->
+<!-- docs@tether.io: mdk-stats → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/stats/README.md -->
 
 [mdk-worker]: ../../../backend/core/mdk-worker/README.md
-<!-- docs@tether.io: mdk-worker → https://github.com/tetherto/mdk/blob/v0.15.0/backend/core/mdk-worker/README.md -->
+<!-- docs@tether.io: mdk-worker → https://github.com/tetherto/mdk/blob/v1.0.0/backend/core/mdk-worker/README.md -->
 
 [mdk-worker-avalon]: ../../../backend/workers/miners/avalon/README.md
-<!-- docs@tether.io: mdk-worker-avalon → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/miners/avalon/README.md -->
+<!-- docs@tether.io: mdk-worker-avalon → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/miners/avalon/README.md -->
 
 [mdk-worker-antspace]: ../../../backend/workers/containers/antspace/README.md
-<!-- docs@tether.io: mdk-worker-antspace → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/containers/antspace/README.md -->
+<!-- docs@tether.io: mdk-worker-antspace → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/containers/antspace/README.md -->
 
 [mdk-worker-bitdeer]: ../../../backend/workers/containers/bitdeer/README.md
-<!-- docs@tether.io: mdk-worker-bitdeer → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/containers/bitdeer/README.md -->
+<!-- docs@tether.io: mdk-worker-bitdeer → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/containers/bitdeer/README.md -->
 
 [mdk-worker-abb]: ../../../backend/workers/power-meter/abb/README.md
-<!-- docs@tether.io: mdk-worker-abb → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/power-meter/abb/README.md -->
+<!-- docs@tether.io: mdk-worker-abb → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/power-meter/abb/README.md -->
 
 [mdk-worker-satec]: ../../../backend/workers/power-meter/satec/README.md
-<!-- docs@tether.io: mdk-worker-satec → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/power-meter/satec/README.md -->
+<!-- docs@tether.io: mdk-worker-satec → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/power-meter/satec/README.md -->
 
 [mdk-worker-schneider]: ../../../backend/workers/power-meter/schneider/README.md
-<!-- docs@tether.io: mdk-worker-schneider → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/power-meter/schneider/README.md -->
+<!-- docs@tether.io: mdk-worker-schneider → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/power-meter/schneider/README.md -->
 
 [mdk-worker-seneca]: ../../../backend/workers/temperature/seneca/README.md
-<!-- docs@tether.io: mdk-worker-seneca → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/temperature/seneca/README.md -->
+<!-- docs@tether.io: mdk-worker-seneca → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/temperature/seneca/README.md -->
 
 [mdk-worker-f2pool]: ../../../backend/workers/minerpools/f2pool/README.md
-<!-- docs@tether.io: mdk-worker-f2pool → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/minerpools/f2pool/README.md -->
+<!-- docs@tether.io: mdk-worker-f2pool → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/minerpools/f2pool/README.md -->
 
 [mdk-worker-mock]: ../../../backend/workers/mock/README.md
-<!-- docs@tether.io: mdk-worker-mock → https://github.com/tetherto/mdk/blob/v0.15.0/backend/workers/mock/README.md -->
+<!-- docs@tether.io: mdk-worker-mock → https://github.com/tetherto/mdk/blob/v1.0.0/backend/workers/mock/README.md -->
 
 [mdk-react-adapter]: ../../../ui/packages/react-adapter/README.md
-<!-- docs@tether.io: mdk-react-adapter → https://github.com/tetherto/mdk/blob/v0.15.0/ui/packages/react-adapter/README.md -->
+<!-- docs@tether.io: mdk-react-adapter → https://github.com/tetherto/mdk/blob/v1.0.0/ui/packages/react-adapter/README.md -->
 
 [mdk-react-devkit]: ../../../ui/packages/react-devkit/README.md
-<!-- docs@tether.io: mdk-react-devkit → https://github.com/tetherto/mdk/blob/v0.15.0/ui/packages/react-devkit/README.md -->
+<!-- docs@tether.io: mdk-react-devkit → https://github.com/tetherto/mdk/blob/v1.0.0/ui/packages/react-devkit/README.md -->
 
 [mdk-ui-agent]: ../../../ui/packages/ui-agent/README.md
-<!-- docs@tether.io: mdk-ui-agent → https://github.com/tetherto/mdk/blob/v0.15.0/ui/packages/ui-agent/README.md -->
+<!-- docs@tether.io: mdk-ui-agent → https://github.com/tetherto/mdk/blob/v1.0.0/ui/packages/ui-agent/README.md -->
 
 [mdk-ui-foundation]: ../../../ui/packages/ui-foundation/README.md
-<!-- docs@tether.io: mdk-ui-foundation → https://github.com/tetherto/mdk/blob/v0.15.0/ui/packages/ui-foundation/README.md -->
+<!-- docs@tether.io: mdk-ui-foundation → https://github.com/tetherto/mdk/blob/v1.0.0/ui/packages/ui-foundation/README.md -->
 
 [mdk-cli]: ../../../packages/cli/README.md
-<!-- docs@tether.io: mdk-cli → https://github.com/tetherto/mdk/blob/v0.15.0/packages/cli/README.md -->
+<!-- docs@tether.io: mdk-cli → https://github.com/tetherto/mdk/blob/v1.0.0/packages/cli/README.md -->
 
 [mdk-skill]: ../../../packages/mdk-skill/README.md
-<!-- docs@tether.io: mdk-skill → https://github.com/tetherto/mdk/blob/v0.15.0/packages/mdk-skill/README.md -->
+<!-- docs@tether.io: mdk-skill → https://github.com/tetherto/mdk/blob/v1.0.0/packages/mdk-skill/README.md -->

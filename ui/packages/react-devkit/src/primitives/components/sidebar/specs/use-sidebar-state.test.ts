@@ -73,6 +73,71 @@ describe('useSidebarExpandedState', () => {
     setItemSpy.mockRestore()
     consoleWarnSpy.mockRestore()
   })
+
+  // Expanded, the sidebar is 220px: two thirds of a 393px phone, and it
+  // pushes the page rather than covering it, so a shell that asks for an
+  // expanded sidebar must not get one there on the first load.
+  describe('on a phone-sized viewport', () => {
+    const matchPhone = (matches: boolean): void => {
+      vi.spyOn(window, 'matchMedia').mockImplementation(
+        (query: string) =>
+          ({
+            matches: query.includes('max-width: 1024px') ? matches : false,
+            media: query,
+            onchange: null,
+            addListener: vi.fn(),
+            removeListener: vi.fn(),
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+            dispatchEvent: vi.fn(),
+          }) as unknown as MediaQueryList,
+      )
+    }
+
+    it('starts collapsed even where the default is expanded', () => {
+      matchPhone(true)
+
+      const { result } = renderHook(() => useSidebarExpandedState(true))
+
+      expect(result.current[0]).toBe(false)
+    })
+
+    it('keeps an expanded default where the viewport has room', () => {
+      matchPhone(false)
+
+      const { result } = renderHook(() => useSidebarExpandedState(true))
+
+      expect(result.current[0]).toBe(true)
+    })
+
+    it('still lets a stored choice win', () => {
+      matchPhone(true)
+      localStorage.setItem('mdk-sidebar-state', JSON.stringify({ expanded: true }))
+
+      const { result } = renderHook(() => useSidebarExpandedState(false))
+
+      expect(result.current[0]).toBe(true)
+    })
+
+    it('keeps the collapsed default collapsed', () => {
+      matchPhone(true)
+
+      const { result } = renderHook(() => useSidebarExpandedState(false))
+
+      expect(result.current[0]).toBe(false)
+    })
+
+    it('keeps the default where media queries cannot be read', () => {
+      const original = window.matchMedia
+      // @ts-expect-error -- a browser without matchMedia, which the hook must survive
+      delete window.matchMedia
+
+      const { result } = renderHook(() => useSidebarExpandedState(true))
+
+      expect(result.current[0]).toBe(true)
+      window.matchMedia = original
+    })
+  })
 })
 
 describe('useSidebarSectionState', () => {

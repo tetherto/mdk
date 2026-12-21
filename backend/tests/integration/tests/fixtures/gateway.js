@@ -7,6 +7,7 @@ const fs = require('fs')
 const net = require('net')
 const os = require('os')
 const path = require('path')
+const { LOOPBACK } = require('./dht')
 
 // The echo app the runtimes serve: routes for identity, JSON echo, a cached
 // counter, errors and streamed replies.
@@ -34,7 +35,7 @@ function freePort () {
   return new Promise((resolve, reject) => {
     const srv = net.createServer()
     srv.once('error', reject)
-    srv.listen(0, '127.0.0.1', () => {
+    srv.listen(0, LOOPBACK, () => {
       const { port } = srv.address()
       srv.close(() => resolve(port))
     })

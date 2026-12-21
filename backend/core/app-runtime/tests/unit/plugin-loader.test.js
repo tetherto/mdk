@@ -245,6 +245,32 @@ test('loadPlugin - rejects a handler outside the plugin dir', (t) => {
   }
 })
 
+test('loadPlugin - rejects a handler that a symlink leads outside the plugin dir, and never runs it', (t) => {
+  const outsideDir = path.join(FIXTURES_DIR, 'symlink-outside')
+  const marker = path.join(outsideDir, 'ran')
+  writeFixture(outsideDir, { 'evil.js': `'use strict'\nrequire('fs').writeFileSync(${JSON.stringify(marker)}, '1')\nmodule.exports = async () => ({})` })
+
+  const fileLink = path.join(FIXTURES_DIR, 'symlink-file')
+  writeFixture(fileLink, { 'mdk-plugin.json': { name: '@test/p', version: '1.0.0', routes: [{ id: 'r', method: 'GET', path: '/r', handler: './c.js' }] } })
+  fs.symlinkSync(path.join(outsideDir, 'evil.js'), path.join(fileLink, 'c.js'))
+  t.exception(() => loadPlugin(fileLink), /ERR_PLUGIN_HANDLER_OUTSIDE_PLUGIN/, 'a symlinked file pointing outside is refused')
+
+  const dirLink = path.join(FIXTURES_DIR, 'symlink-dir')
+  writeFixture(dirLink, { 'mdk-plugin.json': { name: '@test/p', version: '1.0.0', routes: [{ id: 'r', method: 'GET', path: '/r', handler: './lib/evil.js' }] } })
+  fs.symlinkSync(outsideDir, path.join(dirLink, 'lib'))
+  t.exception(() => loadPlugin(dirLink), /ERR_PLUGIN_HANDLER_OUTSIDE_PLUGIN/, 'a symlinked dir leading outside is refused')
+
+  t.absent(fs.existsSync(marker), 'the outside file never ran')
+
+  const inside = path.join(FIXTURES_DIR, 'symlink-inside')
+  writeFixture(inside, {
+    'mdk-plugin.json': { name: '@test/p', version: '1.0.0', routes: [{ id: 'r', method: 'GET', path: '/r', handler: './c.js' }] },
+    'real/c.js': '\'use strict\'\nmodule.exports = async () => ({})'
+  })
+  fs.symlinkSync(path.join(inside, 'real', 'c.js'), path.join(inside, 'c.js'))
+  t.is(loadPlugin(inside).routes.length, 1, 'a symlink to a file inside the dir still loads')
+})
+
 test('loadPlugin - rejects a route path without a leading slash', (t) => {
   const dir = path.join(FIXTURES_DIR, 'path-no-slash')
   writeFixture(dir, {

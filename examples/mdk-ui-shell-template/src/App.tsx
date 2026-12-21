@@ -7,6 +7,7 @@ import {
   appPageSidebarItems,
   Sidebar,
   sidebarActiveId,
+  usePhoneMenu,
 } from "@tetherto/mdk-react-devkit";
 import { CoPilot } from "@tetherto/mdk-ui-agent";
 import { useMemo } from "react";
@@ -29,12 +30,6 @@ import "./App.scss";
 // from the app list this dashboard serves (/app-ui.json). A bare shell only shows Home; each added page or installed
 // app appears here automatically (hidden deep-link routes are skipped).
 
-// Matches the phone breakpoint in App.scss. On a phone an expanded sidebar
-// leaves the page a sliver, so it starts collapsed there; a choice the user
-// makes with the toggle is remembered and wins on later loads.
-const PHONE_MEDIA_QUERY = "(max-width: 768px)";
-const startsExpanded = (): boolean =>
-  typeof window === "undefined" || !window.matchMedia(PHONE_MEDIA_QUERY).matches;
 
 export const App = () => {
   const navigate = useNavigate();
@@ -56,6 +51,18 @@ export const App = () => {
   const headerApp = headerBrandApp(apps, location.pathname);
   const showCoPilot = useShowCoPilot();
 
+  // On a phone or tablet (1024px or narrower) the sidebar leaves the page: the header's
+  // menu button opens it as a menu under the header, and picking a page,
+  // Escape or the button again closes it. Leaving the phone layout closes it,
+  // so it does not reopen by itself on the way back.
+  const menu = usePhoneMenu();
+
+  // The open menu covers the page and the co-pilot, so they are inert (below)
+  // and Tab stays in the menu and the header, whose button closes it. The
+  // devkit moves focus into the menu as it opens and back to the button as it
+  // closes, and keeps the closed menu out of the Tab order.
+  const behindMenuInert = menu.open;
+
   const sidebarItems = useMemo(
     () => [
       {
@@ -76,9 +83,10 @@ export const App = () => {
   return (
     <div className="mdk-ui-shell-root">
       <AppHeader
-        // The MDK lockup with the name of the app a page belongs to (or of the
-        // only installed app); the shell's own name otherwise.
-        logo={<HeaderBrand app={headerApp} />}
+        // An installed app that ships an `icon` brands the header on its own
+        // pages (and everywhere, when it is the only app); otherwise MDK's.
+        logo={<HeaderBrand app={headerBrandApp(apps, location.pathname)} />}
+        menu={menu}
         actions={
           <UserMenu
             onSignOut={() => {
@@ -88,7 +96,7 @@ export const App = () => {
         }
       >
         {/* That app's own header content, such as its stats bar. */}
-        <AppHeaderContent app={headerApp} />
+        <AppHeaderContent app={headerBrandApp(apps, location.pathname)} />
       </AppHeader>
 
       <div className="mdk-ui-shell-content">
@@ -96,12 +104,16 @@ export const App = () => {
           items={sidebarItems}
           activeId={sidebarActiveId(sidebarItems, location.pathname, location.search)}
           onItemClick={(item) => {
+            menu.close();
             void navigate(item.id);
           }}
-          defaultExpanded={startsExpanded()}
+          defaultExpanded
+          overlay={menu.isPhone}
+          visible={!menu.isPhone || menu.open}
+          onClose={menu.close}
         />
 
-        <div className="mdk-ui-shell-outlet">
+        <div className="mdk-ui-shell-outlet" inert={behindMenuInert}>
           <main className="mdk-ui-shell-main">
             <Outlet />
           </main>
@@ -117,7 +129,11 @@ export const App = () => {
         so it appears only when the stack installs `@tetherto/mdk-app-agent`
         (add it to `mdk.yaml`). `VITE_AGENT_COPILOT=true` mounts it regardless.
       */}
-      {showCoPilot && <CoPilot />}
+      {showCoPilot && (
+        <div className="mdk-ui-shell-behind-drawer" inert={behindMenuInert}>
+          <CoPilot />
+        </div>
+      )}
     </div>
   );
 };

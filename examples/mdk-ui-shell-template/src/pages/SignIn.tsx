@@ -6,7 +6,7 @@ import {  useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 
 import { passwordSession } from '../auth'
-import { OAUTH_BASE_URL } from '../constants/env'
+import { AUTH_MODE, OAUTH_BASE_URL } from '../constants/env'
 import { ROUTE_PATHS } from '../constants/routes'
 
 const ERROR_MESSAGES: Record<string, string> = {
@@ -26,7 +26,6 @@ const PasswordForm = ({ onError }: { onError: (message: string | null) => void }
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (!passwordSession) return
     setBusy(true)
     onError(null)
     try {
@@ -111,7 +110,10 @@ const SignIn = () => {
 
       <h1 className="mdk-ui-shell-signin__title">Sign in</h1>
 
-      {passwordSession ? (
+      {/* Both modes run on the same session (see ../auth.ts); only the way the
+          user proves who they are differs, so this branches on the mode rather
+          than on which provider is present. */}
+      {AUTH_MODE === 'password' ? (
         <PasswordForm onError={setFormError} />
       ) : (
         <SignInGoogleButton className="mdk-ui-shell-signin__cta" oauthBaseUrl={OAUTH_BASE_URL} />

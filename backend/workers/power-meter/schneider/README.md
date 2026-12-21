@@ -11,9 +11,9 @@ MDK Worker for Schneider Electric power meters. Reads 3-phase electrical measure
 
 ## Install
 
-> [!IMPORTANT]
-> `npm install @tetherto/mdk-worker-schneider` returns `E404`. The device Workers are not published to npm; they are
-> workspace packages in the public MDK repository. Clone it and install from the repository root instead.
+> [!NOTE]
+> `@tetherto/mdk-worker-schneider` is not on npm. In an MDK project, `mdk onboard` installs it. To run it on its own, clone the MDK
+> repository and install from its root:
 
 ```bash
 git clone https://github.com/tetherto/mdk.git

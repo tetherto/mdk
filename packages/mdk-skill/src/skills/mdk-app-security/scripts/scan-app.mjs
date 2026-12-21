@@ -21,10 +21,9 @@
 //               resourceName against what the code does; request inputs the
 //               code reads but the manifest declares no schema for; unbounded
 //               declared params; per-request fan-out with no cache
-//   permissions mdk-app.yaml wildcards and admin resources; when the sibling
-//               mdk-app-rbac skill is installed, derive-permissions --check
-//               --strict (permissions the code needs vs. what is declared,
-//               direct-to-Worker calls that bypass spec.rbac)
+//   permissions mdk-app.yaml wildcards and admin resources, plus the sibling
+//               mdk-app-rbac skill's derive-permissions --check --strict
+//               (permissions the code needs vs. what is declared)
 //   code        undeclared imports, external hosts (fleet-data egress),
 //               listeners, process control, global mutation, obfuscation,
 //               secrets, plus SAST leads; UI sources get the browser leads
@@ -34,14 +33,16 @@
 //
 // Zero-dependency, read-only, never runs the app's code or install scripts
 // (derive-permissions only reads the app's files). Exit 0 unless the scan
-// itself fails (2 = bad arguments). Markdown (default) or JSON (--json).
+// itself fails: exit 2 on bad arguments (ERR_ARG) or a missing or incomplete
+// sibling mdk-app-rbac/scripts/derive-permissions.mjs (ERR_ENV: install the
+// whole @tetherto/mdk-skill suite). Markdown (default) or JSON (--json).
 // --out creates a new file and refuses an existing path or symlink.
 
 import fs from 'node:fs'
 import path from 'node:path'
 import { builtinModules } from 'node:module'
 import { execFileSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const args = process.argv.slice(2)
@@ -52,7 +53,8 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--json') opt.json = true
   else if (a === '--out') opt.out = args[++i]
   else if (a === '-h' || a === '--help') {
-    console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 38).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'))
+    const lines = fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n')
+    console.log(lines.slice(1, lines.findIndex((l, i) => i > 0 && !l.startsWith('//'))).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'))
     process.exit(0)
   } else if (a.startsWith('--')) {
     console.error(`ERR_ARG: unknown argument ${a}`)
@@ -92,11 +94,32 @@ const HOST_PROVIDED = /^@tetherto\/mdk-(gateway|app-runtime)(\/|$)/
 const LOCAL_HOST = /^(localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\]|::1|example\.(com|org|net)|[\w.-]+\.example|[\w.-]+\.test|[\w.-]+\.invalid)$/i
 const DOC_HOSTS = /^(github\.com|www\.github\.com|raw\.githubusercontent\.com|json-schema\.org|www\.w3\.org|www\.apache\.org|opensource\.org|spdx\.org|docs\.[\w.-]+|npmjs\.com|www\.npmjs\.com|nodejs\.org|reactjs\.org|react\.dev)$/i
 
-// Kernel client methods (mirrors mdk-app-rbac/scripts/derive-permissions.mjs METHODS/HELPERS).
-const WRITE_METHODS = new Set(['sendCommand', 'terminateWorker', 'pushAction', 'pushActionsBatch', 'voteAction', 'cancelActionsBatch', 'applyRbac', 'upsertUser', 'deleteUser', 'upsertServiceAccount', 'deleteServiceAccount', 'rotateSigningKey', 'sendWorkerCommand'])
-const ADMIN_METHODS = new Set(['terminateWorker', 'getRbac', 'applyRbac', 'listUsers', 'upsertUser', 'deleteUser', 'listServiceAccounts', 'upsertServiceAccount', 'deleteServiceAccount', 'rotateSigningKey'])
+// Kernel client methods and read/write/admin classifiers loaded from the sibling
+// mdk-app-rbac skill so the scanner and RBAC method table cannot drift.
+// Direct-to-Worker methods (DIRECT_METHODS and 'sendWorkerCommand' in
+// WRITE_METHODS) are intentionally scanner-local because they bypass Kernel/RBAC.
+const deriveScript = path.resolve(SCRIPT_DIR, '..', '..', 'mdk-app-rbac', 'scripts', 'derive-permissions.mjs')
+if (!fs.existsSync(deriveScript)) {
+  console.error(`ERR_ENV: sibling mdk-app-rbac/scripts/derive-permissions.mjs not found at ${deriveScript} (install the full @tetherto/mdk-skill suite)`)
+  process.exit(2)
+}
+const { METHODS, HELPERS, isWriteMethod, isAdminMethod } = await import(pathToFileURL(deriveScript).href)
+if (!METHODS || !HELPERS || typeof isWriteMethod !== 'function' || typeof isAdminMethod !== 'function') {
+  console.error(`ERR_ENV: sibling ${deriveScript} is missing expected exports (METHODS, HELPERS, isWriteMethod, isAdminMethod); reinstall @tetherto/mdk-skill`)
+  process.exit(2)
+}
 const DIRECT_METHODS = new Set(['sendWorkerCommand', 'pullWorkerTelemetry'])
-const READ_METHODS = ['listWorkers', 'getCapabilities', 'pullTelemetry', 'pullSnapshot', 'pullAggregate', 'pullWorkerQuery', 'pullState', 'getCommandStatus', 'getCommandLog', 'getAction', 'getActionsBatch', 'queryActions', 'getStatus', 'waitForWorkers', 'waitForDevice', 'getWorkerKey']
+const WRITE_METHODS = new Set([
+  ...Object.entries(METHODS).filter(([, spec]) => isWriteMethod(spec)).map(([name]) => name),
+  'sendWorkerCommand'
+])
+const ADMIN_METHODS = new Set(
+  Object.entries(METHODS).filter(([, spec]) => isAdminMethod(spec)).map(([name]) => name)
+)
+const READ_METHODS = [
+  ...Object.entries(METHODS).filter(([, spec]) => !isWriteMethod(spec)).map(([name]) => name),
+  ...Object.keys(HELPERS)
+]
 const ALL_METHODS = [...new Set([...WRITE_METHODS, ...ADMIN_METHODS, ...DIRECT_METHODS, ...READ_METHODS])]
 const METHOD_RE = new RegExp(`\\.(${ALL_METHODS.join('|')})\\s*\\(`, 'g')
 
@@ -369,33 +392,29 @@ if (manifest && !manifest.__error) {
 // --- derive-permissions (sibling mdk-app-rbac skill) ----------------------
 
 const derive = { ran: false }
-const deriveScript = path.resolve(SCRIPT_DIR, '..', '..', 'mdk-app-rbac', 'scripts', 'derive-permissions.mjs')
 if (yamlText && manifest && !manifest.__error) {
-  if (!fs.existsSync(deriveScript)) notes.push('mdk-app-rbac skill not installed next to this one: run its derive-permissions.mjs --check --strict by hand to compare declared permissions with the code.')
-  else {
-    let out = null
-    let status = 0
+  let out = null
+  let status = 0
+  try {
+    out = execFileSync(process.execPath, [deriveScript, opt.dir, '--json', '--check', '--strict'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000 })
+  } catch (err) {
+    status = err.status
+    out = err.stdout
+    if (status === 2) notes.push(`derive-permissions --check could not run: ${String(err.stderr || '').trim().split('\n')[0]} (run the scan with the MDK site as working directory so the site's \`yaml\` is used, or record the check as not run; never install packages inside the app under review).`)
+  }
+  if (out && status !== 2) {
     try {
-      out = execFileSync(process.execPath, [deriveScript, opt.dir, '--json', '--check', '--strict'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000 })
-    } catch (err) {
-      status = err.status
-      out = err.stdout
-      if (status === 2) notes.push(`derive-permissions --check could not run: ${String(err.stderr || '').trim().split('\n')[0]} (run the scan with the MDK site as working directory so the site's \`yaml\` is used, or record the check as not run; never install packages inside the app under review).`)
-    }
-    if (out && status !== 2) {
-      try {
-        const d = JSON.parse(out)
-        derive.ran = true
-        derive.rules = d.rules
-        derive.missing = d.check?.missing || []
-        derive.unused = d.check?.unused || []
-        derive.directWorkerCalls = d.directWorkerCalls || []
-        for (const m of derive.missing) add('medium', 'permissions', `code needs ${JSON.stringify(m)} but mdk-app.yaml does not grant it (the route 403s; an operator may "fix" it with a broad grant)`, 'mdk-app.yaml')
-        for (const u of derive.unused) add('medium', 'permissions', `mdk-app.yaml grants ${JSON.stringify(u)}, which no call in the code needs: excess privilege for the app's service account`, 'mdk-app.yaml')
-        for (const c of derive.directWorkerCalls) add('high', 'permissions', `direct-to-Worker call outside spec.rbac: ${JSON.stringify(c)}`, 'mdk-app.yaml')
-      } catch {
-        notes.push('derive-permissions output did not parse; run it by hand.')
-      }
+      const d = JSON.parse(out)
+      derive.ran = true
+      derive.rules = d.rules
+      derive.missing = d.check?.missing || []
+      derive.unused = d.check?.unused || []
+      derive.directWorkerCalls = d.directWorkerCalls || []
+      for (const m of derive.missing) add('medium', 'permissions', `code needs ${JSON.stringify(m)} but mdk-app.yaml does not grant it (the route 403s; an operator may "fix" it with a broad grant)`, 'mdk-app.yaml')
+      for (const u of derive.unused) add('medium', 'permissions', `mdk-app.yaml grants ${JSON.stringify(u)}, which no call in the code needs: excess privilege for the app's service account`, 'mdk-app.yaml')
+      for (const c of derive.directWorkerCalls) add('high', 'permissions', `direct-to-Worker call outside spec.rbac: ${JSON.stringify(c)}`, 'mdk-app.yaml')
+    } catch {
+      notes.push('derive-permissions output did not parse; run it by hand.')
     }
   }
 }

@@ -2,11 +2,12 @@
 
 const crypto = require('crypto')
 const { STATUS_CODES } = require('http')
-const { pipeToResponse, resolveAppTimeout, resolveStreamBufferBytes, runtimeKey, actorToken } = require('@tetherto/mdk-app-runtime')
+const { pipeToResponse, resolveAppTimeout, resolveStreamBufferBytes, runtimeKey, actorToken, accountToken } = require('@tetherto/mdk-app-runtime')
 const { cachedRoute } = require('./server/lib/cachedRoute')
 const { send200 } = require('./server/lib/send200')
 const { createAuthHook, canOverwriteCache } = require('./security')
 const { createRouteAuthz } = require('./authz')
+const { assertRouteSchemaSafe } = require('./route-schema')
 
 // Only ERR_* codes and Fastify's own 4xx errors (validation, content type,
 // body size) describe the request; any other message can carry internals, so
@@ -63,14 +64,16 @@ function _disconnectSignal (rep) {
 // One call to the app's runtime: `method` is 'invoke' (unary) or 'stream'. The
 // runtime takes `{ params, query, body, headers }` from `req`; the identity the
 // authVerifier set (none on an open route) travels beside it, and so does a
-// signed-in operator's authority (`actor`, see authz.js): never their own
-// token, which stays in the Gateway, but that token delegated to this app's
-// service account (actorToken in @tetherto/mdk-app-runtime) — short-lived,
+// signed-in operator's authority (`actor`, see authz.js) or a service account
+// (`account`): never the operator's or the account's own token, which stays in
+// the Gateway, but that token delegated to this app's service account
+// (actorToken / accountToken in @tetherto/mdk-app-runtime) — short-lived,
 // refused by the Gateway itself, and good at the Kernel only from this app.
 async function _forward (client, app, route, method, req, timeoutMs, signal, authority) {
   const key = await runtimeKey(app)
   const actor = req._actorToken ? await actorToken(authority, req._actorToken, app.name) : null
-  return client[method](key, route.id, _appRequest(req), { identity: req._info || {}, actor, timeoutMs, signal })
+  const account = req._accountToken ? await accountToken(authority, req._accountToken, app.name) : undefined
+  return client[method](key, route.id, _appRequest(req), { identity: req._info || {}, actor, account, timeoutMs, signal })
 }
 
 // Mounts an app's route table (`app.routes`) under `app.mount` (default
@@ -81,7 +84,7 @@ async function _forward (client, app, route, method, req, timeoutMs, signal, aut
 // after the Host check and rate limit (so failed tokens are throttled too) and
 // before body validation, the cache and the forward; `auth` and `permissions`
 // on a route no longer matter. The verified identity reaches the app runtime
-// as the call's `identity`, and a user's token, delegated to the app, as its `actor`.
+// as the call's `identity`, and a user's token, delegated to the app, as its `actor`, and a service account's, delegated the same way, as its `account`.
 //
 // Without an authority, the older opts.authVerifier: async (request, route) =>
 // identity | false. Every `auth: true` route gets a route-level preParsing hook
@@ -102,6 +105,10 @@ function buildFastifyRoutes (app, client, ctx, opts = {}) {
     }
 
     if (route.schema) {
+      // Compiled by this process's Ajv: no regular expressions (route-schema.js).
+      // The worker leaves out an app that fails this before it gets here; a
+      // direct caller gets the error instead of a schema Ajv must not run.
+      assertRouteSchemaSafe(app.name, route)
       fastifyRoute.schema = route.schema
     }
 

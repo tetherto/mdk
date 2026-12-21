@@ -27,6 +27,9 @@ class HttpServer {
    *                                           for any unmatched path, so an SPA can route client-side
    * @param {string}  [opts.staticPrefix]    - @fastify/static `prefix`
    * @param {object}  [opts.staticConstraints] - @fastify/static `constraints`
+   * @param {boolean} [opts.rateLimitNotFound] - false: the static 404 page gets no rate limit even when
+   *                                           @fastify/rate-limit is registered (for one registered only
+   *                                           for per-route limits)
    */
   constructor (opts = {}) {
     this.opts = opts
@@ -96,7 +99,8 @@ class HttpServer {
         if (o.staticOn404File) {
           // The not-found handler is no route, so the rate limit's onRoute hook
           // never sees it: attach its preHandler explicitly.
-          const preHandler = typeof fastify.rateLimit === 'function' ? fastify.rateLimit() : undefined
+          // Not when only per-route limits are on (rateLimitNotFound: false).
+          const preHandler = typeof fastify.rateLimit === 'function' && o.rateLimitNotFound !== false ? fastify.rateLimit() : undefined
           fastify.setNotFoundHandler(preHandler ? { preHandler } : {}, (request, reply) => {
             return reply.code(404).type('text/html').sendFile(o.staticOn404File)
           })

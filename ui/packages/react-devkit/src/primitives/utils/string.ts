@@ -22,8 +22,9 @@
  *
  * @example
  * ```ts
- * getRolesFromAuthToken('session:abc:roles:admin:viewer')
- * // ['admin', 'viewer']
+ * // A token as the Gateway issues it (uuid shortened here)
+ * getRolesFromAuthToken('pub:api:c2f05f66-…-4b2f-2-roles:admin:site_manager')
+ * // ['admin', 'site_manager']
  * ```
  */
 export { getRolesFromAuthToken } from '@tetherto/mdk-ui-foundation'

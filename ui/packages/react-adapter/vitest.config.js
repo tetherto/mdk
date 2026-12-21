@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vitest/config'
 
-import { testExecArgv } from '../../vitest.config.base.ts'
+import { testEnv, testExecArgv } from '../../vitest.config.base.ts'
 
 export default defineConfig({
   plugins: [react()],
@@ -16,6 +16,7 @@ export default defineConfig({
     environment: 'happy-dom',
     globals: true,
     execArgv: testExecArgv,
+    env: testEnv,
     setupFiles: ['../../vitest.setup.base.ts'],
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
     exclude: ['node_modules', 'dist', 'build', 'coverage', '**/*.d.ts'],

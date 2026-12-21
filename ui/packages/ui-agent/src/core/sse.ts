@@ -26,6 +26,25 @@ const DATA_PREFIX = 'data:'
 export const ERR_STREAM_TRUNCATED = 'ERR_AGENT_STREAM_TRUNCATED'
 /** Synthesized locally: the socket stayed open but nothing arrived. See `readAgentStream`. */
 export const ERR_STREAM_IDLE = 'ERR_AGENT_STREAM_IDLE'
+/** Synthesized locally: bytes kept arriving but no frame ever closed. See `readAgentStream`. */
+export const ERR_STREAM_OVERFLOW = 'ERR_AGENT_STREAM_OVERFLOW'
+
+/**
+ * How much unterminated tail is tolerated before the producer is assumed broken.
+ *
+ * Frames are reassembled by appending to a string and slicing complete frames
+ * off the front, so a producer that never writes a blank line is never slicing
+ * anything off: the buffer grows for as long as the socket stays open, and the
+ * tab dies with nothing thrown and nothing rendered. The idle deadlines below do
+ * not cover that — they fire on silence, and this stream is loud.
+ *
+ * Counted after complete frames are drained, so it bounds one in-progress frame
+ * rather than the turn, whose length is unbounded by design. A frame carries one
+ * token, and the largest kind (`tool_result`) is trimmed to a few hundred
+ * characters by the producer, so this sits about a thousand times above the
+ * largest legitimate frame: it cannot fire on a producer that is framing at all.
+ */
+export const MAX_FRAME_CHARS = 1_000_000
 
 /**
  * How long a turn may say nothing between events before the connection is
@@ -64,6 +83,14 @@ export class StreamIdleError extends Error {
   constructor() {
     super(ERR_STREAM_IDLE)
     this.name = 'StreamIdleError'
+  }
+}
+
+/** Thrown out of `readFrames` at {@link MAX_FRAME_CHARS}; converted to an event above. */
+export class StreamOverflowError extends Error {
+  constructor() {
+    super(ERR_STREAM_OVERFLOW)
+    this.name = 'StreamOverflowError'
   }
 }
 
@@ -138,6 +165,11 @@ async function readWithDeadline(
  * whose headers have already arrived is only specified to error the body stream
  * — cancelling the reader is what actually unblocks a `read()` that is parked
  * waiting for the next token, which is where an abort almost always lands.
+ *
+ * Throws {@link StreamIdleError} when a read passes its deadline, and
+ * {@link StreamOverflowError} when the frame being assembled passes
+ * {@link MAX_FRAME_CHARS}. `readAgentStream` turns both into an `error` event; a
+ * caller using this generator directly handles them itself.
  */
 export async function* readFrames(
   stream: ReadableStream<Uint8Array>,
@@ -177,10 +209,18 @@ export async function* readFrames(
       if (done) break
       buffer += decoder.decode(value, { stream: true })
       yield* drain()
+
+      // After draining, so what is measured is the frame still being assembled
+      // and not the volume of the turn: a single read carrying a megabyte of
+      // *complete* frames leaves nothing behind and must not trip this.
+      if (buffer.length > MAX_FRAME_CHARS) throw new StreamOverflowError()
     }
 
     // Flush whatever the decoder was holding from an incomplete multibyte
-    // sequence, then the final frame if it arrived without its blank line.
+    // sequence, then the final frame if it arrived without its blank line. The
+    // cap is deliberately not applied here: the stream has ended, so the buffer
+    // is already final and about to be released, and a large last frame that
+    // arrived without its blank line is a frame to parse, not a runaway.
     buffer += decoder.decode()
     yield* drain()
     const tail = parseFrame(buffer)
@@ -218,7 +258,10 @@ export type ReadAgentStreamOptions = {
  *    busy until the page is reloaded. The deadline is per phase, because how much
  *    silence is normal is not constant across a turn: wide before the first event
  *    (the model is still thinking), wide again while an approval is outstanding
- *    (the producer is waiting on a human), narrow in between.
+ *    (the producer is waiting on a human), narrow in between. A socket that keeps
+ *    delivering but stops *framing* ends the same way again, at
+ *    {@link MAX_FRAME_CHARS} — the deadlines above cannot see that one, since
+ *    every read resolves promptly and resets them.
  */
 export async function* readAgentStream(
   stream: ReadableStream<Uint8Array>,
@@ -232,7 +275,8 @@ export async function* readAgentStream(
   let terminalSeen = false
   let awaitingApproval = false
   let seenAnyEvent = false
-  let idle = false
+  /** The code `readFrames` gave up with, if it did; EOF leaves it null. */
+  let failure: string | null = null
 
   const idleTimeoutMs = () => {
     if (streamingTimeout <= 0) return 0
@@ -253,14 +297,15 @@ export async function* readAgentStream(
       yield payload
     }
   } catch (error) {
-    if (!(error instanceof StreamIdleError)) throw error
-    idle = true
+    if (error instanceof StreamIdleError) failure = ERR_STREAM_IDLE
+    else if (error instanceof StreamOverflowError) failure = ERR_STREAM_OVERFLOW
+    else throw error
   }
 
   if (!terminalSeen && !signal?.aborted) {
     yield {
       type: EVENT.ERROR,
-      error: idle ? ERR_STREAM_IDLE : ERR_STREAM_TRUNCATED,
+      error: failure ?? ERR_STREAM_TRUNCATED,
       turnId: '',
       seq: Number.MAX_SAFE_INTEGER,
       ts: 0,

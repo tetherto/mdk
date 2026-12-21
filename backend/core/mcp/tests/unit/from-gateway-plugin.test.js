@@ -103,6 +103,40 @@ test('loadAppTools - a call is forwarded to the runtime named by the app\'s key 
   t.alike(JSON.parse(result.content[0].text), { id: 'dev-1', temp: 61 }, 'and the runtime\'s result becomes the tool output')
 })
 
+test('loadAppTools - a user\'s token goes as the actor, a service account\'s as the account with its approver', async (t) => {
+  const client = fakeClient()
+  // 0.15: an operator reaches an app only as a token delegated to it, so the
+  // authority has to be able to delegate. 1.0: so does a service account, or
+  // app code could replay the agent's raw token at /mcp or the Gateway.
+  const authority = {
+    evaluate: () => ({ allowed: true, reason: 'matched', policyVersion: 'v' }),
+    delegate: async (token, to) => ({ accessToken: `delegated:${token}:${to}`, expiresIn: 60 })
+  }
+  const getDevice = loadAppTools(writeApp('forward-tokens'), client, { authority, timeoutMs: 1234 }).find((tool) => tool.id === 'devices_get')
+  const agent = { kind: 'serviceaccount', sub: 'operator-agent' }
+  const user = { kind: 'user', sub: 'alice' }
+
+  await getDevice._handler({ id: 'dev-1' }, { identity: agent, actor: null, account: 'agent-token', approvedBy: 'ops@example.com' })
+  await getDevice._handler({ id: 'dev-1' }, { identity: agent, actor: null, account: 'agent-token' })
+  await getDevice._handler({ id: 'dev-1' }, { identity: user, actor: 'user-token', account: null, approvedBy: 'ops@example.com' })
+  t.alike(client.calls.map((c) => c[3]), [
+    { identity: agent, account: 'delegated:agent-token:app:forward-tokens', approvedBy: 'ops@example.com', timeoutMs: 1234 },
+    { identity: agent, account: 'delegated:agent-token:app:forward-tokens', timeoutMs: 1234 },
+    { identity: user, actor: 'delegated:user-token:app:forward-tokens', timeoutMs: 1234 }
+  ], 'both tokens go delegated to the app; an approver goes only beside an account')
+})
+
+test('loadAppTools - a service account that cannot be delegated is never forwarded', async (t) => {
+  const client = fakeClient()
+  const authority = {
+    evaluate: () => ({ allowed: true, reason: 'matched', policyVersion: 'v' }),
+    delegate: async () => { throw Object.assign(new Error('ERR_IDENTITY_DELEGATE_INVALID: revoked'), { code: 'ERR_IDENTITY_DELEGATE_INVALID' }) }
+  }
+  const getDevice = loadAppTools(writeApp('forward-refused'), client, { authority }).find((tool) => tool.id === 'devices_get')
+  await t.exception(() => getDevice._handler({ id: 'dev-1' }, { identity: { kind: 'serviceaccount', sub: 'operator-agent' }, actor: null, account: 'agent-token' }), /ERR_GATEWAY_ACCOUNT_REFUSED/)
+  t.is(client.calls.length, 0, 'nothing should be sent')
+})
+
 test('loadAppTools - without a published runtime key a call fails ERR_APP_RUNTIME_UNAVAILABLE', async (t) => {
   const client = fakeClient()
   const getDevice = loadAppTools(writeApp('down', { key: null }), client).find((tool) => tool.id === 'devices_get')

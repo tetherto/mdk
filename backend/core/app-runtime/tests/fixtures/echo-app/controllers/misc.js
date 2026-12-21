@@ -40,8 +40,13 @@ async function kernelClient (req) {
     keys: Object.keys(req).sort(),
     asApp: req.mdk === gw.config.mdkClient,
     canCommand: typeof req.mdk.sendCommand === 'function',
-    leaked: JSON.stringify(req).includes('operator-token')
+    leaked: /operator-token|agent-token/.test(JSON.stringify(req))
   }
+}
+
+// A command through req.mdk, for whoever the request was made for.
+async function kernelCommand (req) {
+  return req.mdk.sendCommand('dev-1', 'reboot')
 }
 
 async function failSafe () {
@@ -60,4 +65,4 @@ async function failMasked503 () {
   throw err
 }
 
-module.exports = { whoami, counter, slow, config, kernelClient, failSafe, failMasked, failMasked503 }
+module.exports = { whoami, counter, slow, config, kernelClient, kernelCommand, failSafe, failMasked, failMasked503 }

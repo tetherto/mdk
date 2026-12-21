@@ -7,7 +7,7 @@ import { ProfileMenu } from './profile-menu'
  */
 export const HeaderActionsExample = (): React.ReactNode => (
   <>
-    <AlarmsBellButton counts={{ critical: 171, high: 72, medium: 322 }} />
+    <AlarmsBellButton counts={{ critical: 171, high: 72, medium: 322, warning: 15 }} />
     <ProfileMenu
       user="you@example.com"
       items={[

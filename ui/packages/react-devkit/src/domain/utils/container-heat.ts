@@ -11,9 +11,9 @@ import {
 import { MINER_POWER_MODE } from './status-utils'
 
 /**
- * The readings a socket grid can be coloured by.
+ * The readings a socket grid can be colored by.
  *
- * @category misc
+ * @category data-display
  * @domain mining-operations
  * @tier advanced
  */
@@ -70,10 +70,10 @@ export const HEATMAP_METRIC_SPECS: Record<HeatmapMetric, HeatmapMetricSpec> = {
 }
 
 /**
- * What the colours span: the container's coolest, median and hottest reading.
+ * What the colors span: the container's coolest, median and hottest reading.
  *
  * Anchored on the median rather than the midpoint between the ends, so one
- * miner running away does not push every other socket into the same colour.
+ * miner running away does not push every other socket into the same color.
  *
  * @category misc
  * @domain mining-operations
@@ -82,8 +82,8 @@ export const HEATMAP_METRIC_SPECS: Record<HeatmapMetric, HeatmapMetricSpec> = {
 export type HeatScale = { low: number; median: number; high: number } | undefined
 
 /**
- * A socket's colour on the scale, with the ink its value reads in; `'none'`
- * for a socket with nothing to colour.
+ * A socket's color on the scale, with the ink its value reads in; `'none'`
+ * for a socket with nothing to color.
  *
  * @category misc
  * @domain mining-operations
@@ -110,7 +110,7 @@ const isReporting = (miner: ContainerMiner | null): miner is ContainerMiner =>
  * A reading only counts if it is a real number. `ContainerMiner` is structural,
  * so nothing stops a consumer handing over a NaN from a half-parsed response —
  * and one of those in the set would make every end of the scale NaN, which
- * gives every socket a NaN place and strips the colour off the whole grid.
+ * gives every socket a NaN place and strips the color off the whole grid.
  */
 const isUsableReading = (value: number): boolean => Number.isFinite(value)
 
@@ -144,8 +144,8 @@ type Rgb = readonly [number, number, number]
 
 /**
  * The coolest, median and hottest fills. Plain channels, not design tokens: a
- * reading's colour is interpolated between them, and a `var(--token)` carries
- * nothing to interpolate — the grid would come back one flat colour.
+ * reading's color is interpolated between them, and a `var(--token)` carries
+ * nothing to interpolate — the grid would come back one flat color.
  */
 const HEAT_COOL: Rgb = [59, 130, 246]
 const HEAT_MEDIAN: Rgb = [58, 53, 49]
@@ -158,7 +158,7 @@ const hexOf = (rgb: Rgb): string =>
  * The legend's ramp: coolest on the left, the median in the middle, hottest on
  * the right.
  *
- * @category misc
+ * @category data-display
  * @domain mining-operations
  * @tier advanced
  */
@@ -169,20 +169,20 @@ export const HEAT_RAMP = `linear-gradient(to right, ${hexOf(HEAT_COOL)}, ${hexOf
  * `HeatmapLegend` as `colors`: its default is a four-stop blue-green-yellow-red
  * gradient, which would show a scale the grid never paints.
  *
- * @category misc
+ * @category data-display
  * @domain mining-operations
  * @tier advanced
  */
 export const HEAT_RAMP_STOPS = [hexOf(HEAT_COOL), hexOf(HEAT_MEDIAN), hexOf(HEAT_HOT)] as const
 
-/** The colour a share of the way from one colour to another, to whole channels. */
+/** The color a share of the way from one color to another, to whole channels. */
 const mix = (from: Rgb, to: Rgb, share: number): Rgb => [
   Math.round(from[0] + (to[0] - from[0]) * share),
   Math.round(from[1] + (to[1] - from[1]) * share),
   Math.round(from[2] + (to[2] - from[2]) * share),
 ]
 
-/** Relative luminance (WCAG), to pick the ink a value reads in on a colour. */
+/** Relative luminance (WCAG), to pick the ink a value reads in on a color. */
 const linear = (channel: number): number => {
   const c = channel / 255
   return c <= 0.040_45 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
@@ -208,7 +208,7 @@ const contrastOf = (a: Rgb, b: Rgb): number => {
  * the worst point on the ramp at 4.41:1 — under AA for the 10px a tile label
  * is. White takes that floor to 4.58:1.
  *
- * @category misc
+ * @category data-display
  * @domain mining-operations
  * @tier advanced
  */
@@ -234,7 +234,7 @@ const rampPlaceOf = (value: number, { low, median, high }: NonNullable<HeatScale
 }
 
 /**
- * A reading's colour: blue at the coolest, the dark neutral at the median,
+ * A reading's color: blue at the coolest, the dark neutral at the median,
  * orange at the hottest, and the ink that keeps its value legible on it.
  *
  * @category misc
@@ -257,18 +257,18 @@ export const heatColorOf = (value: number, scale: NonNullable<HeatScale>): HeatC
 export type SocketHeat = { color: HeatColor; label: string }
 
 /**
- * Shown where a socket has no reading to colour — an em dash rather than a
+ * Shown where a socket has no reading to color — an em dash rather than a
  * zero, which would claim a measurement that was never taken.
  *
- * @category misc
+ * @category data-display
  * @domain mining-operations
  * @tier advanced
  */
 export const NO_METRIC = '—'
 
 /**
- * A miner's colour and tile value. A miner that is not reporting, or a scale
- * with no readings at all, shows "no metric" rather than a colour that would
+ * A miner's color and tile value. A miner that is not reporting, or a scale
+ * with no readings at all, shows "no metric" rather than a color that would
  * claim a reading it does not have.
  *
  * @category misc

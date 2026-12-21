@@ -163,6 +163,9 @@ function main () {
     console.error(`Routing comments that disagree with their link definition (${repo.warnings.length}):`)
     for (const warning of repo.warnings) console.error(`  ${warning}`)
   }
+  if (repo.siteOnly.length > 0) {
+    console.error(`Site paths no page here publishes, left to the docs site to resolve: ${repo.siteOnly.join(', ')}`)
+  }
   if (repo.failures.length > 0) {
     console.error(`Broken in-repo links (${repo.failures.length}):`)
     for (const failure of repo.failures) console.error(`  ${failure}`)

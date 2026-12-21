@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { COLOR } from '@primitives'
+
 import { MinerStatuses } from '@domain/constants/device-constants'
 import { PowerModeColors } from '@domain/utils/device-utils'
 import { MINER_POWER_MODE, SOCKET_STATUSES } from '@domain/utils/status-utils'
@@ -8,6 +10,7 @@ import {
   MINERS_ACTIVITY_LABELS,
   MINERS_ACTIVITY_TOOLTIPS,
   MinersActivityIndicatorColors,
+  MinersActivityTileColors,
   MinerStatusColors,
   SOCKET_CONTAINER_COLOR,
 } from '../miners-activity-chart.const'
@@ -142,12 +145,22 @@ describe('MinersActivityIndicatorColors', () => {
     expect(MinersActivityIndicatorColors[MINER_POWER_MODE.HIGH]).toBe('purple')
   })
 
+  it('maps MAINTENANCE to "amber"', () => {
+    expect(MinersActivityIndicatorColors[MinerStatuses.MAINTENANCE]).toBe('amber')
+  })
+
   it('all values are valid IndicatorColor literals', () => {
     const validColors = ['red', 'gray', 'blue', 'yellow', 'green', 'purple', 'amber', 'slate']
 
     Object.values(MinersActivityIndicatorColors).forEach((color) => {
       expect(validColors).toContain(color)
     })
+  })
+})
+
+describe('MinersActivityTileColors', () => {
+  it('maps MAINTENANCE to the warning orange', () => {
+    expect(MinersActivityTileColors[MinerStatuses.MAINTENANCE]).toBe(COLOR.ORANGE_WARNING)
   })
 })
 

@@ -57,7 +57,11 @@ export const TARGETS = [
     label: 'Supported Workers page',
     cwd: '.',
     command: ['npm', ['run', 'generate:catalog']],
-    paths: ['backend/workers/docs/supported-workers.md', 'backend/workers/docs/catalog.json']
+    paths: [
+      'backend/workers/docs/supported-workers.md',
+      'backend/workers/docs/catalog.json',
+      'backend/workers/docs/listed-workers.json'
+    ]
   },
   {
     key: 'packages',

@@ -41,7 +41,7 @@ export const PCT_MIN = 0
  * accept well past 100 — so every helper here takes the maximum rather than
  * assuming it, and this is only the default.
  *
- * @category misc
+ * @category actions
  * @domain mining-operations
  * @tier advanced
  */
@@ -53,14 +53,14 @@ export const PCT_MAX = 100
  * different numbers, and starting a slider at 200% would stage an overclock
  * nobody asked for.
  *
- * @category misc
+ * @category actions
  * @domain mining-operations
  * @tier advanced
  */
 export const DEFAULT_PCT = 100
 
 /**
- * The labelled stops under a slider, for a given maximum: the ends, the
+ * The labeled stops under a slider, for a given maximum: the ends, the
  * middle, and the quarters between.
  *
  * @category misc

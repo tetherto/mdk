@@ -18,11 +18,19 @@ import {
   MESSAGE_ROLE,
 } from './conversation-store'
 
-function memoryStorage(seed?: string): ConversationStorage & { data: Map<string, string> } {
+function memoryStorage(
+  seed?: string,
+  seedKey = 'key',
+): ConversationStorage & { data: Map<string, string> } {
   const data = new Map<string, string>()
-  if (seed !== undefined) data.set('key', seed)
+  if (seed !== undefined) data.set(seedKey, seed)
   return {
     data,
+    // Enumerable, like `localStorage`, so the sign-in sweep has something to walk.
+    get length() {
+      return data.size
+    },
+    key: (index: number) => [...data.keys()][index] ?? null,
     getItem: (key: string) => data.get(key) ?? null,
     setItem: (key: string, value: string) => {
       data.set(key, value)
@@ -31,6 +39,11 @@ function memoryStorage(seed?: string): ConversationStorage & { data: Map<string,
       data.delete(key)
     },
   }
+}
+
+/** Where a login's transcripts live, for a store built with `storageKey: base`. */
+function address(epoch: string | null, base = 'key') {
+  return epoch === null ? base : `${base}:${epoch}`
 }
 
 /** A session the test moves by hand, standing in for `authStore`. */
@@ -62,6 +75,8 @@ let storage: ReturnType<typeof memoryStorage>
 
 beforeEach(() => {
   storage = memoryStorage()
+  // The login id lives in `localStorage` and so outlives a test that mints one.
+  endSessionEpoch()
 })
 
 function store() {
@@ -199,6 +214,31 @@ describe('persistence', () => {
     expect(api.getState().conversations).toHaveLength(1)
   })
 
+  it('keeps the conversation going when the storage throws on enumeration', () => {
+    // The sweep is the one place that walks the whole storage, and a storage can
+    // refuse that in a privacy mode. Every other access here is wrapped; an
+    // error escaping this one would take the store's construction with it, and
+    // then a sign-in.
+    const hostile: ConversationStorage = {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {},
+      get length(): number {
+        throw new Error('SecurityError')
+      },
+      key: () => {
+        throw new Error('SecurityError')
+      },
+    }
+    const session = fakeSession(null)
+
+    const api = createConversationStore({ storage: hostile, storageKey: 'key', session: session.source })
+    expect(() => api.getState().create('c1', 1000)).not.toThrow()
+
+    beginSessionEpoch()
+    expect(() => session.announce('token-a')).not.toThrow()
+  })
+
   it('keeps the conversation going when a write fails on quota', () => {
     const failing: ConversationStorage = {
       getItem: () => null,
@@ -246,8 +286,15 @@ describe('mergeConversations', () => {
 
 describe('two tabs', () => {
   const KEY = 'mdk-ui-agent:test:conversations'
+  /** The login both tabs are inside, and so the address they share. */
+  let epoch: string
 
   beforeEach(() => {
+    globalThis.localStorage.clear()
+    epoch = beginSessionEpoch()
+  })
+
+  afterEach(() => {
     globalThis.localStorage.clear()
   })
 
@@ -256,11 +303,11 @@ describe('two tabs', () => {
   }
 
   /** What the browser dispatches in every *other* tab after a write. */
-  function announceWrite() {
+  function announceWrite(key = address(epoch, KEY)) {
     globalThis.dispatchEvent(
       new StorageEvent('storage', {
-        key: KEY,
-        newValue: globalThis.localStorage.getItem(KEY),
+        key,
+        newValue: globalThis.localStorage.getItem(key),
       }),
     )
   }
@@ -311,8 +358,8 @@ describe('two tabs', () => {
   })
 
   /** A removal, as the browser describes it: `newValue` is null whatever happened since. */
-  function announceRemoval() {
-    globalThis.dispatchEvent(new StorageEvent('storage', { key: KEY, newValue: null }))
+  function announceRemoval(key = address(epoch, KEY)) {
+    globalThis.dispatchEvent(new StorageEvent('storage', { key, newValue: null }))
   }
 
   it('clears on a removal even if another tab wrote in between', () => {
@@ -326,33 +373,54 @@ describe('two tabs', () => {
     announceWrite()
     first.getState().reset()
     second.getState().appendMessage('c1', userMessage('and the pool?', 2_000))
-    expect(globalThis.localStorage.getItem(KEY)).not.toBeNull()
+    expect(globalThis.localStorage.getItem(address(epoch, KEY))).not.toBeNull()
 
     announceRemoval()
 
     expect(second.getState().conversations).toEqual([])
   })
 
+  it('writes nothing more once the entry it owns has been taken away', () => {
+    // The removal is a sign-out, and a sign-out is browser-wide, so this tab is
+    // past the end of its session however live the token it holds in memory
+    // looks. Carrying on would put the transcript back under a login that has
+    // ended, where the next sweep is the only thing that would take it away.
+    const api = tab()
+    api.getState().create('c1', 1_000)
+    globalThis.localStorage.removeItem(address(epoch, KEY))
+
+    announceRemoval()
+    api.getState().create('c2', 2_000)
+
+    expect(api.getState().conversations.map((entry) => entry.id)).toEqual(['c2'])
+    expect(globalThis.localStorage.getItem(address(epoch, KEY))).toBeNull()
+  })
+
   it('does not delete a newer session\'s history when a late removal arrives', () => {
     // A background tab can resume long after the sign-out its queued event
-    // describes. By then the operator may have signed in again and started a
-    // conversation, and deleting the entry would take that one with it — and
-    // propagate the removal back to the tab that owns it.
+    // describes. By then the next operator may have signed in and started a
+    // conversation, and deleting the entry would take that one with it.
     const background = tab()
     background.getState().create('old', 1_000)
     announceWrite()
 
-    globalThis.localStorage.removeItem(KEY)
+    // The sign-out, and the next operator signing in.
+    globalThis.localStorage.removeItem(address(epoch, KEY))
+    endSessionEpoch()
+    const next = beginSessionEpoch()
     const foreground = tab()
     foreground.getState().create('new', 2_000)
-    announceRemoval()
+
+    announceRemoval(address(epoch, KEY))
 
     // The stale removal still takes the resumed tab's own copy — a sign-out did
-    // happen — but the entry the new session wrote is left alone. Asserted on
-    // storage rather than on `foreground`, because every store in this process
-    // shares one event target: a real tab never receives its own event.
+    // happen — and the new login's tab does not even hear it: the event names an
+    // address it does not have. In this process every store shares one event
+    // target, where a real tab never receives its own event, so that is the
+    // stronger of the two assertions.
     expect(background.getState().conversations).toEqual([])
-    expect(globalThis.localStorage.getItem(KEY)).toContain('"new"')
+    expect(foreground.getState().conversations.map((entry) => entry.id)).toEqual(['new'])
+    expect(globalThis.localStorage.getItem(address(next, KEY))).toContain('"new"')
   })
 
   it('does not take history back from a tab that has not signed out', () => {
@@ -376,77 +444,120 @@ describe('two tabs', () => {
     expect(signedOut.getState().conversations).toEqual([])
   })
 
-  it('does not merge a second operator\'s chats into a tab still bound to the first', () => {
-    // Two tabs on one browser, both Alice's. Alice signs out in tab A and Bob
-    // signs in there. Tab B holds its own access token in memory, so nothing
-    // tells it the operator changed: its session never fired, and the shared
-    // epoch id it could read now says "bob". It must still refuse Bob's
-    // transcript rather than merge his messages and tool results into view.
-    beginSessionEpoch('alice')
+  /**
+   * Alice's tab, left open on the login that was current when it was built, and
+   * Bob's, built after Bob signed in. Alice keeps her own access token in
+   * memory, so nothing tells her tab the operator changed — her session never
+   * fires. The pair below is the crossing every one of the five review findings
+   * on this file was an instance of.
+   */
+  function aliceLeftOpen() {
     const alice = fakeSession('token-alice')
     const stale = createConversationStore({
       storage: globalThis.localStorage,
       storageKey: KEY,
       session: alice.source,
     })
-    stale.getState().create('alice-chat', 1_000)
-    announceWrite()
-    expect(stale.getState().conversations).toHaveLength(1)
+    return { alice, stale, aliceEpoch: epoch }
+  }
 
-    // Tab A signs out, taking the entry with it.
-    globalThis.localStorage.removeItem(KEY)
-    announceRemoval()
-    expect(stale.getState().conversations).toEqual([])
-
-    // Bob signs in there and starts a chat. Tab B's own session is untouched.
+  /** …and Bob signing in elsewhere, which Alice's tab is never told about. */
+  function bobSignsIn() {
     endSessionEpoch()
-    beginSessionEpoch('bob')
-    tab().getState().create('bob-chat', 2_000)
-    announceWrite()
+    const bobEpoch = beginSessionEpoch()
+    return { bob: tab(), bobEpoch }
+  }
 
-    expect(stale.getState().conversations).toEqual([])
+  it('never sees a second operator\'s chats in a tab still bound to the first', () => {
+    // Bob's transcript is at an address Alice's tab does not have and never asks
+    // for, so there is no write for it to accept and nothing to validate.
+    const { stale, aliceEpoch } = aliceLeftOpen()
+    stale.getState().create('alice-chat', 1_000)
+    expect(globalThis.localStorage.getItem(address(aliceEpoch, KEY))).toContain('alice-chat')
+
+    const { bob, bobEpoch } = bobSignsIn()
+    bob.getState().create('bob-chat', 2_000)
+    announceWrite(address(bobEpoch, KEY))
+
+    expect(stale.getState().conversations.map((entry) => entry.id)).toEqual(['alice-chat'])
+    expect(globalThis.localStorage.getItem(address(bobEpoch, KEY))).toContain('bob-chat')
+    expect(
+      globalThis.localStorage.getItem(address(aliceEpoch, KEY)),
+      "Alice's entry was swept when Bob's tab took its address",
+    ).toBeNull()
   })
 
-  it('does not let a tab left on the previous login write over the current one', () => {
-    // The other direction of the same crossing. Alice's tab keeps its token, so
-    // it can still start a chat after Bob has signed in elsewhere. Labelling
-    // that chat with the shared id would stamp it "bob", and Bob's tab would
-    // merge Alice's messages as its own — and the write itself would replace
-    // Bob's stored history with hers.
-    beginSessionEpoch('alice')
-    const alice = fakeSession('token-alice')
-    const stale = createConversationStore({
-      storage: globalThis.localStorage,
-      storageKey: KEY,
-      session: alice.source,
-    })
-
-    endSessionEpoch()
-    beginSessionEpoch('bob')
-    const bob = tab()
+  it('cannot write over the current login, because it writes somewhere else', () => {
+    // Alice can still start a chat in her tab. Labelling it used to be the whole
+    // problem: stamped with the shared id it read as Bob's, and the write itself
+    // replaced his stored history with hers.
+    const { stale, aliceEpoch } = aliceLeftOpen()
+    const { bob, bobEpoch } = bobSignsIn()
     bob.getState().create('bob-chat', 1_000)
-    announceWrite()
-    const bobsEntry = globalThis.localStorage.getItem(KEY)
+    const bobsEntry = globalThis.localStorage.getItem(address(bobEpoch, KEY))
+    expect(bobsEntry, 'Bob has an entry of his own to be overwritten').toContain('bob-chat')
 
-    // Alice carries on in her tab.
     stale.getState().create('alice-chat', 2_000)
-    announceWrite()
+    announceWrite(address(aliceEpoch, KEY))
 
-    expect(globalThis.localStorage.getItem(KEY), "Bob's stored history is untouched").toBe(bobsEntry)
     expect(
-      bob.getState().conversations.map((c) => c.id),
+      globalThis.localStorage.getItem(address(bobEpoch, KEY)),
+      "Bob's stored history is untouched",
+    ).toBe(bobsEntry)
+    expect(
+      bob.getState().conversations.map((entry) => entry.id),
       "Bob's view never takes Alice's chat",
     ).toEqual(['bob-chat'])
   })
 
+  it('cannot blank the current login\'s stored history either', () => {
+    // The destructive half of the same crossing, and the one an empty record
+    // used to slip through: deleting her last conversation leaves Alice's tab
+    // empty, which read as the clear a signed-out tab makes of its own entry.
+    const { stale, aliceEpoch } = aliceLeftOpen()
+    const { bob, bobEpoch } = bobSignsIn()
+    bob.getState().create('bob-chat', 1_000)
+    const bobsEntry = globalThis.localStorage.getItem(address(bobEpoch, KEY))
+    expect(bobsEntry, 'Bob has an entry of his own to be blanked').toContain('bob-chat')
+
+    stale.getState().create('alice-chat', 2_000)
+    stale.getState().remove('alice-chat')
+    expect(stale.getState().conversations).toEqual([])
+    announceWrite(address(aliceEpoch, KEY))
+
+    expect(
+      globalThis.localStorage.getItem(address(bobEpoch, KEY)),
+      "Bob's entry is untouched",
+    ).toBe(bobsEntry)
+    expect(bob.getState().conversations.map((entry) => entry.id), "Bob's view survives").toEqual([
+      'bob-chat',
+    ])
+  })
+
+  it('does not delete the current login\'s entry when a stale tab signs out', () => {
+    // `reset()` removes an entry outright. Alice's tab signing out — or having a
+    // refresh refused — takes its own view away and nothing else.
+    const { alice, stale } = aliceLeftOpen()
+    const { bob, bobEpoch } = bobSignsIn()
+    bob.getState().create('bob-chat', 1_000)
+    const bobsEntry = globalThis.localStorage.getItem(address(bobEpoch, KEY))
+    expect(bobsEntry, 'Bob has an entry of his own to be deleted').toContain('bob-chat')
+
+    alice.announce(null)
+
+    expect(stale.getState().conversations, 'Alice\'s own view is cleared').toEqual([])
+    expect(
+      globalThis.localStorage.getItem(address(bobEpoch, KEY)),
+      "Bob's entry survives",
+    ).toBe(bobsEntry)
+  })
+
   it('still erases the transcript when the session expires, with no removeItem to call', () => {
     // `passwordAuth` drops the token before it ends the shared session id on a
-    // refused refresh, so by the time this store clears itself its own login is
-    // already null while the shared id still reads the old one. A storage with
-    // no `removeItem` has nothing but the empty record to clear with — holding
-    // that write back would leave the whole transcript on disk for the next
-    // store to load.
-    beginSessionEpoch('alice')
+    // refused refresh, so by the time this store clears itself the shared id
+    // still reads the login it is leaving. A storage with no `removeItem` has
+    // nothing but the empty record to clear with — holding that write back, as
+    // an ownership test once did, leaves the whole transcript on disk.
     const noRemove = memoryStorage()
     delete (noRemove as Partial<ConversationStorage>).removeItem
 
@@ -458,58 +569,23 @@ describe('two tabs', () => {
     })
     api.getState().create('c1', 1_000)
     api.getState().appendMessage('c1', userMessage('what is rig-3 doing?', 1_100))
-    expect(noRemove.data.get('key')).toContain('rig-3')
+    expect(noRemove.data.get(address(epoch))).toContain('rig-3')
 
     // The refusal, in the order passwordAuth performs it.
     session.announce(null)
     endSessionEpoch()
 
-    expect(noRemove.data.get('key') ?? '', 'the transcript is gone from storage').not.toContain(
-      'rig-3',
-    )
+    expect(
+      noRemove.data.get(address(epoch)) ?? '',
+      'the transcript is gone from storage',
+    ).not.toContain('rig-3')
   })
 
-  it('does not let a stale tab blank the current login\'s stored history', () => {
-    // The destructive half of the same crossing. Alice's tab can still work in
-    // memory, and deleting its last conversation leaves it empty — which must
-    // not be mistaken for the clear a signed-out tab makes of its own entry.
-    // Writing it would replace Bob's saved chats with an empty record, and his
-    // tab would then follow that write and empty its own view.
-    beginSessionEpoch('alice')
-    const alice = fakeSession('token-alice')
-    const stale = createConversationStore({
-      storage: globalThis.localStorage,
-      storageKey: KEY,
-      session: alice.source,
-    })
-
-    endSessionEpoch()
-    beginSessionEpoch('bob')
-    const bob = tab()
-    bob.getState().create('bob-chat', 1_000)
-    announceWrite()
-    const bobsEntry = globalThis.localStorage.getItem(KEY)
-
-    // Alice starts something in her tab and then deletes it again.
-    stale.getState().create('alice-chat', 2_000)
-    stale.getState().remove('alice-chat')
-    expect(stale.getState().conversations).toEqual([])
-    announceWrite()
-
-    expect(globalThis.localStorage.getItem(KEY), "Bob's entry is untouched").toBe(bobsEntry)
-    expect(bob.getState().conversations.map((c) => c.id), "Bob's view survives").toEqual([
-      'bob-chat',
-    ])
-  })
-
-  it('erases the transcript it loaded when a different operator signs in', () => {
-    // The browser was closed and reopened, so the store starts with no token
-    // and loads the previous operator's transcript. When the next one signs in,
-    // the crossing moves this store's login before `reset()` runs — so the
-    // entry being erased still carries the old one. With no `removeItem` to
-    // call, rejecting that write leaves the chats on disk for the next store to
-    // read back.
-    beginSessionEpoch('alice')
+  it('does not read a previous operator\'s transcript back on a page with nobody signed in', () => {
+    // The browser was closed and reopened. This store used to load whatever sat
+    // at the single key and show it until a sign-in cleared it — which left the
+    // erasing to a guard, and the guard refused it. A page with no login now
+    // addresses no login: there is nothing to show, and nothing to erase.
     const noRemove = memoryStorage()
     delete (noRemove as Partial<ConversationStorage>).removeItem
     const alice = createConversationStore({
@@ -520,9 +596,9 @@ describe('two tabs', () => {
     alice.getState().create('c1', 1_000)
     alice.getState().appendMessage('c1', userMessage('how is rig-7 doing?', 1_100))
     alice.destroy()
-    expect(noRemove.data.get('key')).toContain('rig-7')
+    expect(noRemove.data.get(address(epoch))).toContain('rig-7')
 
-    // A new page load with nobody signed in, which reads Alice's entry back.
+    // A new page load with nobody signed in.
     endSessionEpoch()
     const reopened = fakeSession(null)
     const api = createConversationStore({
@@ -530,14 +606,166 @@ describe('two tabs', () => {
       storageKey: 'key',
       session: reopened.source,
     })
-    expect(api.getState().conversations).toHaveLength(1)
 
-    // Bob signs in on that page.
-    beginSessionEpoch('bob')
+    expect(api.getState().conversations, 'nothing is read back').toEqual([])
+
+    // Bob signs in on that page and starts a chat of his own.
+    const bobEpoch = beginSessionEpoch()
     reopened.announce('token-bob')
+    api.getState().create('bob-chat', 2_000)
 
-    expect(api.getState().conversations, "Bob does not see Alice's chats").toEqual([])
-    expect(noRemove.data.get('key') ?? '', 'and they are gone from storage').not.toContain('rig-7')
+    expect(noRemove.data.get(address(bobEpoch)), "Bob's chat is at his own address").toContain(
+      'bob-chat',
+    )
+    // The limit of a storage with no `removeItem`: the sweep has no way to take
+    // Alice's entry off the disk, so it stays there — at an address no later
+    // login can name, since every sign-in mints a fresh id. `localStorage`, the
+    // storage this actually runs on, has `removeItem` and is swept; the test
+    // below asserts that.
+    expect([...noRemove.data.keys()].sort()).toEqual([address(bobEpoch), address(epoch)].sort())
+  })
+
+  it('does not follow a login another tab began', () => {
+    // The login id lives in `localStorage`, so a second operator signing in
+    // elsewhere moves it under this tab — which is what writing it directly
+    // stands for here, since a store only hears the mints made in its own tab.
+    //
+    // This tab is mid-restore for Alice: her token arrives afterwards. Reading
+    // the shared id at that moment answers "which login did this browser last
+    // begin", not "whose token is this", and the tab would address, read and
+    // write Bob's entry while holding Alice's session.
+    const aliceEpoch = beginSessionEpoch()
+    const restoring = fakeSession(null)
+    const alice = createConversationStore({
+      storage: globalThis.localStorage,
+      storageKey: KEY,
+      session: restoring.source,
+    })
+
+    const bobEpoch = 'a-login-this-tab-never-saw-begin'
+    globalThis.localStorage.setItem('mdk:auth:epoch', bobEpoch)
+    globalThis.localStorage.setItem(
+      address(bobEpoch, KEY),
+      JSON.stringify({ conversations: [conversation({ id: 'bob-chat' })], activeId: 'bob-chat' }),
+    )
+
+    restoring.announce('a-token-for-the-session-alice-already-had')
+
+    expect(alice.getState().conversations, "Bob's chats are never shown").toEqual([])
+    alice.getState().create('alice-chat', 2_000)
+
+    expect(
+      globalThis.localStorage.getItem(address(bobEpoch, KEY)),
+      "Bob's entry is neither written nor swept",
+    ).toContain('bob-chat')
+    expect(
+      globalThis.localStorage.getItem(address(aliceEpoch, KEY)),
+      'and Alice keeps her own address',
+    ).toContain('alice-chat')
+  })
+
+  it('does not reclaim an address a removal retired', () => {
+    // Alice's tab is restoring. Bob signs in elsewhere, which sweeps her entry
+    // away, and her tab gives the address up on the removal. When the delayed
+    // restore finally lands, rebuilding that address would sweep the disk on a
+    // dead login's authority: Bob's chats deleted, and his tab retiring in turn
+    // when it saw its own entry go.
+    const restoring = fakeSession(null)
+    const alice = createConversationStore({
+      storage: globalThis.localStorage,
+      storageKey: KEY,
+      session: restoring.source,
+    })
+    alice.getState().create('alice-chat', 1_000)
+    expect(globalThis.localStorage.getItem(address(epoch, KEY))).toContain('alice-chat')
+
+    // Bob's tab signs in and sweeps, which this tab hears only as a removal.
+    const bobEpoch = 'a-login-this-tab-never-saw-begin'
+    globalThis.localStorage.setItem('mdk:auth:epoch', bobEpoch)
+    globalThis.localStorage.removeItem(address(epoch, KEY))
+    globalThis.localStorage.setItem(
+      address(bobEpoch, KEY),
+      JSON.stringify({ conversations: [conversation({ id: 'bob-chat' })], activeId: 'bob-chat' }),
+    )
+    announceRemoval(address(epoch, KEY))
+
+    restoring.announce('alices-restore-landing-late')
+
+    expect(
+      globalThis.localStorage.getItem(address(bobEpoch, KEY)),
+      "Bob's chats survive the late restore",
+    ).toContain('bob-chat')
+    expect(alice.getState().conversations, 'and the retired tab shows nothing').toEqual([])
+  })
+
+  it('does not sweep a live login away when it cannot name its own', () => {
+    // The same restore as above, from a tab that was built before anyone signed
+    // in, so it has no id at all. Not knowing which login this is, is not
+    // grounds to delete the one that is signed in elsewhere — the sweep is
+    // justified by knowing the browser's current login, and here it does not.
+    endSessionEpoch()
+    const restoring = fakeSession(null)
+    const unknown = createConversationStore({
+      storage: globalThis.localStorage,
+      storageKey: KEY,
+      session: restoring.source,
+    })
+
+    const elsewhere = 'a-login-this-tab-never-saw-begin'
+    globalThis.localStorage.setItem('mdk:auth:epoch', elsewhere)
+    globalThis.localStorage.setItem(
+      address(elsewhere, KEY),
+      JSON.stringify({ conversations: [conversation({ id: 'theirs' })], activeId: 'theirs' }),
+    )
+
+    restoring.announce('a-token-from-a-session-this-tab-did-not-begin')
+
+    expect(unknown.getState().conversations, 'nothing is read back').toEqual([])
+    expect(
+      globalThis.localStorage.getItem(address(elsewhere, KEY)),
+      'and the login that is signed in keeps its chats',
+    ).toContain('theirs')
+  })
+
+  it('takes an address without erasing what is already at it', () => {
+    // Taking an address is a read, never a wipe. A tab that cleared on arrival
+    // would delete a transcript already saved there — and the tab that saved it,
+    // watching its own entry go, would give its address up and stop saving while
+    // still signed in.
+    endSessionEpoch()
+    const waiting = fakeSession(null)
+    const a = createConversationStore({
+      storage: globalThis.localStorage,
+      storageKey: KEY,
+      session: waiting.source,
+    })
+
+    const signedIn = beginSessionEpoch()
+    const b = createConversationStore({
+      storage: globalThis.localStorage,
+      storageKey: KEY,
+      session: fakeSession('token-b').source,
+    })
+    b.getState().create('b-chat', 1_000)
+    const bEntry = globalThis.localStorage.getItem(address(signedIn, KEY))
+    expect(bEntry).toContain('b-chat')
+
+    waiting.announce('a-token-for-the-session-already-under-way')
+
+    expect(
+      globalThis.localStorage.getItem(address(signedIn, KEY)),
+      "B's transcript survives",
+    ).toBe(bEntry)
+    expect(
+      a.getState().conversations.map((entry) => entry.id),
+      'and the tab that joined shows it, being the same operator',
+    ).toEqual(['b-chat'])
+
+    b.getState().create('b-second', 2_000)
+    expect(
+      globalThis.localStorage.getItem(address(signedIn, KEY)),
+      'B is still saving',
+    ).toContain('b-second')
   })
 
   it('ignores a write to another key', () => {
@@ -547,6 +775,75 @@ describe('two tabs', () => {
     globalThis.dispatchEvent(new StorageEvent('storage', { key: 'something-else' }))
 
     expect(api.getState().conversations).toHaveLength(1)
+  })
+})
+
+/**
+ * One login, one entry. The key carries the login, so without this the browser
+ * would accumulate a transcript per sign-in — each one fleet data nobody can
+ * read any more, sitting in `localStorage` until someone clears the site.
+ */
+describe('one key per login', () => {
+  const KEY = 'mdk-ui-agent:test:conversations'
+
+  beforeEach(() => {
+    globalThis.localStorage.clear()
+  })
+
+  afterEach(() => {
+    globalThis.localStorage.clear()
+  })
+
+  function keysUnder(base: string) {
+    const names: string[] = []
+    for (let index = 0; index < globalThis.localStorage.length; index += 1) {
+      const name = globalThis.localStorage.key(index)
+      if (name !== null && (name === base || name.startsWith(`${base}:`))) names.push(name)
+    }
+    return names
+  }
+
+  it('leaves exactly one conversations key behind when an operator signs in', () => {
+    const session = fakeSession(null)
+    const api = createConversationStore({
+      storage: globalThis.localStorage,
+      storageKey: KEY,
+      session: session.source,
+    })
+
+    for (const chat of ['first', 'second', 'third']) {
+      const signedIn = beginSessionEpoch()
+      session.announce(`token-${chat}`)
+      api.getState().create(chat, 1_000)
+      expect(keysUnder(KEY), `after signing in as ${chat}`).toEqual([address(signedIn, KEY)])
+
+      endSessionEpoch()
+      session.announce(null)
+    }
+  })
+
+  it('drops the entry written before the key carried a login', () => {
+    // Anything at the unsuffixed key predates this. There is no way to tell
+    // whose it was, and guessing is the disclosure the addressing removes — so
+    // it goes, which is the file's standing position that losing local history
+    // beats showing the wrong history.
+    globalThis.localStorage.setItem(
+      KEY,
+      JSON.stringify({ conversations: [conversation({ id: 'legacy' })], activeId: 'legacy' }),
+    )
+
+    const signedIn = beginSessionEpoch()
+    const api = createConversationStore({
+      storage: globalThis.localStorage,
+      storageKey: KEY,
+      session: null,
+    })
+
+    expect(api.getState().conversations, 'it is not adopted').toEqual([])
+    expect(keysUnder(KEY), 'and it is not left on disk').toEqual([])
+
+    api.getState().create('c1', 1_000)
+    expect(keysUnder(KEY)).toEqual([address(signedIn, KEY)])
   })
 })
 
@@ -608,10 +905,10 @@ describe('whose transcript it is', () => {
     // The access token is not persisted, so every reload starts at `null` and
     // `restore()` makes one appear. Reading that as a new operator deleted the
     // transcripts the panel had just loaded.
-    beginSessionEpoch()
+    const signedIn = beginSessionEpoch()
     const first = fakeSession('token-a')
     const { storage } = seeded(first.source)
-    expect(JSON.parse(storage.data.get('key') ?? '{}').conversations).toHaveLength(1)
+    expect(JSON.parse(storage.data.get(address(signedIn)) ?? '{}').conversations).toHaveLength(1)
 
     // The reload: a new store over the same storage, no token yet.
     const reloaded = fakeSession(null)

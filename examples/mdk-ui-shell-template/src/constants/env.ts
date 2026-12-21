@@ -31,9 +31,15 @@ export const AUTH_BYPASS: boolean = import.meta.env.VITE_AUTH_BYPASS === 'true'
 export const AGENT_COPILOT: boolean = import.meta.env.VITE_AGENT_COPILOT === 'true'
 
 /**
- * How users sign in. `password` (an MDK stack's Gateway: `POST /auth/login`
- * through the Kernel's token issuer) or `oauth` (the mining Gateway's Google
- * redirect, the default). `mdk create dashboard` sets `password`.
+ * How users sign in. Both modes run the same Gateway session (see `../auth.ts`);
+ * only the proof of identity differs.
+ *
+ * `password` posts a user name and password to the Gateway's `POST /auth/login`,
+ * through the Kernel's token issuer. `oauth` (the default) redirects to your
+ * identity app, which signs the user in to the Gateway on the way back and lets
+ * it set the refresh cookie — there is no token on the address bar to capture.
+ *
+ * `mdk create dashboard` sets `password`.
  */
 export const AUTH_MODE: 'password' | 'oauth' =
   import.meta.env.VITE_AUTH_MODE === 'password' ? 'password' : 'oauth'
@@ -50,11 +56,15 @@ const required = (key: string, value: string | undefined): string => {
  * Gateway API base URL. Empty string means "use relative URLs" — the Vite dev
  * proxy (or a production reverse proxy) handles routing.
  *
- * `VITE_MDK_API_URL` is the name MDK itself reads; `VITE_API_BASE_URL` is the
+ * `VITE_MDK_API_URL` is the canonical name; `VITE_API_BASE_URL` is the
  * deprecated alias, honoured here for one major so an existing `.env` keeps
- * working. Both are read at this layer rather than being left to MDK's own env
- * chain, because the shell deliberately defaults to `''` (proxy the requests)
- * where MDK defaults to `http://localhost:3000`.
+ * working.
+ *
+ * This layer is where they are read, and the value travels onward as
+ * `MdkProvider`'s `apiBaseUrl`. MDK's own env chain reads `process.env`, which
+ * a browser bundle does not have, so forwarding is how a bundler variable
+ * reaches it. Defaulting to `''` (proxy the requests) rather than MDK's
+ * `http://localhost:3000` is this shell's own choice.
  */
 export const API_BASE_URL: string
   = import.meta.env.VITE_MDK_API_URL ?? import.meta.env.VITE_API_BASE_URL ?? ''

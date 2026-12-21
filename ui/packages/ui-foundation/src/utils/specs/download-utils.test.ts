@@ -4,9 +4,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CsvColumn } from '../download-utils'
 import {
   csvNumber,
+  downloadBlob,
   downloadCsv,
+  downloadCsvColumns,
   downloadJson,
   downloadText,
+  fileNameFromContentDisposition,
   toCsv,
   toCsvColumns,
 } from '../download-utils'
@@ -78,6 +81,26 @@ describe('downloadCsv / downloadJson', () => {
     expect(blobs[0]?.type).toBe('application/json')
     expect(await blobs[0]?.text()).toBe('{\n  "a": 1\n}')
   })
+
+  it('downloads a blob as it is, under the given name', async () => {
+    const { blobs, click } = captureDownload()
+    const archive = new Blob([new Uint8Array([31, 139, 8])], { type: 'application/gzip' })
+    downloadBlob(archive, 'logs.tar.gz')
+    expect(blobs[0]).toBe(archive)
+    expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe('logs.tar.gz')
+  })
+
+  it('downloads a column-spec CSV', async () => {
+    const { blobs, click } = captureDownload()
+    downloadCsvColumns<{ w: number }>(
+      [{ header: 'Power (W)', value: (row) => row.w }],
+      [{ w: 3248 }],
+      'rows.csv',
+    )
+    expect(blobs[0]?.type).toBe('text/csv;charset=utf-8')
+    expect(await blobs[0]?.text()).toBe('Power (W)\r\n3248')
+    expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe('rows.csv')
+  })
 })
 
 describe('csvCell, through toCsv', () => {
@@ -126,5 +149,40 @@ describe('csvNumber', () => {
 
   it('stays undefined rather than becoming zero', () => {
     expect(csvNumber(undefined, 2)).toBe(undefined)
+  })
+})
+
+describe('fileNameFromContentDisposition', () => {
+  it('reads the plain form, quoted or not', () => {
+    expect(fileNameFromContentDisposition('attachment; filename="logs.tar.gz"')).toBe('logs.tar.gz')
+    expect(fileNameFromContentDisposition('attachment; filename=logs.tar.gz')).toBe('logs.tar.gz')
+  })
+
+  it('keeps a semicolon and an escaped quote inside a quoted name', () => {
+    expect(fileNameFromContentDisposition('attachment; filename="report;2026.csv"')).toBe(
+      'report;2026.csv',
+    )
+    expect(
+      fileNameFromContentDisposition('attachment; filename="the \\"big\\" one.csv"; size=4'),
+    ).toBe('the "big" one.csv')
+  })
+
+  it('prefers the RFC 5987 form and decodes it', () => {
+    expect(
+      fileNameFromContentDisposition(
+        `attachment; filename="plain.txt"; filename*=UTF-8''r%C3%A9sum%C3%A9.txt`,
+      ),
+    ).toBe('résumé.txt')
+  })
+
+  it('falls back to the plain form when the encoded one is malformed', () => {
+    expect(
+      fileNameFromContentDisposition(`attachment; filename="plain.txt"; filename*=UTF-8''%E0%A4%A`),
+    ).toBe('plain.txt')
+  })
+
+  it('is undefined without a header or a name in it', () => {
+    expect(fileNameFromContentDisposition(null)).toBeUndefined()
+    expect(fileNameFromContentDisposition('inline')).toBeUndefined()
   })
 })

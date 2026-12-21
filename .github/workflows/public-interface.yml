@@ -1,0 +1,51 @@
+# The Public interface checkboxes in the PR template ("Breaking and deprecating changes" in
+# CONTRIBUTING.md). A ticked box labels the PR for the tech lead's review, and fails this check
+# until the PR adds its CHANGELOG.md entry, with its MDK-DEP-NNNN ID for a deprecation. Labels are
+# add-only, as in docs-required.yml.
+name: Public interface
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened]
+permissions:
+  contents: read # the PR's CHANGELOG.md, read through the API
+  pull-requests: write
+  issues: write # labels are an issues-scoped resource; needed to create a missing label
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      # pull_request_target never checks out or runs PR code: the body, the CHANGELOG.md patch and
+      # the PR's CHANGELOG.md are read as data, through the environment and the API.
+      - shell: bash # adds -o pipefail, so a failed API read fails the step instead of reading as no entry
+        run: |
+          label() {
+            gh label create "$1" -R "$GITHUB_REPOSITORY" --color "$2" --description "$3" || true
+            gh pr edit "$PR" -R "$GITHUB_REPOSITORY" --add-label "$1" || { echo "::error::could not add the $1 label"; status=1; }
+          }
+          shopt -s nocasematch # accept [x], [X], and [ x ]
+          box='-[[:space:]]+\[[[:space:]]*x[[:space:]]*\][[:space:]]*'
+          patch=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[] | select(.filename == "CHANGELOG.md") | .patch // ""')
+          # One word per line the PR adds under ## Unreleased, placed by the patch's line numbers in the
+          # PR's CHANGELOG.md: "deprecation" for a ### Deprecated line with an MDK-DEP-NNNN ID, "entry"
+          # for any other. Headings, comments and blank lines don't count.
+          added=$([[ "$BODY" =~ ${box}(changes|deprecates)\ a\ public\ interface ]] && grep -q '^+' <<< "$patch" || exit 0
+            gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$HEAD_SHA" -H 'Accept: application/vnd.github.raw' | awk '
+              NR == FNR { if (/^## /) { u = /^## Unreleased/; h3 = "" } else if (/^### /) h3 = $0; if (u) sec[FNR] = h3; next }
+              /^@@/ { match($0, /\+[0-9]+/); n = substr($0, RSTART + 1, RLENGTH - 1); next }
+              /^\+/ { if ((n in sec) && !/^\+[[:space:]]*(#|<!--|$)/) print ((sec[n] ~ /^### Deprecated/ && /MDK-DEP-[0-9][0-9][0-9][0-9]/) ? "deprecation" : "entry"); n++; next }
+              !/^[-\\]/ { n++ }' - <(printf '%s\n' "$patch"))
+          status=0
+          if [[ "$BODY" =~ ${box}changes\ a\ public\ interface ]]; then
+            label public-interface B60205 "Changes a public interface; needs the tech lead's review"
+            [[ -n "$added" ]] || { echo '::error::"changes a public interface" is ticked: add its entry under ## Unreleased in CHANGELOG.md'; status=1; }
+          fi
+          if [[ "$BODY" =~ ${box}deprecates\ a\ public\ interface ]]; then
+            label deprecation FBCA04 "Deprecates a public interface; needs the tech lead's review"
+            [[ "$added" == *deprecation* ]] || { echo '::error::"deprecates a public interface" is ticked: add its Deprecated entry, with the MDK-DEP-NNNN ID, under ## Unreleased in CHANGELOG.md'; status=1; }
+          fi
+          exit $status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BODY: ${{ github.event.pull_request.body }}

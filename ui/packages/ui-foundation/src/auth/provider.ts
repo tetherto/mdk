@@ -58,7 +58,7 @@ export type AuthTokenStore = {
   /**
    * Zustand's subscription. Required so a React binding can re-render on a
    * token or permission change in *this* store rather than falling back to the
-   * singleton — without it, `{ store }` would be honoured by the provider and
+   * singleton — without it, `{ store }` would be honored by the provider and
    * silently ignored by every hook.
    */
   subscribe: (listener: () => void) => () => void
@@ -122,7 +122,7 @@ export type AuthProvider = {
    * `useHasPerms`, `RequireAuth`) subscribe to it.
    *
    * Publishing it is what makes `{ store: createAuthStore() }` mean something
-   * end to end: without it the provider honoured the option while every hook
+   * end to end: without it the provider honored the option while every hook
    * kept reading the `authStore` singleton, so an in-memory session was written
    * to one store and read from another. A provider that keeps its token
    * somewhere other than a store omits this, and the hooks fall back to the

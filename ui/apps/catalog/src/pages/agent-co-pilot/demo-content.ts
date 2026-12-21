@@ -19,6 +19,18 @@ export type DemoPrompt = {
   shows: string
 }
 
+/**
+ * The `suggestions` the docked panel offers in its empty transcript.
+ *
+ * A subset of PROMPTS: the ones worth a click before the operator has typed
+ * anything. The write and the decline are left out — one needs a decision and
+ * the other demonstrates a refusal, neither of which is a good first offer.
+ */
+export const SUGGESTIONS = [
+  'How is the site doing?',
+  'How many miners are there?',
+]
+
 export const PROMPTS: DemoPrompt[] = [
   { prompt: 'How is the site doing?', shows: 'a read — tool chip, then a table' },
   { prompt: 'How many miners are there?', shows: 'a different tool' },

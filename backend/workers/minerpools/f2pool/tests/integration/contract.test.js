@@ -82,7 +82,13 @@ test('transactions fetches the requested range in one call per account', async (
 
   // a sweep (no range) reads from UTC midnight, then only what is new
   const utcMidnight = Date.now() - (Date.now() % 86400000)
+  const waiting = new AbortController()
+  const late = transactions({}, { signal: waiting.signal })
+  waiting.abort()
+  t.ok((await late).length >= 1, 'a sweep the runtime stopped waiting for still returns')
+  await t.exception(transactions({}, { signal: waiting.signal }), 'a sweep that starts after that reads nothing')
   const sweep1 = await transactions({})
+  t.alike(sweep1.map((row) => row.id), (await late).map((row) => row.id), 'rows the runtime dropped are read again')
   t.ok(Array.isArray(sweep1) && sweep1.length >= 1, 'the first sweep reads the current day')
   t.ok(sweep1.every((row) => row.ts >= utcMidnight), 'the first sweep starts at UTC midnight')
   const sweep2 = await transactions({})

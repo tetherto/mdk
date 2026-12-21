@@ -38,7 +38,7 @@ const PACKAGE_JSON_PATH = join(PACKAGE_ROOT, "package.json");
 const DIST_DIR = join(PACKAGE_ROOT, "dist");
 const OUT_PATH = join(DIST_DIR, "stores.json");
 
-const MANIFEST_VERSION = "1.2.0";
+const MANIFEST_VERSION = "1.3.0";
 const DESCRIPTION_MAX_CHARS = 240;
 const TYPE_MAX_CHARS = 160;
 const SIGNATURE_MAX_CHARS = 200;
@@ -82,6 +82,8 @@ type UtilityEntry = {
   signature: string;
   description: string;
   category: string;
+  /** The `@deprecated` tag's text (ID, replacement, removal); present only on a deprecated export. */
+  deprecated?: string;
   file: string;
 };
 
@@ -225,6 +227,19 @@ const extractAnyCategory = (docs: JsDocLike[], fallback: string): string => {
     }
   }
   return fallback;
+};
+
+/** The `@deprecated` tag's text, whitespace collapsed; `undefined` when the export is current. */
+const extractDeprecated = (docs: JsDocLike[]): string | undefined => {
+  for (const doc of docs) {
+    for (const tag of doc.getTags()) {
+      if (tag.getTagName() === "deprecated") {
+        const value = normaliseWhitespace(tag.getCommentText() ?? "");
+        if (value) return value;
+      }
+    }
+  }
+  return undefined;
 };
 
 /**
@@ -466,12 +481,14 @@ const collectUtilities = (project: Project): UtilityEntry[] => {
 
       seen.add(name);
       const docs = getJsDocsBubbling(decl);
+      const deprecated = extractDeprecated(docs);
       utilities.push({
         name,
         kind,
         signature: truncate(normaliseWhitespace(signature), SIGNATURE_MAX_CHARS),
         description: extractDescription(docs),
         category: extractAnyCategory(docs, "general"),
+        ...(deprecated ? { deprecated } : {}),
         file: toRelative(source.getFilePath()),
       });
     }

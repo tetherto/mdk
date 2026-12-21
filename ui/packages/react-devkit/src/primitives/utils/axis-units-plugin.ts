@@ -10,7 +10,7 @@ import type { AxisUnitsOptions } from './chart-options'
 /** Size of the unit text, in px */
 const AXIS_UNITS_FONT_SIZE = 12
 /**
- * Space between the unit text and the plot, in px. The top tick label is centred on the plot's
+ * Space between the unit text and the plot, in px. The top tick label is centered on the plot's
  * top edge, so half of it (about 7px) rises into this space; the rest keeps the unit clear of it.
  */
 const AXIS_UNITS_GAP = 18

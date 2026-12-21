@@ -1,7 +1,7 @@
 {
   "name": "@tetherto/mdk-catalog-ui",
   "type": "module",
-  "version": "0.15.0",
+  "version": "1.0.0",
   "private": true,
   "scripts": {
     "build": "vite build",
@@ -32,6 +32,6 @@
     "@vitejs/plugin-react": "^6.0.2",
     "react-router": "^8.3.0",
     "terser": "^5.46.0",
-    "vite": "^8.0.16"
+    "vite": "^8.3.7"
   }
 }

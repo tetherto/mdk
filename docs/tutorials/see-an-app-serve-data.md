@@ -2,7 +2,7 @@
 title: See an app serve your data
 description: "[⏱️ ~5 min] Scaffold a Worker and an app with the CLI, run the stack, and watch the app answer an HTTP request with live fleet data"
 docs@tether_slug: tutorials/see-an-app-serve-data
-lastReviewedAt: "0.15.0"
+lastReviewedAt: "1.0.0"
 ---
 
 > [!NOTE]

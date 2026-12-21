@@ -1,5 +1,6 @@
 import {
   Select,
+  SelectClearItem,
   SelectContent,
   SelectGroup,
   SelectItem,
@@ -128,6 +129,23 @@ export const SelectPage = (): JSX.Element => {
             </SelectContent>
           </Select>
         </section>
+
+        <DemoBlock
+          title='With an "All" option'
+          description="`SelectClearItem` clears the selection: it reports an empty value and the trigger goes back to its placeholder."
+        >
+          <Select>
+            <SelectTrigger>
+              <SelectValue placeholder="Container" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectClearItem>All containers</SelectClearItem>
+              <SelectItem value="cont-a">Container A</SelectItem>
+              <SelectItem value="cont-b">Container B</SelectItem>
+              <SelectItem value="cont-c">Container C</SelectItem>
+            </SelectContent>
+          </Select>
+        </DemoBlock>
 
         <section>
           <h3>With default value</h3>

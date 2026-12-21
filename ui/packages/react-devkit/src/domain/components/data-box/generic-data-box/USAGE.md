@@ -1,6 +1,6 @@
 # `GenericDataBox`
 
-Reusable labelled stat box for container summary panels. Renders a vertical list of label-value-unit rows with optional highlight and color/flash states driven by threshold rules.
+Reusable labeled stat box for container summary panels. Renders a vertical list of label-value-unit rows with optional highlight and color/flash states driven by threshold rules.
 
 <!-- BEGIN GENERATED: props — do not edit; npm run generate:usage-proptables (source: component JSDoc/types via registry.json) -->
 ## Props

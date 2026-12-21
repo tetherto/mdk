@@ -1,5 +1,6 @@
 'use strict'
 
+const crypto = require('node:crypto')
 const debug = require('debug')('mdk:worker-infra')
 const StoreFacility = require('@tetherto/hp-svc-facs-store')
 const LogsService = require('./services/logs.service')
@@ -83,11 +84,30 @@ function _timeframeIntervals () {
  *   seedDevices  registerThing payloads, each applied once ever. A ledger in
  *                the store records which ids have been applied, so a run that
  *                failed part-way resumes, and a device an operator deleted is
- *                not re-created. Seeds with no `id` are applied as one group.
+ *                not re-created. A seed with no `id` is tracked by a key from
+ *                its canonical content, except under a ledger with the `anon`
+ *                flag (first written over existing devices, or by an older
+ *                release), which skips every seed with no `id`.
  *   writeActions allowlist entries [[action, votes], ...]
  *   addlStats    extra stat cadences [[tf, itvMs], ...];
  *                defaults to [['rtd', thingConf.statsRtdItvMs]]
  */
+/**
+ * A seed's content, written so the same seed always reads the same.
+ *
+ * Property order is not part of a seed's identity: moving a key in `mdk.yaml`
+ * must not change the key derived from it, or the seed is applied a second time
+ * and the device duplicated. Object keys are sorted; array order is kept, since
+ * that *is* meaningful.
+ */
+function canonicalSeed (value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalSeed).join(',')}]`
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonicalSeed(value[k])}`).join(',')}}`
+  }
+  return JSON.stringify(value) ?? 'null'
+}
+
 async function createWorkerInfra (opts) {
   if (!opts || !opts.storeDir) throw new Error('ERR_STORE_DIR_REQUIRED')
   if (!opts.deviceType) throw new Error('ERR_DEVICE_TYPE_REQUIRED')
@@ -165,16 +185,26 @@ async function createWorkerInfra (opts) {
     // operator removed with forgetThings is absent but already applied, and
     // re-creating it on the next boot would quietly undo the deletion.
     //
-    // Seeds without an `id` get a generated one and cannot be recognised on a
-    // second pass, so they are applied once, together, and the record notes it.
+    // A seed without an `id` is tracked by a key derived from its canonical
+    // content, so it resumes like any other (see below), except under a ledger
+    // written before those keys, whose `anon` flag still skips every one.
     seeded = 0
     if (Array.isArray(opts.seedDevices) && opts.seedDevices.length) {
       const applied = await seedLedger.read()
 
       for (const seed of opts.seedDevices) {
         const id = seed && seed.id !== undefined ? String(seed.id) : null
+        // A seed with no `id` cannot be recognised by device id on a later boot,
+        // so it is tracked by a key derived from its own content. That makes it
+        // resumable like any other: one that never ran is still pending after an
+        // earlier seed failed, instead of being written off with the batch.
+        const key = id ?? `anon:${crypto.createHash('sha256').update(canonicalSeed(seed ?? null)).digest('hex').slice(0, 32)}`
 
-        if (id === null ? applied.anon : applied.ids.has(id)) continue
+        // A ledger written before those keys existed recorded only that *some*
+        // anonymous seed had run, and those devices live under generated ids.
+        // Re-applying them by key would duplicate them, so that flag still wins.
+        if (id === null && applied.anon) continue
+        if (applied.ids.has(key)) continue
 
         // Present but not in the ledger: registered through registerThing
         // rather than seeded, and only now added to seedDevices. Adopt it —
@@ -182,7 +212,7 @@ async function createWorkerInfra (opts) {
         // stop the worker booting at all. The stored record wins; a seed never
         // overwrites a device that already exists.
         if (id !== null && provisioning.getDevice(id)) {
-          applied.ids.add(id)
+          applied.ids.add(key)
           await seedLedger.write(applied)
           continue
         }
@@ -191,17 +221,12 @@ async function createWorkerInfra (opts) {
         await provisioning.registerThing(seed, { trusted: true })
         seeded++
 
-        // Recorded per seed, so a failure part-way leaves the ones that landed
-        // marked and the rest still pending.
-        if (id !== null) {
-          applied.ids.add(id)
-          await seedLedger.write(applied)
-        }
+        // Recorded per seed, keyed or not, so a failure part-way leaves the ones
+        // that landed marked and the rest still pending.
+        applied.ids.add(key)
+        await seedLedger.write(applied)
       }
 
-      if (!applied.anon && opts.seedDevices.some((seed) => !seed || seed.id === undefined)) {
-        applied.anon = true
-      }
       await seedLedger.write(applied)
     }
   } catch (err) {
@@ -214,6 +239,9 @@ async function createWorkerInfra (opts) {
   const comments = new CommentsService({
     loadThing: (req) => provisioning.loadThing(req),
     saveThing: (dev) => provisioning.saveThing(dev),
+    // The read, the change and the write in one turn of the provisioning write
+    // queue, so two comment edits on one device cannot overwrite each other.
+    mutateThing: (req, change) => provisioning.mutateThing(req, change),
     checkThingExists: (req) => provisioning.checkThingExists(req),
     generateId: () => provisioning.generateId(),
     // Set once the transport forwards an authenticated identity as ctx.user.

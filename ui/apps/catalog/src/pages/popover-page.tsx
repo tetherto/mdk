@@ -119,7 +119,7 @@ export const PopoverPage = (): JSX.Element => (
                   <div className="popover-demo__spec-label">Power:</div>
                   <div className="popover-demo__spec-value">3250{UNITS.POWER_W}</div>
                   <div className="popover-demo__spec-label">Efficiency:</div>
-                  <div className="popover-demo__spec-value">29.5 {UNITS.EFFICIENCY_W_PER_TH}</div>
+                  <div className="popover-demo__spec-value">29.5 {UNITS.EFFICIENCY_W_PER_TH_S}</div>
                   <div className="popover-demo__spec-label">Uptime:</div>
                   <div className="popover-demo__spec-value">45d 12h 30m</div>
                   <div className="popover-demo__spec-label">Status:</div>

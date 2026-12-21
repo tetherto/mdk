@@ -145,7 +145,7 @@ test('Gateway: the OpenAPI document describes what each route answers', async ()
   }
   async function answer (authority, url, httpMethod, req) {
     const fastify = fastifyFactory()
-    for (const r of createAuthRoutes(authority)) fastify.route(r)
+    for (const r of createAuthRoutes(authority, { rateLimit: false })) fastify.route(r)
     fastify.setErrorHandler((err, rq, reply) => { const body = errorResponse(err); reply.status(body.statusCode).send(body) })
     await fastify.ready()
     const res = await fastify.inject({ method: httpMethod, url, ...req })
@@ -186,7 +186,7 @@ test('an app outside the monorepo generates on its own: no Gateway, no other app
   try {
     fs.mkdirSync(path.join(dir, 'plugin'))
     fs.writeFileSync(path.join(dir, 'plugin', 'mdk-plugin.json'), JSON.stringify({
-      name: '@partner/mdk-app-ext',
+      name: '@vendor/mdk-app-ext',
       version: '1.2.3',
       routes: [{ id: 'ext.ping', handler: './ping.js', description: 'Answers pong.', http: { method: 'GET', path: '/ping', responses: { 200: { description: 'pong' } } } }]
     }))
@@ -313,7 +313,7 @@ test('an app that declares a shared status keeps its codes and gains the shared 
       { code: 'ERR_AUTH_FORBIDDEN', description: 'The app names the Gateway refusal itself.' }
     ]
     fs.writeFileSync(path.join(dir, 'plugin', 'mdk-plugin.json'), JSON.stringify({
-      name: '@partner/mdk-app-ext',
+      name: '@vendor/mdk-app-ext',
       version: '1.2.3',
       routes: [{ id: 'ext.ping', handler: './ping.js', description: 'Answers pong.', http: { method: 'GET', path: '/ping', responses: { 200: { description: 'pong' }, 403: { description: 'Refused.', 'x-mdk-errors': own } } } }]
     }))
@@ -355,7 +355,7 @@ test('an app that declares a range or default keeps it: the shared codes join it
     fs.mkdirSync(path.join(dir, 'plugin'))
     const own = { description: 'Refused.', 'x-mdk-errors': [{ code: 'ERR_EXT_CONFLICT', description: 'The thing is busy.' }] }
     fs.writeFileSync(path.join(dir, 'plugin', 'mdk-plugin.json'), JSON.stringify({
-      name: '@partner/mdk-app-ext',
+      name: '@vendor/mdk-app-ext',
       version: '1.2.3',
       routes: [{ id: 'ext.ping', handler: './ping.js', description: 'Answers pong.', http: { method: 'GET', path: '/ping', responses: { 200: { description: 'pong' }, '4XX': own, default: { description: 'Anything else.' } } } }]
     }))

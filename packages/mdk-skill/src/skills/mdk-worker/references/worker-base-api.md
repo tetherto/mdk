@@ -133,7 +133,7 @@ usable directly, without a runtime, for contract-level tests — see
 
 ## Envelope dispatch (`handleRequest`)
 
-| Action | Behaviour |
+| Action | Behavior |
 | --- | --- |
 | `identity.request` | `{ workerId, devices: [{ deviceId }] }` |
 | `capability.request` | `{ contract: publishedContract }` (built-in commands merged in when services are present) |
@@ -141,12 +141,26 @@ usable directly, without a runtime, for contract-level tests — see
 | `command.request` | Built-ins first (provisioning/store commands work for offline devices); then device must exist and be online; unknown command → [`ERR_UNKNOWN_COMMAND`](../../../../../../backend/core/mdk-worker/README.md#errors); handler success → `{ commandId, status: 'SUCCESS', result }`, throw → `{ status: 'FAILED', error }` |
 | `health.ping` | `{ status: 'OK' }` |
 | `state.pull` | `{ state: { <deviceId>: { status } }, deviceCount, workerId }` |
-| `write.calls.request` | Only when `services.actions` is injected |
+| `write.calls.request` | Answered for the commands `config.writeActions` allowlists ([write actions](../../../../../../backend/core/mdk-worker/README.md#write-actions)), or by an injected `services.actions`; otherwise `ERR_UNKNOWN_ACTION` |
 | anything else | [`ERR_UNKNOWN_ACTION`](../../../../../../backend/core/mdk-worker/README.md#errors) |
 
 Failure isolation: a handler that throws poisons only that field
 (`metrics.<name> = { error }`) or that command — never the Worker. An offline
-device answers `ERR_DEVICE_UNAVAILABLE`; a wrong id `ERR_DEVICE_NOT_FOUND`.
+device answers `ERR_DEVICE_UNAVAILABLE`; a wrong id `ERR_DEVICE_NOT_FOUND`. A
+live telemetry read of a device that runs past `telemetryTimeoutMs` (default
+8000, all its handlers together; a sweep allows the longer of that and the poll
+interval) answers `ERR_DEVICE_TIMEOUT: <deviceId>` for the channels it did not
+fill, and marks the device unreachable only when no channel answered; the late
+result is dropped. Each telemetry handler gets `{ signal }` as its last
+argument: `(ctx, params, { signal })` on `WorkerRuntime`,
+`(params, { signal } = {})` on `WorkerRuntimeV2`. Keep the V2 default:
+`mdk validate worker --smoke` calls a handler with `params` alone. The
+`AbortSignal` aborts at that limit and on `stop()`, so a handler passes it to
+its own I/O, and one that keeps a cursor advances it only while the signal is
+not aborted, so rows of a dropped result are read again. Command handlers have
+no runtime limit, so a handler must fail on its own (with its `ERR_*` code) when
+its device does not answer. A sweep and a Worker-scoped `metrics` read go device
+by device unless the contract sets `telemetryConcurrency` (1..64).
 
 ## Param normalization
 

@@ -4,6 +4,8 @@ import { MdkFetchError, MdkParseError } from '../types/api-mining.types.js'
 // running, or the route is not in its plugin/mdk-plugin.json.
 const NOT_SERVED = 404
 const REFUSED = new Set([401, 403])
+// The route exists, but this site's backend does not offer what it asks for.
+const NOT_OFFERED = 501
 // A 5xx: the Gateway or the app's runtime did not answer, or failed (a dev proxy
 // reports a stopped Gateway as 500).
 const isServerError = (status: number): boolean => status >= 500 && status < 600
@@ -28,7 +30,8 @@ export type DescribeRequestErrorOptions = {
 /**
  * A one-line, operator-facing reason a request to `url` failed. An app's own
  * `ERR_` message wins; otherwise the HTTP status says whether nothing serves
- * the route (404), the Gateway refused it (401/403) or nothing answered (5xx).
+ * the route (404), the Gateway refused it (401/403), the site does not offer
+ * it (501) or nothing answered (any other 5xx).
  * A body that doesn't match the contract ({@link MdkParseError}) says so. Any
  * other error gives its own message.
  *
@@ -53,6 +56,9 @@ export const describeRequestError = (
     }
     if (REFUSED.has(error.status)) {
       return `The Gateway refused ${url} (HTTP ${error.status}). Sign in again, or check the app's permissions.`
+    }
+    if (error.status === NOT_OFFERED) {
+      return `This site does not offer ${url} (HTTP 501).`
     }
     if (isServerError(error.status)) {
       const reason = `${url} is not reachable (HTTP ${error.status}): the Gateway or the app's runtime is not answering.`

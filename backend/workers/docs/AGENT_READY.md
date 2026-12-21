@@ -30,7 +30,7 @@ and `max`; the Kernel enforces bounds only when declared (`ERR_PARAM_RANGE`).
 
 The [Supported Workers page](supported-workers.md) and its twin [`catalog.json`](catalog.json) are generated from
 `metadata.brand`, `metadata.provider`, `metadata.deviceFamily` and `metadata.modelsSupported`, for in-repo Workers and for
-every partner Worker pinned in [`external-workers.json`](../external-workers.json). A brand flagged "v1 strictness gaps" has a
+every vendor-built Worker pinned in [`external-workers.json`](../external-workers.json). A brand flagged "v1 strictness gaps" has a
 contract without the `contractVersion` stamp.
 
 ## Validation

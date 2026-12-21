@@ -19,7 +19,7 @@ type GenericDataBoxProps = {
 }
 
 /**
- * Reusable labelled stat box used by container summary panels for one-off numeric values.
+ * Reusable labeled stat box used by container summary panels for one-off numeric values.
  *
  * Displays a table of label-value-unit rows.
  *

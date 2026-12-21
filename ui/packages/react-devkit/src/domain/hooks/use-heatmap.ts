@@ -9,20 +9,20 @@ import type { ContainerMiner, LayoutSocket, LayoutView } from '../utils/containe
  * thing entirely — this is one container's grid state, not that.
  */
 export type HeatmapState<TMiner extends ContainerMiner = ContainerMiner> = {
-  /** Which reading the grid is coloured by. */
+  /** Which reading the grid is colored by. */
   metric: HeatmapMetric
   onMetricChange: (metric: HeatmapMetric) => void
   /** The container's spread for that metric; `undefined` while nothing reports. */
   scale: HeatScale
-  /** Each socket's colour and value, ready to hand to `SocketGrid` or `Workbench`. */
+  /** Each socket's color and value, ready to hand to `SocketGrid` or `Workbench`. */
   faceOf: (socket: LayoutSocket<TMiner>) => SocketFace | undefined
 }
 
 /**
- * The heatmap's metric and the colour scale its readings fall on.
+ * The heatmap's metric and the color scale its readings fall on.
  *
  * The scale is recomputed from the container on every render rather than
- * stored, so it follows a refetch — a scale held in state would keep colouring
+ * stored, so it follows a refetch — a scale held in state would keep coloring
  * new readings against an old spread.
  *
  * An empty socket gets no face at all. `socketHeatOf` would answer "no metric"

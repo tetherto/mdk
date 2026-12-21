@@ -78,11 +78,20 @@ export function mergeLabelled (items) {
   return [...byRef.values()]
 }
 
-export function verdict ({ carried, fresh }) {
+// x.0.0 or x.0.0-<pre-release>, from 1.0.0: the releases that docs-code parity bars from deferring docs
+// (docs/reference/maintainers/README.md#docs-code-parity).
+export function isMajor (version) {
+  const m = /^v?(\d+)\.0\.0(?:-.+)?$/.exec(version ?? '')
+  return m !== null && Number(m[1]) >= 1
+}
+
+export function verdict ({ carried, fresh }, { major = false } = {}) {
+  const freshReason = (i) => major
+    ? `${prRef(i)} ${i.title}: new; clear it, a MAJOR and its release candidates take no deferral`
+    : `${prRef(i)} ${i.title}: new; clear it, or add ${DEFERRED} to ship it without its docs`
   const reasons = [
     ...carried.map((i) => `${prRef(i)} ${i.title}: carried over from the previous release; it has used its one deferral`),
-    ...fresh.filter((i) => !i.labels.includes(DEFERRED))
-      .map((i) => `${prRef(i)} ${i.title}: new; clear it, or add ${DEFERRED} to ship it without its docs`)
+    ...fresh.filter((i) => major || !i.labels.includes(DEFERRED)).map(freshReason)
   ]
   return { ok: reasons.length === 0, reasons }
 }
@@ -184,7 +193,7 @@ function main (args) {
   const tip = resolveCommit(ref)
   const prev = previousTag(version, git(['tag', '-l', 'v*']).split('\n').filter(Boolean))
   const queue = queueOf(items, { tip, prev, isAncestor })
-  const { ok, reasons } = verdict(queue)
+  const { ok, reasons } = verdict(queue, { major: isMajor(version) })
 
   console.log(formatQueue(queue))
   for (const r of reasons) console.log(`HOLD\t${r}`)

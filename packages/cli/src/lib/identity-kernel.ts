@@ -34,7 +34,7 @@ const call = { timeout: KERNEL_TIMEOUT_MS };
 
 interface MdkIdentity {
   checkPassword(password: string): void;
-  createAssertion(opts: { name: string; privateKey: string }): string;
+  createAssertion(opts: { name: string; privateKey: string | (() => string) }): string;
 }
 const mdkIdentity = (): MdkIdentity => require('@tetherto/mdk-identity') as MdkIdentity;
 /** Throws ERR_IDENTITY_PASSWORD_WEAK before anything is sent. */
@@ -144,7 +144,7 @@ export function removeUser(projectDir: string, name: string): Promise<Outcome<{ 
 
 export interface AccountChange {
   credential: Credential | null;
-  /** The running Kernel took the change; false: it was down and applies it at its next start. */
+  /** The running Kernel took the change; false: `message` says why. */
   registered: boolean;
   message?: string;
 }
@@ -179,7 +179,8 @@ export async function removeAgent(projectDir: string, name: string): Promise<Acc
   const res = await withKernelClient(projectDir, (client) => client.deleteServiceAccount(name, call));
   if ('down' in res) return { removed, credential: null, registered: false, message: `${res.down}; it is removed when the Kernel next starts` };
   if (isRefusal(res.value)) return { removed, credential: null, registered: false, message: `the Kernel refused: ${res.value.error}` };
-  return { removed: removed || res.value.deleted, credential: null, registered: true };
+  if (!res.value.deleted) return { removed, credential: null, registered: false, message: 'the Kernel had no such account' };
+  return { removed: true, credential: null, registered: true };
 }
 
 export interface AccountRow {

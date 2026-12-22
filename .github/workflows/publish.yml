@@ -37,8 +37,7 @@ concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
 
-env:
-  NODE_VERSION: "lts/*"
+# Node comes from .nvmrc (see package-build.yml).
 
 jobs:
   build:
@@ -67,9 +66,11 @@ jobs:
         with:
           sparse-checkout: .github/scripts
           persist-credentials: false
+      # The sparse checkout is in cone mode, which always includes the files at the repository root, so
+      # .nvmrc is here next to .github/scripts.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version-file: .nvmrc
           registry-url: "https://registry.npmjs.org"
           # npm: never use caching in release builds
           package-manager-cache: false

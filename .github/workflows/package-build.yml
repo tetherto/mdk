@@ -39,8 +39,8 @@ on:
 permissions:
   contents: read
 
-env:
-  NODE_VERSION: "lts/*"
+# Node comes from .nvmrc, so the packages are built on the version the repository pins, not on whatever
+# lts/* points at (it moved to a new major, 26, without a commit).
 
 jobs:
   plan:
@@ -60,7 +60,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version-file: .nvmrc
           package-manager-cache: false
       - name: Plan
         id: plan
@@ -79,6 +79,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # node-setup-cache takes an explicit version (it is part of its cache key).
+      - name: Read the Node version from .nvmrc
+        run: echo "NODE_VERSION=$(tr -d '[:space:]' < .nvmrc)" >> "$GITHUB_ENV"
 
       # node-setup-cache always runs a fresh `npm ci`, so release tarballs never
       # build on top of a restored node_modules.
